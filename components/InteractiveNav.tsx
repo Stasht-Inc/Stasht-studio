@@ -10,7 +10,7 @@ import EnhancedSearch from "./EnhancedSearch";
 import { NotificationDropdown } from "./NotificationDropdown";
 import AlvinButton from "./alvin/AlvinButton";
 import AlvinPanel from "./alvin/AlvinPanel";
-import { useAlvinStatus } from "./alvin/useAlvinEnabled";
+import { useAlvinStatus, type AlvinContext, type AlvinOpenDetail } from "./alvin/useAlvinEnabled";
 import AlvinIntroPopover, { introSeen, markSeen, visibleAlvinButton } from "./alvin/AlvinIntroPopover";
 import { ACCOUNT_STATE_CLEARED_EVENT, newAccountFlagged } from "../utils/accountState";
 import { RefreshCw } from "lucide-react";
@@ -417,6 +417,8 @@ export default function InteractiveNav({
   const alvinEnabled = alvinStatus.enabled;
   // A question to ask as Alvin opens (e.g. from the Get Started checklist).
   const [alvinAsk, setAlvinAsk] = useState<string | null>(null);
+  // The campaign / newsletter / product Alvin was opened on (Alvin v2 page context); the panel can clear it.
+  const [alvinContext, setAlvinContext] = useState<AlvinContext | null>(null);
   const [introDone, setIntroDone] = useState(false);
   // Not before a new account has chosen its plan (Chris, 5 Nov 2026: "Meet Alvin" showed on top of the plan picker):
   // is_new_user is set until the plan picker is done (App).
@@ -447,11 +449,13 @@ export default function InteractiveNav({
     if (alvinStatus.ready && takeOpenAlvinFromUrl() && alvinEnabled) setAlvinOpen(true);
   }, [alvinStatus.ready, alvinEnabled]);
 
-  // The account menu's "Alvin AI" item opens the panel.
+  // The account menu's "Alvin AI" item, the Media panel's Alvin AI button, "Ask Alvin to …" links: open the panel,
+  // optionally asking something and pointed at a campaign / newsletter / product (a new context replaces the old one).
   useEffect(() => {
     const open = (e: Event) => {
-      const ask = (e as CustomEvent<{ ask?: string } | undefined>).detail?.ask;
-      if (ask) setAlvinAsk(ask);
+      const detail = (e as CustomEvent<AlvinOpenDetail | undefined>).detail;
+      if (detail?.context) setAlvinContext(detail.context);
+      if (detail?.ask) setAlvinAsk(detail.ask);
       setAlvinOpen(true);
     };
     window.addEventListener('alvin-open', open);
@@ -599,6 +603,8 @@ export default function InteractiveNav({
         open={alvinOpen}
         ask={alvinAsk}
         onAsked={() => setAlvinAsk(null)}
+        context={alvinContext}
+        onContextChange={setAlvinContext}
         setup={alvinStatus.setup}
         onClose={() => {
           setAlvinOpen(false);

@@ -19,12 +19,42 @@ export interface AlvinAttachmentInfo {
   kind: 'image' | 'document';
 }
 
+// Alvin v2 card values (contract §2).
+export interface AlvinChecklistItem {
+  key: string;
+  title: string;
+  description?: string;
+  count?: number;
+  checked: boolean;
+}
+export interface AlvinMediaItem {
+  id: string;
+  url: string;
+  name?: string;
+}
+export interface AlvinSectionItem {
+  key: string;
+  label: string;
+  summary?: string;
+  checked: boolean;
+}
+export interface AlvinMoney {
+  amount: string;
+  currency: string;
+}
+
+export type AlvinFieldType =
+  | 'text' | 'textarea' | 'email' | 'select' | 'multiselect'
+  | 'checklist' | 'media' | 'sections' | 'money' | 'number' | 'date' | 'toggle';
+
+export type AlvinFieldValue = string | string[] | AlvinChecklistItem[] | AlvinMediaItem[] | AlvinSectionItem[] | AlvinMoney | null;
+
 // A detail on a confirmation card (app/Services/Alvin/Actions in the web API).
 export interface AlvinActionField {
   key: string;
   label: string;
-  type: 'text' | 'textarea' | 'email' | 'select' | 'multiselect';
-  value: string | string[] | null;
+  type: AlvinFieldType;
+  value: AlvinFieldValue;
   required?: boolean;
   // Not required while another field has this value (e.g. campaigns aren't needed for full admins).
   required_unless?: { key: string; value: string };
@@ -41,9 +71,33 @@ export interface AlvinActionCard {
   fields: AlvinActionField[];
   notes?: string[];
   credits: number;
+  // e.g. "2 for the draft + 5 for the header image" (Alvin v2)
+  credits_breakdown?: string | null;
   credits_left?: number;
   status: 'proposed' | 'done' | 'failed' | 'cancelled';
   problem?: string | null;
+  // Set when done (Alvin v2): what was made, for the "Open campaign" / "Open draft" / … button.
+  result?: AlvinActionResultLink | null;
+  needs_cards?: number;
+}
+
+export interface AlvinActionResultLink {
+  kind: 'campaign' | 'newsletter' | 'product' | 'campaigns';
+  id?: number;
+  ids?: number[];
+  label: string;
+}
+
+// What Alvin is working on (Alvin v2 page context): POST /alvin/messages `context`, GET /alvin/context.
+export interface AlvinContextRef {
+  type: 'campaign' | 'newsletter' | 'product';
+  id: number | string;
+}
+
+export interface AlvinContextInfo extends AlvinContextRef {
+  name: string;
+  photo_count?: number;
+  suggestions: string[];
 }
 
 export interface AlvinActionResult {
@@ -101,11 +155,12 @@ export const alvinAPI = {
     }
   },
 
-  async send(message: string, page: string | null): Promise<AlvinSendResult> {
+  // `cards: 2` = Studio renders Alvin v2 cards (new field types, new actions); always sent.
+  async send(message: string, page: string | null, context?: AlvinContextRef | null): Promise<AlvinSendResult> {
     try {
       const res = await apiRequest<{ data?: AlvinAnswer }>('/alvin/messages', {
         method: 'POST',
-        body: JSON.stringify({ message, page }),
+        body: JSON.stringify({ message, page, cards: 2, ...(context ? { context: { type: context.type, id: Number(context.id) } } : {}) }),
         // A 429 here is the daily question limit or the per-minute throttle: retrying can't help.
         noRateLimitRetry: true,
       } as RequestInit);
@@ -127,10 +182,15 @@ export const alvinAPI = {
   },
 
   // Multipart, so it can't go through apiRequest (which always sends JSON).
-  async sendWithFiles(message: string, page: string | null, files: File[]): Promise<AlvinSendResult> {
+  async sendWithFiles(message: string, page: string | null, files: File[], context?: AlvinContextRef | null): Promise<AlvinSendResult> {
     const form = new FormData();
     if (message) form.append('message', message);
     if (page) form.append('page', page);
+    form.append('cards', '2');
+    if (context) {
+      form.append('context[type]', context.type);
+      form.append('context[id]', String(context.id));
+    }
     files.forEach((f) => form.append('files[]', f));
 
     try {
@@ -176,6 +236,20 @@ export const alvinAPI = {
 
   async cancelAction(messageId: number | string): Promise<AlvinActionResult> {
     return actionCall(`/alvin/actions/${messageId}/cancel`, {});
+  },
+
+  // The item's name and its chips for the "Working on" strip. null = not found / not allowed / couldn't load.
+  async getContext(type: string, id: number | string): Promise<AlvinContextInfo | null> {
+    try {
+      const res = await apiRequest<{ data?: AlvinContextInfo }>(
+        `/alvin/context?type=${encodeURIComponent(type)}&id=${encodeURIComponent(String(id))}`,
+        { method: 'GET', skipCache: true } as RequestInit,
+      );
+      const d = res.success ? res.data?.data : undefined;
+      return d?.name ? { ...d, suggestions: d.suggestions ?? [] } : null;
+    } catch {
+      return null;
+    }
   },
 
   async startOver(): Promise<boolean> {

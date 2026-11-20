@@ -18,22 +18,28 @@ export interface AlvinStatus {
   enabled: boolean;
   hasUsed: boolean;
   setup: AlvinSetupStep[];
+  // Alvin can create and add things (web API ALVIN_CREATE_ACTIONS, Alvin v2): moments from a campaign's photos,
+  // newsletter drafts, products. Off → the page keeps its own tools (e.g. the AI Campaign Wizard) instead of Alvin.
+  createActions: boolean;
   // useAlvinStatus only: false until the answer has arrived, so callers can wait instead of showing the "off" view first.
   ready?: boolean;
 }
 
-const OFF: AlvinStatus = { enabled: false, hasUsed: false, setup: [] };
+const OFF: AlvinStatus = { enabled: false, hasUsed: false, setup: [], createActions: false };
 let cached: { token: string | null; result: Promise<AlvinStatus> } | null = null;
 
 export function loadAlvinStatus(fresh = false): Promise<AlvinStatus> {
   if (isPartialAdmin()) return Promise.resolve(OFF);
   const token = localStorage.getItem('stasht_token');
   if (fresh || !cached || cached.token !== token) {
-    const result = apiRequest<{ data?: { enabled?: boolean; has_used?: boolean; setup?: AlvinSetupStep[] } }>('/alvin/status', { method: 'GET', skipCache: true } as RequestInit)
+    const result = apiRequest<{ data?: { enabled?: boolean; has_used?: boolean; setup?: AlvinSetupStep[]; create_actions?: boolean } }>('/alvin/status', { method: 'GET', skipCache: true } as RequestInit)
       .then((res) => {
         if (!res.success) cached = null; // a failed check is asked again next time
         const d = res.success ? res.data?.data : undefined;
-        return d?.enabled ? { enabled: true, hasUsed: !!d.has_used, setup: d.setup ?? [] } : OFF;
+        // An API without create_actions: follow `enabled`.
+        return d?.enabled
+          ? { enabled: true, hasUsed: !!d.has_used, setup: d.setup ?? [], createActions: d.create_actions ?? true }
+          : OFF;
       })
       .catch(() => {
         cached = null;
@@ -68,6 +74,13 @@ export default function useAlvinEnabled(): boolean {
   return useAlvinStatus().enabled;
 }
 
+// Alvin is on and may create/add things for this person (Alvin v2 entry points: Media panel button, + menu,
+// "Ask Alvin to …" links). Always false for partial admins (their status is always off).
+export function useAlvinCreates(): boolean {
+  const s = useAlvinStatus();
+  return s.enabled && s.createActions;
+}
+
 // "Open straight into Alvin" links (ClickUp wdy2xh2a2q): the app's "Ask Alvin" opens Studio in its WebView
 // at /dashboard?code=<SSO code>&alvin=1. Read once as Studio loads, before the router or the SSO exchange
 // rewrites the address; takeOpenAlvinFromUrl() hands it over once and takes ?alvin=1 out of the address.
@@ -85,7 +98,27 @@ export function takeOpenAlvinFromUrl(): boolean {
   return wanted;
 }
 
-// Opens Alvin from anywhere (e.g. the Get Started checklist), optionally asking a question.
-export function openAlvin(ask?: string) {
-  window.dispatchEvent(new CustomEvent('alvin-open', { detail: ask ? { ask } : undefined }));
+// The page item Alvin is working on (Alvin v2 page context). Without a name the panel fetches it (GET /alvin/context).
+export interface AlvinContext {
+  type: 'campaign' | 'newsletter' | 'product';
+  id: number | string;
+  name?: string;
+}
+
+export interface AlvinOpenDetail {
+  ask?: string;
+  context?: AlvinContext;
+}
+
+// Opens Alvin from anywhere (e.g. the Get Started checklist), optionally asking a question and/or pointed at a
+// campaign, newsletter or product. openAlvin('question') still works.
+export function openAlvin(arg?: string | AlvinOpenDetail) {
+  const detail: AlvinOpenDetail | undefined = typeof arg === 'string' ? (arg ? { ask: arg } : undefined) : arg;
+  window.dispatchEvent(new CustomEvent('alvin-open', { detail }));
+}
+
+// Fired after Alvin finished an action (web API meta.action.result) so the page underneath can reload.
+export interface AlvinActionDone {
+  type: string;
+  result: { kind: 'campaign' | 'newsletter' | 'product' | 'campaigns'; id?: number; ids?: number[]; label: string } | null;
 }

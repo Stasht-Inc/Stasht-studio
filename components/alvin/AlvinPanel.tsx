@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { alvinAPI, type AlvinMessage, type AlvinPageLink, type AlvinSendResult } from '../../services/alvinAPI';
+import { alvinAPI, type AlvinActionCard as AlvinCard, type AlvinMessage, type AlvinPageLink, type AlvinSendResult } from '../../services/alvinAPI';
 import AlvinMessageText from './AlvinMessageText';
 import AlvinActionCard from './AlvinActionCard';
-import { refreshAlvinStatus, type AlvinSetupStep } from './useAlvinEnabled';
+import { refreshAlvinStatus, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
 import { ACCEPT, DropOverlay, PendingFile, SentFile, attachmentInfo, fileProblem, isImageFile, shrinkImage } from './alvinFiles';
 import { HEIC_CONVERT_FAILED, prepareImagesForUpload } from '../../utils/uploadFiles';
+import { announceNewslettersChanged } from '../newsletters/lib/campaignsView';
+import { announceProductsChanged } from '../../hooks/useProductsStatus';
 
 // Alvin AI chat panel — Figma "Alvin AI help" › AlvinAIPanel (node 14397:15290), 380 × 779.
 // The user bubble, typing dots and error notes are not in the Figma frame; they follow Chris's
@@ -147,6 +149,8 @@ export default function AlvinPanel({
   ask,
   onAsked,
   setup = [],
+  context = null,
+  onContextChange,
 }: {
   open: boolean;
   onClose: () => void;
@@ -157,6 +161,9 @@ export default function AlvinPanel({
   onAsked?: () => void;
   // The account's "Getting started" checklist (web API AlvinSetup), shown in an empty chat.
   setup?: AlvinSetupStep[];
+  // The campaign / newsletter / product Alvin is working on (sent with every message); × clears it.
+  context?: AlvinContext | null;
+  onContextChange?: (context: AlvinContext | null) => void;
 }) {
   const [messages, setMessages] = useState<ChatItem[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
@@ -169,6 +176,10 @@ export default function AlvinPanel({
   const [dragging, setDragging] = useState(false);
   // Image previews for questions sent from this browser (the server doesn't keep the files).
   const [previews, setPreviews] = useState<Record<string, string[]>>({});
+  // Name + chips for the "Working on" strip (GET /alvin/context). Chips show until the first message about it.
+  const [contextInfo, setContextInfo] = useState<{ key: string; name: string; suggestions: string[] } | null>(null);
+  const [contextSent, setContextSent] = useState(0);
+  const contextKey = context ? `${context.type}:${context.id}` : '';
   const dragDepth = useRef(0);
   const previewsRef = useRef(previews);
   previewsRef.current = previews;
@@ -201,6 +212,28 @@ export default function AlvinPanel({
       cancelled = true;
     };
   }, [open, loaded]);
+
+  // A new context: show its name at once when known, then fetch the name (if missing) and its chips.
+  // Not found / not allowed (404) without a name → drop the context silently, as the server would.
+  useEffect(() => {
+    if (!context) {
+      setContextInfo(null);
+      return;
+    }
+    const key = `${context.type}:${context.id}`;
+    setContextSent(0);
+    setContextInfo(context.name ? { key, name: context.name, suggestions: [] } : null);
+    let live = true;
+    alvinAPI.getContext(context.type, context.id).then((info) => {
+      if (!live) return;
+      if (info) setContextInfo({ key, name: info.name || context.name || '', suggestions: info.suggestions });
+      else if (!context.name) onContextChange?.(null);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contextKey]);
 
   // Keep the newest message in view; focus the box when the panel opens.
   useEffect(() => {
@@ -267,10 +300,11 @@ export default function AlvinPanel({
         setPending([]);
       }
       setSending(true);
+      if (context) setContextSent((n) => n + 1);
 
       const result: AlvinSendResult = files.length
-        ? await alvinAPI.sendWithFiles(text, currentPage ?? null, await Promise.all(files.map(shrinkImage)))
-        : await alvinAPI.send(text, currentPage ?? null);
+        ? await alvinAPI.sendWithFiles(text, currentPage ?? null, await Promise.all(files.map(shrinkImage)), context)
+        : await alvinAPI.send(text, currentPage ?? null, context);
       const failure = result.ok ? null : result.message;
       // Not sent: put the files back so they don't have to be attached again.
       if (!result.ok && files.length) setPending(files);
@@ -292,9 +326,14 @@ export default function AlvinPanel({
       });
       setSending(false);
       if (result.ok) refreshAlvinStatus();
+      // The server names what it worked on (meta.context): keep the strip's name in step.
+      const answered = result.ok ? (result.data?.answer.meta?.context as { type?: string; id?: number | string; name?: string } | undefined) : undefined;
+      if (context && answered?.name && `${answered.type}:${answered.id}` === `${context.type}:${context.id}`) {
+        setContextInfo((prev) => (prev && prev.key === `${context.type}:${context.id}` ? { ...prev, name: answered.name! } : prev));
+      }
       inputRef.current?.focus();
     },
-    [sending, currentPage],
+    [sending, currentPage, context],
   );
 
   // A question handed over by the Get Started checklist: ask it once the saved chat has loaded
@@ -387,6 +426,15 @@ export default function AlvinPanel({
   // A confirmation card changed (confirmed, cancelled, details fixed); add Alvin's "done" message.
   const updateCard = (card: AlvinMessage, done?: AlvinMessage) => {
     if (done) refreshAlvinStatus(); // a property/campaign/invite may tick a setup step
+    const action = card.meta?.action as AlvinCard | undefined;
+    if (done && action?.status === 'done') {
+      // The page underneath reloads what Alvin made (campaign timeline, Newsletters, Products, Campaigns).
+      const detail: AlvinActionDone = { type: action.type, result: action.result ?? null };
+      window.dispatchEvent(new CustomEvent('alvin-action-done', { detail }));
+      // Lists that already refresh on their own change events (counts, Newsletters list, product categories).
+      if (action.result?.kind === 'newsletter' || action.type === 'draft_newsletter') announceNewslettersChanged();
+      if (action.result?.kind === 'product' || action.type === 'create_product') announceProductsChanged();
+    }
     setMessages((prev) => {
       const next = prev.map((m) => (String(m.id) === String(card.id) ? card : m));
       return done && !next.some((m) => String(m.id) === String(done.id)) ? [...next, done] : next;
@@ -398,7 +446,10 @@ export default function AlvinPanel({
   };
   const starterQuestions = (currentPage && suggestionsByPage[currentPage]) || suggestions;
   const canSend = (draft.trim().length > 0 || pending.length > 0) && !sending;
-  const showSuggestions = loaded && messages.length === 0 && !sending;
+  const contextChips = contextInfo && contextInfo.key === contextKey && contextSent === 0 ? contextInfo.suggestions : [];
+  const showContextChips = loaded && !sending && contextChips.length > 0;
+  const showSuggestions = loaded && messages.length === 0 && !sending && !showContextChips;
+  const contextName = contextInfo && contextInfo.key === contextKey ? contextInfo.name : '';
 
   // Portal to <body>: inside the sticky header (its own stacking layer) the panel would sit under
   // the mobile bottom bar whatever its z-index.
@@ -453,6 +504,24 @@ export default function AlvinPanel({
         </div>
       </div>
 
+      {/* What Alvin is working on (Alvin v2 page context) */}
+      {context && contextName && (
+        <div className="flex items-center gap-[8px] px-[17.5px] py-[8px] bg-[#faf9ff] border-b border-[#f0f0f5] shrink-0" data-name="AlvinContextStrip">
+          <span className="flex-1 min-w-0 truncate text-[12px] leading-[17px] text-[#6a7282]">
+            Working on: <span className="font-semibold text-[#1e2939]">{contextName}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onContextChange?.(null)}
+            aria-label="Stop working on this"
+            title="Clear"
+            className="size-[22px] flex items-center justify-center rounded-[6px] text-[#6a7282] hover:bg-[#f0eeff] hover:text-[#1e2939] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff]"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+      )}
+
       {/* Messages */}
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-[14px] py-[17.5px]" aria-live="polite">
         <div className="flex flex-col gap-[14px]">
@@ -475,6 +544,11 @@ export default function AlvinPanel({
                           window.dispatchEvent(new CustomEvent('app-navigate', { detail: page }));
                           closeOnPhone();
                         }}
+                        onOpenResult={(result) => {
+                          // App.tsx opens it with Studio's own navigation (campaign, product page, draft in the composer).
+                          window.dispatchEvent(new CustomEvent('alvin-open-result', { detail: result }));
+                          closeOnPhone();
+                        }}
                       />
                     ) : null}
                   </>
@@ -487,6 +561,22 @@ export default function AlvinPanel({
           {sending && <TypingDots />}
         </div>
       </div>
+
+      {/* Chips for the item Alvin is working on (from GET /alvin/context) */}
+      {showContextChips && (
+        <div className="flex flex-col items-start gap-[6.5px] px-[14px] pb-[12px] shrink-0" data-name="AlvinContextChips">
+          {contextChips.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => send(s)}
+              className="max-w-full h-[34px] px-[14px] py-[7px] rounded-full bg-[#faf9ff] border border-[#e0deff] text-[12.25px] leading-[17.5px] font-medium tracking-[-0.018px] text-[#6c60ff] truncate hover:bg-[#f0eeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff]"
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Getting started (new accounts): each open step asks Alvin to help with it */}
       {showSuggestions && setup.some((s) => !s.done) && (
