@@ -64,6 +64,7 @@ import { LayoutDashboard, FolderOpen, Camera, Users, Grid3x3, Plus, BookOpen, Sc
 import ProductsPage from "./pages/ProductsPage";
 import { useProductsStatus } from './hooks/useProductsStatus';
 import { productPageId, productPageIdOf, showsProductsNav } from './utils/products';
+import { openNewsletterEditor, writeCampaignsView } from './components/newsletters/lib/campaignsView';
 import { parseInviteRevealMarker } from './utils/campaignInvites';
 import { inventoryViewPropertyId } from './utils/inventoryView';
 import { CameraInterface } from './components/CameraInterface';
@@ -1381,6 +1382,24 @@ function MainApp() {
     window.addEventListener('category-colors-changed', redraw);
     return () => window.removeEventListener('category-colors-changed', redraw);
   }, []);
+  // Alvin's result button on a done card (Alvin v2): open what it made with Studio's own navigation.
+  useEffect(() => {
+    const openResult = (e: Event) => {
+      const r = (e as CustomEvent<{ kind?: string; id?: number }>).detail;
+      if (!r?.kind) return;
+      if (r.kind === 'campaign' && r.id) handleMemorySelect(String(r.id));
+      else if (r.kind === 'product' && r.id) {
+        handleNavigation('products');
+        handleProductSelect(productPageId(r.id));
+      } else if (r.kind === 'newsletter' && r.id) openNewsletterEditor(r.id);
+      else if (r.kind === 'campaigns') {
+        writeCampaignsView('storeels');
+        handleNavigation('memories');
+      }
+    };
+    window.addEventListener('alvin-open-result', openResult);
+    return () => window.removeEventListener('alvin-open-result', openResult);
+  }, [handleMemorySelect, handleNavigation, handleProductSelect]);
   const [labels, setLabels] = useState<Label[]>(labelsData);
 
   // AI Processing state for background processing

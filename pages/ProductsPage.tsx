@@ -182,6 +182,14 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
   const loadRef = useRef(load);
   loadRef.current = load;
   const changed = useCallback(async () => { await loadRef.current(); announceProductsChanged(); }, []);
+  // Alvin added a product (Alvin v2): reload the list (the change event itself only refreshes counts + categories).
+  useEffect(() => {
+    const onDone = (e: Event) => {
+      if ((e as CustomEvent<{ result?: { kind?: string } | null }>).detail?.result?.kind === 'product') void loadRef.current();
+    };
+    window.addEventListener('alvin-action-done', onDone);
+    return () => window.removeEventListener('alvin-action-done', onDone);
+  }, []);
   const openProduct = (id: number, from?: HTMLElement | null) => {
     const active = document.activeElement;
     opened.current = { scrollY: window.scrollY, opener: from ?? (active instanceof HTMLElement && active !== document.body ? active : null) };

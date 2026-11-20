@@ -4383,6 +4383,21 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     openAddWidgetRef.current(intent.kind, intent.afterPostId === null ? null : String(intent.afterPostId));
   }, [memoryId, apiMemoryData, isOwner, isLoadingMemory]);
 
+  // Alvin added moments / content to this campaign (Alvin v2 alvin-action-done): reload the timeline and activity.
+  const alvinReloadRef = useRef<() => void>(() => {});
+  alvinReloadRef.current = () => {
+    void fetchMemoryDetails(true);
+    void fetchMemoryActivity(true);
+  };
+  useEffect(() => {
+    const onDone = (e: Event) => {
+      const result = (e as CustomEvent<{ result?: { kind?: string; id?: number } | null }>).detail?.result;
+      if (result?.kind === 'campaign' && result.id !== undefined && String(result.id) === String(memoryId)) alvinReloadRef.current();
+    };
+    window.addEventListener('alvin-action-done', onDone);
+    return () => window.removeEventListener('alvin-action-done', onDone);
+  }, [memoryId]);
+
   // A product page's Edit / ⋯ (Edit settings, Duplicate, Archive / Unarchive, Delete) and its editor + delete confirm.
   // Hooks: before the early returns below. Nothing on any other page (detail null → no actions, no layers).
   const productControls = useProductPageControls({
