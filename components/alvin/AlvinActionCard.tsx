@@ -262,9 +262,9 @@ function FieldInput({ field, value, onChange }: { field: AlvinActionField; value
           value={m.amount}
           onChange={(e) => onChange({ ...m, amount: e.target.value.replace(/[^\d.]/g, '') })}
           placeholder="0.00"
-          className={`${base} flex-1 min-w-0`}
+          className={`${base.replace('w-full ', '')} flex-1 min-w-0`}
         />
-        <select aria-label="Currency" value={m.currency} onChange={(e) => onChange({ ...m, currency: e.target.value })} className={`${base} w-[84px] shrink-0`}>
+        <select aria-label="Currency" value={m.currency} onChange={(e) => onChange({ ...m, currency: e.target.value })} className={`${base.replace('w-full ', '')} w-[84px] shrink-0`}>
           {(field.options ?? []).length === 0 && <option value={m.currency}>{m.currency || '—'}</option>}
           {field.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
