@@ -419,6 +419,10 @@ export default function InteractiveNav({
   const [alvinAsk, setAlvinAsk] = useState<string | null>(null);
   // The campaign / newsletter / product Alvin was opened on (Alvin v2 page context); the panel can clear it.
   const [alvinContext, setAlvinContext] = useState<AlvinContext | null>(null);
+  // Another Studio page: what Alvin was working on belongs to the page it was opened from.
+  useEffect(() => {
+    setAlvinContext(null);
+  }, [currentPage]);
   const [introDone, setIntroDone] = useState(false);
   // Not before a new account has chosen its plan (Chris, 5 Nov 2026: "Meet Alvin" showed on top of the plan picker):
   // is_new_user is set until the plan picker is done (App).
