@@ -3,7 +3,7 @@
 // opens this same chooser — every option, never a narrower copy.
 import { DOCUSIGN_ENABLED } from '../../constants/features.ts';
 
-export const ADD_WIDGET_KINDS = ['moment', 'cta', 'request_moment', 'voice', 'html', 'youtube', 'quote', 'ai_creator', 'shopify_product', 'docusign'] as const;
+export const ADD_WIDGET_KINDS = ['moment', 'cta', 'request_moment', 'voice', 'html', 'youtube', 'quote', 'ai_creator', 'alvin', 'shopify_product', 'docusign'] as const;
 export type AddWidgetKind = typeof ADD_WIDGET_KINDS[number];
 
 export interface AddWidgetOption {
@@ -26,14 +26,18 @@ const BASE: AddWidgetOption[] = [
   { kind: 'ai_creator', label: 'AI Creator', desc: 'Generate content with AI' },
 ];
 
+/** Alvin v2 (wdy2xh3maz): next to AI Creator, which stays until Chris decides. Opens Alvin on this campaign. */
+const ALVIN: AddWidgetOption = { kind: 'alvin', label: 'Alvin AI', desc: 'Ask Alvin to write it' };
+
 /**
- * The options: the desktop chooser's (Moment … AI Creator), Shopify Product when asked (the campaign page's phone "+"
+ * The options: the desktop chooser's (Moment … AI Creator), Alvin AI when Alvin can create for the account, Shopify Product when asked (the campaign page's phone "+"
  * menu has it), DocuSign only when DocuSign is connected (as on the campaign page) AND the DocuSign feature is on
  * (FEATURES.docusign, constants/features.ts — off since 8 Nov 2026). `docuSignFeature` is for tests.
  */
-export function addWidgetOptions({ docuSign, shopifyProduct = false, docuSignFeature = DOCUSIGN_ENABLED }: { docuSign: boolean; shopifyProduct?: boolean; docuSignFeature?: boolean }): AddWidgetOption[] {
+export function addWidgetOptions({ docuSign, shopifyProduct = false, docuSignFeature = DOCUSIGN_ENABLED, alvin = false }: { docuSign: boolean; shopifyProduct?: boolean; docuSignFeature?: boolean; alvin?: boolean }): AddWidgetOption[] {
   return [
     ...BASE,
+    ...(alvin ? [ALVIN] : []),
     ...(shopifyProduct ? [{ kind: 'shopify_product' as const, label: 'Shopify Product', desc: 'Add products from your store' }] : []),
     ...(docuSign && docuSignFeature ? [{ kind: 'docusign' as const, label: 'DocuSign', desc: 'Send for signature' }] : []),
   ];

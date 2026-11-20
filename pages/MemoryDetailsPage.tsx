@@ -78,6 +78,7 @@ import RequestMomentModal from "../components/RequestMomentModal";
 import CatalogRefreshBanner from "../components/CatalogRefreshBanner";
 import { catalogueAPI, type CatalogueItemDetail } from "../services/catalogueAPI";
 import { shopifyItemsAPI, SHOPIFY_PRODUCT_MARKER } from "../services/shopifyItemsAPI";
+import { openAlvin, useAlvinCreates } from "../components/alvin/useAlvinEnabled";
 import { productsAPI, type ProductDetail } from "../services/productsAPI";
 import { cleanSpecRows, priceLine, productPageCover, productPageDescription, productPageIdOf, productPageLinks, productPageNotes, productPagePhotos, productPagePills, productPageSpecs, productPhotoName, productPhotosShown, productSpecSummary } from "../utils/products";
 import { ProductBuyButton, ProductPageActions, ProductPageDetails, useProductPageControls } from "../components/products/ProductPageControls";
@@ -1601,6 +1602,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     || apiMemoryData?.created_by?.toString();
   const currentUserId = (user as any)?.external_user_id?.toString() || user?.id?.toString();
   const isOwner = memoryOwnerId === currentUserId;
+  // Alvin v2: Alvin may create things here (Media panel "Alvin AI" button, + menu item); off → the old AI tools.
+  const alvinCreates = useAlvinCreates();
 
   console.log('=== OWNER CHECK ===');
   console.log('Memory Owner ID:', memoryOwnerId);
@@ -5226,6 +5229,32 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     </Button>
   );
 
+  // Alvin v2 (wdy2xh3may): the Media panel's AI button opens Alvin on this campaign ("Group these photos into moments",
+  // "Make campaigns from these photos", …). While Alvin's create actions are off for the account (ALVIN_CREATE_ACTIONS
+  // rollout) or Alvin is off / a partial admin, the AI Campaign Wizard stays so the feature isn't lost.
+  const renderCampaignAIButton = (className: string) =>
+    alvinCreates ? (
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => openAlvin({ context: { type: 'campaign', id: memoryId, ...(apiMemoryData?.title ? { name: String(apiMemoryData.title) } : {}) } })}
+        className={`${className} px-3 items-center justify-center gap-1.5`}
+        style={{ background: 'linear-gradient(#ffffff, #ffffff) padding-box, linear-gradient(173.44deg, #ff60e0 15.959%, #6c60ff 57.472%) border-box', border: '1.5px solid transparent' }}
+        aria-label="Alvin AI"
+        data-name="CampaignAlvinButton"
+      >
+        <img src="/alvin/alvin-logo-button.svg" alt="" width={20} height={17} className="w-5 h-[17px] flex-shrink-0" />
+        <span
+          className="font-semibold"
+          style={{ backgroundImage: 'linear-gradient(171deg, #ff60e0 15.959%, #6c60ff 57.472%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text', display: 'inline-block' }}
+        >
+          Alvin AI
+        </span>
+      </Button>
+    ) : (
+      renderAIWizardButton(className)
+    );
+
   // Reordered media items for grid display (drag-and-drop)
   const displayMediaItems = (() => {
     if (mediaCustomOrder.length === 0) return filteredAndSortedMediaItems;
@@ -8015,6 +8044,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     }
   };
 
+  // Alvin AI in the + menu / Add Widget chooser (Alvin v2, wdy2xh3maz): Alvin writes it and adds it as a moment.
+  const openAlvinToAdd = () => openAlvin({
+    ask: 'Write something to add to this campaign',
+    context: { type: 'campaign', id: memoryId, ...(apiMemoryData?.title ? { name: String(apiMemoryData.title) } : {}) },
+  });
+
   // Open one Add Widget option at a place (after this moment; null = the top). The campaign page's sidebar "+" and the
   // Storeel page's "+" (Chris, 8 Nov 2026, point 1) both come here, so each option opens its existing editor.
   const openAddWidget = (kind: AddWidgetKind, afterPostId: string | null, place?: { atStart: true } | { afterWidgetId: string }) => {
@@ -8024,6 +8059,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     else if (kind === 'youtube') { setYoutubeWidgetAfterPostId(afterPostId); setIsAddYoutubeModalOpen(true); }
     else if (kind === 'quote') { setQuoteWidgetAfterPostId(afterPostId); setIsAddQuoteModalOpen(true); }
     else if (kind === 'ai_creator') { setAiCreatorWidgetAfterPostId(afterPostId); setIsAddAiCreatorModalOpen(true); }
+    else if (kind === 'alvin') { openAlvinToAdd(); }
     else if (kind === 'cta') { setCtaWidgetAfterPostId(afterPostId); setEditingCtaWidgetId(null); setIsAddCtaModalOpen(true); }
     else if (kind === 'request_moment') { openAddRequestMomentCta(afterPostId); }
     else if (kind === 'voice') { setVoiceToTextAfterPostId(afterPostId); setIsVoiceToTextOpen(true); }
@@ -8048,7 +8084,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   // header, `place` atStart: first in that slot.
   // Chris, 20 Nov 2026: the circle stays solid on hover (opaque #E6E5F7, was a see-through purple/10 tint), so the
   // timeline line never shows through it.
-  const renderCardAddWidgetPlus = (afterPostId: string | null, options = addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true }), place?: { atStart: true } | { afterWidgetId: string }) => isInventoryDetail ? null : (
+  const renderCardAddWidgetPlus = (afterPostId: string | null, options = addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates }), place?: { atStart: true } | { afterWidgetId: string }) => isInventoryDetail ? null : (
     <div className="relative flex items-center justify-center h-10" data-testid="timeline-add-plus" data-after-post-id={afterPostId ?? ''} data-after-widget-id={place && 'afterWidgetId' in place ? place.afterWidgetId : ''}>
       <div className="absolute left-0 right-0 h-px bg-[#6C60FF]" />
       <Popover>
@@ -8241,6 +8277,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 <span className="text-[12px] md:text-xs text-[#6A7282]">Generate content with AI</span>
               </div>
             </button>
+            {/* Option 5c: Alvin AI (Alvin v2) — next to AI Creator, which stays until Chris decides */}
+            {alvinCreates && (
+              <button
+                type="button"
+                className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left"
+                onClick={() => { setActivePlusDivider(null); openAlvinToAdd(); }}
+              >
+                <div className="w-[32px] h-[32px] flex-shrink-0 rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center">
+                  <img src="/alvin/alvin-logo-button.svg" alt="" width={20} height={17} className="w-5 h-[17px]" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-[14px] md:text-sm font-medium text-[#101828]">Alvin AI</span>
+                  <span className="text-[12px] md:text-xs text-[#6A7282]">Ask Alvin to write it</span>
+                </div>
+              </button>
+            )}
             {/* Option 6: Call to Action */}
             <button
               type="button"
@@ -9910,22 +9962,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         <button className="px-4 py-2 bg-gray-100 text-gray-800 text-base font-medium rounded-lg hover:bg-gray-200" onClick={() => { const el = sharedDesktopCardRefs.current[0]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Continue</button>
                       </div>
                       {/* "+" at the top and after every moment (Chris, 9 Nov 2026, point 5 — moved here from the left list) */}
-                      {sharedCanAdd && renderCardAddWidgetPlus(null, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { atStart: true })}
+                      {sharedCanAdd && renderCardAddWidgetPlus(null, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { atStart: true })}
                       <div className="flex flex-col gap-6 empty:hidden" data-testid="timeline-slot">
                       {htmlWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <div key={widget.id} ref={(el) => { htmlWidgetCardRefs.current[widget.id] = el; }} data-widget-id={widget.id} className="rounded-2xl bg-white p-4 border border-gray-100"><div className="[&_h1]:text-2xl [&_h1]:font-bold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold" dangerouslySetInnerHTML={{ __html: widget.content }} /></div>
-                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: widget.id })))}
+                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
                       {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <div key={widget.id} ref={(el) => { youtubeWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="240" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
-                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: widget.id })))}
+                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
                       {quoteWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <div key={widget.id} ref={(el) => { quoteWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-[#F0EEFF] p-6 relative border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-xl font-bold text-gray-800 text-center leading-relaxed mt-4 break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-3">— {widget.author}</p>}</div>
-                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: widget.id })))}
-                      {renderProductWidgets(null, (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: w.id }))}
-                      {renderAiCreatorWidgets(null, (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: w.id }))}
+                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                      {renderProductWidgets(null, (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: w.id }))}
+                      {renderAiCreatorWidgets(null, (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: w.id }))}
                       {ctaWidgets.filter(w => w.afterPostId === null && isTimelineCta(w)).map(widget => slotItem(widget, (
                         <CTAWidgetCard onRequestMoment={openSharedRequestMoment} key={widget.id} widget={widget} memoryId={memoryId} cardRef={(el) => { ctaWidgetCardRefs.current[widget.id] = el; }} isActive={activeCtaWidgetId === widget.id} />
-                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: widget.id })))}
+                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
                       </div>
                       {sharedUnifiedItems.length > 0 ? sharedUnifiedItems.map((uItem: any) => {
                         if (uItem.type === 'linked') return renderSharedLinkedCard(uItem.data, 'shared-desktop');
@@ -9936,22 +9988,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           <div ref={(el) => { sharedDesktopCardRefs.current[index] = el; }} data-index={index} className={`bg-white rounded-2xl shadow-sm overflow-hidden transition-all duration-200 ${activeMemoryIndex === index && sharedIsHeaderScrolled ? 'border-2 border-[#6C60FF]' : 'border border-gray-100'}`}>
                             <SharedPostCard post={post} index={index} memoryData={apiMemoryData} onImageClick={sharedHandleImageClick} onCommentClick={sharedHandleImageClick} onUpdateItem={handleUpdateItem} onDeletePost={handlePostDelete} onRefresh={() => fetchMemoryDetails()} cardButton={renderProductCardButton(post.id?.toString(), { anchor: true, className: 'mt-3' })} />
                           </div>
-                          {sharedCanAdd && renderCardAddWidgetPlus(String(post.id), collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { atStart: true })}
+                          {sharedCanAdd && renderCardAddWidgetPlus(String(post.id), collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { atStart: true })}
                           <div className="flex flex-col gap-6 empty:hidden" data-testid="timeline-slot">
                           {htmlWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                             <div key={widget.id} ref={(el) => { htmlWidgetCardRefs.current[widget.id] = el; }} data-widget-id={widget.id} className="rounded-2xl bg-white p-4 border border-gray-100"><div className="[&_h1]:text-2xl [&_h1]:font-bold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold" dangerouslySetInnerHTML={{ __html: widget.content }} /></div>
-                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: widget.id })))}
+                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
                           {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                             <div key={widget.id} ref={(el) => { youtubeWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="240" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
-                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: widget.id })))}
+                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
                           {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                             <div key={widget.id} ref={(el) => { quoteWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-[#F0EEFF] p-6 relative border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-xl font-bold text-gray-800 text-center leading-relaxed mt-4 break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-3">— {widget.author}</p>}</div>
-                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: widget.id })))}
-                          {renderProductWidgets(post.id?.toString(), (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: w.id }))}
-                          {renderAiCreatorWidgets(post.id?.toString(), (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: w.id }))}
+                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                          {renderProductWidgets(post.id?.toString(), (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: w.id }))}
+                          {renderAiCreatorWidgets(post.id?.toString(), (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: w.id }))}
                           {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom && !isCardCta(w)).map(widget => slotItem(widget, (
                             <CTAWidgetCard onRequestMoment={openSharedRequestMoment} key={widget.id} widget={widget} memoryId={memoryId} cardRef={(el) => { ctaWidgetCardRefs.current[widget.id] = el; }} isActive={activeCtaWidgetId === widget.id} />
-                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })), { afterWidgetId: widget.id })))}
+                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
                           </div>
                         </React.Fragment>
                         );
@@ -14159,8 +14211,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         <span className="text-sm md:text-base whitespace-nowrap">Media ({filteredAndSortedMediaItems.length} photos)</span>
                       </CardTitle>
                       <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-                        {/* AI Campaign Wizard (tablet media section; desktop shows it in the media sidebar) */}
-                        {!isSuggestedCategory && !isInventoryDetail && renderAIWizardButton('flex h-9')}
+                        {/* Alvin AI / AI Campaign Wizard (tablet media section; desktop shows it in the media sidebar) */}
+                        {!isSuggestedCategory && !isInventoryDetail && renderCampaignAIButton('flex h-9')}
 
                         {/* Simple Filter Bar */}
                         <div className="flex items-center gap-2">
@@ -16232,7 +16284,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               {/* No uploads (or AI wizard) on read-only inventory (cars, catalogue products) */}
               {!isSuggestedCategory && !isInventoryDetail && (
                 <div className="ml-auto flex items-center gap-2">
-                {renderAIWizardButton('flex h-8')}
+                {renderCampaignAIButton('flex h-8')}
                 <Button
                   variant="outline"
                   size="sm"
@@ -17797,7 +17849,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           onCampaignSaved={() => { void fetchMemoryDetails(true); onRefresh?.(); }}
           // The preview's "+" (Chris, 8 Nov 2026, point 1): every Add Widget option opens this page's own editor.
           onAddWidget={(kind, afterPostId) => openAddWidget(kind, afterPostId)}
-          widgetOptions={addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })}
+          widgetOptions={addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true /* no Alvin AI: the full-window Storeel editor sits above the Alvin panel */ })}
           previewWidgets={previewWidgetsFrom({ html: htmlWidgets, youtube: youtubeWidgets, quote: quoteWidgets, cta: ctaWidgets, aiCreator: aiCreatorWidgets, product: productWidgets })}
           previewCardButtons={previewCardButtons(ctaWidgets)}
           // The "Published!" modal opens over the stepper (published from its Publishing card), like a widget editor.

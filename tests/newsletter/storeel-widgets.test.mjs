@@ -27,6 +27,12 @@ test('the chooser offers every campaign-page widget, in its order; DocuSign only
   for (const o of addWidgetOptions({ docuSign: true, shopifyProduct: true, docuSignFeature: true })) assert.ok(ADD_WIDGET_KINDS.includes(o.kind));
 });
 
+test('Alvin AI (Alvin v2) sits right after AI Creator, only when Alvin can create; AI Creator stays', () => {
+  const labels = addWidgetOptions({ docuSign: false, shopifyProduct: true, alvin: true }).map((o) => o.label);
+  assert.deepEqual(labels.slice(-3), ['AI Creator', 'Alvin AI', 'Shopify Product']);
+  assert.ok(!addWidgetOptions({ docuSign: false }).some((o) => o.kind === 'alvin'));
+});
+
 test('a widget goes after the moment of the tapped "+"; under the cover = top; after a linked campaign = the moment above it', () => {
   const shown = [photo('post-1', 1), linked(7), photo('post-2', 2), linked(8)];
   const of = (m) => (m.kind === 'photo' ? m.postId : undefined);

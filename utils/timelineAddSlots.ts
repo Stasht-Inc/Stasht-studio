@@ -14,7 +14,7 @@ export function addSlotAfter(item: TimelineItem | { type: string; id: unknown } 
 
 // The collaborator (shared) view's left "+" offered Moment, Call to Action, Voice to Text, HTML, Youtube, Quote and
 // DocuSign — never Share Request a Moment (owner only) or AI Creator. Its right "+" offers exactly those.
-const NOT_FOR_COLLABORATORS: ReadonlyArray<AddWidgetKind> = ['request_moment', 'ai_creator'];
+const NOT_FOR_COLLABORATORS: ReadonlyArray<AddWidgetKind> = ['request_moment', 'ai_creator', 'alvin'];
 
 export function collaboratorAddWidgetOptions(options: ReadonlyArray<AddWidgetOption>): AddWidgetOption[] {
   return options.filter((o) => !NOT_FOR_COLLABORATORS.includes(o.kind));
