@@ -78,7 +78,7 @@ import RequestMomentModal from "../components/RequestMomentModal";
 import CatalogRefreshBanner from "../components/CatalogRefreshBanner";
 import { catalogueAPI, type CatalogueItemDetail } from "../services/catalogueAPI";
 import { shopifyItemsAPI, SHOPIFY_PRODUCT_MARKER } from "../services/shopifyItemsAPI";
-import { openAlvin, useAlvinCreates } from "../components/alvin/useAlvinEnabled";
+import { clearAlvinContext, openAlvin, useAlvinCreates } from "../components/alvin/useAlvinEnabled";
 import { productsAPI, type ProductDetail } from "../services/productsAPI";
 import { cleanSpecRows, priceLine, productPageCover, productPageDescription, productPageIdOf, productPageLinks, productPageNotes, productPagePhotos, productPagePills, productPageSpecs, productPhotoName, productPhotosShown, productSpecSummary } from "../utils/products";
 import { ProductBuyButton, ProductPageActions, ProductPageDetails, useProductPageControls } from "../components/products/ProductPageControls";
@@ -4399,6 +4399,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     };
     window.addEventListener('alvin-action-done', onDone);
     return () => window.removeEventListener('alvin-action-done', onDone);
+  }, [memoryId]);
+  // Leaving this campaign (another campaign, the grid, any page): Alvin stops "Working on" it.
+  useEffect(() => () => {
+    if (memoryId) clearAlvinContext({ type: 'campaign', id: memoryId });
   }, [memoryId]);
 
   // A product page's Edit / ⋯ (Edit settings, Duplicate, Archive / Unarchive, Delete) and its editor + delete confirm.

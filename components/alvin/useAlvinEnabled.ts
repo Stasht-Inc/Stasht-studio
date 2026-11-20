@@ -27,10 +27,13 @@ export interface AlvinStatus {
 
 const OFF: AlvinStatus = { enabled: false, hasUsed: false, setup: [], createActions: false };
 let cached: { token: string | null; result: Promise<AlvinStatus> } | null = null;
+// A fresh check already on its way: every useAlvinStatus listening to 'alvin-status-refresh' shares it (one request, not one each).
+let freshInFlight: { token: string | null; result: Promise<AlvinStatus> } | null = null;
 
 export function loadAlvinStatus(fresh = false): Promise<AlvinStatus> {
   if (isPartialAdmin()) return Promise.resolve(OFF);
   const token = localStorage.getItem('stasht_token');
+  if (fresh && freshInFlight && freshInFlight.token === token) return freshInFlight.result;
   if (fresh || !cached || cached.token !== token) {
     const result = apiRequest<{ data?: { enabled?: boolean; has_used?: boolean; setup?: AlvinSetupStep[]; create_actions?: boolean } }>('/alvin/status', { method: 'GET', skipCache: true } as RequestInit)
       .then((res) => {
@@ -46,6 +49,13 @@ export function loadAlvinStatus(fresh = false): Promise<AlvinStatus> {
         return OFF;
       });
     cached = { token, result };
+    if (fresh) {
+      const mine = { token, result };
+      freshInFlight = mine;
+      void result.finally(() => {
+        if (freshInFlight === mine) freshInFlight = null;
+      });
+    }
   }
   return cached.result;
 }
@@ -115,6 +125,12 @@ export interface AlvinOpenDetail {
 export function openAlvin(arg?: string | AlvinOpenDetail) {
   const detail: AlvinOpenDetail | undefined = typeof arg === 'string' ? (arg ? { ask: arg } : undefined) : arg;
   window.dispatchEvent(new CustomEvent('alvin-open', { detail }));
+}
+
+// The page an item was open on is going away or showing another item (e.g. a campaign page switching campaigns):
+// Alvin stops working on that item. InteractiveNav clears its context when it is this one.
+export function clearAlvinContext(context: Pick<AlvinContext, 'type' | 'id'>) {
+  window.dispatchEvent(new CustomEvent('alvin-context-clear', { detail: context }));
 }
 
 // Fired after Alvin finished an action (web API meta.action.result) so the page underneath can reload.

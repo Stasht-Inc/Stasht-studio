@@ -458,13 +458,28 @@ export default function InteractiveNav({
   useEffect(() => {
     const open = (e: Event) => {
       const detail = (e as CustomEvent<AlvinOpenDetail | undefined>).detail;
-      if (detail?.context) setAlvinContext(detail.context);
+      // Opened without an item (Get Started, "Ask Alvin to …", the account menu): an old one doesn't carry over.
+      setAlvinContext(detail?.context ?? null);
       if (detail?.ask) setAlvinAsk(detail.ask);
       setAlvinOpen(true);
     };
+    // The item's page went away or switched to another item (MemoryDetailsPage): drop the context if it was that item.
+    const clear = (e: Event) => {
+      const gone = (e as CustomEvent<{ type: string; id: number | string } | undefined>).detail;
+      setAlvinContext((cur) => (cur && gone && cur.type === gone.type && String(cur.id) === String(gone.id) ? null : cur));
+    };
     window.addEventListener('alvin-open', open);
-    return () => window.removeEventListener('alvin-open', open);
+    window.addEventListener('alvin-context-clear', clear);
+    return () => {
+      window.removeEventListener('alvin-open', open);
+      window.removeEventListener('alvin-context-clear', clear);
+    };
   }, []);
+  // The header's Alvin button opens Alvin on no particular item: a context from an earlier page doesn't carry over.
+  const toggleAlvinFromHeader = () => {
+    if (!alvinOpen) setAlvinContext(null);
+    setAlvinOpen(!alvinOpen);
+  };
   const [showMobileSearch, setShowMobileSearch] = useState(false);
   const { viewType, currentProperty, switchToPersonal } = useProperty();
 
@@ -567,7 +582,7 @@ export default function InteractiveNav({
 
         {/* Alvin AI help centre (ClickUp wdy2xh1r0r) - before notifications, as in Chris's design. Tablet and up. */}
         {alvinEnabled && <div className="hidden md:block md:mr-2.5">
-          <AlvinButton open={alvinOpen} onClick={() => setAlvinOpen((v) => !v)} />
+          <AlvinButton open={alvinOpen} onClick={toggleAlvinFromHeader} />
         </div>}
 
         {/* Notification Button - modified for mobile */}
@@ -578,7 +593,7 @@ export default function InteractiveNav({
         {/* Phones: Alvin AI just left of the avatar (Chris, ClickUp wdy2xh2a35). Same on/off and partial-admin
             rules as the desktop button. */}
         {alvinEnabled && <div className="md:hidden">
-          <AlvinButton compact open={alvinOpen} onClick={() => setAlvinOpen((v) => !v)} />
+          <AlvinButton compact open={alvinOpen} onClick={toggleAlvinFromHeader} />
         </div>}
 
         {/* Profile Section - desktop version */}
