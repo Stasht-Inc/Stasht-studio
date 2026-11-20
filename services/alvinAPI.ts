@@ -74,8 +74,11 @@ export interface AlvinActionCard {
   // e.g. "2 for the draft + 5 for the header image" (Alvin v2)
   credits_breakdown?: string | null;
   credits_left?: number;
-  status: 'proposed' | 'done' | 'failed' | 'cancelled';
+  // 'running': the action is being done right now (web API claims the card before it runs).
+  status: 'proposed' | 'running' | 'done' | 'failed' | 'cancelled';
   problem?: string | null;
+  // Done, but only part of it worked: `problem` says what was made (no retry is offered).
+  partial?: boolean;
   // Set when done (Alvin v2): what was made, for the "Open campaign" / "Open draft" / … button.
   result?: AlvinActionResultLink | null;
   needs_cards?: number;
@@ -147,7 +150,8 @@ export const alvinAPI = {
   async getConversation(): Promise<AlvinConversation | null> {
     try {
       // apiRequest's `data` is the whole response body ({ success, data }).
-      const res = await apiRequest<{ data?: AlvinConversation }>('/alvin/conversation', { method: 'GET', skipCache: true } as RequestInit);
+      // cards=2: Studio renders v2 cards (an older client gets them read-only).
+      const res = await apiRequest<{ data?: AlvinConversation }>('/alvin/conversation?cards=2', { method: 'GET', skipCache: true } as RequestInit);
       const conv = res.success ? res.data?.data : undefined;
       return conv ? { ...conv, messages: conv.messages ?? [], suggestions: conv.suggestions ?? [] } : null;
     } catch {
@@ -230,21 +234,24 @@ export const alvinAPI = {
   },
 
   // Confirm (with the person's edits) or cancel a confirmation card. Errors still return the updated card.
+  // cards: 2 — the web API only lets a client that renders v2 cards confirm a v2 card.
   async confirmAction(messageId: number | string, fields: Record<string, unknown>): Promise<AlvinActionResult> {
-    return actionCall(`/alvin/actions/${messageId}/confirm`, { fields });
+    return actionCall(`/alvin/actions/${messageId}/confirm`, { fields, cards: 2 });
   },
 
   async cancelAction(messageId: number | string): Promise<AlvinActionResult> {
-    return actionCall(`/alvin/actions/${messageId}/cancel`, {});
+    return actionCall(`/alvin/actions/${messageId}/cancel`, { cards: 2 });
   },
 
-  // The item's name and its chips for the "Working on" strip. null = not found / not allowed / couldn't load.
-  async getContext(type: string, id: number | string): Promise<AlvinContextInfo | null> {
+  // The item's name and its chips for the "Working on" strip. 'not_found' = the server refused it (404: gone or not
+  // allowed — the strip must go); null = couldn't load (keep what's shown).
+  async getContext(type: string, id: number | string): Promise<AlvinContextInfo | 'not_found' | null> {
     try {
       const res = await apiRequest<{ data?: AlvinContextInfo }>(
         `/alvin/context?type=${encodeURIComponent(type)}&id=${encodeURIComponent(String(id))}`,
         { method: 'GET', skipCache: true } as RequestInit,
       );
+      if (!res.success && ((res as any).statusCode === 404 || (res as any).statusCode === 403)) return 'not_found';
       const d = res.success ? res.data?.data : undefined;
       return d?.name ? { ...d, suggestions: d.suggestions ?? [] } : null;
     } catch {

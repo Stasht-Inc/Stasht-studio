@@ -8,6 +8,7 @@ import { ACCEPT, DropOverlay, PendingFile, SentFile, attachmentInfo, fileProblem
 import { HEIC_CONVERT_FAILED, prepareImagesForUpload } from '../../utils/uploadFiles';
 import { announceNewslettersChanged } from '../newsletters/lib/campaignsView';
 import { announceProductsChanged } from '../../hooks/useProductsStatus';
+import { recheckMemoryLimit } from '../../hooks/useMemoryLimit';
 
 // Alvin AI chat panel — Figma "Alvin AI help" › AlvinAIPanel (node 14397:15290), 380 × 779.
 // The user bubble, typing dots and error notes are not in the Figma frame; they follow Chris's
@@ -214,7 +215,7 @@ export default function AlvinPanel({
   }, [open, loaded]);
 
   // A new context: show its name at once when known, then fetch the name (if missing) and its chips.
-  // Not found / not allowed (404) without a name → drop the context silently, as the server would.
+  // Not found / not allowed (404) → drop the context (even when a name was passed), as the server does.
   useEffect(() => {
     if (!context) {
       setContextInfo(null);
@@ -226,7 +227,10 @@ export default function AlvinPanel({
     let live = true;
     alvinAPI.getContext(context.type, context.id).then((info) => {
       if (!live) return;
-      if (info) setContextInfo({ key, name: info.name || context.name || '', suggestions: info.suggestions });
+      if (info === 'not_found') {
+        setContextInfo(null);
+        onContextChange?.(null);
+      } else if (info) setContextInfo({ key, name: info.name || context.name || '', suggestions: info.suggestions });
       else if (!context.name) onContextChange?.(null);
     });
     return () => {
@@ -428,6 +432,8 @@ export default function AlvinPanel({
     if (done) refreshAlvinStatus(); // a property/campaign/invite may tick a setup step
     const action = card.meta?.action as AlvinCard | undefined;
     if (done && action?.status === 'done') {
+      // The top bar's AI credits number (useMemoryLimit's ai_connects) shows the charge straight away.
+      void recheckMemoryLimit();
       // The page underneath reloads what Alvin made (campaign timeline, Newsletters, Products, Campaigns).
       const detail: AlvinActionDone = { type: action.type, result: action.result ?? null };
       window.dispatchEvent(new CustomEvent('alvin-action-done', { detail }));

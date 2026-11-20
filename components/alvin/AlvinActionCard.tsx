@@ -215,6 +215,7 @@ function StatusPill({ status }: { status: Card['status'] }) {
     done: ['Done', 'bg-[#e8f8ef] text-[#0f8a4b]'],
     cancelled: ['Cancelled', 'bg-[#f2f2f5] text-[#6a7282]'],
     failed: ["Didn't work", 'bg-[#fff4e5] text-[#a15c00]'],
+    running: ['Working…', 'bg-[#f0eeff] text-[#6c60ff]'],
   };
   const entry = map[status];
   if (!entry) return null;
@@ -311,6 +312,16 @@ export default function AlvinActionCard({
   const problem = error?.text ?? (card.status === 'failed' || card.problem ? card.problem : null);
   const setValue = (key: string) => (v: Value) => setValues((prev) => ({ ...prev, [key]: v }));
 
+  // A card that's still running (another tab, a slow action): read it again from the saved chat.
+  const recheck = async () => {
+    const conv = await alvinAPI.getConversation();
+    const fresh = conv?.messages.find((m) => String(m.id) === String(message.id));
+    if (fresh?.meta?.action) {
+      onUpdate(fresh);
+      setValues(initialValues((fresh.meta.action as Card).fields));
+    }
+  };
+
   const run = async (kind: 'confirm' | 'cancel') => {
     setBusy(kind);
     setError(null);
@@ -404,6 +415,17 @@ export default function AlvinActionCard({
             </li>
           ))}
         </ul>
+      )}
+
+      {card.status === 'running' && (
+        <p className="mt-[9px] text-[11.5px] text-[#6a7282]">
+          Alvin is still working on this.{' '}
+          <button type="button" onClick={recheck} className="font-medium text-[#6c60ff] underline underline-offset-2">Check again</button>
+        </p>
+      )}
+      {/* Done, but only part of it worked: what was made (no retry, so nothing is made twice). */}
+      {card.status === 'done' && card.partial && card.problem && (
+        <p role="status" className="mt-[9px] rounded-[8px] bg-[#fff4e5] px-[9px] py-[6px] text-[11.5px] leading-[16px] text-[#8a4b00]">{card.problem}</p>
       )}
 
       {card.status === 'done' && card.result?.label && onOpenResult && (
