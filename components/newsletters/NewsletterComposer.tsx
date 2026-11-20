@@ -42,6 +42,7 @@ import DraftNotices from './DraftNotices';
 import ComposerDialog from './ComposerDialog';
 import NameStep from './steps/NameStep';
 import FromStep from './steps/FromStep';
+import { openAlvin } from '../alvin/useAlvinEnabled';
 
 export interface NewsletterComposerHandle {
   focusName(): void;
@@ -504,7 +505,9 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
 
               <NameStep name={draft.name} subject={draft.subject} previewText={draft.preview_text} onNameChange={changeName} onChange={update}
                 errors={{ name: fieldError('name'), subject: fieldError('subject'), preview_text: fieldError('preview_text') }}
-                stepError={stepError('name')} readOnly={readOnly} inputRef={setNameInput} autoFocus={!newsletterId} />
+                stepError={stepError('name')} readOnly={readOnly} inputRef={setNameInput} autoFocus={!newsletterId}
+                // Alvin v2 (wdy2xh3mb0): a new newsletter can be drafted by Alvin; the composer closes (saving as usual) so Alvin shows.
+                onAskAlvin={newsletterId ? undefined : () => { void close().then((closed) => { if (closed) openAlvin({ ask: 'Draft a newsletter for me' }); }); }} />
 
               <AudiencePicker
                 textsAllowed={!isStarter}

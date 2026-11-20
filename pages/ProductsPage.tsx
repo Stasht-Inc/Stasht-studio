@@ -18,6 +18,8 @@ import { announceProductsChanged, PRODUCTS_CHANGED_EVENT, useProductsStatus } fr
 import { categoryChooserChoices, DEFAULT_CURRENCY, filterStatusesFor, pageToClampTo, productsGate, sourceOptionsFor, UPGRADE_LINE } from '../utils/products';
 import { requestUpgrade } from '../utils/planEvents';
 import { BUTTON_PRIMARY, BUTTON_SECONDARY } from '../components/newsletters/lib/ui';
+import AskAlvinLink from '../components/alvin/AskAlvinLink';
+import { openAlvin } from '../components/alvin/useAlvinEnabled';
 
 /**
  * Chris 17 Nov 2026: a product opens the same page as a Serpa car and a catalogue item (MemoryDetailsPage, `product:<id>`),
@@ -235,6 +237,8 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
         {importActive ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : <Globe className="h-4 w-4" aria-hidden="true" />}{importActive ? 'Import active' : 'Import from your website'}
       </button>
       <button type="button" className={`${BUTTON_PRIMARY} flex-auto whitespace-nowrap sm:flex-none`} onClick={(e) => { editorOpener.current = e.currentTarget; setLayer({ kind: 'edit', id: null }); }}><Plus className="h-4 w-4" aria-hidden="true" />Add a product</button>
+      {/* Alvin v2 (wdy2xh3mb0): Alvin adds it from photos dropped in the chat (nothing when Alvin can't create here). */}
+      <AskAlvinLink label="Ask Alvin to add it" className="w-full justify-center sm:w-auto" onClick={() => openAlvin({ ask: 'Add a product for me' })} />
     </div>
   );
 

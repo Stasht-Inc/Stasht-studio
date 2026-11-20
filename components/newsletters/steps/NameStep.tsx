@@ -3,12 +3,13 @@ import StepCard from '../StepCard';
 import Field, { helpId } from './Field';
 import { LIMITS } from '../lib/rules';
 import { inputClass } from '../lib/ui';
+import AskAlvinLink from '../../alvin/AskAlvinLink';
 
 const NAME_HINT = 'Subscribers see the subject line, not the name.';
 const PREVIEW_HINT = 'Appears after the subject line in most email clients.';
 
 /** Step 1 (Chris, 29 Oct): the name, then the subject line and preview text people see in their inbox. */
-export default function NameStep({ name, subject, previewText, onNameChange, onChange, errors, stepError, readOnly, inputRef, autoFocus }: {
+export default function NameStep({ name, subject, previewText, onNameChange, onChange, errors, stepError, readOnly, inputRef, autoFocus, onAskAlvin }: {
   name: string;
   subject: string;
   previewText: string;
@@ -20,10 +21,17 @@ export default function NameStep({ name, subject, previewText, onNameChange, onC
   readOnly: boolean;
   inputRef?: Ref<HTMLInputElement>;
   autoFocus?: boolean;
+  /** Alvin v2: "Ask Alvin to draft it" (shown only when Alvin can create for the account). */
+  onAskAlvin?: () => void;
 }) {
   return (
     <StepCard number={1} title="Name and subject" id="nl-step-name" error={stepError}>
       <div className="space-y-4">
+        {onAskAlvin && !readOnly && (
+          <div className="flex justify-end -mb-2">
+            <AskAlvinLink label="Ask Alvin to draft it" onClick={onAskAlvin} />
+          </div>
+        )}
         <Field id="nl-name" label="Name" required hint={NAME_HINT} error={errors.name}>
           <input
             ref={inputRef}
