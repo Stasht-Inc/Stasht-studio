@@ -4,6 +4,9 @@
 //    in the contract's shapes; Done fires alvin-action-done (the campaign reloads) and its result button opens the item.
 //  - 1280 with create_actions false: the AI Campaign Wizard button stays (fallback).
 //  - 390: the account menu's Alvin AI opens the panel; the timeline + menu's Alvin AI opens it on the campaign.
+//  - Fix round (21 Nov): confirm/cancel/conversation send cards=2; leaving the campaign or opening Alvin from the header
+//    drops the old context; a 404 context clears the strip even with a name; a running card has no confirm (Check
+//    again); a partly done card shows what was made; one /alvin/status request per refresh; credits refresh after done.
 // node tests/campaign-detail/ui/alvin-v2.mjs  (CD_BASE = the dev server, CD_SHOTS = screenshots folder)
 import { mkdirSync } from 'fs';
 import pw from '/Users/deepaksharma/.nvm/versions/node/v24.5.0/lib/node_modules/@executeautomation/playwright-mcp-server/node_modules/playwright-core/index.js';
@@ -55,8 +58,8 @@ const pageErrors = [];
 const expect = (ok, label) => { if (!ok) failures.push(label); console.log(ok ? '  ok  ' : '  FAIL', label); };
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 
-async function open({ width, height, createActions = true, goTo = 'campaign' }) {
-  const state = { sends: [], confirms: [], detailGets: { 901: 0, 701: 0 }, contextGets: 0, nextId: 100 };
+async function open({ width, height, createActions = true, goTo = 'campaign', conversation = () => [] }) {
+  const state = { sends: [], confirms: [], detailGets: { 901: 0, 701: 0 }, contextGets: 0, nextId: 100, statusGets: 0, limitGets: 0, conversationGets: [] };
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', locale: 'en-US', hasTouch: width < 1024, isMobile: width < 1024 });
   await context.addInitScript(([user]) => {
     if (sessionStorage.getItem('cd-seeded')) return;
@@ -91,8 +94,15 @@ async function open({ width, height, createActions = true, goTo = 'campaign' }) 
       state.detailGets[dm[1]]++;
       return route.fulfill({ json: { status: 'success', data: { memory: detail(CAMPAIGNS.find((c) => String(c.id) === dm[1])) } } });
     }
-    if (p === '/alvin/status') return route.fulfill({ json: { success: true, data: { enabled: true, has_used: true, setup: [], create_actions: createActions } } });
-    if (p === '/alvin/conversation') return route.fulfill({ json: { success: true, data: { messages: [], suggestions: ['How do I create a new campaign?'], questions_left_today: 30 } } });
+    if (p === '/alvin/status') {
+      state.statusGets++;
+      return route.fulfill({ json: { success: true, data: { enabled: true, has_used: true, setup: [], create_actions: createActions } } });
+    }
+    if (p === '/user/check-memory-limit') state.limitGets++;
+    if (p === '/alvin/conversation') {
+      state.conversationGets.push(url.search);
+      return route.fulfill({ json: { success: true, data: { messages: conversation(state.conversationGets.length), suggestions: ['How do I create a new campaign?'], questions_left_today: 30 } } });
+    }
     if (p === '/alvin/context') {
       state.contextGets++;
       if (url.searchParams.get('id') !== '901') return route.fulfill({ status: 404, json: { success: false } });
@@ -187,8 +197,12 @@ try {
     await card.locator('#alvin-field-starts').fill('2026-12-01');
     await card.screenshot({ path: `${OUT}/1280-card-new-fields-editing.png` });
     const before901 = state.detailGets[901];
+    const statusBefore = state.statusGets;
+    const limitBefore = state.limitGets;
     await card.getByRole('button', { name: 'Add 2 moments' }).click();
     await page.locator('[data-name="AlvinResultButton"]').first().waitFor({ state: 'visible', timeout: 8000 });
+    expect(state.confirms[0]?.cards === 2, `1280: confirm sends cards:2 (${state.confirms[0]?.cards})`);
+    expect(state.conversationGets.length > 0 && state.conversationGets.every((q) => new URLSearchParams(q).get('cards') === '2'), `1280: GET /alvin/conversation?cards=2 (${state.conversationGets.join(',')})`);
     const f = state.confirms[0]?.fields ?? {};
     expect(Array.isArray(f.moments) && f.moments.length === 3 && f.moments[0].title === 'Curb appeal' && f.moments[1].checked === false && f.moments[2].checked === true,
       `1280: checklist edits = rows (title trimmed, Kitchen unticked) ${JSON.stringify(f.moments)}`);
@@ -198,6 +212,8 @@ try {
     expect(f.stock === '7' && f.starts === '2026-12-01' && f.header_image === '1', `1280: number/date/toggle edits ${JSON.stringify({ stock: f.stock, starts: f.starts, header_image: f.header_image })}`);
     await page.waitForTimeout(1500);
     expect(state.detailGets[901] > before901, `1280: alvin-action-done reloads the campaign (GET /memories/901 ${before901} → ${state.detailGets[901]})`);
+    expect(state.statusGets - statusBefore === 1, `1280: one /alvin/status request after the action (${state.statusGets - statusBefore})`);
+    expect(state.limitGets > limitBefore, `1280: the top bar's AI credits are read again after the action (${limitBefore} → ${state.limitGets})`);
     await page.locator('[data-name="AlvinActionCard"]').first().screenshot({ path: `${OUT}/1280-card-done-result.png` });
 
     // A second card whose result is another campaign: its button opens that campaign.
@@ -213,10 +229,56 @@ try {
     expect(state.detailGets[701] > 0, `1280: "Open campaign" opens campaign 701 (GET /memories/701 ×${state.detailGets[701]})`);
     expect(await page.getByText('Open House Weekend').filter({ visible: true }).count() > 0, '1280: Open House Weekend shows');
     await page.screenshot({ path: `${OUT}/1280-result-opened-campaign.png` });
+    // Review #4: Fall Promo's page went away, so Alvin is no longer "Working on" it.
+    expect(await strip(page).count() === 0, '1280: leaving Fall Promo drops its Working on strip');
+
+    // Review #7: 701's Media panel button passes a name, but GET /alvin/context says 404 → no strip.
+    await page.getByRole('button', { name: 'Close Alvin' }).click();
+    await page.waitForTimeout(300);
+    if (await alvinBtn(page).count()) {
+      await alvinBtn(page).first().click();
+      await page.waitForTimeout(1200);
+      expect(await strip(page).count() === 0, '1280: a 404 context clears the strip even when a name was passed');
+    }
 
     // × clears the context.
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('alvin-open', { detail: { context: { type: 'campaign', id: 901, name: 'Fall Promo' } } })));
+    await strip(page).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
     await strip(page).getByRole('button', { name: 'Stop working on this' }).click();
     expect(await strip(page).count() === 0, '1280: × clears the Working on strip');
+
+    // Review #4: opening Alvin from the header (no item) drops an old context.
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('alvin-open', { detail: { context: { type: 'campaign', id: 901, name: 'Fall Promo' } } })));
+    await strip(page).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    await page.getByRole('button', { name: 'Close Alvin' }).click();
+    await page.waitForTimeout(300);
+    await page.locator('[data-name="AlvinAIButton"]').filter({ visible: true }).first().click();
+    await panel(page).waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForTimeout(500);
+    expect(await strip(page).count() === 0, '1280: the header Alvin button opens without the old context');
+    await context.close();
+  }
+
+  // ---------- 1280: a running card and a partly done card from the saved chat ----------
+  {
+    const running = msg(50, 'assistant', 'Here is how I would group them.', { action: { ...cardA, id: 'r1', status: 'running' } });
+    const partial = msg(51, 'assistant', 'Here you go.', { action: { ...cardB, id: 'p1', status: 'done', partial: true,
+      problem: 'I added **Walnut Desk** as a Draft, but something went wrong with the photos.', result: { kind: 'campaign', id: 701, label: 'Open campaign' } } });
+    const { page, context } = await open({ width: 1280, height: 900, goTo: 'list',
+      conversation: (n) => n === 1 ? [running, partial] : [msg(50, 'assistant', 'Here is how I would group them.', { action: { ...cardA, id: 'r1', status: 'done' } }), partial] });
+    await page.waitForTimeout(2000);
+    await page.locator('[data-name="AlvinAIButton"]').filter({ visible: true }).first().click();
+    await panel(page).waitFor({ state: 'visible', timeout: 8000 });
+    const cards = page.locator('[data-name="AlvinActionCard"]');
+    await cards.first().waitFor({ state: 'visible', timeout: 8000 });
+    const run = cards.first();
+    expect(/Working…/.test(await run.innerText()) && await run.getByRole('button', { name: /Add \d moments|Try again/ }).count() === 0,
+      '1280: a running card shows Working… and no confirm button');
+    expect(/something went wrong with the photos/.test(await cards.nth(1).innerText()), '1280: a partly done card shows what was made');
+    await page.screenshot({ path: `${OUT}/1280-running-and-partial-cards.png` });
+    await run.getByRole('button', { name: 'Check again' }).click();
+    await page.waitForTimeout(800);
+    expect(/Done/.test(await cards.first().innerText()) && !/Working…/.test(await cards.first().innerText()), '1280: Check again shows the card done');
     await context.close();
   }
 
