@@ -296,7 +296,7 @@ export function PurchaseCreditsModal({
                 </h4>
                 <ul className="text-xs text-blue-700 space-y-1">
                   <li>• Credits roll over month-to-month until expiration</li>
-                  <li>• Use credits for AI Campaign Wizard (2 credits) and AI Captions (1 credit)</li>
+                  <li>• Use credits for Alvin AI actions (2 credits) and AI Captions (1 credit)</li>
                   <li>• Credits expire {packages?.[0]?.expiration_months || 3} months after purchase</li>
                 </ul>
               </div>
