@@ -39,9 +39,9 @@ export function loadAlvinStatus(fresh = false): Promise<AlvinStatus> {
       .then((res) => {
         if (!res.success) cached = null; // a failed check is asked again next time
         const d = res.success ? res.data?.data : undefined;
-        // An API without create_actions: follow `enabled`.
+        // An API without create_actions (older deploy): the new create actions stay hidden.
         return d?.enabled
-          ? { enabled: true, hasUsed: !!d.has_used, setup: d.setup ?? [], createActions: d.create_actions ?? true }
+          ? { enabled: true, hasUsed: !!d.has_used, setup: d.setup ?? [], createActions: d.create_actions === true }
           : OFF;
       })
       .catch(() => {
