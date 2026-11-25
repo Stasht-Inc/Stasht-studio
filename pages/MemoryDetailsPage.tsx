@@ -96,6 +96,8 @@ import { switchNeedsRepublish } from "../components/storeel/lib/publishing";
 import { campaignCanOpenStepper, publishedRole, type StepperOpensAt } from "../components/storeel/lib/publishing";
 import { campaignPageInventory } from "../components/storeel/campaignPageInventory";
 import { campaignModerationOf, moderationTabVisible } from "../components/storeel/lib/moderation";
+import LiveQrPopover from "../components/qr-codes/LiveQrPopover";
+import { LIVE_QR_LABELS, liveQrButtonShown, withCampaignModeration } from "../utils/liveQr";
 import ProductCardButton from "../components/ProductCardButton";
 import { isInCardProductButton, productButtonsByPost } from "../utils/productCardButton";
 import { enquireColorMap, enquirePostMap } from "../utils/productEnquiry";
@@ -1041,6 +1043,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const [isMobileCoverPublishOpen, setIsMobileCoverPublishOpen] = useState(false);
   const [isHeaderShrunk, setIsHeaderShrunk] = useState(false);
   const [mobileHeaderMode, setMobileHeaderMode] = useState<'hidden' | 'expanded' | 'compact'>('hidden');
+  // The campaign's live QR code (Chris, 25 Nov 2026): the top bar's QR Code popover (a bottom sheet on phones).
+  const [liveQrOpen, setLiveQrOpen] = useState(false);
   // Phone top bar (Back · Edit Cover · ⋯ · Send) pinned once the cover's top has scrolled past the top (Chris, 9 Nov 2026).
   const [phoneBarPinned, setPhoneBarPinned] = useState(false);
   const mobileScrollSyncRef = useRef<(() => void) | null>(null);
@@ -4534,6 +4538,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
   // Check if memory has "Suggested" category - make it read-only
   const isSuggestedCategory = uiMemory.category === 'Suggested';
+  // The QR Code button (Chris, 25 Nov 2026): the owner, wherever Send / Edit show.
+  const liveQrShown = liveQrButtonShown({ isOwner, memoryId, isSuggested: isSuggestedCategory, isInventory: isInventoryDetail });
+  const onLiveQrModeration = (on: boolean) => setApiMemoryData((prev: any) => withCampaignModeration(prev, on));
   // Edit Cover → Remove cover (Chris 20 Nov 2026, I10). A product: while one of its photos / its video is the cover (the
   // photo stays a moment; the brand shows). A campaign: while it has a cover of its own (the same confirm and call as
   // the timeline's Introduction ⋮ → Delete), so it can be removed from the cover itself, on phones too.
@@ -11181,6 +11188,23 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               </>
             )}
 
+            {/* QR Code (Chris, 25 Nov 2026): this campaign's live QR code, published or not — the old QR Code button's
+                look (removed 8 Nov); the popover is the account QR's (components/qr-codes/LiveQrPopover). Phones: the
+                cover bar's ⋯ menu (beside Edit Campaign) and the compact ⋮ menu open it as a bottom sheet. */}
+            {liveQrShown && !isMobile && (
+              <LiveQrPopover memoryId={Number(memoryId)} title={uiMemory?.title ?? ''} open={liveQrOpen} onOpenChange={setLiveQrOpen} onModerationChange={onLiveQrModeration}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="live-qr-button"
+                  className="flex-shrink-0 px-3 bg-white hover:bg-green-50 border-green-200 text-green-700"
+                >
+                  <QrCode className="w-4 h-4 mr-1" />
+                  {LIVE_QR_LABELS.button}
+                </Button>
+              </LiveQrPopover>
+            )}
+
             {/* A product page: the product's Edit and ⋯ (Edit settings, Duplicate, Archive, Delete), as the old product screen had */}
             {isProductPage && <ProductPageActions controls={productControls} variant="desktop" />}
 
@@ -11499,6 +11523,21 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                         <div className="flex flex-col">
                                           <span className="text-[14px] font-medium text-[#101828]">Edit Campaign</span>
                                           <span className="text-[12px] text-[#6A7282]">Title, moments and sending</span>
+                                        </div>
+                                      </button>}
+                                      {/* QR Code (Chris, 25 Nov 2026): the campaign's live QR code, as a bottom sheet — here beside
+                                          Edit Campaign, as the bar has no room for another pill at 360–390 px */}
+                                      {liveQrShown && <button
+                                        type="button"
+                                        data-testid="phone-live-qr"
+                                        className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left md:hidden"
+                                        onClick={() => { setShowEditCoverModal(false); setLiveQrOpen(true); }}
+                                      >
+                                        <div className="w-[32px] h-[32px] flex-shrink-0 rounded-[8.75px] bg-[#6C60FF]/10 flex items-center justify-center">
+                                          <QrCode className="w-4 h-4 text-[#6C60FF]" />
+                                        </div>
+                                        <div className="flex flex-col">
+                                          <span className="text-[14px] font-medium text-[#101828]">{LIVE_QR_LABELS.button}</span>
                                         </div>
                                       </button>}
                                       {/* Remove cover (Chris 20 Nov 2026, I10): the brand shows; a product keeps the photo */}
@@ -12091,6 +12130,17 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                       </div>
                                     </DropdownMenuItem>
                                   </>
+                                )}
+                                {/* QR Code (Chris, 25 Nov 2026): the campaign's live QR code */}
+                                {liveQrShown && (
+                                  <DropdownMenuItem
+                                    data-testid="compact-live-qr"
+                                    className="flex items-center gap-3 px-4 py-3 text-sm text-[#0A0A0A] hover:bg-gray-50 cursor-pointer rounded-2xl"
+                                    onSelect={() => { setTimeout(() => setLiveQrOpen(true), 100); }}
+                                  >
+                                    <QrCode className="size-[14px] flex-shrink-0" />
+                                    {LIVE_QR_LABELS.button}
+                                  </DropdownMenuItem>
                                 )}
                               </>
                             )}
@@ -17473,6 +17523,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         />
         </PublishChoiceProvider>
       ) : null}
+
+      {/* Phones: the live QR code's bottom sheet, opened from the cover bar's ⋯ menu or the compact ⋮ menu */}
+      {liveQrShown && isMobile && (
+        <LiveQrPopover memoryId={Number(memoryId)} title={uiMemory?.title ?? ''} open={liveQrOpen} onOpenChange={setLiveQrOpen} onModerationChange={onLiveQrModeration} />
+      )}
 
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent className="w-[calc(100%-2rem)] max-w-sm md:max-w-lg bg-white border-0 rounded-2xl shadow-xl">

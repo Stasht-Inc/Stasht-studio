@@ -9,7 +9,7 @@ import { qrCodesAPI, QR_GENERIC_ERROR } from '../../services/qrCodesAPI';
 import { liveCampaignRows, type QrCampaignOption, type QrCode } from '../../utils/qrCodes';
 import { BUTTON_PRIMARY, BUTTON_SMALL, LINK_BUTTON } from '../newsletters/lib/ui';
 import { BrandedQr, QrDownloadMenu, QrStyleControls } from './BrandedQr';
-import { Switch } from '../ui/switch';
+import { QrModerationSwitch } from './QrModerationSwitch';
 
 // QR codes v2 (Chris, 3 Nov 2026 evening): "keep it simple. a popover with a dropdown and the Live Campaign selected,
 // with edit link". ONE code per view (the account's, or this property's), made by the API on first open. A popover
@@ -202,17 +202,8 @@ function QrCodePanel({ propertyId, onEdit, onCreate, floatLayer, escapeRef }: {
         onLiveAccess={(id, ok) => setLiveAccess({ id, ok })} />
 
       {live && code.moderationEditable ? (
-        <div className="mt-4" data-qr-moderation>
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <label htmlFor="qr-moderation-switch" className="block text-sm font-medium text-gray-900">Moderation</label>
-              <p id="qr-moderation-help" className="text-xs text-gray-500">New photos need your approval</p>
-            </div>
-            <Switch id="qr-moderation-switch" checked={code.campaignModeration === true} disabled={moderationSaving || saving}
-              onCheckedChange={(v) => void setModeration(Boolean(v))} aria-describedby="qr-moderation-help" />
-          </div>
-          {moderationError ? <p role="alert" className="mt-1.5 text-xs text-red-600">{moderationError}</p> : null}
-        </div>
+        <QrModerationSwitch idPrefix="qr" checked={code.campaignModeration === true} disabled={moderationSaving || saving}
+          onChange={(on) => void setModeration(on)} error={moderationError} />
       ) : null}
 
       <QrDownloadMenu code={code} contentClassName={floatLayer}>
