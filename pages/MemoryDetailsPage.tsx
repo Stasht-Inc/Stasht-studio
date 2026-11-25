@@ -3780,7 +3780,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const handleChooseFromLibrary = () => {
     setShowCameraOptions(false);
     if (isMobile) {
-      triggerMobileFilePicker((e) => handleMediaLibrarySelection(e as any), false);
+      triggerMobileFilePicker((e) => handleMediaLibrarySelection(e as any), true); // photos and videos (25 Nov 2026)
     } else if (mediaLibraryInputRef.current) {
       mediaLibraryInputRef.current.click();
     }
@@ -9666,7 +9666,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         <input
           ref={cameraInputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,video/*"
           capture="environment"
           className="hidden"
           onChange={handleCameraCapture}
@@ -9676,7 +9676,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         <input
           ref={mediaLibraryInputRef}
           type="file"
-          accept={isMobile ? MOBILE_IMAGE_EXTENSIONS : IMAGE_ACCEPT}
+          accept={isMobile ? MOBILE_ALL_EXTENSIONS : MEDIA_ACCEPT}
           className="hidden"
           onChange={handleMediaLibrarySelection}
         />
@@ -16060,7 +16060,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition-all ${isChosen ? 'border-[#0075FF] ring-2 ring-[#0075FF]/20' : 'border-gray-200 hover:border-gray-300'}`}
                           >
                             <div className="aspect-square bg-gray-100">
-                              <img src={post.image || ''} alt={post.title || post.name || ''} className="w-full h-full object-cover" />
+                              <ImageWithFallback src={post.image || ''} alt={post.title || post.name || ''} className="w-full h-full object-cover" />
                             </div>
                             {/* Checkbox */}
                             <div
@@ -17237,7 +17237,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       <input
         ref={cameraInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,video/*"
         capture="environment"
         className="hidden"
         onChange={handleCameraCapture}
@@ -17247,7 +17247,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       <input
         ref={mediaLibraryInputRef}
         type="file"
-        accept={isMobile ? MOBILE_IMAGE_EXTENSIONS : IMAGE_ACCEPT}
+        accept={isMobile ? MOBILE_ALL_EXTENSIONS : MEDIA_ACCEPT}
         className="hidden"
         onChange={handleMediaLibrarySelection}
       />

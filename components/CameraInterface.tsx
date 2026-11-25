@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { X, RotateCw, Zap, ZapOff, Image as ImageIcon } from 'lucide-react';
+import { MEDIA_ACCEPT } from '../utils/uploadFiles';
 
 interface CameraInterfaceProps {
   isOpen: boolean;
@@ -126,7 +127,8 @@ export function CameraInterface({ isOpen, onClose, onCapture }: CameraInterfaceP
     // Create file input to select from gallery
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/*';
+    // Photos AND videos (Deepak 25 Nov 2026): Add a Moment uploads a video as "+" → Video does (first 30 s kept).
+    input.accept = MEDIA_ACCEPT;
     input.multiple = true;
     input.style.display = 'none';
 

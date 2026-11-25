@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { AddWidgetMenu, ADD_WIDGET_PANEL, type AddWidgetKind, type AddWidgetOption } from '../widgets/AddWidgetChooser';
 import { campaignPill, productsPill } from '../leads/CampaignPickButtons';
 import ProductBrandThumb, { type BrandOwner } from '../products/ProductBrandThumb';
+import { VideoPoster } from '../VideoPoster';
 import { splitProductCaption } from '../../utils/productMoment';
 
 // Chris, 20 Nov 2026 (I9): "+ Products" (green) and "+ Campaigns" (purple) beside Add a Moment — the message composer's
@@ -138,7 +139,6 @@ export default function StoreelMomentsCard({ rows, widgetRows = [], onAddMoment,
   );
 }
 
-const VIDEO_FRAME = (src: string) => `${src}#t=0.1`;
 
 /** A widget's row: its kind and words, where it shows, and the same actions as its ⋮ in the preview. */
 function WidgetRowItem({ row, busy }: { row: WidgetRow; busy: boolean }) {
@@ -210,7 +210,7 @@ function MomentRowItem({ row, captionRequest = 0, brand = null }: { row: MomentR
       <div className="h-16 w-16 flex-shrink-0 overflow-hidden rounded-lg bg-gray-100">
         {moment.image
           ? (moment.kind === 'photo' && moment.video
-            ? <video src={VIDEO_FRAME(moment.image)} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+            ? <VideoPoster src={moment.image} className="h-full w-full object-cover" />
             : <img src={moment.image} alt="" className="h-full w-full object-cover" />)
           // No picture (a product without a photo): the account's brand, not a grey box (Chris 21 Nov 2026, P7).
           : <span data-testid="storeel-moment-brand" className="block h-full w-full"><ProductBrandThumb owner={brand} /></span>}

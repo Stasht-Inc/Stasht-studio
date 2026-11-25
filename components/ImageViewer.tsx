@@ -2570,7 +2570,7 @@ export function ImageViewer({
                   }`}
                   onClick={() => setCurrentSubImageIndex(0)}
                 >
-                  {VIDEO_FILE.test(imageSrc || '') ? <VideoThumbnail src={imageSrc} className="w-full h-full object-cover" /> : <img
+                  {VIDEO_FILE.test(imageSrc || '') ? <VideoThumbnail poster src={imageSrc} className="w-full h-full object-cover" /> : <img
                     src={imageSrc}
                     alt={imageAlt}
                     className="w-full h-full object-cover"
@@ -2613,7 +2613,7 @@ export function ImageViewer({
                   }`}
                   onClick={() => setCurrentSubImageIndex(index + 1)}
                 >
-                  {VIDEO_FILE.test(subImage.src || '') ? <VideoThumbnail src={subImage.src} className="w-full h-full object-cover" /> : <img
+                  {VIDEO_FILE.test(subImage.src || '') ? <VideoThumbnail poster src={subImage.src} className="w-full h-full object-cover" /> : <img
                     src={subImage.src}
                     alt={subImage.alt}
                     className="w-full h-full object-cover"

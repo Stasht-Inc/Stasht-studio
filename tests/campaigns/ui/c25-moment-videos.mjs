@@ -27,6 +27,8 @@ const logoSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400
 const photoSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="#E8A27C"/><circle cx="300" cy="200" r="90" fill="#fff"/></svg>`;
 const img = (n) => `${BASE}/cd-img/${n}.jpg`;
 const VIDEO_URL = `${BASE}/cd-vid/Showroom_tour_1732_abc.mp4`;
+const VIDEO_POSTER = `${BASE}/cd-vid/Showroom_tour_1732_abc.poster.jpg`;
+const POSTER_JPG = readFileSync(new URL('./fixtures/IMG_9369.jpeg', import.meta.url));
 const JPEG = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
 
 const NEW_ID = 970;
@@ -63,8 +65,8 @@ function parts(req) {
   return out;
 }
 
-async function open({ width, height, path = '/memories', created = false, withVideo = false }) {
-  const state = { log: [], created, videoUploads: [], momentUploads: [], photoUploads: [] };
+async function open({ width, height, path = '/memories', created = false, withVideo = false, noPoster = false }) {
+  const state = { log: [], created, videoUploads: [], momentUploads: [], photoUploads: [], posterHits: 0 };
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', locale: 'en-US', hasTouch: width < 1024, isMobile: width < 1024, permissions: ['camera', 'microphone'] });
   await context.addInitScript(([u]) => {
     try { if (window.top !== window || sessionStorage.getItem('cd-seeded')) return; } catch { return; }
@@ -90,6 +92,11 @@ async function open({ width, height, path = '/memories', created = false, withVi
     }
     if (url.pathname === '/cd-img/logo.png') return route.fulfill({ contentType: 'image/svg+xml', body: logoSvg });
     if (url.pathname.startsWith('/cd-img/')) return route.fulfill({ contentType: 'image/svg+xml', body: photoSvg });
+    // The poster the web API stores next to a moment video (25 Nov 2026); noPoster = a video uploaded before that (S3: 403).
+    if (url.pathname.startsWith('/cd-vid/') && url.pathname.endsWith('.poster.jpg')) {
+      state.posterHits += 1;
+      return noPoster ? route.fulfill({ status: 403, contentType: 'application/xml', body: '<Error><Code>AccessDenied</Code></Error>' }) : route.fulfill({ contentType: 'image/jpeg', body: POSTER_JPG });
+    }
     if (url.pathname.startsWith('/cd-vid/')) return route.fulfill({ contentType: 'video/mp4', body: VIDEO_40S });
     if (/^\/(sso-api|s3-proxy)(\/|$)/.test(url.pathname)) return route.abort('blockedbyclient');
     if (!url.pathname.startsWith('/api/')) return route.continue();
@@ -111,7 +118,7 @@ async function open({ width, height, path = '/memories', created = false, withVi
       state.videoUploads.push(f);
       state.log.push({ what: 'upload-video', body: f });
       await new Promise((r) => setTimeout(r, 400));
-      return route.fulfill({ json: { success: true, fileUrl: f.purpose === 'moment' ? VIDEO_URL : `${BASE}/cd-vid/intro.mp4`, originalSizeMB: 0.1, compressedSizeMB: 0.08, trimmed: f.purpose === 'moment', cut: 'cut_copy', cutTo: 30 } });
+      return route.fulfill({ json: { success: true, fileUrl: f.purpose === 'moment' ? VIDEO_URL : `${BASE}/cd-vid/intro.mp4`, originalSizeMB: 0.1, compressedSizeMB: 0.08, trimmed: f.purpose === 'moment', cut: 'cut_copy', cutTo: 30, ...(f.purpose === 'moment' ? { thumbnailUrl: VIDEO_POSTER } : {}) } });
     }
     if (p === '/memories/upload-photos-after-creation' && m === 'POST') {
       const f = parts(req);
@@ -184,6 +191,15 @@ async function addPhoto(page, create) {
   await page.waitForTimeout(1200);
 }
 const modal = (page) => page.getByRole('heading', { name: 'Add a Moment' });
+/** The poster <img> inside `scope` has loaded (drawn without playing anything). */
+async function posterShown(scope) {
+  const img = scope.locator('img[data-poster="1"]').first();
+  await img.waitFor({ timeout: 8000 }).catch(() => {});
+  if (!(await img.count())) return { ok: false, why: 'no poster img' };
+  await img.evaluate((el) => (el.complete ? null : new Promise((r) => { el.onload = r; el.onerror = r; setTimeout(r, 4000); })));
+  const r = await img.evaluate((el) => ({ src: el.getAttribute('src'), w: el.naturalWidth }));
+  return { ok: r.w > 0 && r.src.endsWith('.poster.jpg'), ...r };
+}
 const VIDEO_FILE = { name: 'Showroom tour.mp4', mimeType: 'video/mp4', buffer: VIDEO_40S };
 const PHOTO_FILE = { name: 'IMG_1.jpg', mimeType: 'image/jpeg', buffer: readFileSync(new URL('./fixtures/IMG_9369.jpeg', import.meta.url)) };
 
@@ -232,10 +248,10 @@ try {
     const items = page.locator('[data-testid="storeel-preview-moments"] > li[data-moment-kind="photo"]');
     expect(await items.count() === 2, `${tag}: the preview shows 2 moments`);
     expect(await items.nth(0).getByTestId('storeel-preview-moment-video').count() === 0 && await items.nth(1).getByTestId('storeel-preview-moment-video').count() === 1, `${tag}: … the photo first, then the video (play mark), in the picked order`);
-    const pv = items.nth(1).locator('video');
-    await page.waitForTimeout(1500);
-    const meta = await pv.evaluate((v) => ({ src: v.currentSrc || v.src, ready: v.readyState, duration: v.duration })).catch(() => ({}));
-    expect(meta.ready >= 1 && Math.round(meta.duration) === 40 && String(meta.src).startsWith(VIDEO_URL), `${tag}: the preview's video moment is the uploaded, playable video ${JSON.stringify(meta)}`);
+    const pp = await posterShown(items.nth(1));
+    expect(pp.ok, `${tag}: the preview's video moment shows its poster (not a grey box) ${JSON.stringify(pp)}`);
+    const rowPoster = await posterShown(create.locator('[data-moment-row="photo"]').nth(1));
+    expect(rowPoster.ok, `${tag}: step 2's row shows the poster too ${JSON.stringify(rowPoster)}`);
     expect((await items.nth(1).innerText()).includes('Walk through the showroom'), `${tag}: … with its description`);
     expect(state.log.filter((x) => x.what === 'create').length === 0, `${tag}: no Storeel made yet`);
     expect(await create.locator('[data-moment-row="photo"]').count() === 2, `${tag}: step 2 lists 2 moments`);
@@ -316,7 +332,58 @@ try {
     expect(await videoCard.count() >= 1, `${tag}: the timeline shows the video moment with its play mark`);
     await videoCard.first().scrollIntoViewIfNeeded().catch(() => {});
     await page.waitForTimeout(800);
+    const cp = await posterShown(videoCard.first());
+    expect(cp.ok && await videoCard.first().locator('video').count() === 0, `${tag}: the timeline card shows the poster without playing (no <video> drawn) ${JSON.stringify(cp)}`);
     await shot(page, `${tag}-02-timeline-video`);
+    if (width >= 1024) {
+      // The Media panel tile (right sidebar): poster + Video badge, never a broken image.
+      const tile = page.locator('h4', { hasText: 'Showroom_tour' }).first().locator('xpath=ancestor::*[.//img][1]');
+      const mp = await posterShown(tile);
+      expect(mp.ok, `${tag}: the Media panel tile shows the poster ${JSON.stringify(mp)}`);
+      expect(await tile.getByTestId('media-item-video-badge').count() === 1, `${tag}: … with a Video badge`);
+      await tile.scrollIntoViewIfNeeded().catch(() => {});
+      await shot(page, `${tag}-03-media-tile-poster`);
+    }
+    await context.close();
+  }
+
+  // ── An older video with no poster: the first-frame fallback, and the published page ───────────────────────────
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    for (const noPoster of [false, true]) {
+      const tag = `${width}-published${noPoster ? '-no-poster' : ''}`;
+      console.log(`-- ${tag}`);
+      const { page, context } = await open({ width, height, path: '/published-memory/spring-open-house', created: true, withVideo: true, noPoster });
+      const thumb = page.getByTestId('published-moment-video').filter({ visible: true }).first();
+      await thumb.waitFor({ timeout: 20000 }).catch(() => {});
+      await thumb.scrollIntoViewIfNeeded().catch(() => {});
+      await page.waitForTimeout(1500);
+      if (noPoster) {
+        expect(await thumb.locator('img[data-poster="1"]').count() === 0 && await thumb.locator('video').count() === 1, `${tag}: no poster on S3 → the first frame is drawn, as before`);
+      } else {
+        const pp = await posterShown(thumb);
+        expect(pp.ok, `${tag}: the published video moment shows its poster ${JSON.stringify(pp)}`);
+      }
+      await shot(page, `${tag}-01-video-moment`);
+      await context.close();
+    }
+  }
+
+  // ── 1280 campaign page with an older video (no poster): timeline + Media tile fall back to the first frame ────────
+  {
+    const tag = '1280-campaign-no-poster';
+    console.log(`-- ${tag}`);
+    const { page, context } = await open({ width: 1280, height: 900, created: true, withVideo: true, noPoster: true });
+    const card = page.getByText(/^Spring Open House/).filter({ visible: true }).first();
+    await card.waitFor({ timeout: 30000 });
+    await page.waitForTimeout(800);
+    await card.click();
+    const videoCard = page.getByTestId('post-card-video').filter({ visible: true }).first();
+    await videoCard.waitFor({ timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    expect(await videoCard.locator('video').count() === 1, `${tag}: the timeline card falls back to the first frame`);
+    const tile = page.locator('h4', { hasText: 'Showroom_tour' }).first().locator('xpath=ancestor::*[.//video][1]');
+    expect(await tile.locator('video').count() === 1, `${tag}: the Media tile falls back to the first frame (not a broken image)`);
+    await shot(page, `${tag}-01-fallback`);
     await context.close();
   }
 } finally {

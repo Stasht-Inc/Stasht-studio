@@ -7,6 +7,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { userDisplayUtils } from "../utils/authUtils";
 import CampaignCover from "./ui/CampaignCover";
 import { categoryDisplayName } from "../utils/products";
+import { videoPosterUrl } from "../utils/videoPoster";
 
 const isVideoUrl = (url?: string): boolean => {
   if (!url) return false;
@@ -42,13 +43,25 @@ const isYoutubeUrl = (url?: string): boolean => {
  * (as the campaign page's cover video and PublishMemoriesModal do); a video that can't load at all calls onFail,
  * so the card shows its brand / initials instead of a grey box.
  */
-export function VideoThumbnail({ src, className, onFail }: { src: string; className?: string; onFail?: () => void }) {
+export function VideoThumbnail({ src, className, onFail, poster = false }: { src: string; className?: string; onFail?: () => void; poster?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [frameReady, setFrameReady] = useState(false);
+  // A moment video's poster JPG first (Deepak 25 Nov 2026: the web API stores one next to it); none → the first frame.
+  const posterUrl = poster ? videoPosterUrl(src) : null;
+  const [posterFailed, setPosterFailed] = useState(false);
 
   useEffect(() => {
     setFrameReady(false);
+    setPosterFailed(false);
   }, [src]);
+
+  if (posterUrl && !posterFailed) {
+    return (
+      <div className="relative w-full h-full">
+        <img src={posterUrl} alt="" className={className} data-testid="video-poster" data-poster="1" onError={() => setPosterFailed(true)} />
+      </div>
+    );
+  }
 
   const seekToFrame = () => {
     const v = videoRef.current;

@@ -24,6 +24,7 @@ import CampaignsMultiSelect from './storeel/CampaignsMultiSelect';
 import type { CampaignPick } from './storeel/lib/momentCampaigns';
 import { canUseHandlePicker, MEDIA_ACCEPT, PHOTO_READ_FAILED, pickFiles, readVideoDuration, UploadFileError } from '../utils/uploadFiles';
 import { momentVideoNote, uploadMomentVideo } from '../utils/momentVideo';
+import { videoFrameSrc, videoPosterUrl } from '../utils/videoPoster';
 import { momentUploadFailedMessage, momentUploadKind, uploadMomentFile } from '../utils/momentUpload';
 
 interface UploadProgressItem {
@@ -106,7 +107,7 @@ const isHeicFile = (file: File): boolean => {
  * A picked video in Add a Moment's strip (Deepak, 25 Nov 2026): its first frame with a play mark; the play mark plays /
  * pauses it right here (muted, inline). Tapping elsewhere selects it, as a photo.
  */
-function MomentVideoThumb({ src, label }: { src: string; label: string }) {
+function MomentVideoThumb({ src, label, poster }: { src: string; label: string; poster?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const toggle = (e: React.SyntheticEvent) => {
@@ -119,7 +120,8 @@ function MomentVideoThumb({ src, label }: { src: string; label: string }) {
     <>
       <video
         ref={ref}
-        src={src.startsWith('blob:') ? `${src}#t=0.1` : src}
+        src={videoFrameSrc(src)}
+        poster={poster}
         muted
         playsInline
         preload="metadata"
@@ -199,7 +201,7 @@ export function AddMomentModal({
   const [uploadErrors, setUploadErrors] = useState<{ [index: number]: string }>({});
   // Picked videos (Deepak, 25 Nov 2026): their local preview and length (for the 30-second note), by file — so nothing
   // here needs re-indexing when a file is removed. Entries for files no longer in the list are dropped (and revoked).
-  const [videoMeta, setVideoMeta] = useState<Map<File, { url: string; duration: number | null }>>(() => new Map());
+  const [videoMeta, setVideoMeta] = useState<Map<File, { url: string; duration: number | null; poster?: string | null }>>(() => new Map());
   const [modalPosition, setModalPosition] = useState({ top: 0, left: 0 });
   const tabsContainerRef = useRef<HTMLDivElement>(null);
   const thumbnailsContainerRef = useRef<HTMLDivElement>(null);
@@ -616,7 +618,7 @@ export function AddMomentModal({
     setVideoMeta((prev) => {
       const keep = new Set<File>(formData.files);
       let changed = false;
-      const next = new Map<File, { url: string; duration: number | null }>();
+      const next = new Map<File, { url: string; duration: number | null; poster?: string | null }>();
       prev.forEach((v, k) => {
         if (keep.has(k)) next.set(k, v);
         else { URL.revokeObjectURL(v.url); changed = true; }
@@ -649,7 +651,12 @@ export function AddMomentModal({
   };
 
   /** A video uploaded: it is a moment like a photo, its URL a video's (today's date, the campaign's location). */
-  const takeUploadedVideo = (file: File, fileIndex: number, video: { fileUrl: string; sizeMB: number }, itemId: string) => {
+  const takeUploadedVideo = (file: File, fileIndex: number, video: { fileUrl: string; sizeMB: number; thumbnailUrl?: string | null }, itemId: string) => {
+    // Its poster (25 Nov 2026): an iPhone HEVC pick draws no first frame in Chrome.
+    if (video.thumbnailUrl) {
+      const poster = video.thumbnailUrl;
+      setVideoMeta((prev) => { const cur = prev.get(file); return cur ? new Map(prev).set(file, { ...cur, poster }) : prev; });
+    }
     setUploadProgress(prev => prev.map(upload => (upload.id === itemId ? { ...upload, progress: 100, status: 'complete' } : upload)));
     setUploadedS3Urls(prev => ({ ...prev, [fileIndex]: video.fileUrl }));
     setUploadedSizes(prev => ({ ...prev, [fileIndex]: video.sizeMB }));
@@ -1769,7 +1776,7 @@ export function AddMomentModal({
                         className={boxClass}
                       >
                         {momentUploadKind(file) === 'video' && (videoMeta.get(file)?.url || uploadedS3Urls[index]) ? (
-                          <MomentVideoThumb src={videoMeta.get(file)?.url || uploadedS3Urls[index]} label={file.name} />
+                          <MomentVideoThumb src={uploadedS3Urls[index] || videoMeta.get(file)?.url || ''} poster={videoMeta.get(file)?.poster || videoPosterUrl(uploadedS3Urls[index]) || undefined} label={file.name} />
                         ) : previewSrc && (!isHeicIndexed || uploadedS3Urls[index]) ? (
                           <img
                             src={previewSrc}

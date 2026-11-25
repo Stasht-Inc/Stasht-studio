@@ -41,14 +41,20 @@ export async function canRecordVideo(nav: DeviceLike | undefined = typeof naviga
 }
 
 /** What an upload gives back: the stored video's URL and size (MB). */
-export interface UploadedMomentVideo { fileUrl: string; sizeMB: number }
+export interface UploadedMomentVideo {
+  fileUrl: string;
+  sizeMB: number;
+  /** Its poster JPG (the web API stores one next to it since 25 Nov 2026; absent when it couldn't). */
+  thumbnailUrl?: string | null;
+}
 
 /** The upload-video reply → the stored video (null: no URL in it). Pure, for tests. */
 export function uploadedMomentVideoFrom(data: any): UploadedMomentVideo | null {
   const fileUrl = typeof data?.fileUrl === 'string' && data.fileUrl ? data.fileUrl : null;
   if (!fileUrl) return null;
   const size = Number(data?.compressedSizeMB ?? data?.originalSizeMB ?? 0);
-  return { fileUrl, sizeMB: Number.isFinite(size) ? size : 0 };
+  const thumbnailUrl = typeof data?.thumbnailUrl === 'string' && data.thumbnailUrl ? data.thumbnailUrl : null;
+  return { fileUrl, sizeMB: Number.isFinite(size) ? size : 0, ...(thumbnailUrl ? { thumbnailUrl } : {}) };
 }
 
 export const MOMENT_VIDEO_UPLOAD_FAILED = "The video couldn't be uploaded. Please try again.";
