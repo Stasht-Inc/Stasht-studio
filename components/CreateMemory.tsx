@@ -45,7 +45,7 @@ import { storeelBrandImage } from './storeel/storeelPreview';
 import { createPreviewMoments, SHOPIFY_PRODUCT_KEY, type PickKind, type PickerItem, type PreviewMoment } from './storeel/lib/previewMoments';
 import { useProductMomentDetails, withProductDetails } from './storeel/useProductMomentDetails';
 import { coverChoiceReducer, coverChoicePayload, coverPhotoFileError, EMPTY_COVER_CHOICE, COVER_PHOTO_ACCEPT, type CoverChoice, type CoverChoiceAction } from '../utils/coverChoice';
-import { ensureInMemory, toUploadableImage, UploadFileError, VIDEO_READ_FAILED } from '../utils/uploadFiles';
+import { ensureInMemory, isVideoFile, toUploadableImage, UploadFileError, VIDEO_READ_FAILED } from '../utils/uploadFiles';
 import { BUTTON_OUTLINE, BUTTON_PRIMARY, BUTTON_SECONDARY, LINK_BUTTON } from './newsletters/lib/ui';
 import { cn } from './ui/utils';
 import StepCard from './newsletters/StepCard';
@@ -4083,8 +4083,9 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
               addChooser={{ options: chooserOptions, onPick: (kind) => pickWidget(kind, undefined) }}
               captionRequest={captionRequest}
               onDropFiles={savedMoments ? undefined : (files) => {
-                const valid = Array.from(files).filter((f) => ['image/jpeg', 'image/jpg', 'image/png'].includes(f.type.toLowerCase()));
-                if (valid.length !== files.length) toast.error('Please choose only JPG, JPEG or PNG photos.');
+                // Videos too (Deepak 25 Nov 2026): Add a Moment uploads them as "+" → Video does (first 30 s kept).
+                const valid = Array.from(files).filter((f) => ['image/jpeg', 'image/jpg', 'image/png'].includes(f.type.toLowerCase()) || isVideoFile(f));
+                if (valid.length !== files.length) toast.error('Please choose only JPG, JPEG or PNG photos, or videos.');
                 if (!valid.length) return;
                 const dt = new DataTransfer();
                 valid.forEach((f) => dt.items.add(f));
