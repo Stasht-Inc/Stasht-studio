@@ -1606,12 +1606,13 @@ export default function PublishedMemoryPage() {
   const publishedValue = memoryData?.published;
   const isRequestMomentCta = (w: any) => w?.widget_type === 'cta' && w?.widget_data?.mode === 'request_moment';
   // Visitors may add moments only where the owner added "Share Request a Moment" with the + chooser (Chris, 13 Nov
-  // 2026: the bar used to show on every Storeel) — the API's guest_moments, or the widget itself for an older API —
-  // or when a printed QR code that points here opened it (the API's qr_access), published or not.
+  // 2026: the bar used to show on every Storeel) — the API's guest_moments, or the widget itself for an older API.
   const offersGuestMoments = memoryData?.guest_moments === true
     || (memoryData?.widgets || []).some((w: any) => w && w.is_visible !== false && w.admin_approval !== 0 && isRequestMomentCta(w));
   const publishedForGuests = publishedValue === undefined || publishedValue === null || [1, 2, 3].includes(Number(publishedValue));
-  const acceptsGuestMoments = memoryData?.qr_access === true || (offersGuestMoments && publishedForGuests);
+  // N5 (Chris/Deepak 25 Nov 2026): never by default — only where the owner added Share Request a Moment. A QR code
+  // (the account's or the campaign's live one) still opens an unpublished campaign, but adds no bar on its own.
+  const acceptsGuestMoments = offersGuestMoments && (publishedForGuests || memoryData?.qr_access === true);
   const addMomentBarOn = !viewOnly && !isEmbedded && acceptsGuestMoments && !!memoryData?.id;
   // The bar wears the owner's "Share Request a Moment" button text and colours (Chris, 25 Nov 2026).
   const addMomentBar = addMomentBarLook(memoryData?.widgets);

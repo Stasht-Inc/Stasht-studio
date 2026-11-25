@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
-import { ChevronDown, Copy, Download, Loader2, X } from 'lucide-react';
+import { ChevronDown, Copy, Download, Loader2, Share2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useIsMobile } from '../ui/use-mobile';
 import { liveQrAPI } from '../../services/liveQrAPI';
@@ -9,11 +9,15 @@ import { LIVE_QR_COPY_ERROR, LIVE_QR_GENERIC_ERROR, LIVE_QR_LABELS as L, liveQrA
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_SMALL } from '../newsletters/lib/ui';
 import { BrandedQr, QrDownloadMenu } from './BrandedQr';
 import { QrModerationSwitch } from './QrModerationSwitch';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu';
+import { keyboardOnlyFocusReturn } from '../../utils/menuFocus';
+import { SHARE_TARGETS, shareText, shareUrl } from '../../utils/socialShare';
 
 // A campaign's live QR code (Chris, 25 Nov 2026), from the campaign page's QR Code button: the account QR popover's
 // look (components/qr-codes/QrCodePopover: a popover on desktop, a bottom sheet on phones; the same branded code,
-// Download menu and Moderation switch), for THIS campaign — Copy link, Download, Moderation (moderation_editable) and
-// Turn off; once off, "QR code is off" and Turn on (a new code). Asks the API only when it opens.
+// Download menu and Moderation switch), for THIS campaign — Download, Copy link, Share (social), Moderation
+// (moderation_editable). N3 (Deepak 25 Nov 2026): no Turn off; a code turned off earlier still shows "QR code is off" +
+// Turn on (a new code). Asks the API only when it opens.
 
 const SHEET_Z = 'z-[10002]';
 const FLOAT_Z = 'z-[10003]';
@@ -91,7 +95,7 @@ function LiveQrPanel({ memoryId, title, floatLayer, onModerationChange }: {
   const [state, setState] = useState<LiveQr | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [busy, setBusy] = useState<'on' | 'off' | null>(null);
+  const [busy, setBusy] = useState<'on' | null>(null);
   const [moderationSaving, setModerationSaving] = useState(false);
   /** The last action's failure: at the bottom of the card. */
   const [error, setError] = useState<string | null>(null);
@@ -108,11 +112,11 @@ function LiveQrPanel({ memoryId, title, floatLayer, onModerationChange }: {
     });
   }, [memoryId, attempt]);
 
-  const turn = async (on: boolean) => {
+  const turnOn = async () => {
     if (busy) return;
     setError(null);
-    setBusy(on ? 'on' : 'off');
-    const res = on ? await liveQrAPI.turnOn(memoryId) : await liveQrAPI.turnOff(memoryId);
+    setBusy('on');
+    const res = await liveQrAPI.turnOn(memoryId);
     setBusy(null);
     if (res.ok && res.data) setState(res.data);
     else setError(res.error ?? LIVE_QR_GENERIC_ERROR);
@@ -165,7 +169,7 @@ function LiveQrPanel({ memoryId, title, floatLayer, onModerationChange }: {
     return (
       <div className="flex flex-col items-center py-6 text-center" data-live-qr-state="off">
         <p className="text-sm text-gray-700">{L.off}</p>
-        <button type="button" onClick={() => void turn(true)} disabled={busy !== null} className={`${BUTTON_PRIMARY} mt-4`}>
+        <button type="button" onClick={() => void turnOn()} disabled={busy !== null} className={`${BUTTON_PRIMARY} mt-4`}>
           {busy === 'on' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}{L.turnOn}
         </button>
         {footer}
@@ -194,11 +198,40 @@ function LiveQrPanel({ memoryId, title, floatLayer, onModerationChange }: {
         <button type="button" onClick={() => void copy(code.shortUrl)} className={BUTTON_SECONDARY}>
           <Copy className="h-4 w-4" aria-hidden="true" />{L.copy}
         </button>
-        <button type="button" onClick={() => void turn(false)} disabled={busy !== null} className={BUTTON_SECONDARY}>
-          {busy === 'off' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}{L.turnOff}
-        </button>
+        <ShareMenu url={code.shortUrl} title={title} contentClassName={floatLayer}>
+          <button type="button" className={BUTTON_SECONDARY} data-live-qr-share>
+            <Share2 className="h-4 w-4" aria-hidden="true" />Share
+          </button>
+        </ShareMenu>
       </div>
       {footer}
     </div>
+  );
+}
+
+/** Share the live link (N3): the published link's networks + WhatsApp and Email; the phone's own share sheet when it has one. */
+function ShareMenu({ url, title, contentClassName, children }: { url: string; title: string; contentClassName: string; children: ReactElement }) {
+  const item = 'cursor-pointer hover:bg-[#6C60FF]/5';
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const open = (target: (typeof SHARE_TARGETS)[number]['target']) => {
+    const href = shareUrl(target, url, title);
+    if (target === 'email') window.location.href = href;
+    else window.open(href, '_blank', 'noopener,noreferrer,width=800,height=600');
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className={`w-56 rounded-md border border-gray-200 bg-white shadow-lg ${contentClassName}`} onCloseAutoFocus={keyboardOnlyFocusReturn} data-live-qr-share-menu>
+        {SHARE_TARGETS.map((t) => (
+          <DropdownMenuItem key={t.target} className={item} onSelect={() => open(t.target)}>{t.label}</DropdownMenuItem>
+        ))}
+        {canNativeShare ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className={item} onSelect={() => { void navigator.share({ title, text: shareText(title), url }).catch(() => {}); }}>More…</DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

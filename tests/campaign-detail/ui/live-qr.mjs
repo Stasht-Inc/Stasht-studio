@@ -176,6 +176,17 @@ try {
         }
       }
       await shot(page, `${tag}-01-campaign-page-button`);
+      if (!phone) {
+        // N4 (Deepak 25 Nov 2026): + Add a Moment (purple outline) · Edit · QR Code · Send (purple filled).
+        const xs = await page.evaluate(() => {
+          const find = (re) => [...document.querySelectorAll('button')].find((b) => b.offsetParent && re.test((b.textContent || '').trim()));
+          const els = [find(/^Add a Moment$/), find(/^Edit$/), find(/^QR Code$/), find(/^Send$/)];
+          return els.map((e) => (e ? { x: e.getBoundingClientRect().x, bg: getComputedStyle(e).backgroundColor } : null));
+        });
+        expect(xs.every(Boolean) && xs[0].x < xs[1].x && xs[1].x < xs[2].x && xs[2].x < xs[3].x, `${tag}: order Add a Moment · Edit · QR Code · Send (${JSON.stringify(xs)})`);
+        expect(xs[0] && xs[0].bg === 'rgb(255, 255, 255)', `${tag}: Add a Moment is an outline (${xs[0]?.bg})`);
+        expect(xs[3] && xs[3].bg === 'rgb(108, 96, 255)', `${tag}: Send is purple (${xs[3]?.bg})`);
+      }
       expect(!(await moderationTab(page).count()) || phone, `${tag}: moderation off → no Moderation tab yet`);
 
       await openPopover(page, phone);
@@ -187,7 +198,9 @@ try {
       expect(first === 'LQ1K7M2P', `${tag}: the API's first code (${first})`);
       const decoded = await decodeShown(page);
       expect(decoded === liveUrl('LQ1K7M2P'), `${tag}: the QR encodes data.url verbatim (${decoded})`);
-      for (const name of ['Copy link', 'Download', 'Turn off']) {
+      // N3 (Deepak 25 Nov 2026): no Turn off; Share (social) instead.
+      expect(await panel(page).getByRole('button', { name: /^Turn off/ }).count() === 0, `${tag}: no "Turn off" (N3)`);
+      for (const name of ['Copy link', 'Download', 'Share']) {
         expect(await panel(page).getByRole('button', { name: new RegExp(`^${name}`) }).isVisible().catch(() => false), `${tag}: "${name}" shows`);
       }
       expect(await panel(page).locator('[data-qr-moderation]').isVisible().catch(() => false), `${tag}: Moderation switch shows (moderation_applies)`);
@@ -232,21 +245,21 @@ try {
       expect(state.puts.length === 2 && state.puts[1].moderation_enabled === false, `${tag}: and Off sends moderation_enabled:false`);
       if (!phone) expect(await moderationTab(page).count() === 0, `${tag}: the Moderation tab hides again`);
 
-      // Turn off → "QR code is off" + Turn on → a NEW code
-      await panel(page).getByRole('button', { name: /^Turn off/ }).click();
-      await panel(page).locator('[data-live-qr-state="off"]').waitFor({ timeout: 5000 }).catch(() => {});
-      expect(state.deletes === 1, `${tag}: Turn off sends DELETE (${state.deletes})`);
-      expect(await panel(page).getByText('QR code is off').isVisible().catch(() => false), `${tag}: off: "QR code is off"`);
-      expect(await panel(page).getByRole('button', { name: /^Turn on/ }).isVisible().catch(() => false), `${tag}: off: "Turn on"`);
-      expect(await panel(page).locator('[data-live-qr-code] img').count() === 0, `${tag}: off: no code drawn`);
-      await shot(page, `${tag}-05-off`);
-      await panel(page).getByRole('button', { name: /^Turn on/ }).click();
-      await panel(page).locator('[data-live-qr-state="on"]').waitFor({ timeout: 5000 }).catch(() => {});
-      expect(state.posts === 1, `${tag}: Turn on sends POST (${state.posts})`);
-      const second = await panel(page).locator('[data-live-qr-code]').getAttribute('data-live-qr-code').catch(() => null);
-      expect(second === 'LQ2K7M2P' && second !== first, `${tag}: Turn on shows the NEW code (${second})`);
-      expect((await decodeShown(page)) === liveUrl('LQ2K7M2P'), `${tag}: the new code scans to the new URL`);
-      await shot(page, `${tag}-06-turned-on-new-code`);
+      // Share (N3): the five networks; Facebook opens its sharer with the live link; Email is a mailto.
+      await page.evaluate(() => { window.__opened = []; window.open = (u) => { window.__opened.push(String(u)); return null; }; });
+      await panel(page).getByRole('button', { name: /^Share/ }).click();
+      const menu = page.locator('[data-live-qr-share-menu]');
+      await menu.waitFor({ timeout: 5000 }).catch(() => failures.push(`${tag}: Share menu opens`));
+      for (const name of ['Facebook', 'X', 'LinkedIn', 'WhatsApp', 'Email']) {
+        expect(await menu.getByRole('menuitem', { name, exact: true }).isVisible().catch(() => false), `${tag}: Share menu has ${name}`);
+      }
+      expect(await noOverflow(page), `${tag}: no sideways scroll with the Share menu open`);
+      await page.waitForTimeout(400);
+      await shot(page, `${tag}-05-share-menu`);
+      await menu.getByRole('menuitem', { name: 'Facebook', exact: true }).click();
+      await page.waitForTimeout(300);
+      const opened = await page.evaluate(() => window.__opened);
+      expect(opened.length === 1 && opened[0] === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(liveUrl('LQ1K7M2P')), `${tag}: Facebook opens with the live link (${opened[0]})`);
 
       // Close and reopen: asks again (mounted on open)
       await page.keyboard.press('Escape');
@@ -278,16 +291,13 @@ try {
       await context.close();
     }
 
-    // ── moderation_editable false (e.g. a property admin who isn't the owner): no switch, Turn off still works ───────
+    // ── moderation_editable false (e.g. a property admin who isn't the owner): no switch, the rest still there ──────
     {
       const { page, context, state } = await open({ width, height }, { applies: true, editable: false });
       await openCampaign(page);
       await openPopover(page, phone);
       expect(await panel(page).locator('[data-qr-moderation]').count() === 0, `${tag}: moderation_editable false → no Moderation switch (applies true)`);
-      expect(await panel(page).getByRole('button', { name: /^Turn off/ }).isVisible().catch(() => false), `${tag}: …Turn off still there`);
-      await panel(page).getByRole('button', { name: /^Turn off/ }).click();
-      await panel(page).locator('[data-live-qr-state="off"]').waitFor({ timeout: 5000 }).catch(() => {});
-      expect(state.deletes === 1 && state.puts.length === 0, `${tag}: …and works (DELETE, no PUT)`);
+      expect(await panel(page).getByRole('button', { name: /^Share/ }).isVisible().catch(() => false) && state.puts.length === 0, `${tag}: …Share still there, no PUT`);
       await shot(page, `${tag}-07b-not-editable`);
       await context.close();
     }

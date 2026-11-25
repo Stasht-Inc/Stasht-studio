@@ -11060,6 +11060,53 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           </Button>
           {activeTab === 'overview' && (
           <div className="flex items-center gap-2 lg:mr-5">
+            {/* Order (Deepak 25 Nov 2026, N4): + Add a Moment (purple outline) · Edit · QR Code · Send (purple). */}
+            {/* Hide Add a Moment button for Suggested category, for viewers and on read-only inventory */}
+            {!isSuggestedCategory && currentUserRole !== 'viewer' && !isInventoryDetail && (
+              <Button
+                ref={addMomentButtonRef}
+                onClick={() => setIsAddMomentModalOpen(true)}
+                size="sm"
+                variant="outline"
+                className="bg-white hover:bg-[#6C60FF]/5 border-[#6C60FF] text-[#6C60FF] hover:text-[#6C60FF] disabled:opacity-50 disabled:cursor-not-allowed hidden md:flex gap-1"
+                disabled={isAddMomentModalOpen}
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add a Moment</span>
+              </Button>
+            )}
+            {/* Hide Edit button for Suggested category memories and read-only inventory */}
+            {!isSuggestedCategory && !isInventoryDetail && (
+              <>
+              {/* Edit opens the Storeel flow on this campaign (Chris, 4 Nov 2026, points 8-9): Set up prefilled, saved
+                  with PUT /memories/{id}, then Moments and Send again. Delete is in its Set up step. */}
+              <Button variant="ghost" size="sm" onClick={() => handleEdit()} disabled={!isOwner} className="bg-white hover:bg-gray-50 border border-gray-200 shadow-sm outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 disabled:opacity-50 disabled:cursor-not-allowed">
+                <Edit className="w-6 h-6 md:w-4 md:h-4 mr-2" />
+                Edit
+              </Button>
+              </>
+            )}
+
+            {/* QR Code (Chris, 25 Nov 2026): this campaign's live QR code, published or not — the old QR Code button's
+                look (removed 8 Nov); the popover is the account QR's (components/qr-codes/LiveQrPopover). Phones: the
+                cover bar's ⋯ menu (beside Edit Campaign) and the compact ⋮ menu open it as a bottom sheet. */}
+            {liveQrShown && !isMobile && (
+              <LiveQrPopover memoryId={Number(memoryId)} title={uiMemory?.title ?? ''} open={liveQrOpen} onOpenChange={setLiveQrOpen} onModerationChange={onLiveQrModeration}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="live-qr-button"
+                  className="flex-shrink-0 px-3 bg-white hover:bg-green-50 border-green-200 text-green-700"
+                >
+                  <QrCode className="w-4 h-4 mr-1" />
+                  {LIVE_QR_LABELS.button}
+                </Button>
+              </LiveQrPopover>
+            )}
+
+            {/* A product page: the product's Edit and ⋯ (Edit settings, Duplicate, Archive, Delete), as the old product screen had */}
+            {isProductPage && <ProductPageActions controls={productControls} variant="desktop" />}
+
             {/* Hide Publish button for Suggested category and read-only inventory (cars, catalogue products) */}
             {/* Send replaces Publish (Chris, 8 Nov 2026 (b), point 2): the Storeel stepper at its Send card; Publish /
                 Unpublish and every publish option are its Publishing card. The old control stays where it can't open. */}
@@ -11070,7 +11117,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   size="sm"
                   onClick={handleSend}
                   disabled={!isOwner}
-                  className="flex hover:bg-[#6C60FF] hover:text-white border-[#6C60FF] text-[#6C60FF] disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex bg-[#6C60FF] hover:bg-[#5B4FE8] text-white hover:text-white border-[#6C60FF] disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Send className="w-4 h-4 mr-2" />
                   Send
@@ -11176,52 +11223,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   </PopoverContent>
                 </Popover>
               )
-            )}
-
-            {/* Hide Edit button for Suggested category memories and read-only inventory */}
-            {!isSuggestedCategory && !isInventoryDetail && (
-              <>
-              {/* Edit opens the Storeel flow on this campaign (Chris, 4 Nov 2026, points 8-9): Set up prefilled, saved
-                  with PUT /memories/{id}, then Moments and Send again. Delete is in its Set up step. */}
-              <Button variant="ghost" size="sm" onClick={() => handleEdit()} disabled={!isOwner} className="bg-white hover:bg-gray-50 border border-gray-200 shadow-sm outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 disabled:opacity-50 disabled:cursor-not-allowed">
-                <Edit className="w-6 h-6 md:w-4 md:h-4 mr-2" />
-                Edit
-              </Button>
-              </>
-            )}
-
-            {/* QR Code (Chris, 25 Nov 2026): this campaign's live QR code, published or not — the old QR Code button's
-                look (removed 8 Nov); the popover is the account QR's (components/qr-codes/LiveQrPopover). Phones: the
-                cover bar's ⋯ menu (beside Edit Campaign) and the compact ⋮ menu open it as a bottom sheet. */}
-            {liveQrShown && !isMobile && (
-              <LiveQrPopover memoryId={Number(memoryId)} title={uiMemory?.title ?? ''} open={liveQrOpen} onOpenChange={setLiveQrOpen} onModerationChange={onLiveQrModeration}>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  data-testid="live-qr-button"
-                  className="flex-shrink-0 px-3 bg-white hover:bg-green-50 border-green-200 text-green-700"
-                >
-                  <QrCode className="w-4 h-4 mr-1" />
-                  {LIVE_QR_LABELS.button}
-                </Button>
-              </LiveQrPopover>
-            )}
-
-            {/* A product page: the product's Edit and ⋯ (Edit settings, Duplicate, Archive, Delete), as the old product screen had */}
-            {isProductPage && <ProductPageActions controls={productControls} variant="desktop" />}
-
-            {/* Hide Add a Moment button for Suggested category, for viewers and on read-only inventory */}
-            {!isSuggestedCategory && currentUserRole !== 'viewer' && !isInventoryDetail && (
-              <Button
-                ref={addMomentButtonRef}
-                onClick={() => setIsAddMomentModalOpen(true)}
-                size="sm"
-                className="bg-[#6C60FF] hover:bg-[#5B4FE8] text-white disabled:opacity-50 disabled:cursor-not-allowed hidden md:flex gap-1"
-                disabled={isAddMomentModalOpen}
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add a Moment</span>
-              </Button>
             )}
 
           </div>

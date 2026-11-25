@@ -684,7 +684,8 @@ try {
     // 10. The public campaign page opened from a QR code: an UNPUBLISHED campaign opens with ?qr=, Add a moment shows,
     // and every call carries qr=.
     {
-      const memory = { id: 803, title: 'Spring Sale', description: 'Our spring sale', published: 0, slug: 'spring-sale', user: { id: 707, name: 'Main Dealer' }, posts: [], linked_memories: [], widgets: [], created_at: '2026-11-01T10:00:00Z' };
+      // N5 (25 Nov 2026): the bar needs Share Request a Moment (guest_moments) — a QR code alone adds none.
+      const memory = { id: 803, title: 'Spring Sale', description: 'Our spring sale', published: 0, slug: 'spring-sale', user: { id: 707, name: 'Main Dealer' }, posts: [], linked_memories: [], widgets: [], guest_moments: true, created_at: '2026-11-01T10:00:00Z' };
       const { page, context, state } = await open({ width, height, seed: {}, path: '/published-memory/spring-sale?qr=K7PQ2MZX', waitFor: 'none', published: { qr: 'K7PQ2MZX', memory } });
       await page.getByRole('button', { name: 'Add a moment' }).filter({ visible: true }).first().waitFor({ timeout: 30000 }).catch(() => failures.push(`${tag}: QR page: Add a moment shows on an unpublished campaign`));
       const pub = state.all.find((c) => c.p === '/published-memories');
@@ -702,6 +703,17 @@ try {
       const up = state.all.find((c) => c.p === '/public/upload-image-with-metadata');
       const sub = state.all.find((c) => c.p === '/memories/submit-photo');
       expect(up && sub?.body?.qr === 'K7PQ2MZX' && sub.body.memory_id === 803 && !sub.search, `${tag}: QR page: submit-photo body {memory_id: 803, qr} (${JSON.stringify(sub?.body)})`);
+      await context.close();
+    }
+    // 10c. N5 (Chris/Deepak 25 Nov 2026): the QR code opens the unpublished campaign, but without Share Request a
+    // Moment there is no Add a moment bar.
+    {
+      const memory = { id: 804, title: 'Winter Sale', description: 'Our winter sale', published: 0, slug: 'winter-sale', user: { id: 707, name: 'Main Dealer' }, posts: [], linked_memories: [], widgets: [], created_at: '2026-11-01T10:00:00Z' };
+      const { page, context } = await open({ width, height, seed: {}, path: '/published-memory/winter-sale?qr=K7PQ2MZX', waitFor: 'none', published: { qr: 'K7PQ2MZX', memory } });
+      await page.getByText('Winter Sale').filter({ visible: true }).first().waitFor({ timeout: 30000 }).catch(() => failures.push(`${tag}: QR page without the button: campaign opens`));
+      await page.waitForTimeout(800);
+      expect(await page.getByRole('button', { name: 'Add a moment' }).filter({ visible: true }).count() === 0, `${tag}: QR page without Share Request a Moment: no Add a moment bar`);
+      await shot(page, `${tag}-10c-qr-no-button`);
       await context.close();
     }
     // 10b. Without the code (or a re-pointed one): the unpublished campaign doesn't open.
