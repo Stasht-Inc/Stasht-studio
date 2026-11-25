@@ -1177,7 +1177,7 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
                               : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                           }`}
                         >
-                          Widget AI reply
+                          Front Desk AI reply
                         </button>
                         <button
                           onClick={() => setFilterOperationType('alvin')}

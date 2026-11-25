@@ -11,7 +11,7 @@ test('a lead from a list says which list', () => {
 test('campaign, widget and direct leads read as before', () => {
   assert.equal(leadViaText({ story: { id: 1, title: 'Fall show' }, source: 'memory', source_list: null }), 'Via: Fall show');
   assert.equal(leadViaText({ story: { id: 1, title: 'Fall show' }, source: 'memory', source_list: { id: 4, name: 'X' } }), 'Via: Fall show', 'a campaign wins');
-  assert.equal(leadViaText({ story: null, source: 'widget' }), 'Website widget');
+  assert.equal(leadViaText({ story: null, source: 'widget' }), 'Front Desk');
   assert.equal(leadViaText({ story: null, source: 'memory' }), 'Direct message');
   assert.equal(leadViaText({ story: null, source: 'memory', source_list: { id: 4, name: '  ' } }), 'Direct message', 'a blank list name is not shown');
 });

@@ -1,5 +1,5 @@
 // Chris, 16 Nov 2026 (point 3): "Studio is wrong. Website is right." The Upgrade Your Plan cards list exactly the
-// marketing website's lines (+ Contact Us Widget and Website Catalogue (up to 500 products) on Business), Business is
+// marketing website's lines (+ Front Desk and Store Front (up to 500 products) on Business), Business is
 // $39 ($32.37 a month yearly), Teams is "Popular", and no storage / sync / publishing lines are left.
 // node tests/plans-gate/ui/upgrade-modal-website.mjs   (dev server: UM_BASE, default http://127.0.0.1:5434)
 // Uses the upgrade-modal harness page; every API call is answered here and every non-local request is aborted.
@@ -29,7 +29,7 @@ const CARDS = {
   professional: {
     name: 'Business', monthly: '$39', yearly: '$32.37',
     description: 'For large organizations with marketing teams.',
-    lines: ['AI Tokens (250 credits/mo)', 'Email Campaigns (10,000 emails/mo)', 'Unlimited Storeels', 'Connectors', '5 Admin Roles', 'Unlimited Collaborators', 'Leads Manager', 'Moderation Tool', 'Add Properties', 'Contact Us Widget', 'Website Catalogue (up to 500 products)'],
+    lines: ['AI Tokens (250 credits/mo)', 'Email Campaigns (10,000 emails/mo)', 'Unlimited Storeels', 'Connectors', '5 Admin Roles', 'Unlimited Collaborators', 'Leads Manager', 'Moderation Tool', 'Add Properties', 'Front Desk', 'Store Front (up to 500 products)'],
   },
 };
 const GONE = ['GB storage', 'TB storage', 'Sync', 'Publishing', 'Property Accounts', '$29', '24.07', 'Everything in', '3 Admin Roles', 'AI Credits'];

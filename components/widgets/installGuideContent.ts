@@ -152,7 +152,7 @@ export function developerEmailBody(ctx: InstallContext): string {
   return [
     'Hi,',
     '',
-    `Could you please add our Contact Us chat widget to our website${site}?`,
+    `Could you please add our Front Desk chat widget to our website${site}?`,
     '',
     'It is one line of code. Please paste it exactly as-is on every page, just before the closing </body> tag. A site-wide footer or custom-code setting, or the shared layout template, is ideal:',
     '',

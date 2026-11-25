@@ -520,7 +520,7 @@ try {
     console.log(`R3 (${tag}): Teams widget manager New widget`);
     const widget = { id: 'w_abcdefghij', name: 'Homepage', status: 'live', agent_name: 'Neo', callout_text: 'Hi', welcome_subtext: null, theme: { primary_color: '#6C60FF', logo_url: null, bubble_position: 'bottom-right' }, allowed_domains: ['body.example'], created_at: '2026-10-01T10:00:00Z', updated_at: '2026-10-01T10:00:00Z', leads_count: 0, installs: [] };
     const { page, context } = await open({ width: w, height: h, path: '/marketplace', widgets: [widget], seed: session(BODY, { view_type: 'personal', stasht_alvin_intro_seen_950: '1' }), waitFor: appReady });
-    await page.getByRole('button', { name: 'Manage Contact Us Widget' }).first().click({ timeout: 20000 });
+    await page.getByRole('button', { name: 'Manage Front Desk' }).first().click({ timeout: 20000 });
     const btn = page.getByRole('dialog').getByRole('button', { name: /New widget/ });
     await page.getByRole('dialog').getByText('Homepage', { exact: true }).waitFor({ timeout: 15000 }); // the list (and the plan answer) loaded
     await btn.filter({ hasText: 'Business' }).waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});

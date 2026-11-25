@@ -100,7 +100,7 @@ export function WebsiteCatalogueManageModal({
   return (
     <>
       <CatalogueModalShell
-        title="Website Catalogue"
+        title="Store Front"
         subtitle={source.host}
         onClose={onClose}
         footer={

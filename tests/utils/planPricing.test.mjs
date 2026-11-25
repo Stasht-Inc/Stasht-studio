@@ -48,7 +48,7 @@ test('the credits and email lines read as on the website', () => {
   assert.equal(emailsFeature('professional'), 'Email Campaigns\n(10,000 emails/mo)');
 });
 
-test('each card lists exactly the website lines (+ Contact Us Widget and Website Catalogue on Business)', () => {
+test('each card lists exactly the website lines (+ Front Desk and Store Front on Business)', () => {
   assert.deepEqual(PLAN_FEATURES.starter, [
     'AI Tokens\n(10 credits/mo)', 'Email Campaigns\n(500 emails/mo)', '3 Storeels', '1 Admin Role', '5 Collaborators', 'Leads Manager',
   ]);
@@ -58,8 +58,8 @@ test('each card lists exactly the website lines (+ Contact Us Widget and Website
   ]);
   assert.deepEqual(PLAN_FEATURES.professional, [
     'AI Tokens\n(250 credits/mo)', 'Email Campaigns\n(10,000 emails/mo)', 'Unlimited Storeels', 'Connectors', '5 Admin Roles',
-    'Unlimited Collaborators', 'Leads Manager', 'Moderation Tool', 'Add Properties', 'Contact Us Widget',
-    'Website Catalogue\n(up to 500 products)',
+    'Unlimited Collaborators', 'Leads Manager', 'Moderation Tool', 'Add Properties', 'Front Desk',
+    'Store Front\n(up to 500 products)',
   ]);
   assert.deepEqual(PLAN_DESCRIPTIONS, {
     starter: 'Perfect for small teams getting started with brand storytelling.',
@@ -84,7 +84,7 @@ test("Billing's Upgrade to Unlock lists only what the next plan adds", () => {
     'AI Tokens\n(100 credits/mo)', 'Email Campaigns\n(5,000 emails/mo)', 'Unlimited Storeels', 'Connectors', '2 Admin Roles', 'Unlimited Collaborators',
   ]);
   assert.deepEqual(unlockedFeatures(PLAN_FEATURES.intermediate, PLAN_FEATURES.professional), [
-    'AI Tokens\n(250 credits/mo)', 'Email Campaigns\n(10,000 emails/mo)', '5 Admin Roles', 'Moderation Tool', 'Add Properties', 'Contact Us Widget',
-    'Website Catalogue\n(up to 500 products)',
+    'AI Tokens\n(250 credits/mo)', 'Email Campaigns\n(10,000 emails/mo)', '5 Admin Roles', 'Moderation Tool', 'Add Properties', 'Front Desk',
+    'Store Front\n(up to 500 products)',
   ]);
 });

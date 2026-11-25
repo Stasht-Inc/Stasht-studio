@@ -21,7 +21,7 @@ const DEFAULT_ITEM_LIMIT = 500;
 
 const howItWorks = (itemLimit: number) => [
   "Enter your website's address",
-  'Prove you own it with a meta tag, a DNS record or your Contact Us widget',
+  'Prove you own it with a meta tag, a DNS record or your Front Desk widget',
   'We analyse your website and show you a preview',
   `Connect: we import up to ${itemLimit.toLocaleString('en-US')} items and keep them in sync every night`,
 ];
@@ -104,7 +104,7 @@ export function WebsiteCatalogueConnectModal({ initialScan, itemLimit, onClose, 
         return;
       } else if (res.code === 'plan_required' || res.code === 'not_available') {
         // Permanent: the account can no longer use the catalogue. Stop (each further call would reopen the upgrade modal).
-        setError(res.error || 'Website Catalogue is not available on your account.');
+        setError(res.error || 'Store Front is not available on your account.');
         setPollStopped(true);
         return;
       } else {
