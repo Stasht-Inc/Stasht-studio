@@ -1264,7 +1264,7 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
             // A video file as the moment's media (a product's video, Chris 21 Nov 2026 P11): its first frame and a play
             // mark, as campaign cards draw a video cover (MemoryCard VideoThumbnail); a click opens it as before.
             <div className="relative w-full h-full" data-testid="post-card-video">
-              <VideoThumbnail src={currentImageData?.src || post.image || ''} className="w-full h-full object-cover" />
+              <VideoThumbnail poster src={currentImageData?.src || post.image || ''} className="w-full h-full object-cover" />
               <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
                 <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm"><Play className="ml-0.5 h-5 w-5 text-white" /></span>
               </span>

@@ -16,6 +16,7 @@ import { UserFallbackAvatar } from '../MemoryCard';
 import ProductCardButton from '../ProductCardButton';
 import { ProductEnquireButton, ProductPriceBadge } from '../ProductMomentParts';
 import { splitProductCaption } from '../../utils/productMoment';
+import { VideoPoster } from '../VideoPoster';
 
 /**
  * [wdy2xh2t3z] The Storeel tab's PREVIEW: the Storeel as it will look, following the form. Display only.
@@ -445,7 +446,7 @@ function MomentPicture({ src, video, brand }: { src: string | null; video?: bool
   // A video moment (P5, 24 Nov 2026): its first frame with a play mark, as the campaign page's moment cards draw it.
   if (video) return (
     <div className="relative" data-testid="storeel-preview-moment-video">
-      <video src={VIDEO_FRAME(src)} muted playsInline preload="metadata" className="aspect-[370/256] w-full object-cover" />
+      <VideoPoster src={src} className="aspect-[370/256] w-full object-cover" />
       <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
         <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm"><Play className="ml-0.5 h-5 w-5 text-white" /></span>
       </span>

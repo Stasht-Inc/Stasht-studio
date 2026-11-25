@@ -3,6 +3,7 @@ import { Play, Image as ImageIcon, FolderOpen, MapPin, MessageSquare, Calendar, 
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { ImageWithFallback } from "../figma/ImageWithFallback";
+import { isVideoSrc } from "../../utils/videoPoster";
 import { MediaItem } from "../../types/mediaTypes";
 import { getCategoryColor, getLabelColor } from "../../constants/mediaConstants";
 import { FacebookIcon } from "../icons/FacebookIcon";
@@ -133,7 +134,7 @@ export function MediaGridItem({
       </div>
 
       {/* Type indicator */}
-      {item.type === 'video' && (
+      {(item.type === 'video' || isVideoSrc(item.thumbnail) || isVideoSrc((item as any).image)) && (
         <div className="absolute top-2 right-2 z-[1]">
           <div className="bg-black/70 text-white px-2 py-1 rounded text-xs flex items-center gap-1">
             <Play className="w-3 h-3" />

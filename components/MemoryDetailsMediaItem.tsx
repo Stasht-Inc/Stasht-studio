@@ -9,6 +9,7 @@ import { EditMediaItemPopover } from './EditMediaItemPopover';
 import { FacebookIcon } from './icons/FacebookIcon';
 import { InstagramIcon } from './icons/InstagramIcon';
 import { formatStoredSize } from '../utils/campaignMoments';
+import { isVideoSrc } from '../utils/videoPoster';
 
 interface MediaItem {
   id: string;
@@ -388,6 +389,16 @@ export default function MemoryDetailsMediaItem({
               <path d="M12.9999 22.0999V15.0799C12.9989 14.5229 12.7768 13.9891 12.3824 13.5957L8.31995 17.5499L12.9999 22.0999Z" fill="#00C800"/>
               <path d="M12.3824 13.5958C11.9922 13.2127 11.4668 12.9986 10.9199 13H8.31995V17.55L12.3824 13.5958Z" fill="#00A44C"/>
             </svg>
+          </div>
+        )}
+
+        {/* A moment video stored as an image row (Deepak 25 Nov 2026): its poster above, and this Video badge. */}
+        {!item.source && item.type === 'image' && (isVideoSrc(item.image) || isVideoSrc(item.thumbnail)) && (
+          <div className={`absolute bottom-2 ${index != null ? 'left-9' : 'left-2'} pointer-events-none`} data-testid="media-item-video-badge">
+            <Badge variant="secondary" className="bg-black/70 text-white border-0 text-xs">
+              <Play className="w-3 h-3" />
+              <span className="ml-1">Video</span>
+            </Badge>
           </div>
         )}
 

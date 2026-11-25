@@ -6,6 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from '.
 import { VideoRecorderModal } from '../VideoRecorderModal';
 import { getApiBaseUrl } from '../../utils/authUtils';
 import { ensureInMemory, readVideoDuration, UploadFileError, VIDEO_READ_FAILED } from '../../utils/uploadFiles';
+import { videoPosterUrl } from '../../utils/videoPoster';
 import { canRecordVideo, MOMENT_VIDEO_ACCEPT, MOMENT_VIDEO_MAX_SECONDS, momentVideoNote, uploadMomentVideo, type UploadedMomentVideo } from '../../utils/momentVideo';
 
 /** A video moment as this editor hands it back (the moment's video, its title and caption). */
@@ -223,6 +224,8 @@ export default function VideoMomentDialog({ open, onOpenChange, onSave, editing 
                       <video
                         key={localUrl || uploaded?.fileUrl}
                         src={localUrl || `${uploaded?.fileUrl}#t=0.1`}
+                        // Its poster once uploaded (25 Nov 2026): an iPhone HEVC pick draws no frame in Chrome.
+                        poster={uploaded?.thumbnailUrl || videoPosterUrl(uploaded?.fileUrl) || undefined}
                         controls
                         playsInline
                         preload="metadata"

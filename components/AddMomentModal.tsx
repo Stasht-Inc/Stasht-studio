@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { X, Calendar as CalendarIcon, MapPin, Upload, Plus, AlignLeft, Image as ImageIcon, Trash2, FileText, CheckCircle, Loader2, File, Save, ChevronDown, Type, Camera, Tag } from 'lucide-react';
+import { X, Calendar as CalendarIcon, MapPin, Upload, Plus, AlignLeft, Image as ImageIcon, Trash2, FileText, CheckCircle, Loader2, File, Save, ChevronDown, Type, Camera, Tag, Play, Pause } from 'lucide-react';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Input } from './ui/input';
@@ -7,7 +7,7 @@ import { Calendar } from './ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import GooglePlacesInput from './ui/google-places-input';
 import { mediaAPI } from '../services/mediaAPI';
-import { dashboardAPI } from '../utils/authUtils';
+import { dashboardAPI, getApiBaseUrl } from '../utils/authUtils';
 import exifr from 'exifr';
 import { useAuth } from '../contexts/AuthContext';
 import { useProperty } from '../contexts/PropertyContext';
@@ -22,7 +22,10 @@ import SegmentedSwitch from './newsletters/SegmentedSwitch';
 import InventoryMomentPicker, { useInventorySources, type MomentInventory, type MomentSource } from './storeel/InventoryMomentPicker';
 import CampaignsMultiSelect from './storeel/CampaignsMultiSelect';
 import type { CampaignPick } from './storeel/lib/momentCampaigns';
-import { canUseHandlePicker, IMAGE_ACCEPT, PHOTO_READ_FAILED, pickFiles, UploadFileError } from '../utils/uploadFiles';
+import { canUseHandlePicker, MEDIA_ACCEPT, PHOTO_READ_FAILED, pickFiles, readVideoDuration, UploadFileError } from '../utils/uploadFiles';
+import { momentVideoNote, uploadMomentVideo } from '../utils/momentVideo';
+import { videoFrameSrc, videoPosterUrl } from '../utils/videoPoster';
+import { momentUploadFailedMessage, momentUploadKind, uploadMomentFile } from '../utils/momentUpload';
 
 interface UploadProgressItem {
   id: string;
@@ -100,6 +103,50 @@ const isHeicFile = (file: File): boolean => {
   return ext === 'heic' || ext === 'heif';
 };
 
+/**
+ * A picked video in Add a Moment's strip (Deepak, 25 Nov 2026): its first frame with a play mark; the play mark plays /
+ * pauses it right here (muted, inline). Tapping elsewhere selects it, as a photo.
+ */
+function MomentVideoThumb({ src, label, poster }: { src: string; label: string; poster?: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const toggle = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+    const v = ref.current;
+    if (!v) return;
+    if (v.paused) void v.play().catch(() => setPlaying(false)); else v.pause();
+  };
+  return (
+    <>
+      <video
+        ref={ref}
+        src={videoFrameSrc(src)}
+        poster={poster}
+        muted
+        playsInline
+        preload="metadata"
+        aria-label={label}
+        data-testid="add-moment-video-preview"
+        className="w-full h-full object-cover rounded-[7px] bg-black"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+      />
+      <span
+        role="button"
+        tabIndex={0}
+        aria-label={playing ? 'Pause video' : 'Play video'}
+        data-testid="add-moment-video-play"
+        onClick={toggle}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') toggle(e); }}
+        className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 flex items-center justify-center transition-opacity ${playing ? 'opacity-0 hover:opacity-100' : 'opacity-100'}`}
+      >
+        {playing ? <Pause className="w-5 h-5 text-white" /> : <Play className="w-5 h-5 text-white ml-0.5" fill="white" />}
+      </span>
+    </>
+  );
+}
+
 export function AddMomentModal({
   isOpen,
   onClose,
@@ -152,6 +199,9 @@ export function AddMomentModal({
   // !memoryId branch of handleSubmit, which need to tell "still uploading"
   // apart from "will never finish, please retry".
   const [uploadErrors, setUploadErrors] = useState<{ [index: number]: string }>({});
+  // Picked videos (Deepak, 25 Nov 2026): their local preview and length (for the 30-second note), by file — so nothing
+  // here needs re-indexing when a file is removed. Entries for files no longer in the list are dropped (and revoked).
+  const [videoMeta, setVideoMeta] = useState<Map<File, { url: string; duration: number | null; poster?: string | null }>>(() => new Map());
   const [modalPosition, setModalPosition] = useState({ top: 0, left: 0 });
   const tabsContainerRef = useRef<HTMLDivElement>(null);
   const thumbnailsContainerRef = useRef<HTMLDivElement>(null);
@@ -400,9 +450,21 @@ export function AddMomentModal({
               const fileIndex = currentFileCount + globalIndex;
 
               try {
-                const exif = await exifr.parse(file, ['Orientation']).catch(() => null);
-                const orientation = exif?.Orientation ?? 1;
-                const metadataResponse = await dashboardAPI.uploadImageWithMetadata(file, file.name, orientation);
+                // A video (Deepak 25 Nov 2026): uploaded as "+" → Video uploads it (purpose=moment, first 30 s kept).
+                const up = await uploadMomentFile(file, {
+                  photo: async (f) => {
+                    const exif = await exifr.parse(f, ['Orientation']).catch(() => null);
+                    const orientation = exif?.Orientation ?? 1;
+                    return dashboardAPI.uploadImageWithMetadata(f, f.name, orientation);
+                  },
+                  video: uploadPickedVideo,
+                });
+                if (up.kind === 'video') {
+                  takeUploadedVideo(up.file, fileIndex, up.video, item.id);
+                  newDetails[fileIndex] = { description: '', date: localDateISO(), location: memoryLocation || '' };
+                  return { file: up.file, success: true };
+                }
+                const metadataResponse = up.photo;
 
                 // uploadImageWithMetadata resolves normally (does not throw)
                 // even when the server rejects the upload (auth expiry, size
@@ -470,6 +532,7 @@ export function AddMomentModal({
                 ));
                 setUploadErrors(prev => ({ ...prev, [fileIndex]: error instanceof Error ? error.message : 'Upload failed' }));
                 setUploadedFilesCount(prev => prev + 1);
+                if (momentUploadKind(file) === 'video') noteVideo(file);
                 if (file.type.startsWith('image/') && !isHeicFile(file)) {
                   const reader = new FileReader();
                   reader.onloadend = () => {
@@ -551,7 +614,63 @@ export function AddMomentModal({
     setSelectedImageIndex(0);
   }, [isOpen, editPhotoData]);
 
+  useEffect(() => {
+    setVideoMeta((prev) => {
+      const keep = new Set<File>(formData.files);
+      let changed = false;
+      const next = new Map<File, { url: string; duration: number | null; poster?: string | null }>();
+      prev.forEach((v, k) => {
+        if (keep.has(k)) next.set(k, v);
+        else { URL.revokeObjectURL(v.url); changed = true; }
+      });
+      return changed ? next : prev;
+    });
+  }, [formData.files]);
+
   if (!isOpen) return null;
+
+  /** A picked video: its local preview, and its length read (for "Only the first 30 seconds will be used."). */
+  const noteVideo = (file: File) => {
+    if (videoMeta.has(file)) return;
+    const url = URL.createObjectURL(file);
+    setVideoMeta((prev) => new Map(prev).set(file, { url, duration: null }));
+    void readVideoDuration(file).then((duration) => setVideoMeta((prev) => {
+      const cur = prev.get(file);
+      return cur ? new Map(prev).set(file, { ...cur, duration }) : prev;
+    }));
+  };
+
+  /** Upload a picked video for a moment, as "+" → Video does (memories/upload-video purpose=moment). */
+  const uploadPickedVideo = (file: File) => {
+    noteVideo(file);
+    return uploadMomentVideo(file, {
+      apiBase: getApiBaseUrl(),
+      token: typeof localStorage !== 'undefined' ? localStorage.getItem('stasht_token') : null,
+      memoryId: memoryId ?? null,
+    }).promise;
+  };
+
+  /** A video uploaded: it is a moment like a photo, its URL a video's (today's date, the campaign's location). */
+  const takeUploadedVideo = (file: File, fileIndex: number, video: { fileUrl: string; sizeMB: number; thumbnailUrl?: string | null }, itemId: string) => {
+    // Its poster (25 Nov 2026): an iPhone HEVC pick draws no first frame in Chrome.
+    if (video.thumbnailUrl) {
+      const poster = video.thumbnailUrl;
+      setVideoMeta((prev) => { const cur = prev.get(file); return cur ? new Map(prev).set(file, { ...cur, poster }) : prev; });
+    }
+    setUploadProgress(prev => prev.map(upload => (upload.id === itemId ? { ...upload, progress: 100, status: 'complete' } : upload)));
+    setUploadedS3Urls(prev => ({ ...prev, [fileIndex]: video.fileUrl }));
+    setUploadedSizes(prev => ({ ...prev, [fileIndex]: video.sizeMB }));
+    setImageDetails(prev => ({
+      ...prev,
+      [fileIndex]: {
+        ...prev[fileIndex],
+        description: prev[fileIndex]?.description || '',
+        date: prev[fileIndex]?.date || localDateISO(),
+        location: prev[fileIndex]?.location || memoryLocation || ''
+      }
+    }));
+    setUploadedFilesCount(prev => prev + 1);
+  };
 
   // Handle backdrop click
   const handleBackdropClick = (e: React.MouseEvent) => {
@@ -568,7 +687,7 @@ export function AddMomentModal({
       document.getElementById(inputId)?.click();
       return;
     }
-    pickFiles({ kind: 'image', multiple: true })
+    pickFiles({ kind: 'media', multiple: true })
       .then((files) => {
         if (files.length) void handleFileSelect({ target: { files } } as unknown as React.ChangeEvent<HTMLInputElement>);
       })
@@ -647,9 +766,20 @@ export function AddMomentModal({
           const fileIndex = currentFileCount + globalIndex;
 
           try {
-            const exif = await exifr.parse(file, ['Orientation']).catch(() => null);
-            const orientation = exif?.Orientation ?? 1;
-            const metadataResponse = await dashboardAPI.uploadImageWithMetadata(file, file.name, orientation);
+            // A video (Deepak 25 Nov 2026): uploaded as "+" → Video uploads it (purpose=moment, first 30 s kept).
+            const up = await uploadMomentFile(file, {
+              photo: async (f) => {
+                const exif = await exifr.parse(f, ['Orientation']).catch(() => null);
+                const orientation = exif?.Orientation ?? 1;
+                return dashboardAPI.uploadImageWithMetadata(f, f.name, orientation);
+              },
+              video: uploadPickedVideo,
+            });
+            if (up.kind === 'video') {
+              takeUploadedVideo(up.file, fileIndex, up.video, item.id);
+              return { file: up.file, success: true };
+            }
+            const metadataResponse = up.photo;
 
             console.log(`EXIF response for ${file.name}:`, metadataResponse);
 
@@ -722,6 +852,7 @@ export function AddMomentModal({
             ));
             setUploadErrors(prev => ({ ...prev, [fileIndex]: error instanceof Error ? error.message : 'Upload failed' }));
             setUploadedFilesCount(prev => prev + 1);
+            if (momentUploadKind(file) === 'video') noteVideo(file);
             if (file.type.startsWith('image/') && !isHeicFile(file)) {
               const reader = new FileReader();
               reader.onloadend = () => {
@@ -1017,7 +1148,7 @@ export function AddMomentModal({
       if (failedIndex !== -1) {
         const reason = uploadErrors[failedIndex];
         console.error('Photo upload failed:', { fileName: formData.files[failedIndex]?.name, reason });
-        toast.error(`Photo failed to upload: ${reason}. Please remove it and try again.`);
+        toast.error(momentUploadFailedMessage(formData.files[failedIndex], reason));
         return;
       }
       const stillUploading = formData.files.some((_, index) => !uploadedS3Urls[index]);
@@ -1350,7 +1481,7 @@ export function AddMomentModal({
                 <input
                   type="file"
                   multiple
-                  accept={IMAGE_ACCEPT}
+                  accept={MEDIA_ACCEPT}
                   onChange={handleFileSelect}
                   className="hidden"
                   id="file-upload"
@@ -1560,7 +1691,7 @@ export function AddMomentModal({
                     <input
                       type="file"
                       multiple
-                      accept={IMAGE_ACCEPT}
+                      accept={MEDIA_ACCEPT}
                       onChange={handleFileSelect}
                       className="hidden"
                       id="file-upload-more"
@@ -1644,7 +1775,9 @@ export function AddMomentModal({
                         onClick={() => setSelectedImageIndex(index)}
                         className={boxClass}
                       >
-                        {previewSrc && (!isHeicIndexed || uploadedS3Urls[index]) ? (
+                        {momentUploadKind(file) === 'video' && (videoMeta.get(file)?.url || uploadedS3Urls[index]) ? (
+                          <MomentVideoThumb src={uploadedS3Urls[index] || videoMeta.get(file)?.url || ''} poster={videoMeta.get(file)?.poster || videoPosterUrl(uploadedS3Urls[index]) || undefined} label={file.name} />
+                        ) : previewSrc && (!isHeicIndexed || uploadedS3Urls[index]) ? (
                           <img
                             src={previewSrc}
                             alt={`Preview ${index + 1}`}
@@ -1675,6 +1808,17 @@ export function AddMomentModal({
                     );
                   })}
                 </div>
+                {(() => {
+                  // "+" → Video's note (P5) for a picked video longer than 30 s; named when more than one file is picked.
+                  const long = formData.files.filter((f) => momentUploadKind(f) === 'video' && momentVideoNote(videoMeta.get(f)?.duration));
+                  if (!long.length) return null;
+                  const note = momentVideoNote(videoMeta.get(long[0])?.duration);
+                  return (
+                    <p className="mt-2 text-xs text-gray-500" data-testid="add-moment-video-note">
+                      {totalImagesCount > 1 ? `${long.map((f) => f.name).join(', ')}: ${note}` : note}
+                    </p>
+                  );
+                })()}
 
               </div>
             )}

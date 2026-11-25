@@ -334,7 +334,7 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
         ) : isVideoUrl(currentImage.src) ? (
           // A video moment (Storeel "+" → Video, P5 24 Nov 2026): its first frame and a play mark; a tap opens it.
           <div className="relative w-full h-full" data-testid="published-moment-video">
-            <VideoThumbnail src={currentImage.src} className="w-full h-full object-cover" />
+            <VideoThumbnail poster src={currentImage.src} className="w-full h-full object-cover" />
             <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
               <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm"><Play className="ml-0.5 h-6 w-6 text-white" /></span>
             </span>
