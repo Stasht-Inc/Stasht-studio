@@ -124,8 +124,8 @@ export function VerificationMethods({ domain }: { domain: CatalogueDomain }) {
   if (domain.has_widget) {
     options.push({
       key: 'widget',
-      title: 'your Contact Us widget',
-      body: <p className="text-sm text-gray-600 mt-1">If your Stasht Contact Us widget is already on your homepage, there's nothing to add.</p>,
+      title: 'your Front Desk widget',
+      body: <p className="text-sm text-gray-600 mt-1">If your Stasht Front Desk widget is already on your homepage, there's nothing to add.</p>,
     });
   }
   options.push({

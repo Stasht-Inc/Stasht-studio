@@ -19,7 +19,7 @@ const DEFAULT_SUGGESTIONS = [
   'How do I create a new campaign?',
   'How do I invite a team member?',
   'How do I set up a property?',
-  'How do I embed the contact widget?',
+  'How do I embed Front Desk?',
 ];
 
 // A note from Alvin that only lives in this browser (network errors, the daily limit).

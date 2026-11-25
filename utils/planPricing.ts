@@ -96,8 +96,8 @@ export const PLAN_FEATURES: Record<PricedPlan, string[]> = {
     'Leads Manager',
     'Moderation Tool',
     'Add Properties',
-    'Contact Us Widget',
-    'Website Catalogue\n(up to 500 products)',
+    'Front Desk',
+    'Store Front\n(up to 500 products)',
   ],
 };
 

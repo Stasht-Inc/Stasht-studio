@@ -9,7 +9,7 @@ export interface LeadViaInput {
 /** Text for a lead's "Via" line: its campaign, the website widget, the newsletter list it came from, or a direct message. */
 export function leadViaText(lead: LeadViaInput): string {
   if (lead.story?.title) return `Via: ${lead.story.title}`;
-  if (lead.source === 'widget') return 'Website widget';
+  if (lead.source === 'widget') return 'Front Desk';
   const list = lead.source_list?.name?.trim();
   return list ? `List: ${list}` : 'Direct message';
 }

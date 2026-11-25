@@ -115,7 +115,7 @@ export default function AlvinIntroPopover({ user, onTry, onDone }: { user: unkno
         </div>
         <p id="alvin-intro-body" aria-live="polite" className="mt-[10px] text-[12.25px] leading-[19px] text-[#4a5565]">
           Ask Alvin anything about Stasht and get step-by-step help. Alvin can also set things up for you, like a property, a
-          campaign or your Contact Us widget, and read files you drop into the chat.
+          campaign or your Front Desk, and read files you drop into the chat.
         </p>
         <div className="mt-[12px] flex items-center gap-[8px]">
           <button

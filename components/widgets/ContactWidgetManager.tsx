@@ -1441,7 +1441,7 @@ export function ContactWidgetManager({
               <MessageSquare className="w-6 h-6 text-white" aria-hidden="true" />
             </div>
             <div>
-              <h2 id={titleId} className="text-lg font-bold text-gray-900">Contact Us Widget</h2>
+              <h2 id={titleId} className="text-lg font-bold text-gray-900">Front Desk</h2>
               <p className="text-sm text-gray-500 mt-0.5 leading-snug">
                 A chat-style contact form for your own website. Leads land in your Leads inbox.
               </p>
@@ -1534,7 +1534,7 @@ export function ContactWidgetManager({
                 >
                   <MessageSquare className="w-7 h-7 text-white" aria-hidden="true" />
                 </div>
-                <h4 className="text-lg font-bold text-gray-900">Create your first Contact Us widget</h4>
+                <h4 className="text-lg font-bold text-gray-900">Create your first Front Desk widget</h4>
                 <p className="text-sm text-gray-500 mt-1.5 max-w-md mx-auto">
                   Pick your colors and greeting, paste one line of code on your website, and new enquiries arrive in your Leads inbox.
                 </p>

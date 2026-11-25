@@ -29,14 +29,14 @@ export interface ConnectorCardOverride {
 export const CONNECTORS: ConnectorDef[] = [
   {
     id: 'contact-widget',
-    name: 'Contact Us Widget',
+    name: 'Front Desk',
     category: 'Website Lead Capture',
-    description: 'Capture leads straight from your own website with a chat-style Contact Us widget.',
+    description: 'Capture leads straight from your own website with a chat-style Front Desk.',
     features: ['Customizable color, agent name, and greeting', 'Leads land in your Leads inbox', 'One-line install'],
   },
   {
     id: 'website-catalogue',
-    name: 'Website Catalogue',
+    name: 'Store Front',
     category: 'Connect your website',
     description: 'Import the products, vehicles or properties from your own website, keep them in sync every night, and build campaigns from them in a few clicks.',
     features: ['Works with most store and listing websites', 'Your items, synced nightly', 'Build campaigns from your items'],
