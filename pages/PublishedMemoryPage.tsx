@@ -17,6 +17,7 @@ import { PdfThumbnail } from "../components/PdfThumbnail";
 import MemoryCard from "../components/MemoryCard";
 import { isCarCampaign } from "../utils/memoryUtils";
 import { displayWebsite } from "../utils/displayUrl";
+import { addMomentBarLook } from '../utils/addMomentBar';
 import RequestMomentModal from "../components/RequestMomentModal";
 import CarPhotoViewer from '../components/CarPhotoViewer';
 import { toast, Toaster } from "sonner";
@@ -1606,6 +1607,8 @@ export default function PublishedMemoryPage() {
   const publishedForGuests = publishedValue === undefined || publishedValue === null || [1, 2, 3].includes(Number(publishedValue));
   const acceptsGuestMoments = memoryData?.qr_access === true || (offersGuestMoments && publishedForGuests);
   const addMomentBarOn = !viewOnly && !isEmbedded && acceptsGuestMoments && !!memoryData?.id;
+  // The bar wears the owner's "Share Request a Moment" button text and colours (Chris, 25 Nov 2026).
+  const addMomentBar = addMomentBarLook(memoryData?.widgets);
   // While that bar shows, an owner's "Share a Moment" button (a CTA saved as request_moment) would be a second
   // copy of it (Chris, 31 Oct): leave those out. They still show where the bar doesn't (view-only, iframes).
   const publishedWidgets = (memoryData?.widgets || [])
@@ -3989,10 +3992,11 @@ export default function PublishedMemoryPage() {
               ref={addMomentButtonRef}
               type="button"
               onClick={() => { formFromBarRef.current = true; openRequestMoment(endOfTimelinePostId(publishedTimelineItems)); }}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#6C60FF] text-base font-semibold text-white transition-colors hover:bg-[#5B52FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF] focus-visible:ring-offset-2"
+              className={`flex h-12 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF] focus-visible:ring-offset-2 ${addMomentBar.buttonColor ? 'transition-opacity hover:opacity-90' : 'bg-[#6C60FF] transition-colors hover:bg-[#5B52FF]'} ${addMomentBar.textColor ? '' : 'text-white'}`}
+              style={{ backgroundColor: addMomentBar.buttonColor, color: addMomentBar.textColor }}
             >
-              <Camera className="h-5 w-5" aria-hidden="true" />
-              Add a moment
+              <Camera className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+              <span className="truncate">{addMomentBar.text}</span>
             </button>
           </div>
         </div>

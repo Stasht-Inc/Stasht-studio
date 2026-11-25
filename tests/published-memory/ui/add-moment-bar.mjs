@@ -27,7 +27,7 @@ const post = (id, n, over = {}) => ({
 function memory(posts) {
   return {
     id: 501, title: 'October Deals at Serpa', slug: 'october-deals', published: 1, user_id: 7, user: owner,
-    last_update_img: img(0), description: 'Our customers this month.', posts, linked_memories: [], widgets: [], unified_order: null,
+    last_update_img: img(0), description: 'Our customers this month.', posts, linked_memories: [], widgets: [], unified_order: null, guest_moments: true, // Chris 13 Nov: the bar needs Share Request a Moment (the API's guest_moments)
     category: { name: 'Automotive' }, tags: [], created_at: '2026-10-01 10:00:00',
   };
 }
@@ -252,6 +252,22 @@ try {
     expect(await barButton(vo.page).count() === 0, 'view-only: no bar');
     expect(await vo.page.getByRole('button', { name: 'Share a Moment' }).count() === 1, 'view-only: the owner\'s Share a Moment button is kept');
     await vo.context.close();
+
+    // Chris, 25 Nov 2026: the bar wears the owner's button text and colours.
+    const styled = { ...EMPTY, widgets: [cta(903, { mode: 'request_moment', title: '', buttonText: 'Send us your photo', buttonColor: '#0F766E', textColor: '#FDE68A' })] };
+    for (const width of [1280, 390]) {
+      const s = await open({ width, height: 900, memoryData: styled });
+      await s.page.waitForTimeout(800);
+      const btn = s.page.locator('[data-add-moment-bar] button');
+      expect((await btn.innerText()).trim() === 'Send us your photo', `${width}: bar uses the owner's text (got "${(await btn.innerText()).trim()}")`);
+      const look = await btn.evaluate((el) => { const cs = getComputedStyle(el); return { bg: cs.backgroundColor, fg: cs.color }; });
+      expect(look.bg === 'rgb(15, 118, 110)', `${width}: bar uses the owner's button colour (got ${look.bg})`);
+      expect(look.fg === 'rgb(253, 230, 138)', `${width}: bar uses the owner's text colour (got ${look.fg})`);
+      expect(await s.page.getByRole('button', { name: 'Send us your photo' }).count() === 1, `${width}: still one button, not two`);
+      expect(await noOverflow(s.page), `${width}: no sideways scroll`);
+      await shot(s.page, `${width}-10-owner-style`);
+      await s.context.close();
+    }
   }
 
   for (const width of [360, 375]) {
