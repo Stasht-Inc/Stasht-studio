@@ -8,6 +8,7 @@ import { dashboardAPI } from "../utils/authUtils";
 import ToneSelectionModal from "./ToneSelectionModal";
 import CountrySelect from "./CountrySelect";
 import { isPlausibleSplitPhone, splitPrefillPhone, splitTypedPhone, toE164 } from "../utils/phoneUtils";
+import { guestMomentLive } from '../utils/guestAuthor';
 
 /**
  * "Share Request a Moment" submission form.
@@ -40,7 +41,8 @@ export interface RequestMomentModalProps {
   prefillName?: string | null;
   prefillEmail?: string | null;
   prefillPhone?: string | null;
-  onSubmitted?: () => void;
+  /** live = the moment is on the campaign now (moderation off); false = waiting for the owner's approval. */
+  onSubmitted?: (live: boolean) => void;
   /** Where focus goes when the form closes (Radix's onCloseAutoFocus); default: back to what opened it. */
   onCloseAutoFocus?: (event: Event) => void;
   /** The printed QR code the public page was opened from (QR codes v2): sent with the submission (body qr). */
@@ -281,8 +283,9 @@ export default function RequestMomentModal({
         return;
       }
 
-      toast.success('Thanks! Your moment was submitted for review.');
-      onSubmitted?.();
+      const live = guestMomentLive(body);
+      toast.success(live ? 'Thanks! Your moment was added.' : 'Thanks! Your moment was submitted for review.');
+      onSubmitted?.(live);
       close();
     } catch {
       setSubmitError('Something went wrong. Please try again.');

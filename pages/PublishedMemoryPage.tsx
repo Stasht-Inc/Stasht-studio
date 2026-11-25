@@ -18,6 +18,7 @@ import MemoryCard from "../components/MemoryCard";
 import { isCarCampaign } from "../utils/memoryUtils";
 import { displayWebsite } from "../utils/displayUrl";
 import { addMomentBarLook } from '../utils/addMomentBar';
+import { withGuestAuthors } from '../utils/guestAuthor';
 import RequestMomentModal from "../components/RequestMomentModal";
 import CarPhotoViewer from '../components/CarPhotoViewer';
 import { toast, Toaster } from "sonner";
@@ -742,6 +743,8 @@ export default function PublishedMemoryPage() {
   const [enquireTarget, setEnquireTarget] = useState<{ postId: string; title: string } | null>(null);
   // Which post the submission should land after; null = top of the timeline.
   const [requestMomentAfterPostId, setRequestMomentAfterPostId] = useState<string | null>(null);
+  // Bumped after a visitor's moment goes straight on (moderation off): reloads the campaign quietly.
+  const [reloadKey, setReloadKey] = useState(0);
   // The "Add a moment" bar's button, and whether it opened the form: it is hidden while the form shows, so focus
   // is put back on it by hand when the form closes.
   const addMomentButtonRef = useRef<HTMLButtonElement>(null);
@@ -1089,7 +1092,8 @@ export default function PublishedMemoryPage() {
       }
 
       try {
-        setLoading(true);
+        // A reload after a visitor's submit (reloadKey > 0) is silent: no spinner, the page stays where it is.
+        if (reloadKey === 0) setLoading(true);
         console.log('Fetching published memory with slug:', slug);
 
         // Use access token from URL or manually entered token
@@ -1130,6 +1134,8 @@ export default function PublishedMemoryPage() {
           if (memory) {
             setMemoryData({
               ...memory,
+              // Visitors' moments show the visitor's name, not the owner's (Deepak 25 Nov 2026).
+              posts: withGuestAuthors(memory.posts),
               // Opened through a printed QR code that points here: visitors may add moments, published or not.
               qr_access: (memory?.qr_access ?? actualData?.qr_access ?? response.data?.qr_access) === true,
               // The owner added "Share Request a Moment" (+ chooser): the "Add a moment" bar shows (Chris, 13 Nov 2026).
@@ -1145,7 +1151,7 @@ export default function PublishedMemoryPage() {
             setRequiresToken(false);
             setTokenError('');
             // Track view count — fire and forget, don't block rendering
-            if (memory.id) {
+            if (memory.id && reloadKey === 0) {
               dashboardAPI.trackMemoryView(memory.id, qr, tokenToUse, !!storeelSendToken).catch(() => {});
             }
           } else {
@@ -1168,7 +1174,7 @@ export default function PublishedMemoryPage() {
     };
 
     fetchPublishedMemory();
-  }, [slug, accessToken, isAuthenticated, enteredAccessToken, qr]);
+  }, [slug, accessToken, isAuthenticated, enteredAccessToken, qr, reloadKey]);
 
   // Restore image modal state after login/signup redirect
   useEffect(() => {
@@ -4008,6 +4014,8 @@ export default function PublishedMemoryPage() {
         onOpenChange={setShowRequestMomentModal}
         memoryId={memoryData?.id}
         afterPostId={requestMomentAfterPostId}
+        // Moderation off: the new moment is on the campaign now — show it without a reload (Deepak 25 Nov 2026).
+        onSubmitted={(live) => { if (live) setReloadKey((k) => k + 1); }}
         variant="public"
         qr={qr}
         onCloseAutoFocus={(e) => {

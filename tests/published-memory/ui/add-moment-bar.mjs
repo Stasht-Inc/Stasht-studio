@@ -37,6 +37,9 @@ const EMPTY = memory([]);
 const failures = [];
 // What the form sent to /memories/submit-photo (the mock answers the upload and the submit).
 const submits = [];
+// Deepak 25 Nov 2026: moderation off → the answer says admin_approval 1 and the page reloads quietly to show it.
+let liveSubmit = null;
+let memoryFetches = 0;
 // A 1x1 PNG for the form's photo.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const pageErrors = [];
@@ -62,12 +65,16 @@ async function open({ width, height, memoryData = WITH_MOMENTS, query = '' }) {
     }
     if (url.pathname.startsWith('/pm-img/')) return route.fulfill({ contentType: 'image/svg+xml', body: svg(Number(url.pathname.match(/(\d+)/)?.[1] ?? 0)) });
     if (/^\/(sso-api|s3-proxy)(\/|$)/.test(url.pathname)) return route.abort('blockedbyclient');
-    if (url.pathname === '/api/react/published-memories') return route.fulfill({ json: { success: true, data: { memory: memoryData, order_by: 'asc' } } });
+    if (url.pathname === '/api/react/published-memories') {
+      memoryFetches++;
+      return route.fulfill({ json: { success: true, data: { memory: liveSubmit?.done ? liveSubmit.after : memoryData, order_by: 'asc' } } });
+    }
     if (url.pathname === '/api/react/public/upload-image-with-metadata') {
       return route.fulfill({ json: { success: true, data: { fileUrl: `${BASE}/pm-img/9.jpg`, location: null, capture_date: null, originalSizeMB: 0.01 } } });
     }
     if (url.pathname === '/api/react/memories/submit-photo') {
       submits.push(JSON.parse(route.request().postData() || 'null'));
+      if (liveSubmit) { liveSubmit.done = true; return route.fulfill({ json: { success: true, message: 'Photo submitted successfully', data: { id: 99, admin_approval: 1 } } }); }
       return route.fulfill({ json: { success: true, message: 'Submitted' } });
     }
     if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { success: true, data: [] } });
@@ -268,6 +275,24 @@ try {
       await shot(s.page, `${width}-10-owner-style`);
       await s.context.close();
     }
+  }
+
+  // Deepak 25 Nov 2026: moderation off — the guest's moment shows at once (no reload), under the guest's name.
+  for (const width of [1280, 390]) {
+    liveSubmit = { done: false, after: { ...WITH_MOMENTS, posts: [...WITH_MOMENTS.posts, post(15, 5, { after_post_id: 14, uploaded_name: 'Jamie Guest', user: owner })] } };
+    const g = await open({ width, height: 900 });
+    const before = memoryFetches;
+    await scrollToBottom(g.page, width);
+    await submitFromBar(g.page, `${width} live`);
+    await g.page.getByText('Thanks! Your moment was added.').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => failures.push(`${width}: "added" message`));
+    await g.page.getByText('5 moments').filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => failures.push(`${width}: timeline did not count the new moment`));
+    await scrollToBottom(g.page, width);
+    await g.page.getByText('Jamie Guest', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => failures.push(`${width}: guest moment did not appear without a reload`));
+    expect(memoryFetches === before + 1, `${width}: one quiet reload (fetches ${memoryFetches - before})`);
+    expect(await g.page.evaluate(() => performance.getEntriesByType('navigation').length) === 1, `${width}: no page navigation`);
+    await shot(g.page, `${width}-11-guest-live`);
+    await g.context.close();
+    liveSubmit = null;
   }
 
   for (const width of [360, 375]) {

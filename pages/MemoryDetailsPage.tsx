@@ -78,6 +78,7 @@ import ShopifyProductPicker, { ShopifyProduct } from "../components/ShopifyProdu
 import { CameraInterface } from "../components/CameraInterface";
 import { PurchaseCreditsModal } from "../components/PurchaseCreditsModal";
 import { InsufficientCreditsModal } from "../components/InsufficientCreditsModal";
+import { guestName } from '../utils/guestAuthor';
 import RequestMomentModal from "../components/RequestMomentModal";
 import CatalogRefreshBanner from "../components/CatalogRefreshBanner";
 import { catalogueAPI, type CatalogueItemDetail } from "../services/catalogueAPI";
@@ -833,10 +834,11 @@ function SharedPostCard({ post, index, memoryData, onImageClick, onCommentClick,
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2 flex-1">
             <div className="h-[30px] w-[30px] rounded-full overflow-hidden shrink-0 flex items-center justify-center bg-gradient-to-br from-[#6C60FF] to-purple-600 text-white text-sm font-medium relative">
-              {(post.user?.profile_image || memoryData?.user?.profile_image) && <img src={post.user?.profile_image || memoryData?.user?.profile_image} className="absolute inset-0 w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />}
-              <span>{(post.user?.name || memoryData?.user?.name)?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}</span>
+              {/* A visitor's moment (uploaded_name): their name and initials, never the owner's photo (Deepak 25 Nov 2026). */}
+              {!guestName(post) && (post.user?.profile_image || memoryData?.user?.profile_image) && <img src={post.user?.profile_image || memoryData?.user?.profile_image} className="absolute inset-0 w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />}
+              <span>{(guestName(post) || post.user?.name || memoryData?.user?.name)?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}</span>
             </div>
-            <p className="text-base font-medium text-gray-900">{post.user?.name || memoryData?.user?.name}</p>
+            <p className="text-base font-medium text-gray-900">{guestName(post) || post.user?.name || memoryData?.user?.name}</p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             {post.comments_count != null && <button onClick={(e) => { e.stopPropagation(); onCommentClick?.(post, index); }} className="flex items-center gap-1.5 text-base text-gray-600 hover:text-[#6C60FF] transition-colors"><MessageSquare className="w-5 h-5" /><span>{post.comments_count}</span></button>}
