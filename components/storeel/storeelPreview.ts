@@ -20,6 +20,8 @@ export interface StoreelPreviewInput {
   category?: string | null;
   /** The form's end date, YYYY-MM-DD (optional). */
   endDate?: string | null;
+  /** The campaign's YouTube videos (its youtube widgets): counted in "Timeline • N" (Chris, 26 Nov 2026). */
+  youtubeCount?: number;
 }
 
 export type StoreelCoverKind = 'photo' | 'video' | 'brand';
@@ -31,6 +33,7 @@ export interface StoreelPreviewModel {
   coverKind: StoreelCoverKind | null;
   /** The moment cards, with their place and date ready to show. */
   momentCards: PreviewMoment[];
+  /** "Timeline • N": the moment cards + YouTube videos, a bare number (Chris, 26 Nov 2026: no word "moments"). */
   moments: string;
   author: string;
   initial: string;
@@ -91,7 +94,7 @@ export function storeelPreviewModel(input: StoreelPreviewInput, locale?: string)
     cover: photo || video || brand,
     coverKind: photo ? 'photo' : video ? 'video' : brand ? 'brand' : null,
     momentCards,
-    moments: momentsLabel(momentCards.length),
+    moments: String(momentCards.length + Math.max(0, Math.floor(Number(input.youtubeCount) || 0))),
     author: author || 'Username',
     initial: initialsOf(author),
     location: campaignLocation,

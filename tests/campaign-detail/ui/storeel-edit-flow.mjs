@@ -139,7 +139,7 @@ try {
     const mtext = (await flow(page).locator('#st-step-moments').textContent()) ?? '';
     expect(mtext.includes('3 moments') && mtext.includes('Moment 1') && mtext.includes('Moment 3'), `${tag}: step 2 lists the campaign's 3 moments`);
     const ptext = (await flow(page).getByTestId('storeel-preview').textContent()) ?? '';
-    expect(ptext.includes('3 moments'), `${tag}: the preview shows the campaign's 3 moments`);
+    expect(/Timeline\s*•\s*3(?!\d)/.test(ptext), `${tag}: the preview shows the campaign's 3 moments ("Timeline • 3", Chris 26 Nov 2026)`);
     expect(((await flow(page).locator('#st-step-send').textContent()) ?? '').includes('Optional — send it now or later from the campaign page.'), `${tag}: Send is open and optional`);
     // (The phone preview's own Continue scrolls the phone to its timeline — Chris 7 Nov — and is not a flow step.)
     expect(!(await flow(page).getByRole('button', { name: /^(Continue|Done)$/ }).evaluateAll((bs) => bs.filter((b) => !b.closest('[data-testid="storeel-preview"]')).length)), `${tag}: no Continue / Done`);

@@ -704,7 +704,7 @@ try {
       expect(await pageText(page, 'Oil').count() > 0, `${tag}: … the spec line under the title (its specifications)`);
       // Chris 20 Nov (point 15): the Buy link is a button, "Buy now" when no words were set.
       expect(await details.getByRole('link', { name: 'Buy now' }).filter({ visible: true }).first().getAttribute('href') === 'https://shop.example.ca/walnut-chair', `${tag}: … the buy link`);
-      expect(await details.getByText(/3 moments/).filter({ visible: true }).count() > 0, `${tag}: … its photos as the page's moments`);
+      expect(await details.getByText(/^\s*(•\s*)?3\s*$/).filter({ visible: true }).count() > 0, `${tag}: … its photos as the page's moments`);
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
       expect(fits, `${tag}: no sideways scroll`);
       for (const name of ['Edit', 'More actions', 'Back']) {
@@ -989,7 +989,7 @@ try {
       expect(vp && vp.body.variants[1].image_id === first && !('media' in vp.body), `${tag}: Blue's photo is saved as its image_id (${JSON.stringify(vp?.body?.variants?.map((v) => v.image_id))})`);
       // Save went back to the product page: both photos are its moments. Edit again for the rest.
       await page.waitForTimeout(800);
-      expect(!(await editor.count()) && await details.getByText(/2 moments/).filter({ visible: true }).count() > 0, `${tag}: Save → the product page with both photos`);
+      expect(!(await editor.count()) && await details.getByText(/^\s*(•\s*)?2\s*$/).filter({ visible: true }).count() > 0, `${tag}: Save → the product page with both photos`);
       await pageButton(page, 'Edit').click();
       await editor.getByLabel('Title', { exact: true }).waitFor({ timeout: 10000 });
       w.mediaReject = 'A product can have up to 20 photos.';
@@ -1322,7 +1322,7 @@ try {
       const ups = made.filter((c) => c.m === 'POST' && /^\/products\/\d+\/media$/.test(c.p));
       expect(posts.length === 1 && posts[0].body.currency === 'EUR', `${tag}: one POST /products, currency EUR (${posts.length})`);
       expect(ups.length === 2 && w.uploads.map((u) => u.name).join(',') === 'green.png,red.png', `${tag}: then the 2 photos upload in their order (${w.uploads.map((u) => u.name)})`);
-      expect(await pageHeading(page, 'Linen Cushion').isVisible() && await details.getByText(/2 moments/).filter({ visible: true }).count() > 0 && await toastText(page, 'Saved.').isVisible(), `${tag}: … the product page shows the product with its 2 photos, "Saved."`);
+      expect(await pageHeading(page, 'Linen Cushion').isVisible() && await details.getByText(/^\s*(•\s*)?2\s*$/).filter({ visible: true }).count() > 0 && await toastText(page, 'Saved.').isVisible(), `${tag}: … the product page shows the product with its 2 photos, "Saved."`);
       await page.screenshot({ path: `${OUT}/${tag}-07-created-details.png`, fullPage: true });
       await backToProducts(page);
       expect(await cards.filter({ hasText: 'Linen Cushion' }).count() === 1, `${tag}: … and its card is in the grid`);
