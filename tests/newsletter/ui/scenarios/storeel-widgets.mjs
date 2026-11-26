@@ -24,7 +24,7 @@ const CAMPAIGNS = [
   { id: 704, title: 'Lakeside cabin', last_update_img: IMG, posts_count: 3 },
 ];
 // DocuSign: never on Create (it signs a saved moment's document, so it stays on the campaign page — P1, 24 Nov 2026).
-const ALL = ['Moment', 'Call to Action', 'Share Request a Moment', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'AI Creator', 'Shopify Product'];
+const ALL = ['Add Media', 'Call to Action', 'Share Request a Moment', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'AI Creator', 'Shopify Product'];
 
 const flow = (page) => page.getByRole('dialog', { name: /^(Create|Edit) Campaign$/ });
 const preview = (page) => page.getByTestId('storeel-preview');
@@ -88,8 +88,8 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
 
     // ── 2. Moment → Add a Moment: Media tab, Campaigns (optional) under the upload ───────────────────────────────
     await tapPlus(page, 'Add a moment at the start');
-    await pick(page, 'Moment');
-    await page.getByRole('heading', { name: 'Add a Moment' }).waitFor();
+    await pick(page, 'Add Media');
+    await page.getByRole('heading', { name: 'Add Media' }).waitFor();
     await page.waitForTimeout(500);
     const sw = page.getByRole('radiogroup', { name: 'Add from' });
     expect(((await sw.textContent()) ?? '') === 'MediaProductsVehicles', `${tag}: tabs Media | Products | Vehicles (got ${await sw.textContent()})`);
@@ -137,8 +137,8 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
     expect(await inView(page, chooser(page)), `${tag}: the card's chooser is in the viewport`);
     expect(JSON.stringify(await labels(page)) === JSON.stringify(ALL), `${tag}: the card's Add a Moment opens the same chooser`);
     await page.screenshot({ path: `${process.env.NL_SHOTS || '/private/tmp/claude-501/newsletters-ui/shots'}/storeel-widgets-${tag}-03-card-chooser-viewport.png` });
-    await pick(page, 'Moment');
-    await page.getByRole('heading', { name: 'Add a Moment' }).waitFor();
+    await pick(page, 'Add Media');
+    await page.getByRole('heading', { name: 'Add Media' }).waitFor();
     await page.locator('#file-upload').setInputFiles([{ name: 'porch.png', mimeType: 'image/png', buffer: PNG }]);
     await page.waitForTimeout(1500);
     await page.getByRole('button', { name: /^Add all/ }).click();
@@ -189,8 +189,8 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
     for (const [opts, want, name] of [[{}, null, 'media-only'], [{ catalogue: true }, 'MediaProducts', 'products'], [{ cars: true }, 'MediaVehicles', 'vehicles']]) {
       const o = await openStoreel(open, width, height, createMockApi({ ...opts, existingCampaigns: CAMPAIGNS }));
       await tapPlus(o.page, 'Add a moment at the start');
-      await pick(o.page, 'Moment');
-      await o.page.getByRole('heading', { name: 'Add a Moment' }).waitFor();
+      await pick(o.page, 'Add Media');
+      await o.page.getByRole('heading', { name: 'Add Media' }).waitFor();
       await o.page.waitForTimeout(1200);
       const bar = o.page.getByRole('radiogroup', { name: 'Add from' });
       const got = (await bar.count()) ? await bar.textContent() : null;

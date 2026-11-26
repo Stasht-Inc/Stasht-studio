@@ -21,6 +21,7 @@ import { localDateISO } from '../utils/localDate';
 import SegmentedSwitch from './newsletters/SegmentedSwitch';
 import InventoryMomentPicker, { useInventorySources, type MomentInventory, type MomentSource } from './storeel/InventoryMomentPicker';
 import CampaignsMultiSelect from './storeel/CampaignsMultiSelect';
+import { addMediaWindow } from '../utils/addMediaWindow';
 import type { CampaignPick } from './storeel/lib/momentCampaigns';
 import { canUseHandlePicker, MEDIA_ACCEPT, PHOTO_READ_FAILED, pickFiles, readVideoDuration, UploadFileError } from '../utils/uploadFiles';
 import { momentVideoNote, uploadMomentVideo } from '../utils/momentVideo';
@@ -227,8 +228,11 @@ export function AddMomentModal({
   const [source, setSource] = useState<MomentSource>('media');
   const [pickedProducts, setPickedProducts] = useState<string[]>([]);
   const [pickedVehicles, setPickedVehicles] = useState<string[]>([]);
+  // Chris, 26 Nov 2026 (points 5, 8): opened from a campaign's "+" / Add Media (no `openOn`), this is just "Add Media" —
+  // photos or videos added into this campaign where the "+" was: no "Campaigns (optional)" list, no "Choose a Moment".
+  // Storeel step 2's "+ Campaigns" / "+ Products" (openOn, Chris 20 Nov I9) keep the Campaigns list. utils/addMediaWindow.ts
   // Media's "Campaigns (optional)" (Chris, 8 Nov 2026, point 2): link existing campaigns, where a campaign is being built.
-  const campaignsShown = Boolean(inventory?.campaigns) && !editPhotoData && !libraryMode;
+  const { title: windowTitle, showCampaigns: campaignsShown, showMomentPicker } = addMediaWindow({ libraryMode, editing: Boolean(editPhotoData), openOn, hasCampaigns: Boolean(inventory?.campaigns) });
   const [pickedCampaigns, setPickedCampaigns] = useState<CampaignPick[]>([]);
   const toggleCampaign = (c: CampaignPick) => setPickedCampaigns((prev) => (prev.some((x) => x.id === c.id) ? prev.filter((x) => x.id !== c.id) : [...prev, c]));
   // Chris, 8 Nov 2026: "Photos & Videos" → "Media" (one short label, so the three fit one row on phones too). Products /
@@ -1245,8 +1249,9 @@ export function AddMomentModal({
         mediaLibraryImagesData
       });
 
-      // Use selectedParentImageId if set, otherwise fall back to parentImageId prop
-      const finalParentImageId = selectedParentImageId || parentImageId;
+      // Use selectedParentImageId if set, otherwise fall back to parentImageId prop. With no "Choose a Moment" shown
+      // (Add Media, 26 Nov 2026) only the prop counts (the viewer's own moment, or none), never a stale earlier pick.
+      const finalParentImageId = showMomentPicker ? (selectedParentImageId || parentImageId) : parentImageId;
       console.log('🎯 AddMomentModal - Submitting with parentImageId:', finalParentImageId);
       // Use getter (ref-based) if available for fresh value, fallback to prop
       const freshAfterPostId = getInsertAfterPostId ? getInsertAfterPostId() : insertAfterPostId;
@@ -1437,7 +1442,7 @@ export function AddMomentModal({
             <div className="w-8 h-8 bg-[#7B68EE] rounded-full flex items-center justify-center">
               <Plus className="w-4 h-4 text-white" />
             </div>
-            <h2 className="text-[18px] md:text-lg font-semibold text-gray-900">Add a Moment</h2>
+            <h2 className="text-[18px] md:text-lg font-semibold text-gray-900">{windowTitle}</h2>
           </div>
           <button
             onClick={handleCancel}
@@ -1826,8 +1831,8 @@ export function AddMomentModal({
 
           {campaignsFirst ? null : campaignsBlock}
 
-          {/* Memory Hierarchy Section */}
-          {!libraryMode && memoryId && memoryTitle && (
+          {/* Memory Hierarchy Section ("Choose a Moment"): not in Add Media (Chris, 26 Nov 2026) */}
+          {showMomentPicker && !libraryMode && memoryId && memoryTitle && (
             <div>
               <label className="flex items-center gap-2 text-[14px] md:text-sm font-medium text-gray-700 mb-2">
                 <FileText className="w-4 h-4" />

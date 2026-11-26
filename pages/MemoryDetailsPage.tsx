@@ -8294,9 +8294,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               boxShadow: '0 2px 8px rgba(0,0,0,0.10), 0 4px 12px rgba(0,0,0,0.10)',
             }}
           >
-            {/* Option 1: Moment */}
+            {/* Option 1: Add Media — photos or videos (Chris, 26 Nov 2026, points 5, 8: one option, no separate Video) */}
             <button
               type="button"
+              data-widget-kind="moment"
               className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left"
               onClick={() => { setActivePlusDivider(null); insertAfterPostIdRef.current = afterPostId || null; insertMomentAtStartRef.current = momentInsertAtStart(afterPostId, place); setInsertAfterPostId(afterPostId || null); setIsAddMomentModalOpen(true); }}
             >
@@ -8308,23 +8309,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 </svg>
               </div>
               <div className="flex flex-col">
-                <span className="text-[14px] md:text-sm font-medium text-[#101828]">Moment</span>
-                <span className="text-[12px] md:text-xs text-[#6A7282]">Add a special moment</span>
-              </div>
-            </button>
-            {/* Option 1b: Video (P5, 24 Nov 2026) */}
-            <button
-              type="button"
-              data-widget-kind="video"
-              className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left"
-              onClick={() => { setActivePlusDivider(null); setVideoMomentAt({ afterPostId: afterPostId || null, atStart: momentInsertAtStart(afterPostId, place) }); }}
-            >
-              <div className="w-[32px] h-[32px] flex-shrink-0 rounded-[8.75px] flex items-center justify-center" style={{ background: 'rgba(240,253,250,0.4)' }}>
-                <Clapperboard className="w-[18px] h-[18px] text-[#009689]" strokeWidth={1.6} />
-              </div>
-              <div className="flex flex-col">
-                <span className="text-[14px] md:text-sm font-medium text-[#101828]">Video</span>
-                <span className="text-[12px] md:text-xs text-[#6A7282]">Upload or record a video</span>
+                <span className="text-[14px] md:text-sm font-medium text-[#101828]">Add Media</span>
+                <span className="text-[12px] md:text-xs text-[#6A7282]">Add photos or videos</span>
               </div>
             </button>
             {/* Option 2: Voice to Text */}
@@ -9240,7 +9226,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     </button>
                     {(currentUserRole === 'contributor' || currentUserRole === 'edit') && (
                       <Button size="sm" className="bg-[#6C60FF] hover:bg-[#5B52FF] text-white px-5 py-2.5 text-sm font-medium rounded-lg" onClick={() => setIsAddMomentModalOpen(true)}>
-                        <span className="flex items-center gap-1"><Plus className="w-4 h-4" />Add a Moment</span>
+                        <span className="flex items-center gap-1"><Plus className="w-4 h-4" />Add Media</span>
                       </Button>
                     )}
                   </div>
@@ -9791,8 +9777,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   </svg>
                 </div>
                 <div className="flex flex-col">
-                  <span className="text-[14px] font-semibold text-[#101828]">Add a Moment</span>
-                  <span className="text-[12px] text-[#6A7282]">Add a special moment</span>
+                  <span className="text-[14px] font-semibold text-[#101828]">Add Media</span>
+                  <span className="text-[12px] text-[#6A7282]">Add photos or videos</span>
                 </div>
               </button>
 
@@ -10309,7 +10295,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         className="bg-[#6C60FF] hover:bg-[#5B4FE8] text-white rounded-lg px-4"
       >
         <Plus className="w-4 h-4 mr-1" />
-        Add a Moment
+        Add Media
       </Button>
     )
   );
@@ -11092,7 +11078,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 disabled={isAddMomentModalOpen}
               >
                 <Plus className="w-4 h-4" />
-                <span>Add a Moment</span>
+                <span>Add Media</span>
               </Button>
             )}
             {/* Hide Edit button for Suggested category memories and read-only inventory */}
@@ -17408,8 +17394,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 </svg>
               </div>
               <div className="flex flex-col">
-                <span className="text-[14px] font-semibold text-[#101828]">Add a Moment</span>
-                <span className="text-[12px] text-[#6A7282]">Add a special moment</span>
+                <span className="text-[14px] font-semibold text-[#101828]">Add Media</span>
+                <span className="text-[12px] text-[#6A7282]">Add photos or videos</span>
               </div>
             </button>
 

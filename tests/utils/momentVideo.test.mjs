@@ -47,10 +47,9 @@ test('the upload reply gives the moment its video URL and size', () => {
   assert.equal(MOMENT_VIDEO_ACCEPT, 'video/*,video/quicktime,.mov,.mp4,.m4v');
 });
 
-test('"Video" is offered right after Moment in every "+" chooser', () => {
+// Chris, 26 Nov 2026 (points 5, 8): one "Add Media" (photos or videos) replaced "Moment" + "Video" in every "+" chooser.
+test('"+" offers one "Add Media" (photos or videos), no separate Video', () => {
   const opts = addWidgetOptions({ docuSign: false, shopifyProduct: true });
-  assert.deepEqual(opts.slice(0, 2).map((o) => [o.kind, o.label, o.desc]), [
-    ['moment', 'Moment', 'Add a special moment'],
-    ['video', 'Video', 'Upload or record a video'],
-  ]);
+  assert.deepEqual([opts[0].kind, opts[0].label, opts[0].desc], ['moment', 'Add Media', 'Add photos or videos']);
+  assert.ok(!opts.some((o) => o.kind === 'video'));
 });
