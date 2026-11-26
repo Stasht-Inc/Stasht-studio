@@ -12,6 +12,7 @@ import { AddWidgetMenu, ADD_WIDGET_PANEL, type AddWidgetKind, type AddWidgetOpti
 import { WIDGET_END, WIDGET_PINNED, WIDGET_TOP, widgetsByAnchor, type PreviewCardButton, type PreviewWidget } from './lib/storeelWidgets';
 import PreviewWidgetCard from './PreviewWidgetCard';
 import { categoryDisplayName } from '../../utils/products';
+import { getCategoryColor } from '../../constants/mediaConstants';
 import { UserFallbackAvatar } from '../MemoryCard';
 import ProductCardButton from '../ProductCardButton';
 import { ProductEnquireButton, ProductPriceBadge } from '../ProductMomentParts';
@@ -23,7 +24,7 @@ import { VideoPoster } from '../VideoPoster';
  *
  * Chris, 6 Nov 2026 (point 2): a real PHONE SCREEN built to his Figma "Story Details - Cover" — the chosen phone's CSS
  * size (iPhone 15 by default; the small picker above it, remembered in this browser) scaled to fit the panel, with the
- * page scrolling inside it: a full-screen cover (Edit Cover / close chips, category and year pills, likes and comments,
+ * page scrolling inside it: a full-screen cover (Edit Cover / close chips, category and label pills, likes and comments,
  * the title, place and dates, the author), "Timeline • N moments" with Continue, then the moments as cards.
  *
  * Storeel flow v2 (4 Nov 2026): the timeline shows EVERY moment the campaign will have, in order, as the campaign
@@ -317,8 +318,10 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
       </div>
       <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: CARD_OVERLAP + 18 }}>
         <div className="flex h-[35px] items-center gap-[5px]">
-          {m.category ? <span data-testid="storeel-preview-category" className="flex h-full min-w-0 max-w-[60%] items-center rounded-lg bg-[#6C60FF] px-[9px] text-[12.5px] text-white"><span className="truncate">{categoryDisplayName(m.category)}</span></span> : null}
-          {m.year ? <span className="flex h-full items-center rounded-lg bg-[#FEC53D] px-[10px] text-[12.5px] font-medium text-gray-900">{m.year}</span> : null}
+          {/* The category in its own colour (the same everywhere: MemoryCard / MemoryDetailsPage), then the label in yellow
+              as the campaign page shows it (Chris, 26 Nov 2026: not the year). */}
+          {m.category ? <span data-testid="storeel-preview-category" className="flex h-full min-w-0 max-w-[60%] items-center rounded-lg px-[9px] text-[12.5px] text-white" style={{ backgroundColor: getCategoryColor(m.category) }}><span className="truncate">{categoryDisplayName(m.category)}</span></span> : null}
+          {m.label ? <span data-testid="storeel-preview-label" className="flex h-full min-w-0 max-w-[40%] items-center rounded-lg bg-[#FEC53D] px-[10px] text-[12.5px] font-medium text-gray-900"><span className="truncate">{m.label}</span></span> : null}
           <span aria-hidden="true" className="ml-auto flex flex-shrink-0 items-center gap-3 text-[13px]">
             <span className="flex items-center gap-1"><Heart className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
             <span className="flex items-center gap-1"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />0</span>

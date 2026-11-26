@@ -16,8 +16,10 @@ export interface StoreelPreviewInput {
   introVideo?: string | null;
   /** The brand: what the saved campaign page shows when there's no cover (storeelBrandImage). */
   brandImage?: string | null;
-  /** The category's name (the cover's purple pill). */
+  /** The category's name (the cover's category pill, in the category's colour). */
   category?: string | null;
+  /** The campaign's label (the cover's yellow pill, as the campaign page shows its sub_category). */
+  label?: string | null;
   /** The form's end date, YYYY-MM-DD (optional). */
   endDate?: string | null;
 }
@@ -36,9 +38,9 @@ export interface StoreelPreviewModel {
   initial: string;
   location: string;
   date: string;
-  /** The cover's pills (Chris's Figma, 6 Nov 2026): the category and the campaign's year. */
+  /** The cover's pills: the category and the campaign's label (Chris, 26 Nov 2026: the label, not the year). */
   category: string;
-  year: string;
+  label: string;
   /** The cover's dates: the start, or "start – end". */
   dateRange: string;
 }
@@ -97,7 +99,7 @@ export function storeelPreviewModel(input: StoreelPreviewInput, locale?: string)
     location: campaignLocation,
     date: campaignDate,
     category: String(input.category ?? '').trim(),
-    year: /^(\d{4})-\d{2}-\d{2}$/.exec((input.date ?? '').trim())?.[1] ?? '',
+    label: String(input.label ?? '').trim(),
     dateRange: campaignDate && endDate && endDate !== campaignDate ? `${campaignDate} – ${endDate}` : campaignDate,
   };
 }

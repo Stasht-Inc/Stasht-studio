@@ -525,6 +525,8 @@ export default function MemoryCard({
         borderRadius: '8px',
         backgroundColor: (category === 'Suggested' || suggestedCategory) ? '#ffffff' : finalCategoryColor,
         color: (category === 'Suggested' || suggestedCategory) ? '#6B7280' : '#ffffff',
+        // Chris, 26 Nov 2026: white text stays readable on light colours (lime / green) over a bright cover.
+        textShadow: (category === 'Suggested' || suggestedCategory) ? undefined : '0 1px 2px rgba(0,0,0,.35)',
         // Category / price badges are key information (Chris, 2026-09-21: "why is
         // category and badge so small… these are important") — 12px was too small.
         fontSize: '15px',

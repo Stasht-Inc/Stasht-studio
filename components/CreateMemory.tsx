@@ -62,6 +62,7 @@ import { postIdsAfterCreate, widgetAnchorPostId, type PreviewCardButton, type Pr
 import { failedWidgetsMessage, isPinnedPending, movePending, orderedPending, pendingCreateBodies, pendingMoves, pendingPreviewWidgets, resolveAnchor, type PendingWidget } from './storeel/lib/pendingWidgets';
 import StoreelWidgetEditors, { type SavedWidget, type WidgetEditorRequest } from './storeel/StoreelWidgetEditors';
 import VideoMomentDialog, { type VideoMomentValue } from './storeel/VideoMomentDialog';
+import LabelPicker from './storeel/LabelPicker';
 import { mediaAPI } from '../services/mediaAPI';
 import { useProductsStatus } from '../hooks/useProductsStatus';
 import { campaignPreviewMoments, linkedCampaignsMessage, type CampaignPick } from './storeel/lib/momentCampaigns';
@@ -342,7 +343,6 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
   // API data state
   const [apiCategories, setApiCategories] = useState<any[]>([]);
   const [apiLabels, setApiLabels] = useState<any[]>([]);
-  const [labelInput, setLabelInput] = useState('');
   const [apiFrequentCollaborators, setApiFrequentCollaborators] = useState<any[]>([]);
   const [apiRecentCollaborators, setApiRecentCollaborators] = useState<any[]>([]);
   const [apiProperties, setApiProperties] = useState<any[]>([]);
@@ -1269,7 +1269,6 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
         tags: [],
         collaborators: []
       });
-      setLabelInput('');
       setShowPropertyDropdown(false);
       setPropertySearch('');
       setMainPhotosArray([]);
@@ -3975,66 +3974,14 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
                     <Tag className="w-4 h-4 text-black" />
                     Labels <span className="text-gray-400 font-normal text-xs">(optional)</span>
                   </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={labelInput}
-                      onChange={(e) => setLabelInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          const trimmed = labelInput.trim();
-                          if (trimmed) {
-                            setFormData(prev => ({ ...prev, label: trimmed }));
-                            setLabelInput('');
-                          }
-                        }
-                      }}
-                      placeholder="Add a label..."
-                      className="flex-1 h-12 md:h-10 px-3 text-base md:text-sm bg-gray-50 border border-gray-200 rounded-md outline-none focus:border-gray-300 transition-colors"
+                  {/* Chris, 26 Nov 2026: one box like Category (pick, type to create, × to clear) — no Existing/Selected rows. */}
+                  <div className="create-memory-select">
+                    <LabelPicker
+                      value={formData.label}
+                      onChange={(next) => setFormData(prev => ({ ...prev, label: next }))}
+                      labels={apiLabels}
                     />
-                    <button
-                      type="button"
-                      disabled={!labelInput.trim()}
-                      onClick={() => {
-                        const trimmed = labelInput.trim();
-                        if (trimmed) {
-                          setFormData(prev => ({ ...prev, label: trimmed }));
-                          setLabelInput('');
-                        }
-                      }}
-                      className="px-4 h-12 md:h-10 text-base md:text-sm font-medium bg-white border border-gray-200 rounded-md hover:bg-gray-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      Add
-                    </button>
                   </div>
-                  {apiLabels.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 mt-2">
-                      <span className="text-xs text-gray-500 font-medium">Existing:</span>
-                      {apiLabels.map((lbl: any) => (
-                        <button
-                          key={lbl.id}
-                          type="button"
-                          onClick={() => setFormData(prev => ({ ...prev, label: prev.label === lbl.name ? '' : lbl.name }))}
-                          className={`px-3 py-1 text-xs rounded-full border border-[#FEC53D] text-black transition-colors ${
-                            formData.label === lbl.name ? 'ring-2 ring-offset-1 ring-[#FEC53D]' : ''
-                          }`}
-                          style={{ backgroundColor: '#FFD46033' }}
-                        >
-                          {lbl.name}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {formData.label && (
-                    <div className="flex items-center gap-1 mt-1">
-                      <span className="text-xs text-gray-500">Selected:</span>
-                      <span className="px-2 py-0.5 text-xs border border-[#FEC53D] text-black rounded-full font-medium" style={{ backgroundColor: '#FFD46033' }}>{formData.label}</span>
-                      <button type="button" onClick={() => setFormData(prev => ({ ...prev, label: '' }))} className="text-gray-400 hover:text-gray-600 ml-1">
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  )}
                 </div>
 
                 {/* Moderation (Chris, 7 Nov 2026, point 12): this campaign's own setting. Saved with the campaign. Only
@@ -4149,7 +4096,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
                 title: formData.title, moments: previewMoments,
                 location: formData.location, date: formData.date, authorName: user?.name,
                 // The cover's pills and dates (Chris's Figma, 6 Nov 2026).
-                category: formData.category === CURRENT_CATEGORY ? '' : formData.category, endDate: showEndDate ? formData.endDate : '',
+                category: formData.category === CURRENT_CATEGORY ? '' : formData.category, label: formData.label, endDate: showEndDate ? formData.endDate : '',
                 // The cover the saved campaign page will show: cover photo, intro video, else the brand.
                 coverPhoto: coverChoice.kind === 'photo' ? coverDisplayUrl : null,
                 introVideo: coverChoice.kind === 'video' ? coverDisplayUrl : null,

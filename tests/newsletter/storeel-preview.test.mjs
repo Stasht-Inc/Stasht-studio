@@ -86,15 +86,18 @@ test('the brand image is the one the campaign page falls back to', () => {
   assert.equal(storeelBrandImage({ viewType: 'personal', propertyImage: null, userAvatar: '' }), null);
 });
 
-// Chris, 6 Nov 2026 (point 2, Figma "Story Details - Cover"): the cover shows the category and year pills and the
-// campaign's dates (start – end when there is an end date).
-test('the cover pills: the category and the campaign year', () => {
-  const m = storeelPreviewModel({ ...base, category: '  Events ', date: '2025-02-12' }, 'en-US');
+// Chris, 6 Nov 2026 (point 2, Figma "Story Details - Cover"): the cover shows the category pill and the campaign's
+// dates (start – end when there is an end date). Chris, 26 Nov 2026: the yellow pill is the campaign's LABEL (as the
+// campaign page shows its sub_category), only when one is set — never the year from the date.
+test('the cover pills: the category and the label, not the year', () => {
+  const m = storeelPreviewModel({ ...base, category: '  Events ', label: ' Keepsakes ', date: '2025-02-12' }, 'en-US');
   assert.equal(m.category, 'Events');
-  assert.equal(m.year, '2025');
-  const none = storeelPreviewModel({ ...base, category: undefined, date: '' }, 'en-US');
+  assert.equal(m.label, 'Keepsakes');
+  assert.equal('year' in m, false, 'no year pill');
+  const none = storeelPreviewModel({ ...base, category: undefined, label: undefined, date: '2025-02-12' }, 'en-US');
   assert.equal(none.category, '');
-  assert.equal(none.year, '');
+  assert.equal(none.label, '', 'no label: no yellow pill, even with a date');
+  assert.equal(storeelPreviewModel({ ...base, label: '   ' }, 'en-US').label, '');
 });
 
 test('the cover dates: the start, or start – end', () => {

@@ -41,7 +41,7 @@ import { landingAfterSignIn, LANDING_PAGE } from './utils/landing';
 import { newAccountPlanPicker, phoneBarShowsAccountTools, showsAccountTools } from './utils/planGate';
 import { clearNewAccountFlag, newAccountFlagged, propertyViewIsStale } from './utils/accountState';
 import { mediaAPI, mediaTransformers, resetMediaCache } from './services/mediaAPI';
-import { canPickCategoryColor, initializeCategoryColors, syncCustomCategoryColors } from './utils/categoryColorManager';
+import { autoColorsToSave, canPickCategoryColor, getPersistentCategoryColor, initializeCategoryColors, setCustomCategoryColor, syncCustomCategoryColors } from './utils/categoryColorManager';
 import { useMemoriesRefreshProvider } from './hooks/useMemoriesRefresh';
 import { useInviteFlow } from './hooks/useInviteFlow';
 import { useQrInviteFlow } from './hooks/useQrInviteFlow';
@@ -80,6 +80,24 @@ import { cameraRollSession } from './utils/cameraRoll';
 console.log('🔗🔗🔗 [MagicLink GLOBAL] Capturing email param IMMEDIATELY on file load...');
 console.log('🔗 [MagicLink GLOBAL] window.location.href:', window.location.href);
 console.log('🔗 [MagicLink GLOBAL] window.location.search:', window.location.search);
+
+// Chris, 26 Nov 2026 ("Combine is red on my phone, green on my desktop"): automatic category colours are picked per
+// browser, so devices disagreed. Each own-account category with no saved colour gets this browser's automatic colour saved
+// on the web API (the 17 Nov colour picker's endpoint), so every device then reads it from custom_color. Once per category
+// per session, fire-and-forget: never blocks the page, failures are ignored (it is tried again next session).
+const autoColorsSaved = new Set<string>();
+function saveAutoCategoryColors(items: unknown[]): void {
+  try {
+    for (const { id, name, color } of autoColorsToSave(items, getPersistentCategoryColor, autoColorsSaved)) {
+      autoColorsSaved.add(id);
+      dashboardAPI.setCategoryColor(id, color)
+        .then((res) => { if (res?.success) setCustomCategoryColor(name, color); })
+        .catch(() => { /* ignored: the automatic colour still shows here */ });
+    }
+  } catch {
+    // never let this break loading the campaigns
+  }
+}
 
 const urlParams = new URLSearchParams(window.location.search);
 const emailParam = urlParams.get('collaborator');
@@ -3366,6 +3384,8 @@ function MainApp() {
             name: cat.name,
             color: cat.color
           })));
+          // Chris, 26 Nov 2026: the same category colour on every device — save this browser's automatic colours once.
+          if (!isPropertyFetch && !isPartialAdmin()) saveAutoCategoryColors(actualData.sidebar.categories.items);
 
           setCategories(apiCategories);
 

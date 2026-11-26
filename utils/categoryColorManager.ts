@@ -124,6 +124,38 @@ export function syncCustomCategoryColors(items: Array<{ name: string; custom_col
   if (changed) saveCustomColors();
 }
 
+/** Sidebar names that are never the owner's own category (fixed colours or not saveable). */
+const NOT_OWN_CATEGORY_NAMES = new Set(['shared with', 'shared', 'published', 'invites', 'suggested', 'personal', 'unassigned', 'shopify', 'cars', 'website catalogue']);
+
+export interface AutoColorToSave { id: string; name: string; color: string }
+
+/**
+ * Chris, 26 Nov 2026 ("Combine is red on my phone, green on my desktop"): an automatic colour is picked per browser, so
+ * each device could pick a different one. The own-account categories the web API offers a colour for (canPickCategoryColor)
+ * that have no saved colour yet (custom_color null) — with the colour this browser shows for them — to save once on the web
+ * API, so every device then gets the same one through custom_color. System categories and ones already done are skipped.
+ */
+export function autoColorsToSave(
+  items: ReadonlyArray<unknown> | null | undefined,
+  colorOf: (name: string) => string,
+  done: ReadonlySet<string> = new Set(),
+): AutoColorToSave[] {
+  const out: AutoColorToSave[] = [];
+  for (const raw of items ?? []) {
+    if (!canPickCategoryColor(raw)) continue;
+    const cat = raw as { id?: unknown; name?: unknown; custom_color?: unknown; is_owner?: unknown };
+    if (cat.custom_color || cat.is_owner === false) continue;
+    const id = String(cat.id);
+    const name = typeof cat.name === 'string' ? cat.name : '';
+    if (!name.trim() || NOT_OWN_CATEGORY_NAMES.has(name.trim().toLowerCase()) || SYSTEM_CATEGORY_COLORS[name]) continue;
+    if (done.has(id)) continue;
+    const color = String(colorOf(name) || '').toUpperCase();
+    if (!/^#[0-9A-F]{6}$/.test(color)) continue;
+    out.push({ id, name, color });
+  }
+  return out;
+}
+
 // Interface for stored color data
 interface StoredCategoryColors {
   [categoryName: string]: string;
