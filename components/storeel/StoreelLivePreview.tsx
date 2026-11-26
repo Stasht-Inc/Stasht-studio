@@ -25,7 +25,7 @@ import { VideoPoster } from '../VideoPoster';
  * Chris, 6 Nov 2026 (point 2): a real PHONE SCREEN built to his Figma "Story Details - Cover" — the chosen phone's CSS
  * size (iPhone 15 by default; the small picker above it, remembered in this browser) scaled to fit the panel, with the
  * page scrolling inside it: a full-screen cover (Edit Cover / close chips, category and label pills, likes and comments,
- * the title, place and dates, the author), "Timeline • N moments" with Continue, then the moments as cards.
+ * the title, place and dates, the author), "Timeline • N" with Continue, then the moments as cards.
  *
  * Storeel flow v2 (4 Nov 2026): the timeline shows EVERY moment the campaign will have, in order, as the campaign
  * page shows it: an uploaded photo / video, a Website Catalogue product (its moment, with its "View on website"
@@ -134,7 +134,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
   /** The account's product button colour (Chris 21 Nov 2026, R2-2), for a picked product whose own colour isn't known yet. */
   productButtonColor?: string | null;
 }) {
-  const m = storeelPreviewModel(input);
+  const m = storeelPreviewModel({ ...input, youtubeCount: (widgets ?? []).filter((w) => w.type === 'youtube').length });
   const widgetGroups = widgetsByAnchor(m.momentCards, widgets ?? []);
   const widgetStack = (key: string) => {
     const list = widgetGroups.get(key);
@@ -270,7 +270,7 @@ type Model = ReturnType<typeof storeelPreviewModel>;
 
 /**
  * The full-screen cover (Figma "Story Details - Cover"): the picture fills the phone's first screen; the details sit
- * at its bottom over a dark fade, ending with "Timeline • N moments" and the divider the first card follows.
+ * at its bottom over a dark fade, ending with "Timeline • N" and the divider the first card follows.
  */
 function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue }: {
   m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void;

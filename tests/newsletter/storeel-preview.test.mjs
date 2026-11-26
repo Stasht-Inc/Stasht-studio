@@ -9,6 +9,12 @@ test('momentsLabel counts moments', () => {
   assert.equal(momentsLabel(12), '12 moments');
 });
 
+test('"Timeline • N" counts the YouTube videos too (Chris, 26 Nov 2026)', () => {
+  const m = storeelPreviewModel({ title: 'x', moments: [PHOTO('a')], location: '', date: '', authorName: '', youtubeCount: 2 }, 'en-US');
+  assert.equal(m.moments, '3');
+  assert.equal(storeelPreviewModel({ title: 'x', moments: [PHOTO('a')], location: '', date: '', authorName: '', youtubeCount: -1 }, 'en-US').moments, '1');
+});
+
 test('initialsOf takes the first letter', () => {
   assert.equal(initialsOf('samantha smith'), 'S');
   assert.equal(initialsOf('  '), 'U');
@@ -20,7 +26,7 @@ test('an empty form shows placeholders', () => {
   assert.equal(m.title, '');
   assert.equal(m.cover, null);
   assert.equal(m.coverKind, null);
-  assert.equal(m.moments, '0 moments');
+  assert.equal(m.moments, '0'); // Chris, 26 Nov 2026: "Timeline • N", no word moments
   assert.deepEqual(m.momentCards, []);
   assert.equal(m.author, 'Username');
   assert.equal(m.location, '');
@@ -37,7 +43,7 @@ test('a filled form shows its own title, every moment (in order), place and date
   // Chris, 4 Nov 2026: the first photo is NOT the cover (the saved campaign page doesn't use it either).
   assert.equal(m.cover, null);
   assert.deepEqual(m.momentCards.map((c) => c.key), ['photo-a', 'photo-b']);
-  assert.equal(m.moments, '2 moments');
+  assert.equal(m.moments, '2');
   // A moment's own date (else the campaign's), in the person's language.
   assert.equal(m.momentCards[0].date, 'Jul 4, 2026');
   assert.equal(m.momentCards[1].date, 'Oct 1, 2026');

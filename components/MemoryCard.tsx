@@ -8,6 +8,7 @@ import { userDisplayUtils } from "../utils/authUtils";
 import CampaignCover from "./ui/CampaignCover";
 import { categoryDisplayName } from "../utils/products";
 import { videoPosterUrl } from "../utils/videoPoster";
+import { cardCountBadge } from "../utils/cardCountBadge";
 
 const isVideoUrl = (url?: string): boolean => {
   if (!url) return false;
@@ -241,7 +242,7 @@ interface MemoryCardProps {
   property?: { id: number; name: string }; // Property data if memory belongs to a property
   properties?: { id: number; name: string }[]; // All properties this memory belongs to
   published?: number; // Publication status: 1 = Public, 2 = View Only, 3 = Private
-  countLabel?: string; // Override "moments" label (e.g. "stories")
+  countLabel?: string; // What the count counts, when it isn't a campaign's moments (e.g. "campaigns"); none → the bare number
   isEditMode?: boolean;
   isSelected?: boolean;
   onSelectToggle?: () => void;
@@ -286,7 +287,7 @@ export default function MemoryCard({
   property,
   properties,
   published,
-  countLabel = 'moments',
+  countLabel = '',
   isEditMode = false,
   isSelected = false,
   onSelectToggle,
@@ -712,7 +713,7 @@ export default function MemoryCard({
           {/* Moments Count Badge */}
           {imagesCount > 0 && !fitHideCount && (
             <>
-              {/* Desktop: "X moments" text badge */}
+              {/* Desktop: the count — a bare number for a campaign (Chris, 26 Nov 2026), else "X campaigns" */}
               <div
                 className="hidden md:flex shadow-md items-center gap-1.5 bg-white"
                 style={{
@@ -724,7 +725,7 @@ export default function MemoryCard({
                   lineHeight: '16px'
                 }}
               >
-                {imagesCount} {imagesCount === 1 ? countLabel.replace(/s$/, '') : countLabel}
+                {cardCountBadge(imagesCount, countLabel)}
               </div>
               {/* Mobile: compact clock icon + number */}
               <div

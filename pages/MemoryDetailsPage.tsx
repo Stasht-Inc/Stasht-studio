@@ -110,6 +110,7 @@ import { isPinnedCta, isTimelineCta } from "../utils/timelineWidgets";
 import { addSlotAfter, applyInsertPlace, collaboratorAddWidgetOptions, slotWidgetRanks, type InsertPlace, type SlotWidget } from "../utils/timelineAddSlots";
 import { applyWidgetMove, widgetMoveTarget } from "../utils/widgetMove";
 import { categoryDisplayName } from "../utils/products";
+import { darkenStatusBar } from "../utils/darkStatusBar";
 import { canUseHandlePicker, convertHeicToJpeg, coverVideoTooLongMessage, ensureInMemory, HEIC_CONVERT_FAILED, IMAGE_ACCEPT, isHeicFile, isImageFile, isVideoFile, MEDIA_ACCEPT, PHOTO_READ_FAILED, pickFiles, prepareImageForUpload, readVideoDuration, UploadFileError } from "../utils/uploadFiles";
 const samanthaAvatar = 'https://images.unsplash.com/photo-1494790108755-2616b612b5bc?w=100&h=100&fit=crop';
 
@@ -1865,6 +1866,24 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     console.log('❌ User is not a collaborator');
     return null;
   }, [user, apiMemoryData]);
+
+  // Phones (Chris, 26 Nov 2026, point 7: "Why is this not all black on top?"): while this page is open on a phone, black
+  // behind the status bar — theme-color + page background (utils/darkStatusBar.ts) — so the dark cover runs to the very
+  // top like the app; put back on leaving / widening. Not the shared (contributor / viewer) layout: a light search bar
+  // sits above its cover.
+  const darkTopShared = forceSharedView || currentUserRole === 'contributor' || currentUserRole === 'viewer' || currentUserRole === 'edit' || currentUserRole === 'view';
+  useEffect(() => {
+    if (darkTopShared || typeof window === 'undefined' || !window.matchMedia) return;
+    const phone = window.matchMedia('(max-width: 767px)');
+    let restore: (() => void) | null = null;
+    const apply = () => {
+      if (phone.matches && !restore) restore = darkenStatusBar(document);
+      else if (!phone.matches && restore) { restore(); restore = null; }
+    };
+    apply();
+    phone.addEventListener?.('change', apply);
+    return () => { phone.removeEventListener?.('change', apply); restore?.(); };
+  }, [darkTopShared]);
 
   // Log currentUserRole whenever it changes
   useEffect(() => {
@@ -4949,7 +4968,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   sortedTimelinePostsRef.current = sortedTimelinePosts;
   // "N moments" in the Timeline header should count linked memories (incl. car listings) too,
   // not just this memory's own posts — otherwise a memory made entirely of linked items shows 0.
-  const totalMomentsCount = sortedTimelinePosts.length + (apiMemoryData?.linked_memories?.length || 0);
+  // + the timeline's YouTube videos (visible, approved — the same as a campaign card's count: Chris, 26 Nov 2026).
+  const totalMomentsCount = sortedTimelinePosts.length + (apiMemoryData?.linked_memories?.length || 0) + youtubeWidgets.length;
 
   // Client-side search: find which posts contain the active search query (plain value, no hook)
   const searchMatchIndices: number[] = activeSearchQuery.trim()
@@ -8902,7 +8922,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     const sharedSortedPosts = sharedSortOrder === 'desc' ? [...sharedPostsWithSubs].reverse() : sharedPostsWithSubs;
     const sharedFilteredPosts = sharedSearchQuery ? sharedSortedPosts.filter((p: any) => { const q = sharedSearchQuery.toLowerCase(); return (p.description||'').toLowerCase().includes(q)||(p.title||'').toLowerCase().includes(q)||(p.location||'').toLowerCase().includes(q); }) : sharedSortedPosts;
     // Same reasoning as the owner view's totalMomentsCount — count linked memories too.
-    const sharedTotalMomentsCount = sharedFilteredPosts.length + (apiMemoryData?.linked_memories?.length || 0);
+    const sharedTotalMomentsCount = sharedFilteredPosts.length + (apiMemoryData?.linked_memories?.length || 0) + youtubeWidgets.length;
 
     // Linked memories — shared-with view must render these too (interleaved with posts per unified_order).
     const sharedLinkedMemories = (apiMemoryData?.linked_memories || []);
@@ -9102,7 +9122,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           )}
           <div className="relative px-4 pb-4 -mt-[18rem] space-y-4 z-30">
             <div className="flex items-center justify-between">
-              <div className="text-white text-lg"><span className="font-semibold">Timeline</span><span className="mx-2 text-white/70">•</span><span className="text-white/80">{sharedTotalMomentsCount} moments</span></div>
+              <div className="text-white text-lg"><span className="font-semibold">Timeline</span><span className="mx-2 text-white/70">•</span><span className="text-white/80">{sharedTotalMomentsCount}</span></div>
               <button className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg shadow-sm flex-shrink-0" onClick={() => { const el = sharedMobileCardRefs.current[0]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Continue</button>
             </div>
             {sharedCanAdd && renderPlusDivider('shared-mobile-top', undefined, { atStart: true }, true)}{/* Chris, 12 Nov 2026: a "+" after every item */}
@@ -9269,7 +9289,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   </div>
                   <div className="bg-transparent rounded-xl border border-gray-100 flex-1 flex flex-col overflow-hidden">
                     <div className="flex items-center justify-between pb-4 mb-4 border-b" style={{ borderColor: '#BFBFBF' }}>
-                      <div><h3 className="font-semibold text-gray-900 text-lg">Timeline</h3><p className="text-base text-gray-500">{sharedTotalMomentsCount} moments</p></div>
+                      <div><h3 className="font-semibold text-gray-900 text-lg">Timeline <span className="font-normal text-gray-500">&#8226; {sharedTotalMomentsCount}</span></h3></div>
                       <div className="flex items-center gap-2">
                         <button className="flex items-center justify-center w-9 h-9 bg-white border border-gray-200 rounded-lg hover:bg-gray-50" onClick={() => setSharedSortOrder(sharedSortOrder === 'desc' ? 'asc' : 'desc')}>
                           <svg width="16" height="16" viewBox="0 0 14 14" fill="none" className={`transition-transform duration-200 ${sharedSortOrder === 'asc' ? 'rotate-180' : ''}`}><path d="M1.75 9.33337L4.08333 11.6667L6.41667 9.33337" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/><path d="M4.08331 11.6667V2.33337" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/><path d="M6.41669 2.33337H12.25" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/><path d="M6.41669 4.66663H10.5" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/><path d="M6.41669 7H8.75002" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -9513,7 +9533,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     </div>
                     <div className="relative z-10 space-y-6 -mt-48 px-4 mx-2">
                       <div className="flex items-center justify-between rounded-2xl">
-                        <div className="text-white text-lg"><span className="font-semibold">Timeline</span><span className="mx-2 text-white">•</span><span className="text-white">{sharedTotalMomentsCount} moments</span></div>
+                        <div className="text-white text-lg"><span className="font-semibold">Timeline</span><span className="mx-2 text-white">•</span><span className="text-white">{sharedTotalMomentsCount}</span></div>
                         <button className="px-4 py-2 bg-gray-100 text-gray-800 text-base font-medium rounded-lg hover:bg-gray-200" onClick={() => { const el = sharedDesktopCardRefs.current[0]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Continue</button>
                       </div>
                       {/* "+" at the top and after every moment (Chris, 9 Nov 2026, point 5 — moved here from the left list) */}
@@ -11267,7 +11287,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <TabsContent value="overview" className="flex-1 outline-none m-0 p-0 -mx-[14px] md:mx-0">
               {/* MOBILE: Cover Image - visible on mobile/tablet only */}
-              <div className="lg:hidden" ref={mobileCoverRef}>
+              {/* Phones: full-bleed, edge to edge whatever the page's side margins (Chris, 26 Nov 2026, point 7: "why is there
+                  a white border?") — 50% of the column − half the screen pulls it back to the screen's left edge. */}
+              <div className="lg:hidden max-md:w-screen max-md:max-w-none max-md:ml-[calc(50%-50vw)]" ref={mobileCoverRef} data-campaign-cover-phone>
                 {/* Memory Wallpaper */}
                 <div>
                   <div className="relative md:rounded-2xl overflow-hidden md:shadow-lg bg-white">
@@ -11927,7 +11949,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               {productPhotosHidden ? <span className="font-bold text-white">Details</span> : <>
                               <span className="font-bold text-white">Timeline</span>
                               <span className="mx-2 text-white/70">&#8226;</span>
-                              <span className="text-white/90">{totalMomentsCount} moments</span>
+                              <span className="text-white/90">{totalMomentsCount}</span>
                               </>}
                             </div>
                             <div className="flex items-center gap-2">
@@ -12366,7 +12388,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   <div className={`${productPhotosHidden ? 'hidden' : 'flex'} items-center justify-between pb-4 mb-4 border-b`} style={{ borderColor: '#BFBFBF' }}>
                     <div className="flex items-center gap-2">
                       <h3 className="font-semibold text-gray-900 text-lg">Timeline</h3>
-                      <span className="text-base text-gray-500">{totalMomentsCount} moments</span>
+                      <span className="text-base text-gray-500">&#8226; {totalMomentsCount}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       {/* Share Button */}
@@ -13449,7 +13471,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           <div className="text-lg">
                             <span className="font-semibold text-white">Timeline</span>
                             <span className="mx-2 text-white">•</span>
-                            <span className="text-white">{totalMomentsCount} moments</span>
+                            <span className="text-white">{totalMomentsCount}</span>
                           </div>
                         </div>
                         {/* "+" at the top (Chris, 9 Nov 2026, point 5 — moved here from the left list's Introduction) */}
