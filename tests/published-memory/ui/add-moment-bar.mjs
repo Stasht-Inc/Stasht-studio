@@ -96,6 +96,24 @@ async function shot(page, file) {
 
 const barButton = (page) => page.getByRole('button', { name: 'Add a moment', exact: true });
 
+/** Chris, 26 Nov 2026: on a phone the bar is tucked away while the cover fills the screen. Checks that, then scrolls a
+ *  little way (the cover partly off screen) so the bar slides up. Desktop: nothing to do. */
+async function revealOnPhone(page, label) {
+  const vw = await page.evaluate(() => window.innerWidth);
+  if (vw >= 1024) return;
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(400);
+  const hidden = await page.evaluate(() => document.querySelector('[data-add-moment-bar]')?.getAttribute('data-revealed'));
+  expect(hidden === 'false', `${label}: bar hidden on the cover (revealed=${hidden})`);
+  await page.screenshot({ path: `${OUT}/${label.replace(/\W+/g, '-')}-cover-no-bar.png` });
+  expect(!(await barButton(page).isVisible()) || (await page.evaluate(() => getComputedStyle(document.querySelector('[data-add-moment-bar]')).opacity)) === '0', `${label}: bar not showing on the cover`);
+  await page.evaluate(() => window.scrollTo(0, Math.round(window.innerHeight * 0.3)));
+  await page.waitForTimeout(500);
+  const shown = await page.evaluate(() => document.querySelector('[data-add-moment-bar]')?.getAttribute('data-revealed'));
+  expect(shown === 'true', `${label}: bar appears once scrolled (revealed=${shown})`);
+  await page.screenshot({ path: `${OUT}/${label.replace(/\W+/g, '-')}-scrolled-bar.png` });
+}
+
 /** The bar is on screen, fixed, flush with the bottom of the viewport. Returns the bar's top edge. */
 async function barAtBottom(page, label) {
   const button = barButton(page);
@@ -162,6 +180,7 @@ try {
   for (const [width, height] of [[1280, 900], [390, 844]]) {
     const tag = String(width);
     const { page, context } = await open({ width, height });
+    await revealOnPhone(page, `${tag} top`);
     await barAtBottom(page, `${tag} top`);
     if (width < 1024) expect(await noOverflow(page), `${tag}: no sideways scroll`);
     await shot(page, `${tag}-01-top`);
@@ -226,6 +245,7 @@ try {
     // A campaign with no moments (Chris's screenshot): the bar shows and the empty card is not covered.
     const empty = await open({ width, height, memoryData: EMPTY });
     await empty.page.getByText('No moments to display').filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => failures.push(`${tag}: empty state not shown`));
+    await revealOnPhone(empty.page, `${tag} empty`);
     await barAtBottom(empty.page, `${tag} empty`);
     await shot(empty.page, `${tag}-06-empty-top`);
     await scrollToBottom(empty.page, width);
@@ -248,6 +268,7 @@ try {
     for (const width of [1280, 390]) {
       const one = await open({ width, height: 900, memoryData: withCtas });
       await one.page.waitForTimeout(800);
+      await revealOnPhone(one.page, `${width} ctas`);
       expect(await barButton(one.page).isVisible(), `${width}: the bar shows`);
       expect(await one.page.getByRole('button', { name: 'Share a Moment' }).count() === 0, `${width}: no second "Share a Moment" button`);
       expect(await one.page.getByText('Book now').count() > 0, `${width}: other CTAs still show`);
@@ -265,6 +286,7 @@ try {
     for (const width of [1280, 390]) {
       const s = await open({ width, height: 900, memoryData: styled });
       await s.page.waitForTimeout(800);
+      await revealOnPhone(s.page, `${width} styled`);
       const btn = s.page.locator('[data-add-moment-bar] button');
       expect((await btn.innerText()).trim() === 'Send us your photo', `${width}: bar uses the owner's text (got "${(await btn.innerText()).trim()}")`);
       const look = await btn.evaluate((el) => { const cs = getComputedStyle(el); return { bg: cs.backgroundColor, fg: cs.color }; });
@@ -285,7 +307,8 @@ try {
     await scrollToBottom(g.page, width);
     await submitFromBar(g.page, `${width} live`);
     await g.page.getByText('Thanks! Your moment was added.').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => failures.push(`${width}: "added" message`));
-    await g.page.getByText('5 moments').filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => failures.push(`${width}: timeline did not count the new moment`));
+    // Chris, 26 Nov 2026: the Timeline header shows just the number ("Timeline • 5").
+    await g.page.waitForFunction(() => [...document.querySelectorAll('div')].some((d) => d.offsetParent !== null && /^Timeline\s*•?\s*5$/.test((d.textContent || '').replace(/\s+/g, ' ').trim())), null, { timeout: 8000 }).catch(() => failures.push(`${width}: timeline did not count the new moment`));
     await scrollToBottom(g.page, width);
     await g.page.getByText('Jamie Guest', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => failures.push(`${width}: guest moment did not appear without a reload`));
     expect(memoryFetches === before + 1, `${width}: one quiet reload (fetches ${memoryFetches - before})`);
@@ -297,6 +320,7 @@ try {
 
   for (const width of [360, 375]) {
     const { page, context } = await open({ width, height: 780 });
+    await revealOnPhone(page, `${width}`);
     await barAtBottom(page, `${width}`);
     expect(await noOverflow(page), `${width}: no sideways scroll`);
     await scrollToBottom(page, width);

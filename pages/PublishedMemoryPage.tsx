@@ -28,6 +28,7 @@ import { dashboardAPI } from "../utils/authUtils";
 import { useAuth } from "../contexts/AuthContext";
 import { useStoreelTracking } from "../hooks/useStoreelTracking";
 import { endOfTimelinePostId } from "../utils/addMomentPosition";
+import { addMediaBarRevealed } from "../utils/addMediaBarReveal";
 import ProductCardButton, { productButtonData } from "../components/ProductCardButton";
 import { productButtonsByPost } from "../utils/productCardButton";
 import ProductEnquireModal from "../components/ProductEnquireModal";
@@ -852,6 +853,37 @@ export default function PublishedMemoryPage() {
   const rightContentRef = useRef<HTMLDivElement>(null);
   const headerImageRef = useRef<HTMLDivElement>(null);
   const mobileHeaderImageRef = useRef<HTMLDivElement>(null);
+  // Chris, 26 Nov 2026: the visitor's "Add Media" bar is hidden on the phone cover and slides up once it is scrolled.
+  const [addMediaBarShown, setAddMediaBarShown] = useState(false);
+  const addMediaBarRef = useRef<HTMLDivElement>(null);
+  // Out of the Tab order too while it is tucked away (set by hand: React 18 and its types disagree on `inert`).
+  useEffect(() => {
+    const bar = addMediaBarRef.current;
+    if (!bar) return;
+    if (addMediaBarShown) bar.removeAttribute('inert'); else bar.setAttribute('inert', '');
+  });
+  useEffect(() => {
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const cover = mobileHeaderImageRef.current;
+      setAddMediaBarShown(addMediaBarRevealed({
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        coverBottom: cover && cover.offsetParent !== null ? cover.getBoundingClientRect().bottom : null,
+        atPageEnd: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2,
+      }));
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    measure();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [memoryData]);
   const timelineItemRefs = useRef<(HTMLDivElement | null)[]>([]);
   const sidebarWidgetRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const rightScrollContainerRef = useRef<HTMLDivElement>(null);
@@ -1680,7 +1712,9 @@ export default function PublishedMemoryPage() {
 
   // "N moments" in the Timeline header should count linked memories (incl. car listings) too,
   // not just this memory's own posts — otherwise a memory made entirely of linked items shows 0.
-  const totalMomentsCount = sortedPosts.length + (memoryData?.linked_memories?.length || 0);
+  // Chris, 26 Nov 2026: YouTube videos count too, and the header shows just the number ("Timeline • 4"), as on the card.
+  const totalMomentsCount = sortedPosts.length + (memoryData?.linked_memories?.length || 0)
+    + publishedTimelineWidgets.filter((w: any) => w?.widget_type === 'youtube').length;
 
   const openRequestMoment = (afterPostId?: string | null) => {
     setRequestMomentAfterPostId(afterPostId || null);
@@ -2367,7 +2401,7 @@ export default function PublishedMemoryPage() {
             <div className="text-white text-lg">
               <span className="font-semibold">Timeline</span>
               <span className="mx-2 text-white/70">•</span>
-              <span className="text-white/80">{totalMomentsCount} moments</span>
+              <span className="text-white/80">{totalMomentsCount}</span>
             </div>
             <button
               className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg"
@@ -2718,7 +2752,7 @@ export default function PublishedMemoryPage() {
                   <div className="flex items-center justify-between pb-4 mb-4 border-b" style={{ borderColor: '#BFBFBF' }}>
                     <div>
                       <h3 className="font-semibold text-gray-900 text-lg">Timeline</h3>
-                      <p className="text-base text-gray-500">{totalMomentsCount} moments</p>
+                      <p className="text-base text-gray-500">{totalMomentsCount}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {/* Share Button */}
@@ -3994,9 +4028,12 @@ export default function PublishedMemoryPage() {
       {/* ── "Add a moment" bar: fixed to the bottom on phones and desktop ── */}
       {addMomentBarOn && (
         <div
-          className={`fixed inset-x-0 bottom-0 z-[45] border-t border-gray-200 bg-white/90 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)] ${addMomentBarCovered ? 'hidden' : ''}`}
+          className={`fixed inset-x-0 bottom-0 z-[45] border-t border-gray-200 bg-white/90 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)] transition-[transform,opacity] duration-300 ease-out motion-reduce:transition-none ${addMediaBarShown ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-full opacity-0'} ${addMomentBarCovered ? 'hidden' : ''}`}
           style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          aria-hidden={addMediaBarShown ? undefined : true}
+          ref={addMediaBarRef}
           data-add-moment-bar
+          data-revealed={addMediaBarShown ? 'true' : 'false'}
         >
           <div className="mx-auto w-full max-w-md px-4 py-3">
             <button

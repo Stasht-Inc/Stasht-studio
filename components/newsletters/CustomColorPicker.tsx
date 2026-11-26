@@ -49,7 +49,7 @@ function useDrag(onMove: (x: number, y: number) => void) {
   };
 }
 
-export default function CustomColorPicker({ label, value, active, onChange, onClose, container }: {
+export default function CustomColorPicker({ label, value, active, onChange, onClose, container, validate }: {
   /** The colours this picker belongs with (the picker opens clear of them). */
   container?: RefObject<HTMLElement>;
   /** The panel's label ("Background colour"), for the button and the picker's name. */
@@ -61,6 +61,9 @@ export default function CustomColorPicker({ label, value, active, onChange, onCl
   onChange(color: string): void;
   /** The picker closed; color: the colour it ended on, when it was changed while open. */
   onClose(color: string | null): void;
+  /** A colour that may not be used: the reason, shown under the picker (the colour is not applied), else null.
+   *  Category colours (Chris, 26 Nov 2026: custom, but never too light for white text). */
+  validate?(color: string): string | null;
 }) {
   const [open, setOpen] = useState(false);
   // Open now (kept in step by openChange; read when the picker is unmounted, Chris 7 Nov).
@@ -71,6 +74,7 @@ export default function CustomColorPicker({ label, value, active, onChange, onCl
   const current = actual || DEFAULT;
   const [showError, setShowError] = useState(false);
   const errorId = useId();
+  const [rejected, setRejected] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [placement, setPlacement] = useState<Placement>({ side: 'bottom', anchor: null });
   const virtualAnchor = useRef({ getBoundingClientRect: (): DOMRect => (placement.anchor ?? triggerRef.current)?.getBoundingClientRect() ?? new DOMRect() });
@@ -88,8 +92,14 @@ export default function CustomColorPicker({ label, value, active, onChange, onCl
   }, [current]);
 
   // A drag keeps calling the handlers of the moment it began: they read the latest colour from here.
-  const latest = useRef({ hsv, current: actual, onChange });
-  latest.current = { hsv, current: actual, onChange };
+  const latest = useRef({ hsv, current: actual, onChange, validate });
+  latest.current = { hsv, current: actual, onChange, validate };
+  /** True when the colour may be used; otherwise the reason is shown and nothing is applied. */
+  const allowed = (hex: string): boolean => {
+    const problem = latest.current.validate?.(hex) ?? null;
+    setRejected(problem);
+    return !problem;
+  };
   const pick = (next: Hsv) => {
     latest.current.hsv = next;
     setHsv(next);
@@ -98,6 +108,7 @@ export default function CustomColorPicker({ label, value, active, onChange, onCl
     // The field now shows a good colour: no error, nothing typed left to settle (re-review, 6 Nov).
     setShowError(false);
     edited.current = false;
+    if (!allowed(hex)) return;
     if (hex !== latest.current.current) {
       changed.current = true;
       latest.current.current = hex;
@@ -121,13 +132,15 @@ export default function CustomColorPicker({ label, value, active, onChange, onCl
     e.preventDefault();
     pick({ ...hsv, h: Math.min(360, Math.max(0, next)) });
   };
-  const apply = (hex: string) => {
+  const apply = (hex: string): boolean => {
     setShowError(false);
-    if (hex === latest.current.current) return;
+    if (!allowed(hex)) return false;
+    if (hex === latest.current.current) return true;
     changed.current = true;
     latest.current.current = hex;
     setHsv((prev) => ({ ...hexToHsv(hex), h: hexToHsv(hex).s === 0 ? prev.h : hexToHsv(hex).h }));
     latest.current.onChange(hex);
+    return true;
   };
   // Typing: spaces dropped (a pasted " #1F6F8B "); a full #RRGGBB applies straight away; nothing is called wrong yet
   // (review, 6 Nov). Shorthand and mistakes are settled on Enter or leaving the field.
@@ -148,9 +161,9 @@ export default function CustomColorPicker({ label, value, active, onChange, onCl
       return false;
     }
     setDraft(hex);
-    apply(hex);
     edited.current = false;
-    return true;
+    // A refused colour (too light for a category) keeps the picker open with the reason showing.
+    return apply(hex);
   };
   const Dropper = eyeDropper();
   const sample = async () => {
@@ -167,6 +180,7 @@ export default function CustomColorPicker({ label, value, active, onChange, onCl
       setHsv(hexToHsv(current));
       setDraft(current);
       setShowError(false);
+      setRejected(null);
       edited.current = false;
       const panel = triggerRef.current?.closest<HTMLElement>('[data-radix-popper-content-wrapper]') ?? null;
       const wide = typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches;
@@ -255,6 +269,7 @@ export default function CustomColorPicker({ label, value, active, onChange, onCl
             ) : null}
           </div>
           {invalid ? <p id={errorId} role="alert" className="mt-1.5 text-xs text-red-600">Use a colour like #6C60FF or #FFF.</p> : null}
+          <p aria-live="polite" className={rejected && !invalid ? 'mt-1.5 text-xs text-red-600' : 'sr-only'} data-nl-color-rejected="">{invalid ? '' : rejected ?? ''}</p>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

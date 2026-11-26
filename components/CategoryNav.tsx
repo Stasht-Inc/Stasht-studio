@@ -23,8 +23,9 @@ import { getCategoryColor } from "../constants/mediaConstants";
 import { dashboardAPI, userDisplayUtils } from "../utils/authUtils";
 import { useAuth } from "../contexts/AuthContext";
 import { toast } from "sonner";
-import { CATEGORY_PICKER_COLORS, getCustomCategoryColor, setCustomCategoryColor, updateCategoryColor } from "../utils/categoryColorManager";
+import { CATEGORY_PICKER_COLORS, categoryColorProblem, getCustomCategoryColor, setCustomCategoryColor, updateCategoryColor } from "../utils/categoryColorManager";
 import { SwatchGroup } from "./newsletters/ColorSwatches";
+import CustomColorPicker from "./newsletters/CustomColorPicker";
 import { campaignsWillAppear, categoryDisplayName, isEmptyCatalogueCategory, noCampaignsTitle } from "../utils/products";
 import { inviteRevealMarker } from "../utils/campaignInvites";
 
@@ -315,24 +316,47 @@ function CategoryColorPicker({ categoryId, name, color }: { categoryId: string; 
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const label = categoryDisplayName(name);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // The colour before "Custom" started changing it (put back if the save fails).
+  const beforeCustom = useRef<string | null | undefined>(undefined);
 
-  const pick = async (next: string) => {
-    if (saving) return;
-    const before = getCustomCategoryColor(name);
+  const show = (next: string | null) => {
     setCustomCategoryColor(name, next);
     window.dispatchEvent(new CustomEvent('category-colors-changed'));
-    setOpen(false);
+  };
+
+  const save = async (next: string, before: string | null) => {
     setSaving(true);
     try {
       const res = await dashboardAPI.setCategoryColor(categoryId, next);
       if (!res.success) throw new Error(res.message || res.error || '');
     } catch (e) {
-      setCustomCategoryColor(name, before);
-      window.dispatchEvent(new CustomEvent('category-colors-changed'));
+      show(before);
       toast.error((e instanceof Error && e.message) || `Couldn't change the colour of ${label}. Please try again.`);
     } finally {
       setSaving(false);
     }
+  };
+
+  const pick = async (next: string) => {
+    if (saving) return;
+    const before = getCustomCategoryColor(name);
+    show(next);
+    setOpen(false);
+    await save(next, before);
+  };
+
+  // Chris, 26 Nov 2026: "Custom" to match their brand, never too light for the badge's white text. The colour shows on
+  // the badges while it is being picked and is saved once, when the picker closes.
+  const isPreset = CATEGORY_PICKER_COLORS.some((s) => s.value.toLowerCase() === color.toLowerCase());
+  const previewCustom = (next: string) => {
+    if (beforeCustom.current === undefined) beforeCustom.current = getCustomCategoryColor(name);
+    show(next);
+  };
+  const closeCustom = (end: string | null) => {
+    const before = beforeCustom.current;
+    beforeCustom.current = undefined;
+    if (end && before !== undefined) void save(end, before);
   };
 
   return (
@@ -349,9 +373,15 @@ function CategoryColorPicker({ categoryId, name, color }: { categoryId: string; 
           <Palette className="w-3 h-3 text-gray-500 hover:text-gray-700" aria-hidden="true" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" sideOffset={6} className="w-auto rounded-lg border border-gray-200 bg-white p-3 shadow-lg" onClick={(e) => e.stopPropagation()} data-testid="category-color-picker">
-        <p className="mb-2 text-xs font-medium text-gray-700" id={`cat-color-${categoryId}`}>Colour</p>
-        <SwatchGroup list={CATEGORY_PICKER_COLORS} value={color} onChange={(v) => void pick(v)} labelledBy={`cat-color-${categoryId}`} />
+      <PopoverContent align="start" sideOffset={6} className="w-auto max-w-[calc(100vw-1.5rem)] rounded-lg border border-gray-200 bg-white p-3 shadow-lg" onClick={(e) => e.stopPropagation()} data-testid="category-color-picker">
+        <div ref={panelRef}>
+          <p className="mb-2 text-xs font-medium text-gray-700" id={`cat-color-${categoryId}`}>Colour</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <SwatchGroup list={CATEGORY_PICKER_COLORS} value={color} onChange={(v) => void pick(v)} labelledBy={`cat-color-${categoryId}`} />
+            <CustomColorPicker label={`Colour of ${label}`} value={color} active={!isPreset} container={panelRef}
+              onChange={previewCustom} onClose={closeCustom} validate={categoryColorProblem} />
+          </div>
+        </div>
       </PopoverContent>
     </Popover>
   );

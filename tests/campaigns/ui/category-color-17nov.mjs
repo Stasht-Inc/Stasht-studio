@@ -18,7 +18,8 @@ const pageErrors = [];
 const expect = (ok, label) => { if (!ok) failures.push(label); console.log(ok ? '  ok  ' : '  FAIL', label); };
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 
-const state = { posts: [], colors: { 1: null, 5: null }, failNext: false };
+// Travel has a saved colour: since 26 Nov a category with none gets its automatic colour saved once (one more POST).
+const state = { posts: [], colors: { 1: null, 5: '#10B981' }, failNext: false };
 const items = () => [
   { id: 1, name: 'Personal', memory_count: 0, admin_id: null, memories: [], custom_color: state.colors[1] },
   { id: 5, name: 'Travel', memory_count: 0, admin_id: 3, memories: [], custom_color: state.colors[5] },
@@ -119,6 +120,43 @@ try {
   expect(state.posts.length === 2 && state.posts[1].color === '#EC4899', 'failed save: one POST');
   expect(await cardBg('Travel') === travelBefore, `failed save: Travel keeps its colour (${travelBefore})`);
   expect(await page.getByText('Something went wrong.').filter({ visible: true }).count() > 0, 'failed save: says so');
+
+  // Chris, 26 Nov 2026: Custom, to match a brand, but never too light for the badge's white text.
+  await card('Travel').hover();
+  await travelBtn.click();
+  const panel = page.getByTestId('category-color-picker');
+  await panel.waitFor({ state: 'visible' });
+  const customBtn = panel.getByRole('button', { name: 'Colour of Travel: custom colour' });
+  expect(await customBtn.count() === 1, 'Custom button next to the six colours');
+  await customBtn.click();
+  const hex = page.getByRole('textbox', { name: 'HEX colour' });
+  await hex.waitFor({ state: 'visible' });
+  const postsBefore = state.posts.length;
+  await hex.fill('#FDE68A');
+  await page.waitForTimeout(300);
+  const refused = page.getByText('Too light for white text. Pick a darker colour.');
+  expect(await refused.filter({ visible: true }).count() === 1, 'a too-light colour is refused, with the reason');
+  await shot('cc26-1-too-light');
+  await hex.press('Enter');
+  await page.waitForTimeout(300);
+  expect(await hex.isVisible(), 'Enter on a refused colour keeps the picker open');
+  expect(!/253, 230, 138/.test(await cardBg('Travel')), 'the refused colour is not applied');
+  await hex.fill('#1F6F8B');
+  await page.waitForTimeout(300);
+  expect(await refused.filter({ visible: true }).count() === 0, 'a dark enough colour clears the message');
+  expect(/31, 111, 139/.test(await cardBg('Travel')), `Travel previews the custom colour (${await cardBg('Travel')})`);
+  await shot('cc26-2-custom');
+  await hex.press('Enter');
+  await page.waitForTimeout(600);
+  expect(state.posts.length === postsBefore + 1 && state.posts.at(-1).id === 5 && state.posts.at(-1).color === '#1F6F8B', `one POST with the custom colour (${JSON.stringify(state.posts.slice(postsBefore))})`);
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await page.getByText('Travel', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'visible' });
+  await page.waitForTimeout(800);
+  await page.mouse.move(1200, 880);
+  await page.waitForTimeout(300);
+  expect(/31, 111, 139/.test(await cardBg('Travel')), 'custom colour kept after a reload');
+  await shot('cc26-3-after-reload');
 
   // Clicking the button never opens the category.
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);

@@ -328,3 +328,27 @@ export function updateCategoryColor(oldName: string, newName: string): void {
     console.log(`🔄 Updated category color from "${oldName}" to "${newName}":`, storedColors[newName]);
   }
 }
+// Chris, 26 Nov 2026: "We need to add custom but it won't allow them to add low contrast. This way they can match their
+// brand." Category badges are white text on the category colour, so a custom colour must keep at least this contrast
+// against white. 2:1 lets every preset through (Amber, the lightest, is 2.15:1) and stops yellows, pastels, light greys
+// and white.
+export const CATEGORY_MIN_CONTRAST = 2;
+
+/** Contrast of a #RRGGBB colour against white (1 … 21); null when it isn't #RRGGBB. */
+export function categoryContrastWithWhite(hex: string): number | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
+  if (!m) return null;
+  const lin = (i: number) => {
+    const c = parseInt(m[1].slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const l = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+  return 1.05 / (l + 0.05);
+}
+
+/** The message shown when a custom colour is too light for the white badge text, else null. */
+export function categoryColorProblem(hex: string): string | null {
+  const ratio = categoryContrastWithWhite(hex);
+  if (ratio === null) return 'Use a colour like #1F6F8B.';
+  return ratio < CATEGORY_MIN_CONTRAST ? 'Too light for white text. Pick a darker colour.' : null;
+}
