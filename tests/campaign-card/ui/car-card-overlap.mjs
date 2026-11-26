@@ -119,8 +119,8 @@ function measureCards(page) {
       const pills = [...photo.querySelectorAll('div')].filter((d) => d.style.borderRadius === '8px' && d.offsetParent !== null);
       const text = (d) => d.textContent.trim();
       const label = pills.find((d) => d.style.background && /rgb\(252, 211, 77\)|#FCD34D/i.test(d.style.background));
-      const category = pills.find((d) => d !== label && d.style.backgroundColor && d.style.fontSize === '15px');
-      const moments = pills.find((d) => /moment|^\d+$/.test(text(d)) && d.style.fontSize === '12px');
+      const category = pills.find((d) => d !== label && d.style.backgroundColor && d.dataset.testid === 'memory-card-category');
+      const moments = pills.find((d) => d !== label && d !== category && /moment|^\d+$/.test(text(d)) && d.style.fontSize === '12px');
       return {
         title: text(title), photo: box(photo), titleBox: box(title), label: label ? text(label) : null, labelBox: box(label),
         category: category ? text(category) : null, categoryBox: box(category), momentsBox: box(moments),

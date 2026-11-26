@@ -517,10 +517,13 @@ export default function MemoryCard({
     </div>
   ) : category ? (
     <div
-      className="shadow-lg"
+      className="shadow-md whitespace-nowrap"
+      data-testid="memory-card-category"
       style={{
         display: 'flex',
-        padding: '8px 14px',
+        // Chris, 26 Nov 2026: "why these badges are so big. They should be same size as suggested" — the size of the
+        // Suggested and count pills (12px text, 6px 12px), replacing the 15px of 21 Sep.
+        padding: '6px 12px',
         alignItems: 'center',
         gap: '10px',
         borderRadius: '8px',
@@ -528,11 +531,9 @@ export default function MemoryCard({
         color: (category === 'Suggested' || suggestedCategory) ? '#6B7280' : '#ffffff',
         // Chris, 26 Nov 2026: white text stays readable on light colours (lime / green) over a bright cover.
         textShadow: (category === 'Suggested' || suggestedCategory) ? undefined : '0 1px 2px rgba(0,0,0,.35)',
-        // Category / price badges are key information (Chris, 2026-09-21: "why is
-        // category and badge so small… these are important") — 12px was too small.
-        fontSize: '15px',
+        fontSize: '12px',
         fontWeight: 600,
-        lineHeight: '20px'
+        lineHeight: '16px'
       }}
     >
       {categoryDisplayName(category)}
@@ -541,18 +542,19 @@ export default function MemoryCard({
   // Label Badge (yellow - e.g. Keepsakes)
   const labelPill = label ? (
     <div
-      className="text-gray-900 shadow-md"
+      className="text-gray-900 shadow-md whitespace-nowrap"
+      data-testid="memory-card-label"
       style={{
         display: 'flex',
-        padding: '8px 14px',
+        // Chris, 26 Nov 2026: the same size as the Suggested and count pills. Still bold (it carries a car's price).
+        padding: '6px 12px',
         alignItems: 'center',
         gap: '10px',
         borderRadius: '8px',
         background: '#FCD34D',
-        // The yellow label carries a car's price, so it is the boldest pill.
-        fontSize: '18px',
+        fontSize: '12px',
         fontWeight: 700,
-        lineHeight: '22px'
+        lineHeight: '16px'
       }}
     >
       {label}
