@@ -171,7 +171,7 @@ try {
       if (phone) {
         expect(await page.getByText('Edit Campaign').filter({ visible: true }).count() > 0, `${tag}: Edit Campaign still in the ⋯ menu`);
       } else {
-        for (const name of ['Send', 'Edit', 'Add a Moment']) {
+        for (const name of ['Send', 'Edit', 'Add Media']) {
           expect(await page.getByRole('button', { name, exact: true }).filter({ visible: true }).count() > 0, `${tag}: ${name} still in the top bar`);
         }
       }
@@ -180,11 +180,11 @@ try {
         // N4 (Deepak 25 Nov 2026): + Add a Moment (purple outline) · Edit · QR Code · Send (purple filled).
         const xs = await page.evaluate(() => {
           const find = (re) => [...document.querySelectorAll('button')].find((b) => b.offsetParent && re.test((b.textContent || '').trim()));
-          const els = [find(/^Add a Moment$/), find(/^Edit$/), find(/^QR Code$/), find(/^Send$/)];
+          const els = [find(/^Add Media$/), find(/^Edit$/), find(/^QR Code$/), find(/^Send$/)];
           return els.map((e) => (e ? { x: e.getBoundingClientRect().x, bg: getComputedStyle(e).backgroundColor } : null));
         });
-        expect(xs.every(Boolean) && xs[0].x < xs[1].x && xs[1].x < xs[2].x && xs[2].x < xs[3].x, `${tag}: order Add a Moment · Edit · QR Code · Send (${JSON.stringify(xs)})`);
-        expect(xs[0] && xs[0].bg === 'rgb(255, 255, 255)', `${tag}: Add a Moment is an outline (${xs[0]?.bg})`);
+        expect(xs.every(Boolean) && xs[0].x < xs[1].x && xs[1].x < xs[2].x && xs[2].x < xs[3].x, `${tag}: order Add Media · Edit · QR Code · Send (${JSON.stringify(xs)})`);
+        expect(xs[0] && xs[0].bg === 'rgb(255, 255, 255)', `${tag}: Add Media is an outline (${xs[0]?.bg})`);
         expect(xs[3] && xs[3].bg === 'rgb(108, 96, 255)', `${tag}: Send is purple (${xs[3]?.bg})`);
       }
       expect(!(await moderationTab(page).count()) || phone, `${tag}: moderation off → no Moderation tab yet`);
@@ -257,7 +257,7 @@ try {
         boxes.push(await b.boundingBox());
       }
       const circle = await row.locator('[data-share-target="x"] > span').first().boundingBox();
-      expect(circle && Math.round(circle.width) === 40 && Math.round(circle.height) === 40, `${tag}: share buttons are 40px circles (${JSON.stringify(circle)})`);
+      expect(circle && Math.round(circle.width) === 44 && Math.round(circle.height) === 44, `${tag}: share buttons are 44px circles (${JSON.stringify(circle)})`);
       const rowBox = await row.boundingBox();
       expect(boxes.every((bx) => bx && rowBox && bx.x >= rowBox.x - 1 && bx.x + bx.width <= rowBox.x + rowBox.width + 1), `${tag}: the share buttons fit inside the ${phone ? 'sheet' : 'popover'}`);
       expect(boxes.every((bx) => bx && Math.abs(bx.y - boxes[0].y) < 2), `${tag}: the five share buttons sit on one row`);

@@ -682,6 +682,7 @@ export default function PublishedMemoryPage() {
           ...newMemory,
           qr_access: (newMemory?.qr_access ?? rawData?.qr_access) === true,
           guest_moments: (newMemory?.guest_moments ?? rawData?.guest_moments) === true,
+          guest_moments_reviewed: newMemory?.guest_moments_reviewed ?? rawData?.guest_moments_reviewed,
           linked_memories: newMemory?.linked_memories ?? rawData?.linked_memories ?? [],
           unified_order: newMemory?.unified_order ?? rawData?.unified_order ?? null,
           widgets: newMemory?.widgets ?? rawData?.widgets ?? [],
@@ -1141,6 +1142,8 @@ export default function PublishedMemoryPage() {
               qr_access: (memory?.qr_access ?? actualData?.qr_access ?? response.data?.qr_access) === true,
               // The owner added "Share Request a Moment" (+ chooser): the "Add a moment" bar shows (Chris, 13 Nov 2026).
               guest_moments: (memory?.guest_moments ?? actualData?.guest_moments) === true,
+              // c26: the visitor form says "reviewed" only where the API says moments wait (business owner + Moderation on).
+              guest_moments_reviewed: memory?.guest_moments_reviewed ?? actualData?.guest_moments_reviewed,
               docusign_documents: memory?.docusign_documents ?? actualData?.docusign_documents,
               linked_memories: memory?.linked_memories ?? actualData?.linked_memories ?? [],
               unified_order: memory?.unified_order ?? actualData?.unified_order ?? null,

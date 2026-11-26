@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
-import { ChevronDown, Copy, Download, Loader2, Mail, MoreHorizontal, X } from 'lucide-react';
+import { ChevronDown, Copy, Download, Facebook, Linkedin, Loader2, Mail, MoreHorizontal, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useIsMobile } from '../ui/use-mobile';
 import { liveQrAPI } from '../../services/liveQrAPI';
@@ -204,23 +204,32 @@ function LiveQrPanel({ memoryId, title, floatLayer, onModerationChange }: {
 
 /** Brand marks for the networks without an image in /public (X, WhatsApp) and the gray Email circle. */
 const X_MARK = (
-  <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="#000000" aria-hidden="true">
+  <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="#FFFFFF" aria-hidden="true">
     <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
   </svg>
 );
 const WHATSAPP_MARK = (
-  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="#25D366" aria-hidden="true">
+  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="#FFFFFF" aria-hidden="true">
     <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
   </svg>
 );
 const SHARE_ICONS: Record<ShareTarget, ReactElement> = {
-  facebook: <img src="/social-facebook.png" alt="" className="h-5 w-5" />,
+  facebook: <Facebook className="h-5 w-5" fill="#FFFFFF" strokeWidth={0} aria-hidden="true" />,
   x: X_MARK,
-  linkedin: <img src="/social-linkedin.png" alt="" className="h-5 w-5" />,
+  linkedin: <Linkedin className="h-[18px] w-[18px]" fill="#FFFFFF" strokeWidth={0} aria-hidden="true" />,
   whatsapp: WHATSAPP_MARK,
-  email: <Mail className="h-5 w-5 text-gray-600" aria-hidden="true" />,
+  email: <Mail className="h-5 w-5 text-white" aria-hidden="true" />,
 };
-const SHARE_CIRCLE = 'flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white transition-colors group-hover:border-[#6C60FF] group-hover:bg-gray-50 group-focus-visible:ring-2 group-focus-visible:ring-[#6C60FF] group-focus-visible:ring-offset-1';
+/** Filled brand circles, white marks (c26: "nicer UI"). */
+const SHARE_BG: Record<ShareTarget | 'more', string> = {
+  facebook: 'bg-[#1877F2]',
+  x: 'bg-black',
+  linkedin: 'bg-[#0A66C2]',
+  whatsapp: 'bg-[#25D366]',
+  email: 'bg-[#6C60FF]',
+  more: 'bg-gray-100',
+};
+const SHARE_CIRCLE = 'flex h-11 w-11 items-center justify-center rounded-full shadow-sm transition-transform group-hover:scale-105 group-hover:shadow-md group-focus-visible:ring-2 group-focus-visible:ring-[#6C60FF] group-focus-visible:ring-offset-2';
 const SHARE_ITEM = 'group flex flex-col items-center gap-1 rounded-lg focus:outline-none';
 
 /** Share the live link (c26, Chris 26 Nov 2026: "nicer UI"): a row of round brand buttons — the published link's networks
@@ -238,14 +247,14 @@ function ShareRow({ url, title }: { url: string; title: string }) {
       <div className="grid grid-cols-6 justify-items-center gap-y-3">
         {SHARE_TARGETS.map((t) => (
           <button key={t.target} type="button" className={SHARE_ITEM} aria-label={`Share on ${t.label}`} onClick={() => open(t.target)} data-share-target={t.target}>
-            <span className={SHARE_CIRCLE}>{SHARE_ICONS[t.target]}</span>
+            <span className={`${SHARE_CIRCLE} ${SHARE_BG[t.target]}`}>{SHARE_ICONS[t.target]}</span>
             <span className="whitespace-nowrap text-xs leading-none tracking-tight text-gray-600" aria-hidden="true">{t.label}</span>
           </button>
         ))}
         {canNativeShare ? (
           <button type="button" className={SHARE_ITEM} aria-label="More share options" data-share-target="more"
             onClick={() => { void navigator.share({ title, text: shareText(title), url }).catch(() => {}); }}>
-            <span className={SHARE_CIRCLE}><MoreHorizontal className="h-5 w-5 text-gray-600" aria-hidden="true" /></span>
+            <span className={`${SHARE_CIRCLE} ${SHARE_BG.more}`}><MoreHorizontal className="h-5 w-5 text-gray-700" aria-hidden="true" /></span>
             <span className="whitespace-nowrap text-xs leading-none tracking-tight text-gray-600" aria-hidden="true">More</span>
           </button>
         ) : null}

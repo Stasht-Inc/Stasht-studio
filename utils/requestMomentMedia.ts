@@ -55,6 +55,9 @@ export function requestMomentNotifyLine(moderated: boolean): string {
 
 /** The public page knows the campaign's own Moderation setting (memories.moderation_enabled; missing = off). */
 export function campaignModerated(memory: unknown): boolean {
+  // c26: the web API's answer when it gives one (Moderation applies only to a business owner's campaign, and is on).
+  const reviewed = (memory as { guest_moments_reviewed?: unknown } | null)?.guest_moments_reviewed;
+  if (typeof reviewed === 'boolean') return reviewed;
   const v = (memory as { moderation_enabled?: unknown } | null)?.moderation_enabled;
   return v === true || v === 1 || v === '1';
 }

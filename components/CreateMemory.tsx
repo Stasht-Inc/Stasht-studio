@@ -3972,7 +3972,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
                 <div>
                   <label className="flex items-center gap-2 text-base md:text-sm font-medium text-gray-700 mb-1">
                     <Tag className="w-4 h-4 text-black" />
-                    Labels <span className="text-gray-400 font-normal text-xs">(optional)</span>
+                    Label <span className="text-gray-400 font-normal text-xs">(optional)</span>
                   </label>
                   {/* Chris, 26 Nov 2026: one box like Category (pick, type to create, × to clear) — no Existing/Selected rows. */}
                   <div className="create-memory-select">

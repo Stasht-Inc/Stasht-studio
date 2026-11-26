@@ -38,4 +38,7 @@ test('"reviewed" only when the campaign moderates (missing = off)', () => {
   assert.equal(campaignModerated({ moderation_enabled: null }), false);
   assert.equal(campaignModerated({}), false);
   assert.equal(campaignModerated(null), false);
+  // c26: the API's guest_moments_reviewed wins (a non-business owner with Moderation on is never reviewed)
+  assert.equal(campaignModerated({ moderation_enabled: 1, guest_moments_reviewed: false }), false);
+  assert.equal(campaignModerated({ moderation_enabled: 0, guest_moments_reviewed: true }), true);
 });
