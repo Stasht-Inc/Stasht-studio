@@ -308,9 +308,15 @@ export function dominantColor(data: ArrayLike<number>): string | null {
   return total.w > 0 ? rgbToHex({ r: total.r / total.w, g: total.g / total.w, b: total.b / total.w }) : null;
 }
 
-/** The colour a code is drawn in: its saved colour, else the logo's colour; always print safe. */
-export const qrDrawColor = (saved: string | null | undefined, logoColor: string | null | undefined): string =>
-  printSafeColor(normalizeHex(saved) ?? normalizeHex(logoColor));
+/** The colour a code is drawn in: its saved colour, else black; always print safe. Chris, 26 Nov 2026 ("Dont know why
+ *  this is changing color keep it black"): a code no longer follows its logo's colour on its own. "Logo" in the colour
+ *  row saves the logo's colour (logoQrColor) for a code that should match it. logoColor is kept for callers' sake. */
+export const qrDrawColor = (saved: string | null | undefined, _logoColor?: string | null | undefined): string =>
+  printSafeColor(normalizeHex(saved));
+
+/** The logo's colour as a code would print it, or null when the logo has no usable colour. */
+export const logoQrColor = (logoColor: string | null | undefined): string | null =>
+  normalizeHex(logoColor) ? printSafeColor(normalizeHex(logoColor)) : null;
 
 // ── Drawing ───────────────────────────────────────────────────────────────
 

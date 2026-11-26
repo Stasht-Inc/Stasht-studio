@@ -11,7 +11,7 @@ import sharp from 'sharp';
 import jsQRModule from 'jsqr';
 import {
   COLOR_PRESETS, DOT_RADIUS, alignmentCentres, FALLBACK_COLOR, LOGO_CIRCLE_RATIO, LOGO_RATIO, MIN_CONTRAST, QUIET_ZONE, contrastWithWhite, dominantColor, hexToRgb, logoPlacement,
-  normalizeHex, printSafeColor, qrDrawColor, qrLayout, qrMatrix, qrSvg, rgbToHsl, svgDataUrl,
+  logoQrColor, normalizeHex, printSafeColor, qrDrawColor, qrLayout, qrMatrix, qrSvg, rgbToHsl, svgDataUrl,
 } from '../../utils/qrStyle.ts';
 
 const jsQR = jsQRModule.default ?? jsQRModule;
@@ -121,7 +121,11 @@ test('print safe colour: dark enough against white (4.5:1), same hue; none → n
   assert.equal(printSafeColor('red'), FALLBACK_COLOR);
   for (const p of COLOR_PRESETS) assert.equal(printSafeColor(p.hex), p.hex, `preset ${p.name} is already print safe`);
   assert.equal(qrDrawColor('#b91c1c', '#00704A'), '#B91C1C', 'a saved colour wins over the logo');
-  assert.equal(qrDrawColor(null, '#00704A'), '#00704A', 'auto: the logo colour');
+  assert.equal(qrDrawColor(null, '#00704A'), FALLBACK_COLOR, 'no colour picked: black, not the logo colour (Chris 26 Nov)');
+  assert.equal(FALLBACK_COLOR, COLOR_PRESETS[0].hex, 'the default is the Black swatch');
+  assert.equal(logoQrColor('#00704A'), '#00704A', '"Logo": the logo colour');
+  assert.ok(contrastWithWhite(logoQrColor('#C8FF1A')) >= MIN_CONTRAST, 'a lime logo prints dark enough');
+  assert.equal(logoQrColor(null), null);
   assert.equal(qrDrawColor(null, null), FALLBACK_COLOR);
   assert.equal(normalizeHex(' #abcdef '), '#ABCDEF');
   assert.equal(normalizeHex('#abc'), null);

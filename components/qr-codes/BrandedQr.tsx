@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { qrCodesAPI, QR_GENERIC_ERROR } from '../../services/qrCodesAPI';
 import { qrFileName, type QrCode } from '../../utils/qrCodes';
-import { COLOR_PRESETS, paintQr, printSafeColor, qrDrawColor, qrSvg, svgDataUrl } from '../../utils/qrStyle';
+import { COLOR_PRESETS, FALLBACK_COLOR, logoQrColor, paintQr, printSafeColor, qrDrawColor, qrSvg, svgDataUrl } from '../../utils/qrStyle';
 import { loadQrLogo, loadedQrLogo, primeQrLogo, type PreparedLogo } from '../../utils/qrLogo';
 import { keyboardOnlyFocusReturn } from '../../utils/menuFocus';
 import { BUTTON_SMALL } from '../newsletters/lib/ui';
@@ -66,9 +66,10 @@ export function BrandedQr({ code, size, color, label }: {
 }
 
 /** The colour "Auto" stands for: the logo's, print safe (near-black without a usable one). */
-export function useAutoColor(code: Pick<QrCode, 'logoUrl'>): string {
+/** The code's logo colour as it would print (the "Logo" colour choice), or null when it has none. */
+export function useLogoColor(code: Pick<QrCode, 'logoUrl'>): string | null {
   const { logo } = useQrLogo(code);
-  return qrDrawColor(null, logo?.color);
+  return logoQrColor(logo?.color);
 }
 
 export type QrDownloadKind = 'png' | 'png-transparent' | 'svg';
@@ -148,10 +149,13 @@ export function QrStyleControls({ code, propertyId, onChanged, onPreview }: {
   const fileRef = useRef<HTMLInputElement>(null);
   const customRef = useRef<HTMLInputElement>(null);
   const swatchRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const autoColor = useAutoColor(code);
+  // Chris, 26 Nov 2026: no colour picked = black (the Black swatch is marked). "Logo" saves the logo's colour.
+  const logoColor = useLogoColor(code);
   const saved = code.color;
-  const presetIndex = saved ? COLOR_PRESETS.findIndex((p) => p.hex === saved) : -1;
-  const custom = saved !== null && presetIndex === -1;
+  const shown = saved ?? FALLBACK_COLOR;
+  const presetIndex = COLOR_PRESETS.findIndex((p) => p.hex === shown);
+  const isLogo = saved !== null && logoColor !== null && saved === logoColor && presetIndex === -1;
+  const custom = saved !== null && presetIndex === -1 && !isLogo;
   const hasImage = code.logoUrl !== null;
   // Offered when the code shows its own image or none, and there is a default to go back to.
   const canUseDefault = code.logoMode !== 'default' && code.logoDefaultUrl !== null;
@@ -216,15 +220,16 @@ export function QrStyleControls({ code, propertyId, onChanged, onPreview }: {
     else toast.error(res.error ?? QR_GENERIC_ERROR);
   };
 
-  // Radios: Auto, then the presets; arrow keys move and choose.
-  const options: Array<string | null> = [null, ...COLOR_PRESETS.map((p) => p.hex)];
+  // Radios: Logo (when the image has a colour), then the presets; arrow keys move and choose.
+  const options: string[] = [logoColor ?? '', ...COLOR_PRESETS.map((p) => p.hex)];
   // -1: a custom colour (no radio chosen; Custom shows it).
-  const activeIndex = saved === null ? 0 : presetIndex >= 0 ? presetIndex + 1 : -1;
+  const activeIndex = isLogo ? 0 : presetIndex >= 0 ? presetIndex + 1 : -1;
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
     if (!step) return;
     e.preventDefault();
-    const next = (index + step + options.length) % options.length;
+    let next = (index + step + options.length) % options.length;
+    if (!options[next]) next = (next + step + options.length) % options.length;
     swatchRefs.current[next]?.focus();
     void saveColor(options[next]);
   };
@@ -256,22 +261,24 @@ export function QrStyleControls({ code, propertyId, onChanged, onPreview }: {
         <span id={`qr-colour-${code.id}`} className="w-14 flex-shrink-0 pt-1 text-sm font-medium text-gray-900">Colour</span>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <div role="radiogroup" aria-labelledby={`qr-colour-${code.id}`} className="flex flex-wrap items-center gap-2">
-            <button
-              ref={(el) => { swatchRefs.current[0] = el; }}
-              type="button" role="radio" aria-checked={activeIndex === 0} title="The image's main colour"
-              tabIndex={activeIndex === 0 || custom ? 0 : -1} disabled={busy === 'color'}
-              onClick={() => void saveColor(null)} onKeyDown={(e) => onKeyDown(e, 0)}
-              className={`flex h-7 items-center gap-1.5 rounded-full border px-2 text-xs text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40 ${activeIndex === 0 ? 'border-gray-900' : 'border-gray-200'}`}
-            >
-              <span aria-hidden="true" className="h-4 w-4 rounded-full" style={{ backgroundColor: autoColor }} />
-              Auto
-            </button>
+            {logoColor ? (
+              <button
+                ref={(el) => { swatchRefs.current[0] = el; }}
+                type="button" role="radio" aria-checked={activeIndex === 0} title="The image's main colour"
+                tabIndex={activeIndex === 0 || activeIndex === -1 ? 0 : -1} disabled={busy === 'color'}
+                onClick={() => void saveColor(logoColor)} onKeyDown={(e) => onKeyDown(e, 0)}
+                className={`flex h-7 items-center gap-1.5 rounded-full border px-2 text-xs text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40 ${activeIndex === 0 ? 'border-gray-900' : 'border-gray-200'}`}
+              >
+                <span aria-hidden="true" className="h-4 w-4 rounded-full" style={{ backgroundColor: logoColor }} />
+                Logo
+              </button>
+            ) : null}
             {COLOR_PRESETS.map((p, i) => (
               <button
                 key={p.hex}
                 ref={(el) => { swatchRefs.current[i + 1] = el; }}
                 type="button" role="radio" aria-checked={activeIndex === i + 1} aria-label={p.name} title={p.name}
-                tabIndex={activeIndex === i + 1 ? 0 : -1} disabled={busy === 'color'}
+                tabIndex={activeIndex === i + 1 || (activeIndex === -1 && !logoColor && i === 0) ? 0 : -1} disabled={busy === 'color'}
                 onClick={() => void saveColor(p.hex)} onKeyDown={(e) => onKeyDown(e, i + 1)}
                 className={`h-7 w-7 rounded-full border-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40 focus-visible:ring-offset-1 ${ring(activeIndex === i + 1)}`}
                 style={{ backgroundColor: p.hex }}
@@ -281,7 +288,7 @@ export function QrStyleControls({ code, propertyId, onChanged, onPreview }: {
           <label className={`relative flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2 text-xs text-gray-700 focus-within:ring-2 focus-within:ring-[#6C60FF]/40 ${custom ? 'border-gray-900' : 'border-gray-200'}`}>
             <span aria-hidden="true" className="h-4 w-4 rounded-full border border-gray-200" style={{ backgroundColor: custom && saved ? saved : '#FFFFFF' }} />
             Custom
-            <input ref={customRef} key={saved ?? 'auto'} type="color" defaultValue={(custom && saved ? saved : autoColor).toLowerCase()} aria-label="Colour: custom"
+            <input ref={customRef} key={saved ?? 'auto'} type="color" defaultValue={(custom && saved ? saved : shown).toLowerCase()} aria-label="Colour: custom"
               disabled={busy === 'color'}
               onChange={(e) => onPreview(printSafeColor(e.target.value.toUpperCase()))}
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />

@@ -285,6 +285,8 @@ async function download(page, tag, name, file) {
   return { path, name: d.suggestedFilename() };
 }
 
+const logoSwatch = (page) => panel(page).getByRole('radio', { name: /Logo/ }).locator('span').first().evaluate((el) => getComputedStyle(el).backgroundColor);
+const rgbNear = (rgb, hex, tol) => { const m = /(\d+), (\d+), (\d+)/.exec(rgb || ''); const h = hexPx(hex); return !!m && Math.abs(+m[1] - h.r) <= tol && Math.abs(+m[2] - h.g) <= tol && Math.abs(+m[3] - h.b) <= tol; };
 try {
   for (const [width, height] of [[1280, 900], [390, 844]]) {
     const tag = String(width);
@@ -312,7 +314,8 @@ try {
       }
       const view = panel(page).locator('[data-qr-view] img');
       const viewColor = await view.getAttribute('data-qr-color');
-      expect(viewColor && near(hexPx(viewColor), '#00704A', 12), `${tag}: drawn in the avatar's green, auto (${viewColor})`);
+      // Chris, 26 Nov 2026: black unless a colour is picked (it used to follow the avatar's green).
+      expect(viewColor === '#111827', `${tag}: drawn black by default (${viewColor})`);
       expect(decodeURIComponent(await view.getAttribute('src')).includes('data:image/jpeg;base64'), `${tag}: the avatar in the middle`);
       expect((await liveSelect(page).textContent()).includes('Fall Promo'), `${tag}: Live campaign: the most recently updated campaign selected`);
       expect(await panel(page).getByRole('button', { name: 'Edit Fall Promo' }).count() === 1, `${tag}: Edit link for the live campaign`);
@@ -369,7 +372,7 @@ try {
       const white = await download(page, tag, 'PNG · white background (any fabric)', 'download.png');
       expect(white.name === 'qr-main-dealer.png', `${tag}: PNG named after the code (${white.name})`);
       await checkPng(tag, 'PNG white', white.path, TEXT);
-      expect(near(await pixelAt(white.path, FINDER, FINDER), '#00704A', 16), `${tag}: PNG finder in the avatar's green`);
+      expect(near(await pixelAt(white.path, FINDER, FINDER), '#111827', 16), `${tag}: PNG finder black`);
       const clear = await download(page, tag, 'PNG · transparent (light fabrics only)', 'download-transparent.png');
       expect(clear.name === 'qr-main-dealer-transparent.png', `${tag}: transparent PNG name (${clear.name})`);
       await checkPng(tag, 'PNG transparent', clear.path, TEXT, { transparent: true });
@@ -384,7 +387,9 @@ try {
       await panel(page).getByRole('button', { name: /Logo & colour/ }).click();
       await panel(page).getByRole('button', { name: 'Change image' }).waitFor({ timeout: 5000 });
       expect(await panel(page).getByRole('button', { name: /Logo & colour/ }).getAttribute('aria-expanded') === 'true', `${tag}: Logo & colour expanded`);
-      expect(await panel(page).getByRole('radio', { name: /Auto/ }).getAttribute('aria-checked') === 'true', `${tag}: colour Auto`);
+      expect(await panel(page).getByRole('radio', { name: 'Black' }).getAttribute('aria-checked') === 'true', `${tag}: colour Black by default`);
+      expect(await panel(page).getByRole('radio', { name: /Logo/ }).getAttribute('aria-checked') === 'false', `${tag}: "Logo" offered, not chosen`);
+      expect(await panel(page).getByRole('radio', { name: /Auto/ }).count() === 0, `${tag}: no "Auto"`);
       expect(await noOverflow(page), `${tag}: Logo & colour: no sideways scroll`);
       if (width >= 768) {
         const b = await panel(page).boundingBox();
@@ -401,16 +406,20 @@ try {
       expect(state.calls.some((c) => c.method === 'PATCH' && c.body?.logo_mode === 'custom' && c.body.logo_url === 'https://stasht-media.s3.amazonaws.com/qr-codes/custom-1.png'), `${tag}: then PATCH logo_mode custom + logo_url`);
       const yPng = await download(page, tag, 'PNG · white background (any fabric)', 'yellow-navy.png');
       await checkPng(tag, 'custom logo, navy PNG', yPng.path, TEXT);
-      await panel(page).getByRole('radio', { name: /Auto/ }).click();
+      await panel(page).getByRole('radio', { name: /Logo/ }).click();
       await page.waitForTimeout(500);
       const yellow = await view.getAttribute('data-qr-color');
-      expect(state.calls.some((c) => c.method === 'PATCH' && c.body && 'color' in c.body && c.body.color === null) && contrastOf(yellow) >= 4.5 && hexPx(yellow).r > hexPx(yellow).b + 60, `${tag}: Auto: the yellow logo's colour, darkened to print (${yellow})`);
+      expect(state.calls.some((c) => c.method === 'PATCH' && c.body?.color === yellow) && contrastOf(yellow) >= 4.5 && hexPx(yellow).r > hexPx(yellow).b + 60, `${tag}: Logo: saves the yellow logo's colour, darkened to print (${yellow})`);
+      expect(await panel(page).getByRole('radio', { name: /Logo/ }).getAttribute('aria-checked') === 'true', `${tag}: Logo marked`);
+      await panel(page).getByRole('radio', { name: 'Black' }).click();
+      await page.waitForTimeout(500);
+      expect(state.calls.some((c) => c.method === 'PATCH' && c.body?.color === '#111827') && await view.getAttribute('data-qr-color') === '#111827', `${tag}: Black: back to black`);
       await panel(page).getByRole('button', { name: 'Remove image' }).click();
       await panel(page).getByRole('button', { name: 'Add image' }).waitFor({ timeout: 8000 });
       expect(!(await view.getAttribute('src')).includes('base64') && await view.getAttribute('data-qr-color') === '#111827', `${tag}: Remove image: plain code, near-black`);
       await panel(page).getByRole('button', { name: 'Use profile picture' }).click();
       await page.waitForFunction(() => document.querySelector('[data-qr-view] img')?.getAttribute('src')?.includes('base64'), null, { timeout: 8000 }).catch(() => {});
-      expect(near(hexPx(await view.getAttribute('data-qr-color')), '#00704A', 12), `${tag}: Use profile picture: the avatar again`);
+      expect(await view.getAttribute('data-qr-color') === '#111827', `${tag}: Use profile picture: the avatar again, still black`);
 
       // Edit: closes the popover and opens the live campaign's page in Studio.
       await panel(page).getByRole('button', { name: 'Edit Spring Sale' }).click();
@@ -638,11 +647,14 @@ try {
       expect(await qrButton(page).count() === 1, `${tag}: property view: QR Code button for the owner`);
       await openPanel(page);
       const view = panel(page).locator('[data-qr-view] img');
-      expect(near(hexPx(await view.getAttribute('data-qr-color')), '#1D4ED8', 12), `${tag}: property view: the property's image (blue)`);
+      expect(await view.getAttribute('data-qr-color') === '#111827', `${tag}: property view: drawn black`);
       await liveSelect(page).click();
       await liveList(page).getByRole('option', { name: /Open House/ }).click();
       await page.waitForTimeout(600);
       await panel(page).getByRole('button', { name: /Logo & colour/ }).click();
+      await panel(page).getByRole('radio', { name: /Logo/ }).waitFor({ timeout: 8000 }).catch(() => {});
+      const blue = await logoSwatch(page).catch(() => null);
+      expect(rgbNear(blue, '#1D4ED8', 16), `${tag}: property view: the property's image (blue Logo swatch ${blue})`);
       await panel(page).locator('input[type=file]').setInputFiles(YELLOW_FILE);
       await page.waitForTimeout(1200);
       const get = state.calls.find((c) => c.method === 'GET' && c.p === '/qr-code');
@@ -661,7 +673,8 @@ try {
       await panel(page).locator('input[type=file]').setInputFiles(YELLOW_FILE);
       await page.getByText('That image belongs to another account. Please upload it again.').first().waitFor({ timeout: 8000 })
         .catch(() => failures.push(`${tag}: refused logo_url shows the server message`));
-      expect(near(hexPx(await panel(page).locator('[data-qr-view] img').getAttribute('data-qr-color')), '#1D4ED8', 12), `${tag}: refused: keeps the property image`);
+      const kept = await logoSwatch(page).catch(() => null);
+      expect(rgbNear(kept, '#1D4ED8', 16), `${tag}: refused: keeps the property image (Logo swatch ${kept})`);
       await context.close();
     }
     // 8. The main account in a salesperson's property it manages: the button, that property's code.
@@ -687,13 +700,17 @@ try {
       // N5 (25 Nov 2026): the bar needs Share Request a Moment (guest_moments) — a QR code alone adds none.
       const memory = { id: 803, title: 'Spring Sale', description: 'Our spring sale', published: 0, slug: 'spring-sale', user: { id: 707, name: 'Main Dealer' }, posts: [], linked_memories: [], widgets: [], guest_moments: true, created_at: '2026-11-01T10:00:00Z' };
       const { page, context, state } = await open({ width, height, seed: {}, path: '/published-memory/spring-sale?qr=K7PQ2MZX', waitFor: 'none', published: { qr: 'K7PQ2MZX', memory } });
-      await page.getByRole('button', { name: 'Add a moment' }).filter({ visible: true }).first().waitFor({ timeout: 30000 }).catch(() => failures.push(`${tag}: QR page: Add a moment shows on an unpublished campaign`));
+      // The bar is there (on a phone it slides up once the cover is scrolled, Chris 26 Nov 2026).
+      await page.locator('[data-add-moment-bar]').waitFor({ state: 'attached', timeout: 30000 }).catch(() => failures.push(`${tag}: QR page: Add a moment shows on an unpublished campaign`));
       const pub = state.all.find((c) => c.p === '/published-memories');
       expect(pub && /[?&]token=spring-sale/.test(pub.search) && /[?&]qr=K7PQ2MZX/.test(pub.search), `${tag}: QR page: published-memories asked with qr=K7PQ2MZX (${pub?.search})`);
       await page.waitForTimeout(800);
       const view = state.all.find((c) => c.p === '/memories/803/track-view');
       expect(view && view.body?.qr === 'K7PQ2MZX' && !('access_token' in view.body), `${tag}: QR page: track-view body {qr} (${JSON.stringify(view?.body)})`);
       await shot(page, `${tag}-10-qr-public-page`);
+      // On a phone the bar appears once the cover is scrolled (Chris, 26 Nov 2026).
+      await page.evaluate(() => window.scrollTo(0, Math.round(window.innerHeight * 0.3)));
+      await page.waitForTimeout(500);
       await page.getByRole('button', { name: 'Add a moment' }).filter({ visible: true }).first().click();
       await page.locator('input[type=file]').first().setInputFiles(MOMENT_FILE);
       await page.getByPlaceholder('Your name').fill('Sam Visitor');
