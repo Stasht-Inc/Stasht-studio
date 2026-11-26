@@ -43,8 +43,8 @@ const SEEDED = [
 ];
 // The left "+"'s options before 9 Nov (MemoryDetailsPage, development 2832857): owner view and collaborator view.
 // Deepak, 10 Nov 2026: + Shopify Product (the phone "+" menu always offers it), so all three "+" menus match.
-const OWNER = ['Moment', 'Call to Action', 'Share Request a Moment', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'AI Creator', 'Shopify Product', ...(DOCUSIGN_ENABLED ? ['DocuSign'] : [])];
-const COLLAB = ['Moment', 'Call to Action', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'Shopify Product', ...(DOCUSIGN_ENABLED ? ['DocuSign'] : [])];
+const OWNER = ['Add Media', 'Call to Action', 'Share Request a Moment', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'AI Creator', 'Shopify Product', ...(DOCUSIGN_ENABLED ? ['DocuSign'] : [])];
+const COLLAB = ['Add Media', 'Call to Action', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'Shopify Product', ...(DOCUSIGN_ENABLED ? ['DocuSign'] : [])];
 
 const failures = [];
 const pageErrors = [];
@@ -251,7 +251,7 @@ try {
     const opacities = await pluses(page).evaluateAll((els) => els.map((e) => getComputedStyle(e.querySelector('button')).opacity));
     expect(opacities.every((x) => x === '1'), `${tag}: always visible, not hover-only (opacity ${opacities})`);
     expect(await inView(page, plusAt(page, '')), `${tag}: the top "+" is in the viewport on load`);
-    expect(await page.getByRole('button', { name: /Add a Moment/ }).filter({ visible: true }).count() >= 1, `${tag}: "+ Add a Moment" header button still there`);
+    expect(await page.getByRole('button', { name: /Add Media/ }).filter({ visible: true }).count() >= 1, `${tag}: "+ Add a Moment" header button still there`);
     await page.screenshot({ path: `${OUT}/${tag}-01-page.png` });
 
     // Positions: top "+" above Moment 1; "+" after 11 below Moment 1's HTML widget and above Moment 2; after 13 below Moment 3 and above the pinned button.
@@ -319,18 +319,16 @@ try {
     expect(await thanks.isVisible().catch(() => false), `${tag}: …and shows in the right-hand timeline`);
     await page.screenshot({ path: `${OUT}/${tag}-06-html-after-last.png` });
 
-    // Moment → Add a Moment at that place (Campaigns (optional) links after Moment 1).
+    // Add Media → the simplified window (Chris, 26 Nov 2026: no "Campaigns (optional)", no "Choose a Moment").
     await openPlus(page, '11');
-    await pick(page, 'Moment');
-    await page.getByRole('heading', { name: 'Add a Moment' }).waitFor({ timeout: 10000 });
+    await pick(page, 'Add Media');
+    await page.getByRole('heading', { name: 'Add Media' }).waitFor({ timeout: 10000 });
     await page.waitForTimeout(800);
-    await page.locator('#moment-campaigns-toggle').click();
-    await page.getByTestId('moment-campaigns').getByRole('checkbox', { name: /Open House Weekend/ }).click();
+    expect(await page.getByTestId('moment-campaigns').count() === 0 && await page.getByText('Choose a Moment', { exact: true }).count() === 0, `${tag}: "+" → Add Media: no Campaigns list, no Choose a Moment`);
     await page.screenshot({ path: `${OUT}/${tag}-07-add-moment.png` });
-    await page.getByRole('button', { name: 'Add all (1)' }).click();
-    await page.waitForTimeout(1800);
-    const link = o.state.linkCalls[0];
-    expect(link && link.after_item_id === 11 && link.after_item_type === 'post', `${tag}: "+" after Moment 1 → Moment → linked after Moment 1 (got ${JSON.stringify(link)})`);
+    await page.keyboard.press('Escape');
+    await page.locator('h2', { hasText: /^Add Media$/ }).locator('xpath=ancestor::div[contains(@class,"justify-between")][1]/button').click().catch(() => {});
+    await page.waitForTimeout(500);
 
     // The other options open their editors.
     for (const [label, text] of [['Share Request a Moment', null], ['Youtube', 'Embed YouTube Video'], ['AI Creator', 'AI Creator'], ['Voice to Text', 'Add Voice to Text Memo'], ['Shopify Product', 'Add Shopify Products']]) {
@@ -353,8 +351,8 @@ try {
     expect(o.state.widgetPosts.length === 3, `${tag}: only the 3 saved widgets were created (got ${o.state.widgetPosts.length})`);
 
     // The header's "+ Add a Moment" is unchanged.
-    await page.getByRole('button', { name: /Add a Moment/ }).filter({ visible: true }).first().click();
-    expect(await page.getByRole('heading', { name: 'Add a Moment' }).isVisible({ timeout: 8000 }).catch(() => false), `${tag}: "+ Add a Moment" still opens Add a Moment`);
+    await page.getByRole('button', { name: /Add Media/ }).filter({ visible: true }).first().click();
+    expect(await page.getByRole('heading', { name: 'Add Media' }).isVisible({ timeout: 8000 }).catch(() => false), `${tag}: "+ Add a Moment" still opens Add a Moment`);
     await o.context.close();
   }
 
@@ -395,7 +393,7 @@ try {
       const phone = await page.locator('button:has(path[d="M12 5v14M5 12h14"])').filter({ visible: true }).count();
       if (width >= 1024) expect(canAdd ? desk === 4 : desk === 0, `${tag}: ${canAdd ? 'sees' : 'no'} timeline "+" (got ${desk})`);
       else expect(canAdd ? phone >= 2 : phone === 0, `${tag}: ${canAdd ? 'sees' : 'no'} phone "+" dividers (got ${phone})`);
-      const addMoment = await page.getByRole('button', { name: /Add a Moment/ }).filter({ visible: true }).count();
+      const addMoment = await page.getByRole('button', { name: /Add Media/ }).filter({ visible: true }).count();
       if (width >= 1024) expect((addMoment > 0) === canAdd, `${tag}: same rule as "+ Add a Moment" (shown: ${addMoment > 0})`);
       if (role === 'viewer') await page.screenshot({ path: `${OUT}/${tag}-01-no-plus.png` });
       await o.context.close();
@@ -415,7 +413,7 @@ try {
     await dividers.first().scrollIntoViewIfNeeded();
     await dividers.first().click();
     await page.waitForTimeout(400);
-    const moment = page.locator('button').filter({ hasText: /^Moment/ }).filter({ visible: true }).first();
+    const moment = page.locator('button').filter({ hasText: /^Add Media/ }).filter({ visible: true }).first();
     expect(await moment.isVisible().catch(() => false), `${tag}: tapping it opens the phone's mini-menu (unchanged)`);
     await page.screenshot({ path: `${OUT}/${tag}-01-phone-plus.png` });
     await o.context.close();

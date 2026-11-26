@@ -1,4 +1,4 @@
-// tests/campaigns/ui/c25-moment-videos.mjs — Deepak 25 Nov 2026: Add a Moment's picker greyed out videos (photos only).
+// tests/campaigns/ui/c25-moment-videos.mjs — (26 Nov 2026: "+" → Add Media, the window "Add Media") Deepak 25 Nov 2026: Add a Moment's picker greyed out videos (photos only).
 // Now it takes photos AND videos; a video goes up as "+" → Video sends it (memories/upload-video purpose=moment, the web
 // API keeps the first 30 s) and becomes a video moment. In the real app at 1280 and 390 (every API call answered here,
 // every non-local request aborted: nothing leaves this machine).
@@ -183,14 +183,15 @@ async function previewPick(page, label, kind) {
 }
 async function addPhoto(page, create) {
   await cardPick(page, create, 'moment');
-  await page.getByRole('heading', { name: 'Add a Moment' }).waitFor({ timeout: 10000 });
+  await page.getByRole('heading', { name: 'Add Media' }).waitFor({ timeout: 10000 });
   await page.locator('#file-upload').setInputFiles({ name: 'IMG_1.jpg', mimeType: 'image/jpeg', buffer: JPEG });
   await page.waitForTimeout(1500);
   await visible(page.getByPlaceholder('Describe this moment in detail...')).fill('Our new kitchen');
   await visible(page.getByRole('button', { name: /^Add all \(1\)/ })).click();
   await page.waitForTimeout(1200);
 }
-const modal = (page) => page.getByRole('heading', { name: 'Add a Moment' });
+// Chris 26 Nov 2026: opened from a campaign / the Storeel "+" the window is "Add Media".
+const modal = (page) => page.getByRole('heading', { name: 'Add Media' });
 /** The poster <img> inside `scope` has loaded (drawn without playing anything). */
 async function posterShown(scope) {
   const img = scope.locator('img[data-poster="1"]').first();
@@ -314,7 +315,7 @@ try {
       await plusBtn.last().scrollIntoViewIfNeeded();
       await plusBtn.last().click();
       await page.waitForTimeout(500);
-      await visible(page.getByRole('button', { name: /^Moment Add a special moment/ })).click();
+      await visible(page.getByRole('button', { name: /^Add Media Add photos or videos/ })).click();
     }
     await pickInAddMoment(page, tag, [VIDEO_FILE]);
     await visible(page.getByPlaceholder('Describe this moment in detail...')).fill('Walk through the showroom');

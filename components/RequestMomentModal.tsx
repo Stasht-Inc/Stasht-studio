@@ -4,11 +4,14 @@ import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { toast } from "sonner";
 import exifr from "exifr";
-import { dashboardAPI } from "../utils/authUtils";
+import { dashboardAPI, getApiBaseUrl } from "../utils/authUtils";
 import ToneSelectionModal from "./ToneSelectionModal";
 import CountrySelect from "./CountrySelect";
 import { isPlausibleSplitPhone, splitPrefillPhone, splitTypedPhone, toE164 } from "../utils/phoneUtils";
 import { guestMomentLive } from '../utils/guestAuthor';
+import { requestMomentAcceptFor, requestMomentFileKind, requestMomentIntro, requestMomentNotifyLine, RM_TYPE_ERROR } from '../utils/requestMomentMedia';
+import { PUBLIC_MOMENT_VIDEO_PATH, uploadMomentVideo } from '../utils/momentVideo';
+import { videoFrameSrc } from '../utils/videoPoster';
 
 /**
  * "Share Request a Moment" submission form.
@@ -24,10 +27,14 @@ import { guestMomentLive } from '../utils/guestAuthor';
  *                      offers AI suggest (which needs auth and spends credits).
  *
  * Both variants POST the same payload to /memories/submit-photo.
+ *
+ * Chris, 26 Nov 2026 (point 8): a photo OR a video. A video goes up as a moment video (its first 30 s kept, a poster
+ * next to it): the public variant through POST /public/upload-moment-video (this campaign, its QR code), the signed-in
+ * one through memories/upload-video purpose=moment; its URL is then sent as image_url. utils/requestMomentMedia.ts
  */
 
-const RM_ACCEPT = '.jpg,.jpeg,.png,.heic,image/jpeg,image/png,image/heic';
-const RM_ALLOWED_EXT = ['jpg', 'jpeg', 'png', 'heic'];
+// No `capture`: on a phone the picker offers the camera (a photo or a video) and the library.
+const RM_ACCEPT = requestMomentAcceptFor(typeof navigator !== 'undefined' ? navigator : undefined);
 
 export interface RequestMomentModalProps {
   open: boolean;
@@ -47,6 +54,11 @@ export interface RequestMomentModalProps {
   onCloseAutoFocus?: (event: Event) => void;
   /** The printed QR code the public page was opened from (QR codes v2): sent with the submission (body qr). */
   qr?: string | null;
+  /**
+   * The campaign moderates guest moments (memories.moderation_enabled): only then does the form say they are reviewed.
+   * Default true (the signed-in variant's wording, unchanged); the public page passes the campaign's own setting.
+   */
+  moderated?: boolean;
 }
 
 export default function RequestMomentModal({
@@ -61,12 +73,17 @@ export default function RequestMomentModal({
   onSubmitted,
   onCloseAutoFocus,
   qr = null,
+  moderated = true,
 }: RequestMomentModalProps) {
   const isAuthed = variant === 'authenticated';
 
   const [name, setName] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  // A picked video (26 Nov 2026): its local URL, for the preview player (revoked when it changes or the form closes).
+  const [videoPreview, setVideoPreview] = useState<string | null>(null);
+  const isVideo = requestMomentFileKind(file) === 'video';
+  useEffect(() => () => { if (videoPreview) URL.revokeObjectURL(videoPreview); }, [videoPreview]);
   const [caption, setCaption] = useState('');
   const [contactType, setContactType] = useState<'email' | 'phone'>('email');
   const [contactValue, setContactValue] = useState('');
@@ -106,12 +123,15 @@ export default function RequestMomentModal({
   const [isSuggesting, setIsSuggesting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Each pick / removal: a video upload that finishes after it was removed or replaced is ignored.
+  const pickSeqRef = useRef(0);
   const aiSuggestButtonRef = useRef<HTMLButtonElement>(null);
 
   const resetForm = () => {
     setName('');
     setFile(null);
     setPreview(null);
+    setVideoPreview(null);
     setUploadedMeta(null);
     setUploading(false);
     setCaption('');
@@ -124,6 +144,7 @@ export default function RequestMomentModal({
     setSubmitError('');
     setSubmitting(false);
     setIsSuggesting(false);
+    pickSeqRef.current += 1;
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -151,14 +172,38 @@ export default function RequestMomentModal({
     const picked = e.target.files?.[0];
     if (!picked) return;
     const ext = (picked.name.split('.').pop() || '').toLowerCase();
-    if (!RM_ALLOWED_EXT.includes(ext)) {
-      setFileError('Please choose a JPG, JPEG, PNG or HEIC image.');
+    const kind = requestMomentFileKind(picked);
+    if (!kind) {
+      setFileError(RM_TYPE_ERROR);
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
+    const seq = ++pickSeqRef.current;
     setFileError('');
     setFile(picked);
     setUploadedMeta(null);
+    setVideoPreview(null);
+
+    if (kind === 'video') {
+      // A video: its own player as the preview; uploaded as a moment video (first 30 s kept, poster stored).
+      setPreview(null);
+      setVideoPreview(URL.createObjectURL(picked));
+      setUploading(true);
+      try {
+        const video = await uploadMomentVideo(picked, isAuthed
+          ? { apiBase: getApiBaseUrl(), token: typeof localStorage !== 'undefined' ? localStorage.getItem('stasht_token') : null, memoryId: memoryId ?? null }
+          : { apiBase: getApiBaseUrl(), path: PUBLIC_MOMENT_VIDEO_PATH, memoryId: memoryId ?? null, fields: { qr } }).promise;
+        if (seq !== pickSeqRef.current) return;
+        setUploadedMeta({ imageUrl: video.fileUrl, location: null, date: null, size: video.sizeMB });
+      } catch {
+        if (seq !== pickSeqRef.current) return;
+        setFileError('We could not upload that video. Please try again.');
+        setUploadedMeta(null);
+      } finally {
+        if (seq === pickSeqRef.current) setUploading(false);
+      }
+      return;
+    }
 
     // HEIC has no browser decoder, so it gets a filename chip instead of a
     // thumbnail. The file still uploads — the backend converts it.
@@ -226,14 +271,17 @@ export default function RequestMomentModal({
   // image_url would go up null and the submission would silently lose its photo.
   const hasName = name.trim().length > 0;
   const hasPhoto = !!file;
-  const canSubmit = hasName && hasPhoto && !uploading;
+  // A video must have finished uploading (its URL is the moment); a failed one can't be sent without it.
+  const canSubmit = hasName && hasPhoto && !uploading && !(isVideo && !uploadedMeta?.imageUrl);
   const disabledHint = uploading
-    ? 'Uploading your photo…'
+    ? (isVideo ? 'Uploading your video…' : 'Uploading your photo…')
     : !hasPhoto && !hasName
-      ? 'Add a photo and enter your name to submit.'
+      ? 'Add a photo or video and enter your name to submit.'
       : !hasPhoto
-        ? 'Add a photo to submit.'
-        : 'Enter your name to submit.';
+        ? 'Add a photo or video to submit.'
+        : isVideo && !uploadedMeta?.imageUrl
+          ? 'Choose the video again to upload it.'
+          : 'Enter your name to submit.';
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -332,14 +380,14 @@ export default function RequestMomentModal({
 
           <div className="flex-1 overflow-y-auto px-5 py-4 md:px-0 md:py-0">
             <DialogTitle className="hidden md:block text-lg font-semibold text-gray-900 mb-1">Request a Moment</DialogTitle>
-            <p className="text-[14px] md:text-sm text-[#6A7282] leading-relaxed mb-5">
-              Share your experience by uploading a photo and adding a caption. Your submission will be reviewed before it appears in the campaign.
+            <p className="text-[14px] md:text-sm text-[#6A7282] leading-relaxed mb-5" data-testid="request-moment-intro">
+              {requestMomentIntro(moderated)}
             </p>
 
             {/* Photo */}
             <div className="mb-5">
               <label className="block text-[14px] md:text-sm font-medium text-gray-900 mb-2">
-                Photo <span className="text-red-500">*</span>
+                Photo or video <span className="text-red-500">*</span>
               </label>
               <input
                 ref={fileInputRef}
@@ -355,12 +403,23 @@ export default function RequestMomentModal({
                   className="flex flex-col items-center justify-center gap-2 w-full py-8 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-[#6C60FF] hover:bg-[#6C60FF]/5 transition-colors"
                 >
                   <Upload className="w-6 h-6 text-[#6C60FF]" />
-                  <span className="text-[14px] md:text-sm font-medium text-[#6C60FF]">Choose a photo</span>
-                  <span className="text-[12px] md:text-xs text-gray-500">JPG, JPEG, PNG or HEIC</span>
+                  <span className="text-[14px] md:text-sm font-medium text-[#6C60FF]">Choose a photo or video</span>
+                  <span className="text-[12px] md:text-xs text-gray-500">JPG, PNG, HEIC, MP4, MOV or WebM</span>
                 </label>
               ) : (
                 <div className="relative rounded-lg border border-gray-200 overflow-hidden">
-                  {preview ? (
+                  {videoPreview ? (
+                    <video
+                      src={videoFrameSrc(videoPreview)}
+                      controls
+                      muted
+                      playsInline
+                      preload="metadata"
+                      aria-label="Selected video"
+                      data-testid="request-moment-video-preview"
+                      className="w-full max-h-64 object-contain bg-black"
+                    />
+                  ) : preview ? (
                     <img src={preview} alt="Selected" className="w-full max-h-64 object-contain bg-gray-50" />
                   ) : (
                     // HEIC and other non-previewable files show a filename chip
@@ -376,9 +435,9 @@ export default function RequestMomentModal({
                   )}
                   <button
                     type="button"
-                    onClick={() => { setFile(null); setPreview(null); setUploadedMeta(null); setFileError(''); if (fileInputRef.current) fileInputRef.current.value = ''; }}
+                    onClick={() => { pickSeqRef.current += 1; setUploading(false); setFile(null); setPreview(null); setVideoPreview(null); setUploadedMeta(null); setFileError(''); if (fileInputRef.current) fileInputRef.current.value = ''; }}
                     className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 transition-colors"
-                    aria-label="Remove photo"
+                    aria-label={isVideo ? 'Remove video' : 'Remove photo'}
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -469,7 +528,7 @@ export default function RequestMomentModal({
                 Get notified about your moment <span className="font-normal text-gray-400">(optional)</span>
               </span>
               <p className="text-[12px] md:text-xs text-[#6A7282] mb-3 mt-1 leading-relaxed">
-                Leave your email or mobile and we'll let you know once your photo has been reviewed and added to the campaign.
+                {requestMomentNotifyLine(moderated)}
               </p>
               <div className="flex items-center gap-5 mb-3">
                 {(['email', 'phone'] as const).map((type) => (

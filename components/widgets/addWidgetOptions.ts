@@ -16,9 +16,9 @@ export interface AddWidgetOption {
 }
 
 const BASE: AddWidgetOption[] = [
-  { kind: 'moment', label: 'Moment', desc: 'Add a special moment' },
-  // Deepak 24 Nov 2026 (P5): a video moment (upload or record; its first 30 seconds are kept).
-  { kind: 'video', label: 'Video', desc: 'Upload or record a video' },
+  // Chris, 26 Nov 2026 (points 5, 8): one "Add Media" (photos OR videos, in the one Add Media window) instead of
+  // "Moment" + "Video". The 'video' kind (VideoMomentDialog) stays for code paths that still open it, but is not offered.
+  { kind: 'moment', label: 'Add Media', desc: 'Add photos or videos' },
   { kind: 'cta', label: 'Call to Action', desc: 'Add a button with a link' },
   { kind: 'request_moment', label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
   { kind: 'voice', label: 'Voice to Text', desc: 'Create moment captions' },
@@ -29,7 +29,7 @@ const BASE: AddWidgetOption[] = [
 ];
 
 /**
- * The options: the desktop chooser's (Moment … AI Creator), Shopify Product when asked (the campaign page's phone "+"
+ * The options: the desktop chooser's (Add Media … AI Creator), Shopify Product when asked (the campaign page's phone "+"
  * menu has it), DocuSign only when DocuSign is connected (as on the campaign page) AND the DocuSign feature is on
  * (FEATURES.docusign, constants/features.ts — off since 8 Nov 2026). `docuSignFeature` is for tests.
  */

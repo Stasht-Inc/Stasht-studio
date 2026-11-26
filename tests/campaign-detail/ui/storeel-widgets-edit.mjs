@@ -43,7 +43,7 @@ const SEEDED = [
   W(5003, 'html', 11, 2, { title: '', content: '<p><strong>Open daily</strong> 9–5</p>' }),
   W(5004, 'cta', 12, 0, { title: '', buttonText: 'Share a Moment', mode: 'request_moment', pinToBottom: true }),
 ];
-const ALL = ['Moment', 'Call to Action', 'Share Request a Moment', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'AI Creator', 'Shopify Product', ...(DOCUSIGN_ENABLED ? ['DocuSign'] : [])];
+const ALL = ['Add Media', 'Call to Action', 'Share Request a Moment', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'AI Creator', 'Shopify Product', ...(DOCUSIGN_ENABLED ? ['DocuSign'] : [])];
 
 const failures = [];
 const pageErrors = [];
@@ -282,8 +282,8 @@ try {
 
     // ── Moment → Add a Moment → Campaigns (optional) → linked after Moment 1 ───────────────────────────────────
     await plusAfterMoment1(page);
-    await pick(page, 'Moment');
-    await page.getByRole('heading', { name: 'Add a Moment' }).waitFor();
+    await pick(page, 'Add Media');
+    await page.getByRole('heading', { name: 'Add Media' }).waitFor();
     await page.waitForTimeout(800);
     expect(!(await page.getByRole('radiogroup', { name: 'Add from' }).count()), `${tag}: no products / vehicles: no tab bar`);
     await page.locator('#moment-campaigns-toggle').click();
@@ -304,15 +304,15 @@ try {
     // ── The campaign page's own Add a Moment: Media + Campaigns (optional) ─────────────────────────────────────
     const c = await open({ width, height });
     await openCampaign(c.page);
-    if (width >= 768) await c.page.getByRole('button', { name: /Add a Moment/ }).filter({ visible: true }).first().click();
+    if (width >= 768) await c.page.getByRole('button', { name: /Add Media/ }).filter({ visible: true }).first().click();
     else {
       const divider = c.page.locator('button:has(path[d="M12 5v14M5 12h14"])').filter({ visible: true }).first();
       await divider.scrollIntoViewIfNeeded();
       await divider.click();
       await c.page.waitForTimeout(300);
-      await c.page.locator('button').filter({ hasText: /^Moment/ }).filter({ visible: true }).first().click();
+      await c.page.locator('button').filter({ hasText: /^Add Media/ }).filter({ visible: true }).first().click();
     }
-    await c.page.getByRole('heading', { name: 'Add a Moment' }).waitFor({ timeout: 10000 });
+    await c.page.getByRole('heading', { name: 'Add Media' }).waitFor({ timeout: 10000 });
     await c.page.waitForTimeout(1000);
     await c.page.locator('#moment-campaigns-toggle').click();
     await c.page.getByTestId('moment-campaigns').getByRole('checkbox', { name: /Kitchen Reno/ }).click();

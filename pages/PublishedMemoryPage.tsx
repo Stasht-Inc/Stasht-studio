@@ -20,6 +20,7 @@ import { displayWebsite } from "../utils/displayUrl";
 import { addMomentBarLook } from '../utils/addMomentBar';
 import { withGuestAuthors } from '../utils/guestAuthor';
 import RequestMomentModal from "../components/RequestMomentModal";
+import { campaignModerated } from "../utils/requestMomentMedia";
 import CarPhotoViewer from '../components/CarPhotoViewer';
 import { toast, Toaster } from "sonner";
 import exifr from "exifr";
@@ -4019,6 +4020,8 @@ export default function PublishedMemoryPage() {
         onSubmitted={(live) => { if (live) setReloadKey((k) => k + 1); }}
         variant="public"
         qr={qr}
+        // Says "reviewed" only when this campaign moderates guest moments (Chris 26 Nov 2026: photo or video).
+        moderated={campaignModerated(memoryData)}
         onCloseAutoFocus={(e) => {
           if (!formFromBarRef.current) return;
           formFromBarRef.current = false;

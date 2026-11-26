@@ -59,17 +59,22 @@ export function uploadedMomentVideoFrom(data: any): UploadedMomentVideo | null {
 
 export const MOMENT_VIDEO_UPLOAD_FAILED = "The video couldn't be uploaded. Please try again.";
 
+/** A visitor's video for Request a Moment (Chris, 26 Nov 2026): the public route, same reply as upload-video. */
+export const PUBLIC_MOMENT_VIDEO_PATH = '/public/upload-moment-video';
+
 /**
  * Upload a moment video: POST memories/upload-video with purpose=moment (the web API keeps its first 30 s). Real
  * upload progress (0–99 while sending, 100 when stored). `abort()` stops it (rejects with 'aborted').
+ * `path` + `fields`: a visitor's Request a Moment video goes to PUBLIC_MOMENT_VIDEO_PATH with its `qr` (no token).
  */
-export function uploadMomentVideo(file: File, opts: { apiBase: string; token?: string | null; memoryId?: number | string | null; onProgress?(percent: number): void }): { promise: Promise<UploadedMomentVideo>; abort(): void } {
+export function uploadMomentVideo(file: File, opts: { apiBase: string; token?: string | null; memoryId?: number | string | null; onProgress?(percent: number): void; path?: string; fields?: Record<string, string | null | undefined> }): { promise: Promise<UploadedMomentVideo>; abort(): void } {
   const xhr = new XMLHttpRequest();
   const promise = new Promise<UploadedMomentVideo>((resolve, reject) => {
     const form = new FormData();
     form.append('video', file, file.name);
     form.append('purpose', 'moment');
     if (opts.memoryId != null && opts.memoryId !== '') form.append('memory_id', String(opts.memoryId));
+    for (const [k, v] of Object.entries(opts.fields || {})) if (v != null && v !== '') form.append(k, v);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total > 0) opts.onProgress?.(Math.min(99, Math.round((e.loaded / e.total) * 100)));
     };
@@ -83,7 +88,7 @@ export function uploadMomentVideo(file: File, opts: { apiBase: string; token?: s
     };
     xhr.onerror = () => reject(new Error(MOMENT_VIDEO_UPLOAD_FAILED));
     xhr.onabort = () => reject(new Error('aborted'));
-    xhr.open('POST', `${opts.apiBase}/memories/upload-video`);
+    xhr.open('POST', `${opts.apiBase}${opts.path || '/memories/upload-video'}`);
     xhr.setRequestHeader('Accept', 'application/json');
     if (opts.token) xhr.setRequestHeader('Authorization', `Bearer ${opts.token}`);
     xhr.send(form);
