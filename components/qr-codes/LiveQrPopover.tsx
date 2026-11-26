@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
-import { ChevronDown, Copy, Download, Loader2, Share2, X } from 'lucide-react';
+import { ChevronDown, Copy, Download, Loader2, Mail, MoreHorizontal, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useIsMobile } from '../ui/use-mobile';
 import { liveQrAPI } from '../../services/liveQrAPI';
@@ -9,9 +9,7 @@ import { LIVE_QR_COPY_ERROR, LIVE_QR_GENERIC_ERROR, LIVE_QR_LABELS as L, liveQrA
 import { BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_SMALL } from '../newsletters/lib/ui';
 import { BrandedQr, QrDownloadMenu } from './BrandedQr';
 import { QrModerationSwitch } from './QrModerationSwitch';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu';
-import { keyboardOnlyFocusReturn } from '../../utils/menuFocus';
-import { SHARE_TARGETS, shareText, shareUrl } from '../../utils/socialShare';
+import { SHARE_TARGETS, shareText, shareUrl, type ShareTarget } from '../../utils/socialShare';
 
 // A campaign's live QR code (Chris, 25 Nov 2026), from the campaign page's QR Code button: the account QR popover's
 // look (components/qr-codes/QrCodePopover: a popover on desktop, a bottom sheet on phones; the same branded code,
@@ -194,44 +192,64 @@ function LiveQrPanel({ memoryId, title, floatLayer, onModerationChange }: {
         </button>
       </QrDownloadMenu>
 
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        <button type="button" onClick={() => void copy(code.shortUrl)} className={BUTTON_SECONDARY}>
-          <Copy className="h-4 w-4" aria-hidden="true" />{L.copy}
-        </button>
-        <ShareMenu url={code.shortUrl} title={title} contentClassName={floatLayer}>
-          <button type="button" className={BUTTON_SECONDARY} data-live-qr-share>
-            <Share2 className="h-4 w-4" aria-hidden="true" />Share
-          </button>
-        </ShareMenu>
-      </div>
+      <button type="button" onClick={() => void copy(code.shortUrl)} className={`${BUTTON_SECONDARY} mt-2 w-full`}>
+        <Copy className="h-4 w-4" aria-hidden="true" />{L.copy}
+      </button>
+
+      <ShareRow url={code.shortUrl} title={title} />
       {footer}
     </div>
   );
 }
 
-/** Share the live link (N3): the published link's networks + WhatsApp and Email; the phone's own share sheet when it has one. */
-function ShareMenu({ url, title, contentClassName, children }: { url: string; title: string; contentClassName: string; children: ReactElement }) {
-  const item = 'cursor-pointer hover:bg-[#6C60FF]/5';
+/** Brand marks for the networks without an image in /public (X, WhatsApp) and the gray Email circle. */
+const X_MARK = (
+  <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="#000000" aria-hidden="true">
+    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+  </svg>
+);
+const WHATSAPP_MARK = (
+  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="#25D366" aria-hidden="true">
+    <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
+  </svg>
+);
+const SHARE_ICONS: Record<ShareTarget, ReactElement> = {
+  facebook: <img src="/social-facebook.png" alt="" className="h-5 w-5" />,
+  x: X_MARK,
+  linkedin: <img src="/social-linkedin.png" alt="" className="h-5 w-5" />,
+  whatsapp: WHATSAPP_MARK,
+  email: <Mail className="h-5 w-5 text-gray-600" aria-hidden="true" />,
+};
+const SHARE_CIRCLE = 'flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white transition-colors group-hover:border-[#6C60FF] group-hover:bg-gray-50 group-focus-visible:ring-2 group-focus-visible:ring-[#6C60FF] group-focus-visible:ring-offset-1';
+const SHARE_ITEM = 'group flex flex-col items-center gap-1 rounded-lg focus:outline-none';
+
+/** Share the live link (c26, Chris 26 Nov 2026: "nicer UI"): a row of round brand buttons — the published link's networks
+ *  + WhatsApp and Email; More (the phone's own share sheet) when the browser has one. */
+function ShareRow({ url, title }: { url: string; title: string }) {
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-  const open = (target: (typeof SHARE_TARGETS)[number]['target']) => {
+  const open = (target: ShareTarget) => {
     const href = shareUrl(target, url, title);
     if (target === 'email') window.location.href = href;
     else window.open(href, '_blank', 'noopener,noreferrer,width=800,height=600');
   };
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className={`w-56 rounded-md border border-gray-200 bg-white shadow-lg ${contentClassName}`} onCloseAutoFocus={keyboardOnlyFocusReturn} data-live-qr-share-menu>
+    <div className="mt-4 border-t border-gray-100 pt-3" data-live-qr-share>
+      <p className="mb-2 text-xs font-medium text-gray-500">Share</p>
+      <div className="grid grid-cols-6 justify-items-center gap-y-3">
         {SHARE_TARGETS.map((t) => (
-          <DropdownMenuItem key={t.target} className={item} onSelect={() => open(t.target)}>{t.label}</DropdownMenuItem>
+          <button key={t.target} type="button" className={SHARE_ITEM} aria-label={`Share on ${t.label}`} onClick={() => open(t.target)} data-share-target={t.target}>
+            <span className={SHARE_CIRCLE}>{SHARE_ICONS[t.target]}</span>
+            <span className="whitespace-nowrap text-xs leading-none tracking-tight text-gray-600" aria-hidden="true">{t.label}</span>
+          </button>
         ))}
         {canNativeShare ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem className={item} onSelect={() => { void navigator.share({ title, text: shareText(title), url }).catch(() => {}); }}>More…</DropdownMenuItem>
-          </>
+          <button type="button" className={SHARE_ITEM} aria-label="More share options" data-share-target="more"
+            onClick={() => { void navigator.share({ title, text: shareText(title), url }).catch(() => {}); }}>
+            <span className={SHARE_CIRCLE}><MoreHorizontal className="h-5 w-5 text-gray-600" aria-hidden="true" /></span>
+            <span className="whitespace-nowrap text-xs leading-none tracking-tight text-gray-600" aria-hidden="true">More</span>
+          </button>
         ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </div>
+    </div>
   );
 }

@@ -16,7 +16,7 @@ import { STUB_STRIPE, STUB_GAPI } from './cover-fixtures.mjs';
 const { chromium } = pw;
 const jsQR = jsQRModule.default ?? jsQRModule;
 const BASE = process.env.LQ_BASE || 'http://localhost:5246';
-const OUT = process.env.LQ_SHOTS || '/Users/deepaksharma/Pictures/Personal-Works/Stasht-Project/handoff-20261114/c25-live-qr-shots';
+const OUT = process.env.LQ_SHOTS || '/Users/deepaksharma/Pictures/Personal-Works/Stasht-Project/handoff-20261114/c26-share-trial-shots/live-qr';
 mkdirSync(OUT, { recursive: true });
 
 const MAIN = { id: 70, external_user_id: 707, name: 'Main Dealer', email: 'main@dealer.test', role: '2', status: 1, is_activated: true, profile_color: '#1D4ED8' };
@@ -200,9 +200,11 @@ try {
       expect(decoded === liveUrl('LQ1K7M2P'), `${tag}: the QR encodes data.url verbatim (${decoded})`);
       // N3 (Deepak 25 Nov 2026): no Turn off; Share (social) instead.
       expect(await panel(page).getByRole('button', { name: /^Turn off/ }).count() === 0, `${tag}: no "Turn off" (N3)`);
-      for (const name of ['Copy link', 'Download', 'Share']) {
+      for (const name of ['Copy link', 'Download']) {
         expect(await panel(page).getByRole('button', { name: new RegExp(`^${name}`) }).isVisible().catch(() => false), `${tag}: "${name}" shows`);
       }
+      // c26 (Chris 26 Nov 2026): Share is a row of round brand buttons under Download / Copy link, not a dropdown.
+      expect(await panel(page).locator('[data-live-qr-share]').getByText('Share', { exact: true }).isVisible().catch(() => false), `${tag}: the "Share" heading shows`);
       expect(await panel(page).locator('[data-qr-moderation]').isVisible().catch(() => false), `${tag}: Moderation switch shows (moderation_applies)`);
       expect(await panel(page).getByText('New photos need your approval').isVisible().catch(() => false), `${tag}: the account QR's Moderation wording`);
       expect(await noOverflow(page), `${tag}: no sideways scroll with the ${phone ? 'sheet' : 'popover'} open`);
@@ -245,21 +247,33 @@ try {
       expect(state.puts.length === 2 && state.puts[1].moderation_enabled === false, `${tag}: and Off sends moderation_enabled:false`);
       if (!phone) expect(await moderationTab(page).count() === 0, `${tag}: the Moderation tab hides again`);
 
-      // Share (N3): the five networks; Facebook opens its sharer with the live link; Email is a mailto.
+      // Share (c26): the five networks as round buttons in the panel; Facebook opens its sharer with the live link.
       await page.evaluate(() => { window.__opened = []; window.open = (u) => { window.__opened.push(String(u)); return null; }; });
-      await panel(page).getByRole('button', { name: /^Share/ }).click();
-      const menu = page.locator('[data-live-qr-share-menu]');
-      await menu.waitFor({ timeout: 5000 }).catch(() => failures.push(`${tag}: Share menu opens`));
+      const row = panel(page).locator('[data-live-qr-share]');
+      const boxes = [];
       for (const name of ['Facebook', 'X', 'LinkedIn', 'WhatsApp', 'Email']) {
-        expect(await menu.getByRole('menuitem', { name, exact: true }).isVisible().catch(() => false), `${tag}: Share menu has ${name}`);
+        const b = row.getByRole('button', { name: `Share on ${name}`, exact: true });
+        expect(await b.isVisible().catch(() => false), `${tag}: Share row has ${name}`);
+        boxes.push(await b.boundingBox());
       }
-      expect(await noOverflow(page), `${tag}: no sideways scroll with the Share menu open`);
-      await page.waitForTimeout(400);
-      await shot(page, `${tag}-05-share-menu`);
-      await menu.getByRole('menuitem', { name: 'Facebook', exact: true }).click();
+      const circle = await row.locator('[data-share-target="x"] > span').first().boundingBox();
+      expect(circle && Math.round(circle.width) === 40 && Math.round(circle.height) === 40, `${tag}: share buttons are 40px circles (${JSON.stringify(circle)})`);
+      const rowBox = await row.boundingBox();
+      expect(boxes.every((bx) => bx && rowBox && bx.x >= rowBox.x - 1 && bx.x + bx.width <= rowBox.x + rowBox.width + 1), `${tag}: the share buttons fit inside the ${phone ? 'sheet' : 'popover'}`);
+      expect(boxes.every((bx) => bx && Math.abs(bx.y - boxes[0].y) < 2), `${tag}: the five share buttons sit on one row`);
+      expect(await page.locator('[data-live-qr-share-menu]').count() === 0, `${tag}: no Share dropdown any more`);
+      expect(await noOverflow(page), `${tag}: no sideways scroll with the Share row`);
+      await row.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await shot(page, `${tag}-05-share-row`);
+      await row.getByRole('button', { name: 'Share on Facebook', exact: true }).click();
       await page.waitForTimeout(300);
       const opened = await page.evaluate(() => window.__opened);
       expect(opened.length === 1 && opened[0] === 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(liveUrl('LQ1K7M2P')), `${tag}: Facebook opens with the live link (${opened[0]})`);
+      await row.getByRole('button', { name: 'Share on WhatsApp', exact: true }).click();
+      await page.waitForTimeout(200);
+      const opened2 = await page.evaluate(() => window.__opened);
+      expect(opened2.length === 2 && opened2[1].startsWith('https://wa.me/?text='), `${tag}: WhatsApp opens wa.me (${opened2[1]})`);
 
       // Close and reopen: asks again (mounted on open)
       await page.keyboard.press('Escape');
@@ -297,7 +311,7 @@ try {
       await openCampaign(page);
       await openPopover(page, phone);
       expect(await panel(page).locator('[data-qr-moderation]').count() === 0, `${tag}: moderation_editable false → no Moderation switch (applies true)`);
-      expect(await panel(page).getByRole('button', { name: /^Share/ }).isVisible().catch(() => false) && state.puts.length === 0, `${tag}: …Share still there, no PUT`);
+      expect(await panel(page).getByRole('button', { name: 'Share on Facebook' }).isVisible().catch(() => false) && state.puts.length === 0, `${tag}: …Share still there, no PUT`);
       await shot(page, `${tag}-07b-not-editable`);
       await context.close();
     }

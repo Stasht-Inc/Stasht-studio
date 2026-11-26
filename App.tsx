@@ -11,6 +11,7 @@ import MediaNav from "./components/MediaNav";
 import ProfileSettingsNav from "./components/ProfileSettingsNav";
 import BillingNav from "./components/BillingNav";
 import Dashboard from "./components/Dashboard";
+import TrialBanner from "./components/TrialBanner";
 import MemoriesPage from "./pages/MemoriesPage";
 import MediaPage from "./pages/MediaPage";
 import MemoryDetailsPage from "./pages/MemoryDetailsPage";
@@ -3988,6 +3989,9 @@ function MainApp() {
     }
   }
 
+  // Pages that pad themselves (main adds no vertical padding for them).
+  const mainHasOwnPadding = currentPage === "users" || currentPage === "leads" || currentPage === "apps" || currentPage === "library" || currentPage === "Media" || currentPage === "Dashboard" || currentPage === "memories" || currentPage === "marketplace" || currentPage === "products";
+
   const renderMainContent = () => {
     if (currentPage === "dashboard") {
       return (
@@ -4629,13 +4633,18 @@ function MainApp() {
 
         {/* Main Content */}
 <main className={`flex-1 min-w-0 bg-white min-h-[calc(100dvh-5rem)] relative mx-4 md:mx-0 ${
-          currentPage === "users" || currentPage === "leads" || currentPage === "apps" || currentPage === "library" || currentPage === "Media" || currentPage === "Dashboard" || currentPage === "memories" || currentPage === "marketplace" || currentPage === "products" ? "" : "py-5 md:py-6"
+          mainHasOwnPadding ? "" : "py-5 md:py-6"
         } ${shouldShowSubSidebar && !isViewingPublishedEntry
           ? (isSubSidebarExpanded
               ? (isSidebarMinimized ? 'md:ml-[23rem]' : 'md:ml-[39.5rem]')
               : (isSidebarMinimized ? 'md:ml-[10rem]' : 'md:ml-[26.5rem]'))
           : (isSidebarMinimized ? 'md:ml-[5rem]' : 'md:ml-[21.5rem]')
         }`}>
+          {/* The free-trial banner above every signed-in page (c26, Chris 26 Nov 2026), not over a campaign / product page
+              (its phone cover is full screen) or a published entry. */}
+          {!selectedMemoryId && !isViewingPublishedEntry && (
+            <TrialBanner className={currentPage === 'memories' ? 'pt-4 md:pr-4 md:pt-6' : mainHasOwnPadding ? 'pt-4 md:px-4 md:pt-6' : 'pb-4 md:px-4'} />
+          )}
           {renderMainContent()}
         </main>
       </div>
