@@ -236,7 +236,7 @@ export default function ListDetail({ list, otherLists, onBack, onAction, onListC
           <table className="w-full table-fixed text-left text-sm">
             <caption className="sr-only">People on {list.name}</caption>
             <colgroup>
-              <col className="w-10" /><col className="w-[16%]" /><col className="w-[23%]" /><col className="w-[13%]" /><col className="w-[17%]" /><col /><col className="w-[7rem]" /><col className="w-12" />
+              <col className="w-10" /><col className="w-[14%]" /><col className="w-[23%]" /><col className="w-[11%]" /><col className="w-[11%]" /><col /><col className="w-[7rem]" /><col className="w-12" />
             </colgroup>
             <thead className="border-b border-gray-100 text-sm font-bold text-gray-700">
               <tr>
@@ -264,7 +264,7 @@ export default function ListDetail({ list, otherLists, onBack, onAction, onListC
                     <td className="px-3 py-3 align-top text-gray-700 [overflow-wrap:anywhere]">{m.email ?? <span className="text-gray-400">—</span>}</td>
                     <td className="px-3 py-3 align-top text-gray-700 [overflow-wrap:anywhere]">{m.phone ? phoneText(m.phone) : <span className="text-gray-400">—</span>}</td>
                     <td className="px-3 py-3 align-top"><Chips m={m} /></td>
-                    <td className="px-3 py-3 align-top text-gray-700 [overflow-wrap:anywhere]" title={m.consent_source ?? undefined}>{memberConsentText(m)}</td>
+                    <td className="px-3 py-3 align-top text-gray-700 break-words" title={m.consent_source ?? undefined}>{memberConsentText(m)}</td>
                     <td className="whitespace-nowrap px-3 py-3 align-top text-gray-600">{shortDate(m.added_at) || '—'}</td>
                     <td className="py-2 pr-3 text-right align-top">{rowMenu(m, label)}</td>
                   </tr>
