@@ -21,7 +21,26 @@ export const STOREEL_SMS_FOOTER = 'Reply STOP to unsubscribe.';
 export function senderLabelFor(name: string | null | undefined, business: string | null | undefined): string {
   const who = String(name ?? '').trim() || 'Someone';
   const where = String(business ?? '').trim();
-  return where ? `${who}, ${where}` : who;
+  // Never the same name twice ("Chris Beck, Chris Beck"), as StoreelSendService::joinLabel on the web API.
+  const same = (a: string) => a.toLowerCase().replace(/\s+/g, ' ');
+  return where && same(where) !== same(who) ? `${who}, ${where}` : who;
+}
+
+/**
+ * The business part of the sender line for the property view, as the web API's StoreelSendService::senderLabel: a
+ * salesperson's External property is named after the salesperson, so its business is the main account (invited_by,
+ * "Serpa Chrysler"); any other property keeps its own name.
+ */
+export function senderBusinessFor(property: { name?: unknown; account_type?: unknown; invited_by?: unknown } | null | undefined): string | null {
+  if (!property) return null;
+  if (String(property.account_type ?? '').trim().toLowerCase() === 'external') {
+    const raw = property.invited_by as any;
+    const inviter = (Array.isArray(raw) ? raw[0] : raw) || null;
+    const name = inviter && typeof inviter.name === 'string' ? inviter.name.trim() : '';
+    return name || null;
+  }
+  const own = typeof property.name === 'string' ? property.name.trim() : '';
+  return own || null;
 }
 
 export interface StoreelTextInput {

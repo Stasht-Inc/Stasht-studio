@@ -55,7 +55,7 @@ import {
   CURRENT_CATEGORY, coverFromSeed, createdToast, flowView, formFromSeed, saveBlockedReason, seedFromMemory, stepNumber, updatePayload,
   type CampaignSeed,
 } from './storeel/lib/storeelFlow';
-import { senderLabelFor } from './storeel/lib/storeelSms';
+import { senderBusinessFor, senderLabelFor } from './storeel/lib/storeelSms';
 import { sentMessage, type StoreelSendSummary } from './storeel/lib/storeelSend';
 import { addWidgetOptions, type AddWidgetKind, type AddWidgetOption } from './widgets/addWidgetOptions';
 import { postIdsAfterCreate, widgetAnchorPostId, type PreviewCardButton, type PreviewWidget } from './storeel/lib/storeelWidgets';
@@ -1202,7 +1202,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
   // The API said this account may not send the campaign (403 on the count).
   const [sendForbidden, setSendForbidden] = useState(false);
   // Who the Storeel's texts say they came from (StoreelSendService::senderLabel).
-  const flowSender = senderLabelFor(user?.name, viewType === 'property' ? currentProperty?.name : null);
+  const flowSender = senderLabelFor(user?.name, viewType === 'property' ? senderBusinessFor(currentProperty as any) : null);
 
   /** Step 1 shows the saved campaign: its fields and its cover (photo or intro video). */
   const applySeed = (seed: CampaignSeed) => {

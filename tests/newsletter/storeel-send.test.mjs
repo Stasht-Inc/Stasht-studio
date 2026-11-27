@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  STOREEL_WORST_NAME, STOREEL_SMS_HELP, storeelSmsText, storeelSmsParts, storeelSmsPreview, senderLabelFor,
+  STOREEL_WORST_NAME, STOREEL_SMS_HELP, storeelSmsText, storeelSmsParts, storeelSmsPreview, senderLabelFor, senderBusinessFor,
 } from '../../components/storeel/lib/storeelSms.ts';
 import {
   NOT_AVAILABLE_ERROR, countFromResponse, sendFailure, sendProblem, sentMessage,
@@ -44,6 +44,13 @@ test('who the text says it came from: the sender, and the business in its proper
   assert.equal(senderLabelFor('Samantha Smith', null), 'Samantha Smith');
   assert.equal(senderLabelFor('Samantha Smith', 'Serpa Chrysler'), 'Samantha Smith, Serpa Chrysler');
   assert.equal(senderLabelFor('  ', null), 'Someone');
+  // 27 Nov 2026: never the same name twice; a salesperson's External property sends as the main account.
+  assert.equal(senderLabelFor('Chris Beck', ' chris  BECK '), 'Chris Beck');
+  assert.equal(senderBusinessFor({ name: 'Chris Beck', account_type: 'external', invited_by: { name: 'Serpa Chrysler' } }), 'Serpa Chrysler');
+  assert.equal(senderBusinessFor({ name: 'Chris Beck', account_type: 'external', invited_by: [{ name: 'Serpa Chrysler' }] }), 'Serpa Chrysler');
+  assert.equal(senderBusinessFor({ name: 'Serpa Downtown', account_type: 'internal' }), 'Serpa Downtown');
+  assert.equal(senderBusinessFor({ name: 'Chris Beck', account_type: 'external' }), null);
+  assert.equal(senderLabelFor('Chris Beck', senderBusinessFor({ name: 'Chris Beck', account_type: 'external', invited_by: { name: 'Serpa Chrysler' } })), 'Chris Beck, Serpa Chrysler');
 });
 
 test('parts are counted on the whole text, with the API words when it is too long', () => {
