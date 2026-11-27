@@ -4362,7 +4362,7 @@ function MainApp() {
           onOpenLead={handleOpenLead}
           onShowProfileSettings={handleShowProfileSettings}
           onShowBillingPayment={handleShowBillingPayment}
-          user={user ? { ...user, credits: limitData.ai_connects || 0 } : undefined}
+          user={user ? { ...user, credits: limitData.ai_connects } : undefined}
           onOpenMobileSidebar={currentPage === 'memories' ? () => setShowMemoriesMobileSidebar(true) : currentPage === 'media' ? () => setShowMediaMobileSidebar(true) : undefined}
           hideMemoryDetailsIcons={!!selectedMemoryId}
           currentPage={currentPage}

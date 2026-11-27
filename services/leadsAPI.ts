@@ -31,6 +31,8 @@ export interface LeadUser {
   name: string;
   email: string;
   profile_image?: string;
+  // A registered lead's profile colour (their avatar); guests have none (utils/leadAvatar picks one from the name).
+  profile_color?: string | null;
   phone_number?: string;
   phone?: string;
   location?: string;

@@ -11,6 +11,7 @@ import CampaignDeletedTag from './leads/CampaignDeletedTag';
 import LeadBusinessTag from './leads/LeadBusinessTag';
 import WantsMoreTag from './leads/WantsMoreTag';
 import TextsOffTag from './leads/TextsOffTag';
+import { leadAvatarStyle } from '../utils/leadAvatar';
 
 export type LeadStatus = 'hot' | 'warm' | 'cold' | 'visited' | 'sold';
 
@@ -208,7 +209,7 @@ export default function LeadDetailsSidebar({
         <div className="flex items-center gap-3.5">
           <Avatar className="h-14 w-14 shrink-0">
             <AvatarImage src={lead.user?.profile_image} alt={leadName} />
-            <AvatarFallback className="bg-[#E5E7EB] text-[#202224] text-lg font-semibold">{initials}</AvatarFallback>
+            <AvatarFallback data-lead-avatar className="text-lg font-semibold" style={leadAvatarStyle(lead.user, leadName)}>{initials}</AvatarFallback>
           </Avatar>
           <div className="min-w-0 flex-1">
             <LeadNameEditor lead={lead} leadName={leadName} canEdit={canEditName} onSaved={onNameSaved} />

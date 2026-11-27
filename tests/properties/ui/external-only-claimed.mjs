@@ -202,7 +202,7 @@ async function openProfileMenu(page) {
 // The chooser's External account row: "Bon Sun" with "Serpa Chrysler" under it.
 const externalChoice = (page) => page.locator('button').filter({ hasText: 'Bon Sun' }).filter({ hasText: 'Serpa Chrysler' }).filter({ visible: true }).first();
 
-// The External view: Property badge, Bon Sun + Serpa Chrysler and Serpa's logo in the header, and its sidebar.
+// The External view: Bon Sun + Serpa Chrysler and Serpa's logo in the header, and its sidebar.
 async function externalView(page, tag, { desktop = true } = {}) {
   const v = await view(page);
   const selected = JSON.parse(v.selected || '{}');
@@ -210,7 +210,8 @@ async function externalView(page, tag, { desktop = true } = {}) {
   expect(v.view === 'property' && selected.id === 96 && !v.pending, `${tag}: External account view stored (property 96)`);
   // The phone header shows only the account avatar (no property name / badge there, as before): desktop only.
   if (desktop) {
-    expect(await visibleText(page, 'Property') > 0, `${tag}: Property badge`);
+    // 27 Nov 2026 (c27g): the header shows the credits in place of the "Property" badge; the badge moved to the menu.
+    expect(await visibleText(page, 'Property') === 0, `${tag}: no Property badge in the header (it is in the menu)`);
     expect(await visibleText(page, 'Bon Sun') > 0, `${tag}: header names Bon Sun`);
     expect(await visibleText(page, 'Serpa Chrysler') > 0, `${tag}: header names Serpa Chrysler`);
     expect(await page.locator(`img[src="${SERPA_LOGO}"]`).filter({ visible: true }).count() > 0, `${tag}: Serpa's logo as the avatar`);

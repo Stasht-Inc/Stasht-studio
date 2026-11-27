@@ -17,6 +17,7 @@ import { PROPERTY_IMAGE_ACCEPT, canChangePropertyImage, propertyAvatarImage, pro
 import { externalRowAvatar, groupPropertyAccounts, groupedPropertyCounts, isExternalOnlyRow, isOwnExternalProperty, propertyAccountGroups, signedInUserOr, withoutCurrentAccountRow } from "../utils/salespersonLanding";
 import { planKey } from "../utils/effectivePlan";
 import { adminAccountDisplay } from "../utils/adminSwitchAccounts";
+import { creditsLabel } from "../utils/creditsLabel";
 
 // __APP_BUILD_TIME__ is injected at build time (see vite.config.ts's `define`)
 // as the ISO timestamp of when this exact bundle was built.
@@ -102,6 +103,30 @@ function Frame193({ user }: { user?: { name?: string; email?: string; phone_numb
   );
 }
 
+// The AI credits icon (the purple clock-coins drawn next to "N credits" since the original header design).
+function CreditsIcon({ className, clipId }: { className: string; clipId: string }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 13 13" fill="none" aria-hidden="true">
+      <g clipPath={`url(#${clipId})`}>
+        <path d="M4.08333 7.14581C5.7747 7.14581 7.14583 5.77469 7.14583 4.08331C7.14583 2.39194 5.7747 1.02081 4.08333 1.02081C2.39196 1.02081 1.02083 2.39194 1.02083 4.08331C1.02083 5.77469 2.39196 7.14581 4.08333 7.14581Z" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
+        <path d="M9.23342 5.29303C9.71593 5.47291 10.1453 5.77156 10.4818 6.16135C10.8183 6.55114 11.0511 7.01948 11.1586 7.52307C11.2661 8.02667 11.2449 8.54924 11.097 9.04247C10.949 9.5357 10.6791 9.98367 10.3122 10.3449C9.9452 10.7062 9.49308 10.9691 8.9976 11.1093C8.50212 11.2496 7.97928 11.2626 7.47743 11.1472C6.97558 11.0319 6.51092 10.7918 6.12643 10.4493C5.74194 10.1067 5.45003 9.67276 5.27769 9.18751" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
+        <path d="M3.57292 3.0625H4.08334V5.10417" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
+        <path d="M8.52904 7.08459L8.88634 7.44699L7.44696 8.88637" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
+      </g>
+      <defs>
+        <clipPath id={clipId}>
+          <rect width="12.25" height="12.25" fill="white"/>
+        </clipPath>
+      </defs>
+    </svg>
+  );
+}
+
+// "Property" (the account-type badge). Shown under the name in the menu; the header shows the credits instead.
+function PropertyBadge({ className = '' }: { className?: string }) {
+  return <span data-testid="account-type-badge" className={`inline-flex px-2 py-0.5 bg-purple-100 text-purple-700 text-[12px] font-medium rounded-full ${className}`}>Property</span>;
+}
+
 // Resolve a property's avatar: its own image (properties.image) first; without one, the inviter's logo from
 // invited_by when a different user/org (e.g. BMW) invited the viewer; else null (the building icon). invited_by
 // may be an object or array. See utils/propertyImage.
@@ -112,8 +137,8 @@ function resolvePropertyAvatar(property: any, user?: any) {
 
 function PropertyHeaderInfo({ property, user }: { property: any; user?: any }) {
   const displayName = property?.name || 'Property Account';
-  const location = property?.location;
   const { invitedBy, avatarImage } = resolvePropertyAvatar(property, user);
+  const credits = creditsLabel(user?.credits);
 
   return (
     <div className="flex items-center gap-3 justify-start">
@@ -135,9 +160,15 @@ function PropertyHeaderInfo({ property, user }: { property: any; user?: any }) {
         {invitedBy?.name && (
           <p className="text-xs text-gray-600 leading-[normal] truncate mt-0.5" title={invitedBy.name}>{invitedBy.name}</p>
         )}
-        <div className="flex items-center gap-1.5 sm:gap-1 mt-1 sm:mt-0.5">
-          <span className="px-2 py-0.5 bg-purple-100 text-purple-700 text-[12px] font-medium rounded-full">Property</span>
-        </div>
+        {/* Chris 27 Nov 2026: the credits in place of the "Property" badge (the badge is in the menu). */}
+        {credits && (
+          <div className="flex items-center gap-1.5 sm:gap-1 mt-1 sm:mt-0.5">
+            <span data-testid="header-credits" className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-100 text-purple-700 text-[12px] font-medium rounded-full whitespace-nowrap">
+              <CreditsIcon className="w-3 h-3" clipId="clip_header_property_credits" />
+              {credits}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -146,7 +177,7 @@ function PropertyHeaderInfo({ property, user }: { property: any; user?: any }) {
 function ProfileInfo({ user }: { user?: { name?: string; email?: string; phone_number?: string; profile_image?: string; avatar?: string; profile_color?: string; plan_name?: string; credits?: number; location?: string } }) {
   const displayName = user?.name || user?.email || user?.phone_number || 'User';
   const planName = user?.plan_name || 'free';
-  const credits = user?.credits ?? 0;
+  const credits = creditsLabel(user?.credits);
   const [isNewUser, setIsNewUser] = useState(() => newAccountFlagged());
   useEffect(() => {
     const handler = () => setIsNewUser(false);
@@ -176,8 +207,8 @@ function ProfileInfo({ user }: { user?: { name?: string; email?: string; phone_n
         <div className="flex items-baseline gap-2">
           <p className="block leading-[normal] whitespace-nowrap font-medium">{displayName}</p>
         </div>
-        {!isNewUser ? (
-          <div className="flex items-center gap-1.5 sm:gap-1 mt-1 sm:mt-0.5 bg-[#F5F4FF] sm:bg-transparent px-2 sm:px-0 py-1 sm:py-0 rounded-full sm:rounded-none">
+        {!isNewUser ? (credits && (
+          <div data-testid="header-credits" className="flex items-center gap-1.5 sm:gap-1 mt-1 sm:mt-0.5 bg-[#F5F4FF] sm:bg-transparent px-2 sm:px-0 py-1 sm:py-0 rounded-full sm:rounded-none">
             <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4 sm:w-[13px] sm:h-[13px]" viewBox="0 0 13 13" fill="none">
               <g clipPath="url(#clip0_10034_11794)">
                 <path d="M4.08333 7.14581C5.7747 7.14581 7.14583 5.77469 7.14583 4.08331C7.14583 2.39194 5.7747 1.02081 4.08333 1.02081C2.39196 1.02081 1.02083 2.39194 1.02083 4.08331C1.02083 5.77469 2.39196 7.14581 4.08333 7.14581Z" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
@@ -191,9 +222,9 @@ function ProfileInfo({ user }: { user?: { name?: string; email?: string; phone_n
                 </clipPath>
               </defs>
             </svg>
-            <span className="text-[#4A5565] font-medium sm:font-normal text-xs sm:text-[12px] leading-4 sm:leading-[14px]">{credits} credits</span>
+            <span className="text-[#4A5565] font-medium sm:font-normal text-xs sm:text-[12px] leading-4 sm:leading-[14px]">{credits}</span>
           </div>
-        ) : (
+        )) : (
           <div className="flex items-center gap-1 mt-1 sm:mt-0.5">
             <svg xmlns="http://www.w3.org/2000/svg" className="w-3 h-3 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
@@ -727,7 +758,8 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
   const displayEmail = user?.email || user?.phone_number || 'No contact info';
 
   // Resolve the current property's avatar (its own image, else the inviter's logo via invited_by)
-  const { invitedBy: currentPropertyInvitedBy, avatarImage: currentPropertyAvatar } =
+  const menuCredits = creditsLabel(user?.credits);
+  const { avatarImage: currentPropertyAvatar } =
     resolvePropertyAvatar(currentProperty, user);
   const mayChangePropertyImage = viewType === 'property' && !!currentProperty?.id &&
     canChangePropertyImage(currentProperty, authUser ?? user);
@@ -816,11 +848,15 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
               {currentProperty.location && (
                 <p className="text-xs text-gray-500 truncate">{currentProperty.location}</p>
               )}
-              {/* Show the name of the user who invited / created this property */}
-              {currentPropertyInvitedBy?.name && (
-                <p className="text-xs text-gray-600 mt-0.5 truncate">
-                  {currentPropertyInvitedBy.name}
-                </p>
+              {/* Chris 27 Nov 2026: the badge in place of the inviting business's name, which the header already shows
+                  ("we don't need to say it twice"). */}
+              <PropertyBadge className="mt-1" />
+              {/* Credits: phones and tablets, where the header has no room for them. */}
+              {!isNewUser && menuCredits && (
+                <div className="flex items-center gap-1.5 mt-1.5 xl:hidden">
+                  <CreditsIcon className="w-3.5 h-3.5" clipId="clip_dropdown_property_credits" />
+                  <span className="text-[#6C60FF] font-medium text-xs">{menuCredits}</span>
+                </div>
               )}
               {/* Show creator name for shared properties only */}
               {currentProperty.is_creator === false && currentProperty.creator && (
@@ -842,23 +878,11 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
               {displayLocation && (
                 <p className="text-xs text-gray-400 mt-0.5 truncate" title={displayLocation}>{displayLocation}</p>
               )}
-              {/* Credits - Mobile only (hidden for new users) */}
-              {!isNewUser && (
-                <div className="flex items-center gap-1.5 mt-1.5 md:hidden">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5" viewBox="0 0 13 13" fill="none">
-                    <g clipPath="url(#clip0_dropdown_credits)">
-                      <path d="M4.08333 7.14581C5.7747 7.14581 7.14583 5.77469 7.14583 4.08331C7.14583 2.39194 5.7747 1.02081 4.08333 1.02081C2.39196 1.02081 1.02083 2.39194 1.02083 4.08331C1.02083 5.77469 2.39196 7.14581 4.08333 7.14581Z" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
-                      <path d="M9.23342 5.29303C9.71593 5.47291 10.1453 5.77156 10.4818 6.16135C10.8183 6.55114 11.0511 7.01948 11.1586 7.52307C11.2661 8.02667 11.2449 8.54924 11.097 9.04247C10.949 9.5357 10.6791 9.98367 10.3122 10.3449C9.9452 10.7062 9.49308 10.9691 8.9976 11.1093C8.50212 11.2496 7.97928 11.2626 7.47743 11.1472C6.97558 11.0319 6.51092 10.7918 6.12643 10.4493C5.74194 10.1067 5.45003 9.67276 5.27769 9.18751" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
-                      <path d="M3.57292 3.0625H4.08334V5.10417" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
-                      <path d="M8.52904 7.08459L8.88634 7.44699L7.44696 8.88637" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
-                    </g>
-                    <defs>
-                      <clipPath id="clip0_dropdown_credits">
-                        <rect width="12.25" height="12.25" fill="white"/>
-                      </clipPath>
-                    </defs>
-                  </svg>
-                  <span className="text-[#6C60FF] font-medium text-xs">{user?.credits ?? 0} credits</span>
+              {/* Credits: phones and tablets, where the header has no room for them (hidden for new users) */}
+              {!isNewUser && menuCredits && (
+                <div className="flex items-center gap-1.5 mt-1.5 xl:hidden">
+                  <CreditsIcon className="w-3.5 h-3.5" clipId="clip_dropdown_credits" />
+                  <span className="text-[#6C60FF] font-medium text-xs">{menuCredits}</span>
                 </div>
               )}
 
