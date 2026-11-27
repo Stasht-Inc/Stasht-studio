@@ -20,6 +20,7 @@ import CampaignDeletedTag from './leads/CampaignDeletedTag';
 import LeadBusinessTag from './leads/LeadBusinessTag';
 import TextsOffTag from './leads/TextsOffTag';
 import LeadDetailsSheet from './leads/LeadDetailsSheet';
+import { leadAvatarStyle } from '../utils/leadAvatar';
 
 // Built-in emoji grid — kept small/lightweight, no external dependency.
 const EMOJIS = [
@@ -874,7 +875,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   const rowHl = (key: string) =>
     highlightedKey === key
-      ? 'rounded-xl ring-2 ring-gray-400 bg-gray-100 transition-all duration-500 -mx-2 px-2'
+      ? 'rounded-xl ring-2 ring-gray-400 bg-gray-200 transition-all duration-500 -mx-2 px-2'
       : '';
 
   const renderMessage = (msg: LeadMessage, isChild = false): React.ReactNode => {
@@ -953,10 +954,10 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                 // after-hours notices carry the badge. A rep's reply takes over from it.
                 <>
                   <span className="text-base font-semibold text-gray-900">AI assistant</span>
-                  <span data-ai-badge className="inline-flex items-center rounded-md bg-[#F3F4F6] px-1.5 py-0.5 text-xs font-bold tracking-wide text-[#4A5565]">
+                  <span data-ai-badge className="inline-flex items-center rounded-md bg-white px-1.5 py-0.5 text-xs font-bold tracking-wide text-[#4A5565]">
                     AI
                   </span>
-                  <span className="h-8 w-8 rounded-full bg-[#F3F4F6] text-[#4A5565] flex items-center justify-center" aria-hidden="true">
+                  <span className="h-8 w-8 rounded-full bg-white text-[#4A5565] flex items-center justify-center" aria-hidden="true">
                     <Sparkles className="w-4 h-4" />
                   </span>
                 </>
@@ -982,9 +983,9 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
               <p className="text-sm font-semibold text-gray-900 mb-1">{msg.subject}</p>
             )}
             {msg.body && (
-              // Chris 14 Nov 2026 (less purple): the AI assistant's replies are light gray with dark text and links;
-              // a person's replies are dark gray.
-              <div data-outbound-bubble className={`max-w-[560px] rounded-2xl rounded-tr-sm px-5 py-3 ${msg.is_ai ? 'bg-[#F3F4F6] text-[#0A0A0A]' : 'bg-[#202224] text-white'}`}>
+              // Chris 14 Nov 2026 (less purple): the AI assistant's replies are light with dark text and links (white on the
+              // gray thread since 27 Nov); a person's replies are dark gray.
+              <div data-outbound-bubble className={`max-w-[560px] rounded-2xl rounded-tr-sm px-5 py-3 ${msg.is_ai ? 'bg-white border border-gray-200 text-[#0A0A0A]' : 'bg-[#202224] text-white'}`}>
                 <p className="text-base leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]"><LinkifiedText text={msg.body} linkClassName={msg.is_ai ? 'text-[#0A0A0A]' : 'text-white'} /></p>
               </div>
             )}
@@ -1008,7 +1009,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
           <div className="relative shrink-0 mt-0.5">
             <Avatar className="h-10 w-10">
               <AvatarImage src={lead.user?.profile_image} alt={leadName} />
-              <AvatarFallback className="bg-[#E5E7EB] text-[#202224] text-sm font-semibold">
+              <AvatarFallback data-lead-avatar className="text-sm font-semibold" style={leadAvatarStyle(lead.user, leadName)}>
                 {getInitials(leadName)}
               </AvatarFallback>
             </Avatar>
@@ -1030,7 +1031,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
             )}
             {/* Bubble */}
             {msg.body && (
-              <div className="w-fit max-w-[560px] bg-gray-100 rounded-2xl rounded-tl-sm px-5 py-3 mt-1">
+              // Chris 27 Nov 2026: the lead's messages are white on the gray thread, so they stand out.
+              <div data-inbound-bubble className="w-fit max-w-[560px] bg-white border border-gray-200 rounded-2xl rounded-tl-sm px-5 py-3 mt-1">
                 <p className="text-base text-gray-700 leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]">{msg.body}</p>
               </div>
             )}
@@ -1268,7 +1270,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
       {/* Body: thread column + details column */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-        <div className="order-2 lg:order-1 flex-1 min-h-0 min-w-0 flex flex-col bg-gray-50">
+        <div data-thread-column className="order-2 lg:order-1 flex-1 min-h-0 min-w-0 flex flex-col bg-gray-100">
           {/* Correspondence header — stays put; only the messages below scroll */}
           <div className="shrink-0 px-4 sm:px-6 xl:px-8 pt-4 pb-3 border-b border-gray-200">
             <div className="flex items-center justify-between mb-2">
@@ -1358,7 +1360,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                   {/* Chris 7 Nov: a lead made from a newsletter list was added, not a campaign viewer. */}
                   {lead.source !== 'widget' && !lead.story && lead.source_list?.name?.trim() && (
                     <div className="flex items-center gap-2 py-2.5">
-                      <div className="h-8 w-8 rounded-full bg-gray-100 flex items-center justify-center shrink-0">
+                      <div className="h-8 w-8 rounded-full bg-white flex items-center justify-center shrink-0">
                         <UserRound className="w-4 h-4 text-gray-400" />
                       </div>
                       <span className="text-sm text-gray-600 flex-1">
@@ -1371,7 +1373,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                   {/* Campaign viewed — always first (a website lead never viewed a campaign) */}
                   {lead.source !== 'widget' && (lead.story || !lead.source_list?.name?.trim()) && (
                     <div className="flex items-center gap-2 py-2.5">
-                      <div className="h-8 w-8 rounded-full bg-gray-100 flex items-center justify-center shrink-0">
+                      <div className="h-8 w-8 rounded-full bg-white flex items-center justify-center shrink-0">
                         <Eye className="w-4 h-4 text-gray-400" />
                       </div>
                       <span className="text-sm text-gray-600 flex-1">
@@ -1387,7 +1389,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                         const e = item.data;
                         return (
                           <div key={`event-${e.type}-${e.user_id}-${e.at}`} className="flex items-center gap-2 py-2.5" data-testid="thread-event">
-                            <div className="h-8 w-8 rounded-full bg-gray-100 flex items-center justify-center shrink-0">
+                            <div className="h-8 w-8 rounded-full bg-white flex items-center justify-center shrink-0">
                               <UserPlus className="w-4 h-4 text-gray-400" />
                             </div>
                             <span className="text-sm text-gray-600 flex-1">{e.body}</span>
@@ -1409,7 +1411,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                               <div className="relative shrink-0 mt-0.5">
                                 <Avatar className="h-10 w-10">
                                   <AvatarImage src={c.user?.profile_image} alt={c.user?.name} />
-                                  <AvatarFallback className="bg-[#E5E7EB] text-[#202224] text-sm font-semibold">
+                                  <AvatarFallback className="text-sm font-semibold" style={leadAvatarStyle(c.user ?? lead.user, leadName)}>
                                     {getInitials(c.user?.name || firstName)}
                                   </AvatarFallback>
                                 </Avatar>
@@ -1422,7 +1424,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                                   </span>
                                   <span className="text-sm text-gray-600 shrink-0">{formatShortDate(c.created_at)}</span>
                                 </div>
-                                <div className="w-fit max-w-[560px] bg-gray-100 rounded-2xl rounded-tl-sm px-5 py-3 mt-1">
+                                <div className="w-fit max-w-[560px] bg-white border border-gray-200 rounded-2xl rounded-tl-sm px-5 py-3 mt-1">
                                   <p className="text-base text-gray-700 leading-relaxed [overflow-wrap:anywhere]">{c.description}</p>
                                 </div>
 
@@ -1489,7 +1491,10 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                               <div key={`comment-${child.id}`} className="ml-14 mt-3 flex items-start gap-2.5">
                                 <Avatar className="h-9 w-9 shrink-0 mt-0.5">
                                   <AvatarImage src={child.user?.profile_image} alt={child.user?.name} />
-                                  <AvatarFallback className="bg-[#E5E7EB] text-[#202224] text-sm font-semibold">
+                                  <AvatarFallback
+                                    className={`text-sm font-semibold ${isMyReply ? 'bg-[#E5E7EB] text-[#202224]' : ''}`}
+                                    style={isMyReply ? undefined : leadAvatarStyle(child.user ?? lead.user, leadName)}
+                                  >
                                     {getInitials(child.user?.name || firstName)}
                                   </AvatarFallback>
                                 </Avatar>
@@ -1501,7 +1506,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                                     </span>
                                     <span className="text-sm text-gray-600 shrink-0">{formatShortDate(child.created_at)}</span>
                                   </div>
-                                  <div className={`inline-block rounded-2xl rounded-tl-sm px-4 py-2.5 mt-1 max-w-[90%] ${isMyReply ? 'bg-[#202224]' : 'bg-gray-100'}`}>
+                                  <div className={`inline-block rounded-2xl rounded-tl-sm px-4 py-2.5 mt-1 max-w-[90%] ${isMyReply ? 'bg-[#202224]' : 'bg-white border border-gray-200'}`}>
                                     <p className={`text-base leading-relaxed [overflow-wrap:anywhere] ${isMyReply ? 'text-white' : 'text-gray-700'}`}>{child.description}</p>
                                   </div>
                                 </div>

@@ -589,8 +589,10 @@ input[type="date"]::-webkit-calendar-picker-indicator:focus {
   border-radius: 4px !important;
 }
 
-/* Today's date indicator */
-[aria-label*="today" i],
+/* Today's date indicator. Calendar cells only: a bare [aria-label*="today"] also boxed anything NAMED "today" in
+   purple, e.g. the lead name "Mark Smith - Today's Vehicles" in Contact Details (Chris 27 Nov 2026). */
+[role="grid"] [aria-label*="today" i],
+[role="gridcell"][aria-label*="today" i],
 .ui-state-today {
   border: 2px solid #7B68EE !important;
   border-radius: 4px !important;

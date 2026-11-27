@@ -154,7 +154,8 @@ try {
     const aiBg = await bg(bubbles.nth(0));
     const aiColor = await bubbles.nth(0).evaluate((el) => getComputedStyle(el).color);
     const linkColor = await bubbles.nth(0).locator('a').first().evaluate((el) => getComputedStyle(el).color);
-    expect(aiBg === 'rgb(243, 244, 246)', `${tag}4: AI bubble light gray (${aiBg})`);
+    // 27 Nov 2026: the thread is gray now, so the AI's light bubble is white (c27g-header-lead-view.mjs).
+    expect(aiBg === 'rgb(255, 255, 255)', `${tag}4: AI bubble light (white on the gray thread) (${aiBg})`);
     expect(aiColor === 'rgb(10, 10, 10)' && linkColor === 'rgb(10, 10, 10)', `${tag}4: AI text + link dark (${aiColor} / ${linkColor})`);
     expect(!PURPLE.test(await bg(bubbles.nth(1))), `${tag}4: your reply not purple`);
     const chip = page.locator('[data-ai-badge]').filter({ visible: true }).first();
@@ -176,8 +177,10 @@ try {
     expect(await tagChip.count() > 0 && !PURPLE.test(await bg(tagChip)), `${tag}4: business chip neutral`);
     const accept = scope.getByRole('button', { name: 'Accept' }).first();
     expect(await accept.count() > 0 && !PURPLE.test(await bg(accept)), `${tag}4: Accept not purple`);
-    const avatar = scope.locator('span[class*="E5E7EB"]').first();
-    expect(await avatar.count() > 0, `${tag}4: gray avatar with dark initials`);
+    // 27 Nov 2026 (Chris: "make Mark avatar a color not gray"): a colour from the lead's name, still not purple.
+    const avatar = scope.locator('[data-lead-avatar]').first();
+    const avatarBg = await avatar.count() ? await bg(avatar) : '';
+    expect(!!avatarBg && avatarBg !== 'rgb(229, 231, 235)' && !PURPLE.test(avatarBg), `${tag}4: lead avatar a colour, not gray or purple (${avatarBg})`);
     await shot(page, `lv-${tag}4-contact-details`);
 
     const trigger = scope.locator('[data-testid="lead-name-edit"]');

@@ -6,6 +6,7 @@ import {
 } from '../ui/dropdown-menu';
 import { leadsAPI, type AssignableUser, type Lead, type LeadAssignee } from '../../services/leadsAPI';
 import { initialsOf } from '../../utils/leadInbox';
+import { leadInitialsColor as initialsColor } from '../../utils/leadAvatar';
 import RowActionButton from './RowActionButton';
 import OpenBadge from './OpenBadge';
 
@@ -20,17 +21,6 @@ const ROLE_LABEL: Record<string, string> = { owner: 'Owner', admin: 'Admin', rep
 export function avatarColor(color: string | null | undefined): string {
   if (!color) return '#E5E7EB'; // kit avatar gray (dark initials) when no profile colour
   return color.startsWith('#') ? color : `#${color}`;
-}
-
-// White initials on dark colours, dark initials on light ones — some profile
-// colours are pale enough that white "BB" nearly disappeared.
-function initialsColor(bg: string): string {
-  const hex = bg.replace('#', '');
-  if (!/^[0-9a-fA-F]{6}$/.test(hex)) return '#ffffff';
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return luminance > 0.4 ? '#1f2937' : '#ffffff';
 }
 
 export function AssigneeBadge({ assignee, size = 'sm', nameClassName = '' }: { assignee: LeadAssignee; size?: 'sm' | 'md'; nameClassName?: string }) {
