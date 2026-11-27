@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Globe, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { newslettersAPI, type ListSignupForm, type ListSignupFormInput } from '../../../services/newslettersAPI';
@@ -7,7 +7,7 @@ import SegmentedSwitch from '../../newsletters/SegmentedSwitch';
 import { GENERIC_ERROR } from '../../newsletters/lib/apiResult';
 import { BUTTON_SECONDARY, BUTTON_SMALL, BUTTON_SMALL_PRIMARY, LABEL, inputClass, textareaClass } from '../../newsletters/lib/ui';
 import { ConfirmDialog, ErrorNote } from './ListDialogs';
-import { SINGLE_OPT_IN_WARNING, fetchSnippet, htmlFormSnippet, parseDomains } from './signupSnippets';
+import { MAX_NOTIFY_EMAILS, SINGLE_OPT_IN_WARNING, checkNotifyEmails, fetchSnippet, htmlFormSnippet, parseDomains, parseEmails } from './signupSnippets';
 
 type Example = 'html' | 'fetch';
 
@@ -36,15 +36,20 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 /**
  * A list's "Website signup form" (Royal Wood task 11): switch it on, copy the key and the form address, choose double
  * opt-in, allow redirect domains, regenerate the key, copy an example. Hidden when the API doesn't offer it yet
- * (older API, SQL not run, or the plan gate). Errors at the bottom of the card.
+ * (older API, SQL not run, or the plan gate); onShownChange tells ListDetail (its ⋯ menu offers the section only while
+ * it is there). "Email me when someone signs up": up to 5 addresses emailed when someone joins through the form.
+ * Errors at the bottom of the card.
  */
-export default function SignupFormSection({ listId, listName }: { listId: number; listName: string }) {
+export default function SignupFormSection({ listId, listName, onShownChange }: { listId: number; listName: string; onShownChange?: (shown: boolean) => void }) {
   const [form, setForm] = useState<ListSignupForm | null>(null);
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [domainsError, setDomainsError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<null | 'enabled' | 'double_opt_in' | 'domains'>(null);
+  const [notifyError, setNotifyError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<null | 'enabled' | 'double_opt_in' | 'domains' | 'notify'>(null);
   const [domains, setDomains] = useState('');
+  const [notify, setNotify] = useState('');
+  const notifyErrorBox = useRef<HTMLDivElement>(null);
   const [example, setExample] = useState<Example>('html');
   const [regenOpen, setRegenOpen] = useState(false);
 
@@ -53,6 +58,7 @@ export default function SignupFormSection({ listId, listName }: { listId: number
     if (res.ok && res.data && res.data.available) {
       setForm(res.data);
       setDomains(res.data.allowed_redirect_domains.join('\n'));
+      setNotify((res.data.notify_emails ?? []).join('\n'));
       setHidden(false);
     } else if (res.ok || res.status === 404 || res.status === 403) {
       setHidden(true); // not offered (yet), or the list is gone (ListDetail says so)
@@ -61,21 +67,33 @@ export default function SignupFormSection({ listId, listName }: { listId: number
     }
   }, [listId]);
 
-  useEffect(() => { setForm(null); setError(null); setDomainsError(null); void load(); }, [load]);
+  useEffect(() => { setForm(null); setError(null); setDomainsError(null); setNotifyError(null); void load(); }, [load]);
+  useEffect(() => { onShownChange?.(!hidden); }, [hidden, onShownChange]);
+  // The message sits at the bottom of the card (Chris's rule); on a phone that is below the fold, so bring it up.
+  useEffect(() => { if (notifyError) notifyErrorBox.current?.scrollIntoView?.({ block: 'nearest' }); }, [notifyError]);
 
   const save = async (input: ListSignupFormInput, what: NonNullable<typeof busy>) => {
     setBusy(what);
     setError(null);
     if (what === 'domains') setDomainsError(null);
+    if (what === 'notify') setNotifyError(null);
     const res = await newslettersAPI.updateSignupForm(listId, input);
     setBusy(null);
     if (res.ok && res.data) {
       setForm(res.data);
       if (what === 'domains') { setDomains(res.data.allowed_redirect_domains.join('\n')); toast.success('Saved.'); }
+      if (what === 'notify') { setNotify((res.data.notify_emails ?? []).join('\n')); toast.success('Saved.'); }
       return;
     }
     if (what === 'domains' && res.fieldErrors.allowed_redirect_domains) setDomainsError(res.fieldErrors.allowed_redirect_domains);
+    else if (what === 'notify' && res.fieldErrors.notify_emails) setNotifyError(res.fieldErrors.notify_emails);
     else setError(res.error ?? GENERIC_ERROR);
+  };
+
+  const saveNotify = () => {
+    const problem = checkNotifyEmails(notify);
+    if (problem) { setNotifyError(problem); return; }
+    void save({ notify_emails: parseEmails(notify) }, 'notify');
   };
 
   const regenerate = async (): Promise<string | null> => {
@@ -93,6 +111,7 @@ export default function SignupFormSection({ listId, listName }: { listId: number
   const endpoint = form?.endpoint_url ?? '';
   const snippet = example === 'html' ? htmlFormSnippet(endpoint, key) : fetchSnippet(endpoint, key);
   const domainsChanged = form ? parseDomains(domains).join('\n') !== form.allowed_redirect_domains.join('\n') : false;
+  const notifyChanged = form ? parseEmails(notify).join('\n') !== (form.notify_emails ?? []).join('\n') : false;
 
   return (
     <section aria-labelledby={`signup-form-${listId}`} className="rounded-xl border border-gray-200 bg-white p-4 md:p-5" data-testid="list-signup-form">
@@ -100,7 +119,7 @@ export default function SignupFormSection({ listId, listName }: { listId: number
         <div className="flex min-w-0 items-start gap-3">
           <span aria-hidden="true" className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-purple-100"><Globe className="h-5 w-5 text-[#6C60FF]" /></span>
           <div className="min-w-0">
-            <h3 id={`signup-form-${listId}`} className="text-base font-semibold text-gray-900">Website signup form</h3>
+            <h3 id={`signup-form-${listId}`} data-signup-heading tabIndex={-1} className="rounded text-base font-semibold text-gray-900 outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40">Website signup form</h3>
             <p className="mt-0.5 text-sm text-gray-600">People who sign up for your newsletter on your website join &ldquo;{listName}&rdquo;.</p>
           </div>
         </div>
@@ -161,6 +180,19 @@ export default function SignupFormSection({ listId, listName }: { listId: number
           </div>
 
           <div>
+            <label htmlFor={`signup-notify-${listId}`} className={LABEL}>Email me when someone signs up <span className="font-normal text-gray-500">(optional)</span></label>
+            <textarea id={`signup-notify-${listId}`} rows={2} value={notify} onChange={(e) => { setNotify(e.target.value); setNotifyError(null); }} placeholder={'you@yourbusiness.com'}
+              inputMode="email" autoCapitalize="off" spellCheck={false}
+              aria-invalid={Boolean(notifyError)} aria-describedby={`signup-notify-help-${listId}`} className={`${textareaClass(Boolean(notifyError))} text-base md:text-sm`} />
+            <p id={`signup-notify-help-${listId}`} className="mt-1 text-xs text-gray-500">One per line, up to {MAX_NOTIFY_EMAILS}. We email them when someone joins this list from your website.</p>
+            {notifyChanged ? (
+              <button type="button" disabled={busy !== null} onClick={saveNotify} className={`${BUTTON_SMALL_PRIMARY} mt-2 h-10 md:h-8`}>
+                {busy === 'notify' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}Save emails
+              </button>
+            ) : null}
+          </div>
+
+          <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <SegmentedSwitch<Example>
                 label="Example"
@@ -184,6 +216,7 @@ export default function SignupFormSection({ listId, listName }: { listId: number
         <p className="mt-3 text-sm text-gray-600">{key ? 'Off: your website’s form can’t add anyone until you switch it back on (the key stays the same).' : 'Switch it on to get a key for your website’s newsletter form.'}</p>
       ) : null}
 
+      {notifyError ? <div ref={notifyErrorBox} className="mt-4 scroll-mb-44 md:scroll-mb-4" data-testid="signup-notify-error"><ErrorNote>{notifyError}</ErrorNote></div> : null}
       {error ? <div className="mt-4"><ErrorNote>{error}</ErrorNote></div> : null}
 
       <ConfirmDialog open={regenOpen} onOpenChange={setRegenOpen} title="Regenerate the signup key?" confirmLabel="Regenerate" onConfirm={regenerate}>

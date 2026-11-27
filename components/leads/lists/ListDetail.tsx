@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, FileUp, Loader2, MoreHorizontal, Pencil, Plus, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Download, FileUp, Globe, Loader2, MoreHorizontal, Pencil, Plus, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   newslettersAPI, type ContactList, type ContactListMember, type ContactListMembers, type MemberStatusFilter, type MergeResult,
@@ -93,6 +93,22 @@ export default function ListDetail({ list, otherLists, onBack, onAction, onListC
   // The page's "choose everyone" checkboxes: the table header (md+) and the row above the phone cards.
   const headerBox = useRef<HTMLInputElement>(null);
   const phoneBox = useRef<HTMLInputElement>(null);
+  // ⋯ → Website signup form: the section sits below the people, so the menu brings it into view (27 Nov 2026).
+  const signupBox = useRef<HTMLDivElement>(null);
+  const [signupShown, setSignupShown] = useState(true);
+  const [signupGlow, setSignupGlow] = useState(false);
+  const glowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showSignupForm = () => {
+    const box = signupBox.current;
+    if (!box) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    box.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+    box.querySelector<HTMLElement>('[data-signup-heading]')?.focus({ preventScroll: true });
+    setSignupGlow(true);
+    if (glowTimer.current) clearTimeout(glowTimer.current);
+    glowTimer.current = setTimeout(() => setSignupGlow(false), 2000);
+  };
+  useEffect(() => () => { if (glowTimer.current) clearTimeout(glowTimer.current); }, []);
 
   const load = useCallback(async () => {
     const mine = ++request.current;
@@ -318,9 +334,12 @@ export default function ListDetail({ list, otherLists, onBack, onAction, onListC
                   <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44 rounded-md border border-gray-200 bg-white shadow-lg" onCloseAutoFocus={keyboardOnlyFocusReturn}>
+              <DropdownMenuContent align="end" className="w-52 rounded-md border border-gray-200 bg-white shadow-lg" onCloseAutoFocus={keyboardOnlyFocusReturn}>
                 <DropdownMenuItem className={MENU_ITEM} onSelect={later(() => onAction('rename', list))}><Pencil className="h-4 w-4" aria-hidden="true" />Rename</DropdownMenuItem>
                 <DropdownMenuItem className={MENU_ITEM} onSelect={later(() => onAction('duplicate', list))}><Copy className="h-4 w-4" aria-hidden="true" />Duplicate</DropdownMenuItem>
+                {!signupForms || signupShown ? (
+                  <DropdownMenuItem className={MENU_ITEM} onSelect={later(showSignupForm)}><Globe className="h-4 w-4" aria-hidden="true" />Website signup form</DropdownMenuItem>
+                ) : null}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className={MENU_DANGER} onSelect={later(() => onAction('delete', list))}><Trash2 className="h-4 w-4" aria-hidden="true" />Delete list</DropdownMenuItem>
               </DropdownMenuContent>
@@ -379,15 +398,17 @@ export default function ListDetail({ list, otherLists, onBack, onAction, onListC
         ) : null}
       </div>
 
-      {signupForms ? <SignupFormSection listId={list.id} listName={list.name} /> : (
+      <div ref={signupBox} data-testid="list-signup-anchor" className={`scroll-mt-28 rounded-xl transition-shadow empty:hidden duration-700 ${signupGlow ? 'ring-2 ring-[#6C60FF]/40 shadow-[0_0_0_6px_rgba(108,96,255,0.12)]' : ''}`}>
+      {signupForms ? <SignupFormSection listId={list.id} listName={list.name} onShownChange={setSignupShown} /> : (
         <section className="rounded-xl border border-gray-200 bg-white p-4 md:p-5" data-testid="list-signup-form-plan">
-          <h3 className="text-base font-semibold text-gray-900">Website signup form</h3>
+          <h3 data-signup-heading tabIndex={-1} className="rounded text-base font-semibold text-gray-900 outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40">Website signup form</h3>
           <p className="mt-1 text-sm text-gray-600">
             Available on the Teams and Business plans.{' '}
             <button type="button" onClick={() => requestUpgrade(SIGNUP_FORMS_PLAN_MESSAGE)} className="font-medium text-[#6C60FF] hover:underline">See plans</button>
           </p>
         </section>
       )}
+      </div>
 
       <MemberDialog
         open={memberDialog !== null}

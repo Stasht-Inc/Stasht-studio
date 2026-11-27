@@ -354,9 +354,11 @@ export interface ListSignupForm {
   key: string | null;
   double_opt_in: boolean;
   allowed_redirect_domains: string[];
+  /** "Email me when someone signs up" (27 Nov 2026); missing from an older API. */
+  notify_emails?: string[];
   endpoint_url: string;
 }
-export interface ListSignupFormInput { enabled?: boolean; double_opt_in?: boolean; allowed_redirect_domains?: string[] }
+export interface ListSignupFormInput { enabled?: boolean; double_opt_in?: boolean; allowed_redirect_domains?: string[]; notify_emails?: string[] }
 
 // Lists and drafts must never be stale right after a write, so reads skip apiRequest's 15 s GET cache.
 const FRESH = { method: 'GET', skipCache: true } as RequestInit;
