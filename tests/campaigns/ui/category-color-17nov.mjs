@@ -26,6 +26,11 @@ const items = () => [
   { id: 7, name: 'Old Web', memory_count: 0, admin_id: 3, memories: [] },
 ];
 
+// One Travel campaign, so the card badge's text colour can be checked (Chris 26 Nov: black on a light colour).
+const MEMORIES = () => [{ id: 901, title: 'Lake Weekend', category: { id: 5, name: 'Travel', custom_color: state.colors[5] }, photos: { count: 2 },
+  location: { formatted: 'Muskoka, ON' }, dates: { formatted_range: 'Jul 2, 2026' }, author: { name: 'TheRoyalWoodShop' }, collaborators: [], tags: [] }];
+const pillText = () => page.getByTestId('memory-card-category').filter({ hasText: 'Travel' }).first().evaluate((el) => getComputedStyle(el).color);
+
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block', locale: 'en-US' });
 context.setDefaultTimeout(60000);
 await context.addInitScript(([user]) => {
@@ -35,6 +40,7 @@ await context.addInitScript(([user]) => {
   localStorage.setItem('stasht_token', 'owner-token');
   localStorage.setItem('stasht_user', JSON.stringify(user));
   localStorage.setItem('view_type', 'personal');
+  localStorage.setItem('stasht_campaigns_view', 'storeels'); // the campaign cards are on the Storeels tab
 }, [OWNER]);
 await context.route('**/*', async (route) => {
   const req = route.request();
@@ -49,7 +55,7 @@ await context.route('**/*', async (route) => {
   const p = url.pathname.replace(/^\/api\/react/, '');
   if (p === '/user/storage-overview') return route.fulfill({ json: { success: true, data: { storage_overview: { plan_name: 'Business' } } } });
   if (p === '/memories' && req.method() === 'GET') {
-    return route.fulfill({ json: { status: 'success', data: { all_memories: { data: [], total: 0 }, latest_memories: [], sidebar: { categories: { items: items() }, labels: { items: [] } } } } });
+    return route.fulfill({ json: { status: 'success', data: { all_memories: { data: MEMORIES(), total: 1 }, latest_memories: [], sidebar: { categories: { items: items() }, labels: { items: [] } } } } });
   }
   const m = p.match(/^\/categories\/(\d+)\/color$/);
   if (m && req.method() === 'POST') {
@@ -121,7 +127,8 @@ try {
   expect(await cardBg('Travel') === travelBefore, `failed save: Travel keeps its colour (${travelBefore})`);
   expect(await page.getByText('Something went wrong.').filter({ visible: true }).count() > 0, 'failed save: says so');
 
-  // Chris, 26 Nov 2026: Custom, to match a brand, but never too light for the badge's white text.
+  // Chris, 26 Nov 2026 (second round): Custom takes ANY colour to match a brand; a light one gets black badge text.
+  expect(/255, 255, 255/.test(await pillText()), `card badge text white on a preset (${await pillText()})`);
   await card('Travel').hover();
   await travelBtn.click();
   const panel = page.getByTestId('category-color-picker');
@@ -132,23 +139,33 @@ try {
   const hex = page.getByRole('textbox', { name: 'HEX colour' });
   await hex.waitFor({ state: 'visible' });
   const postsBefore = state.posts.length;
-  await hex.fill('#FDE68A');
+  await hex.fill('#C8F562'); // the light lime from Chris's screenshot
   await page.waitForTimeout(300);
-  const refused = page.getByText('Too light for white text. Pick a darker colour.');
-  expect(await refused.filter({ visible: true }).count() === 1, 'a too-light colour is refused, with the reason');
-  await shot('cc26-1-too-light');
+  expect(await page.getByText('Too light for white text. Pick a darker colour.').count() === 0, 'a light colour is not refused');
+  expect(/200, 245, 98/.test(await cardBg('Travel')), `Travel previews the light colour (${await cardBg('Travel')})`);
+  expect(/17, 24, 39/.test(await pillText()), `card badge text turns black on the light colour (${await pillText()})`);
+  await shot('cc26-1-light-black-text');
+  const addInk = await card('Travel').getByText('Add Campaign').first().evaluate((el) => getComputedStyle(el.closest('button') || el).color);
+  expect(/17, 24, 39/.test(addInk), `Travel's Add Campaign text turns black on the light colour (${addInk})`);
   await hex.press('Enter');
+  await page.waitForTimeout(600);
+  expect(state.posts.length === postsBefore + 1 && state.posts.at(-1).id === 5 && state.posts.at(-1).color === '#C8F562', `one POST with the light colour (${JSON.stringify(state.posts.slice(postsBefore))})`);
+  // A dark brand colour keeps white text.
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-  expect(await hex.isVisible(), 'Enter on a refused colour keeps the picker open');
-  expect(!/253, 230, 138/.test(await cardBg('Travel')), 'the refused colour is not applied');
+  await card('Travel').hover();
+  await travelBtn.click();
+  await panel.waitFor({ state: 'visible' });
+  await customBtn.click();
+  await hex.waitFor({ state: 'visible' });
   await hex.fill('#1F6F8B');
   await page.waitForTimeout(300);
-  expect(await refused.filter({ visible: true }).count() === 0, 'a dark enough colour clears the message');
   expect(/31, 111, 139/.test(await cardBg('Travel')), `Travel previews the custom colour (${await cardBg('Travel')})`);
+  expect(/255, 255, 255/.test(await pillText()), `card badge text white on a dark colour (${await pillText()})`);
   await shot('cc26-2-custom');
   await hex.press('Enter');
   await page.waitForTimeout(600);
-  expect(state.posts.length === postsBefore + 1 && state.posts.at(-1).id === 5 && state.posts.at(-1).color === '#1F6F8B', `one POST with the custom colour (${JSON.stringify(state.posts.slice(postsBefore))})`);
+  expect(state.posts.at(-1).color === '#1F6F8B', `POST with the dark colour (${JSON.stringify(state.posts.slice(postsBefore))})`);
   await page.keyboard.press('Escape');
   await page.reload();
   await page.getByText('Travel', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'visible' });

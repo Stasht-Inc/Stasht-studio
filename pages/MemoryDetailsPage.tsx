@@ -25,6 +25,7 @@ import { displayWebsite } from "../utils/displayUrl";
 import { pullTouchApplies } from "../utils/pullToRefresh";
 import { carOwnerAuthor, inventoryItemIsReadOnly, inventoryOwnerAuthor, isCarPhotoId, mediaItemIsReadOnly } from "../utils/salespersonLanding";
 import { getCategoryColor } from "../constants/mediaConstants";
+import { categoryTextColor } from "../utils/categoryColorManager";
 import { triggerMemoryCountsRefresh } from '../hooks/useMemoryCounts';
 import { localDateISO } from "../utils/localDate";
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
@@ -11759,7 +11760,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               {/* Category Badge */}
                               <div
                                 className="text-white hover:opacity-90 flex items-center justify-center w-[77px] h-[35px] md:w-auto md:h-auto md:px-3 md:py-1.5 lg:px-4 lg:py-2 rounded-[4px] md:rounded-md lg:rounded-lg shadow-lg transition-opacity duration-200 backdrop-blur-sm"
-                                style={{ backgroundColor: categoryColorHex }}
+                                style={{ backgroundColor: categoryColorHex, color: categoryTextColor(categoryColorHex) }}
                               >
                                 <span className="text-sm md:text-xs lg:text-sm font-semibold md:font-medium">
                                   {isSharedMemory ? 'Shared with' : uiMemory.category}
@@ -12171,7 +12172,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 <div className={`${productPhotosHidden ? 'flex-1 max-w-4xl' : 'flex-[0_1_400px]'} min-w-[240px] flex flex-col h-full ${isProductPage && !productPhotosHidden ? 'overflow-y-auto' : 'overflow-hidden'} p-4`} data-testid={isProductPage ? 'product-page-left' : undefined}>
                   {/* Tags Row */}
                   <div className="flex items-center gap-2 flex-wrap mb-2">
-                    <Badge className="text-white border-0 px-3 py-1.5 text-sm rounded-2xl" style={{ backgroundColor: categoryColorHex || '#6C60FF' }}>
+                    <Badge className="border-0 px-3 py-1.5 text-sm rounded-2xl" style={{ backgroundColor: categoryColorHex || '#6C60FF', color: categoryTextColor(categoryColorHex || '#6C60FF') }}>
                       {uiMemory.category}
                     </Badge>
                     { apiMemoryData?.sub_category?.name && (

@@ -13,6 +13,7 @@ import { WIDGET_END, WIDGET_PINNED, WIDGET_TOP, widgetsByAnchor, type PreviewCar
 import PreviewWidgetCard from './PreviewWidgetCard';
 import { categoryDisplayName } from '../../utils/products';
 import { getCategoryColor } from '../../constants/mediaConstants';
+import { categoryTextColor } from '../../utils/categoryColorManager';
 import { UserFallbackAvatar } from '../MemoryCard';
 import ProductCardButton from '../ProductCardButton';
 import { ProductEnquireButton, ProductPriceBadge } from '../ProductMomentParts';
@@ -320,7 +321,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
         <div className="flex h-[35px] items-center gap-[5px]">
           {/* The category in its own colour (the same everywhere: MemoryCard / MemoryDetailsPage), then the label in yellow
               as the campaign page shows it (Chris, 26 Nov 2026: not the year). */}
-          {m.category ? <span data-testid="storeel-preview-category" className="flex h-full min-w-0 max-w-[60%] items-center rounded-lg px-[9px] text-[12.5px] text-white" style={{ backgroundColor: getCategoryColor(m.category) }}><span className="truncate">{categoryDisplayName(m.category)}</span></span> : null}
+          {m.category ? <span data-testid="storeel-preview-category" className="flex h-full min-w-0 max-w-[60%] items-center rounded-lg px-[9px] text-[12.5px]" style={{ backgroundColor: getCategoryColor(m.category), color: categoryTextColor(getCategoryColor(m.category)) }}><span className="truncate">{categoryDisplayName(m.category)}</span></span> : null}
           {m.label ? <span data-testid="storeel-preview-label" className="flex h-full min-w-0 max-w-[40%] items-center rounded-lg bg-[#FEC53D] px-[10px] text-[12.5px] font-medium text-gray-900"><span className="truncate">{m.label}</span></span> : null}
           <span aria-hidden="true" className="ml-auto flex flex-shrink-0 items-center gap-3 text-[13px]">
             <span className="flex items-center gap-1"><Heart className="h-[18px] w-[18px]" aria-hidden="true" />0</span>

@@ -3,6 +3,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { Plus, MapPin, Check, X, Loader2, Camera, Calendar, Home, Globe, Eye, Lock } from "lucide-react";
 import { getCategoryColor } from "../constants/mediaConstants";
+import { categoryTextColor, isLightCategoryColor } from "../utils/categoryColorManager";
 import { useAuth } from "../contexts/AuthContext";
 import { userDisplayUtils } from "../utils/authUtils";
 import CampaignCover from "./ui/CampaignCover";
@@ -528,9 +529,10 @@ export default function MemoryCard({
         gap: '10px',
         borderRadius: '8px',
         backgroundColor: (category === 'Suggested' || suggestedCategory) ? '#ffffff' : finalCategoryColor,
-        color: (category === 'Suggested' || suggestedCategory) ? '#6B7280' : '#ffffff',
-        // Chris, 26 Nov 2026: white text stays readable on light colours (lime / green) over a bright cover.
-        textShadow: (category === 'Suggested' || suggestedCategory) ? undefined : '0 1px 2px rgba(0,0,0,.35)',
+        // Chris, 26 Nov 2026: white text, or black on a light category colour (any brand colour can be picked).
+        color: (category === 'Suggested' || suggestedCategory) ? '#6B7280' : categoryTextColor(finalCategoryColor),
+        // White text stays readable on mid colours (lime / green) over a bright cover.
+        textShadow: (category === 'Suggested' || suggestedCategory || isLightCategoryColor(finalCategoryColor)) ? undefined : '0 1px 2px rgba(0,0,0,.35)',
         fontSize: '12px',
         fontWeight: 600,
         lineHeight: '16px'

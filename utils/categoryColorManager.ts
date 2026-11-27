@@ -328,11 +328,12 @@ export function updateCategoryColor(oldName: string, newName: string): void {
     console.log(`🔄 Updated category color from "${oldName}" to "${newName}":`, storedColors[newName]);
   }
 }
-// Chris, 26 Nov 2026: "We need to add custom but it won't allow them to add low contrast. This way they can match their
-// brand." Category badges are white text on the category colour, so a custom colour must keep at least this contrast
-// against white. 2:1 lets every preset through (Amber, the lightest, is 2.15:1) and stops yellows, pastels, light greys
-// and white.
+// Chris, 26 Nov 2026 (second round): "They should be able to pick any color. If it is light, then we will just auto change
+// the text to black. We need to be able to inherit their brand colors." Any custom colour is accepted; text on a category
+// colour is white while it keeps at least this contrast against white, else black. 2:1 keeps white on every preset
+// (Amber, the lightest, is 2.15:1), so only light custom colours (yellows, pastels, light greys, white) turn black.
 export const CATEGORY_MIN_CONTRAST = 2;
+export const CATEGORY_DARK_TEXT = '#111827';
 
 /** Contrast of a #RRGGBB colour against white (1 … 21); null when it isn't #RRGGBB. */
 export function categoryContrastWithWhite(hex: string): number | null {
@@ -346,9 +347,18 @@ export function categoryContrastWithWhite(hex: string): number | null {
   return 1.05 / (l + 0.05);
 }
 
-/** The message shown when a custom colour is too light for the white badge text, else null. */
-export function categoryColorProblem(hex: string): string | null {
+/** True when a category colour is too light for white text (so its text is black). */
+export function isLightCategoryColor(hex: string): boolean {
   const ratio = categoryContrastWithWhite(hex);
-  if (ratio === null) return 'Use a colour like #1F6F8B.';
-  return ratio < CATEGORY_MIN_CONTRAST ? 'Too light for white text. Pick a darker colour.' : null;
+  return ratio !== null && ratio < CATEGORY_MIN_CONTRAST;
+}
+
+/** The text colour on a category colour: white, or black when the colour is light. */
+export function categoryTextColor(hex: string): string {
+  return isLightCategoryColor(hex) ? CATEGORY_DARK_TEXT : '#FFFFFF';
+}
+
+/** Text drawn IN the category colour on a white/tinted background: the colour itself, or black when it is light. */
+export function categoryInkColor(hex: string): string {
+  return isLightCategoryColor(hex) ? CATEGORY_DARK_TEXT : hex;
 }

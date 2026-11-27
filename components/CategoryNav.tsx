@@ -23,7 +23,7 @@ import { getCategoryColor } from "../constants/mediaConstants";
 import { dashboardAPI, userDisplayUtils } from "../utils/authUtils";
 import { useAuth } from "../contexts/AuthContext";
 import { toast } from "sonner";
-import { CATEGORY_PICKER_COLORS, categoryColorProblem, getCustomCategoryColor, setCustomCategoryColor, updateCategoryColor } from "../utils/categoryColorManager";
+import { CATEGORY_PICKER_COLORS, categoryInkColor, getCustomCategoryColor, setCustomCategoryColor, updateCategoryColor } from "../utils/categoryColorManager";
 import { SwatchGroup } from "./newsletters/ColorSwatches";
 import CustomColorPicker from "./newsletters/CustomColorPicker";
 import { campaignsWillAppear, categoryDisplayName, isEmptyCatalogueCategory, noCampaignsTitle } from "../utils/products";
@@ -346,8 +346,8 @@ function CategoryColorPicker({ categoryId, name, color }: { categoryId: string; 
     await save(next, before);
   };
 
-  // Chris, 26 Nov 2026: "Custom" to match their brand, never too light for the badge's white text. The colour shows on
-  // the badges while it is being picked and is saved once, when the picker closes.
+  // Chris, 26 Nov 2026: "Custom" to match their brand, any colour (a light one gets black badge text). The colour shows
+  // on the badges while it is being picked and is saved once, when the picker closes.
   const isPreset = CATEGORY_PICKER_COLORS.some((s) => s.value.toLowerCase() === color.toLowerCase());
   const previewCustom = (next: string) => {
     if (beforeCustom.current === undefined) beforeCustom.current = getCustomCategoryColor(name);
@@ -379,7 +379,7 @@ function CategoryColorPicker({ categoryId, name, color }: { categoryId: string; 
           <div className="flex flex-wrap items-center gap-2">
             <SwatchGroup list={CATEGORY_PICKER_COLORS} value={color} onChange={(v) => void pick(v)} labelledBy={`cat-color-${categoryId}`} />
             <CustomColorPicker label={`Colour of ${label}`} value={color} active={!isPreset} container={panelRef}
-              onChange={previewCustom} onClose={closeCustom} validate={categoryColorProblem} />
+              onChange={previewCustom} onClose={closeCustom} />
           </div>
         </div>
       </PopoverContent>
@@ -691,7 +691,7 @@ function EditableCategoryCard({
             } : {
               backgroundColor: `${categoryColor}0D`,
               borderColor: categoryColor,
-              color: categoryColor
+              color: categoryInkColor(categoryColor)
             }}
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2753,7 +2753,7 @@ export default function CategoryNav({
                       <span 
                         className="text-xs mt-1 text-center leading-tight transition-colors font-medium"
                         style={{
-                          color: isExpanded ? getCategoryColor(category.name, categories) : ''
+                          color: isExpanded ? categoryInkColor(getCategoryColor(category.name, categories)) : ''
                         }}
                       >
                         {categoryMemories.length}
@@ -2857,7 +2857,7 @@ export default function CategoryNav({
                           } : {
                             backgroundColor: `${getCategoryColor(category.name, categories)}0D`,
                             borderColor: getCategoryColor(category.name, categories),
-                            color: getCategoryColor(category.name, categories)
+                            color: categoryInkColor(getCategoryColor(category.name, categories))
                           }}
                         >
                           <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">

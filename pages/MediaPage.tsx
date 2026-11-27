@@ -21,6 +21,7 @@ import MediaNav from "../components/MediaNav";
 import { DisconnectServiceModal } from "../components/DisconnectServiceModal";
 import { CategoryInfo, MediaItem, MediaMemory, MediaImage, ExistingMemory } from "../types/mediaTypes";
 import { getCategoryColor, getCategoryIcon } from "../constants/mediaConstants";
+import { categoryTextColor } from "../utils/categoryColorManager";
 import {
   convertMemoriesToMediaItems,
   convertUnassignedToMediaItems,
@@ -4555,8 +4556,8 @@ export default function MediaPage({
                           <div className="flex items-center gap-2 mt-2">
                             {item.memory ? (
                               <Badge
-                                className="text-xs text-white"
-                                style={{ backgroundColor: getCategoryColor(item.memory.category || 'Uncategorized') }}
+                                className="text-xs"
+                                style={{ backgroundColor: getCategoryColor(item.memory.category || 'Uncategorized'), color: categoryTextColor(getCategoryColor(item.memory.category || 'Uncategorized')) }}
                               >
                                 <FolderOpen className="w-3 h-3 mr-1" />
                                 {item.memory.category} • {item.memory.title}

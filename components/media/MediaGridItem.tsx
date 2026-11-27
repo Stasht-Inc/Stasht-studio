@@ -6,6 +6,7 @@ import { ImageWithFallback } from "../figma/ImageWithFallback";
 import { isVideoSrc } from "../../utils/videoPoster";
 import { MediaItem } from "../../types/mediaTypes";
 import { getCategoryColor, getLabelColor } from "../../constants/mediaConstants";
+import { categoryTextColor } from "../../utils/categoryColorManager";
 import { FacebookIcon } from "../icons/FacebookIcon";
 import { InstagramIcon } from "../icons/InstagramIcon";
 
@@ -257,7 +258,7 @@ export function MediaGridItem({
               className="text-xs px-3 py-2 rounded-md flex items-center gap-2"
               style={{
                 backgroundColor: getCategoryColor(item.memory.category, categories),
-                color: '#FFFFFF'
+                color: categoryTextColor(getCategoryColor(item.memory.category, categories))
               }}
             >
               <FolderOpen className="w-4 h-4 flex-shrink-0" />

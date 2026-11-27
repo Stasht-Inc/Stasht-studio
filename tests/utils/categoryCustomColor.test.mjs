@@ -1,25 +1,32 @@
-// Chris, 26 Nov 2026: a custom category colour, but never one too light for the badge's white text.
+// Chris, 26 Nov 2026 (second round): any custom category colour; a light one gets black text instead of white.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {} };
-const { CATEGORY_PICKER_COLORS, categoryColorProblem, categoryContrastWithWhite } = await import('../../utils/categoryColorManager.ts');
+const { CATEGORY_PICKER_COLORS, CATEGORY_DARK_TEXT, categoryTextColor, categoryInkColor, isLightCategoryColor, categoryContrastWithWhite } =
+  await import('../../utils/categoryColorManager.ts');
 
-test('every preset swatch passes', () => {
-  for (const s of CATEGORY_PICKER_COLORS) assert.equal(categoryColorProblem(s.value), null, s.name);
+test('every preset keeps white text', () => {
+  for (const s of CATEGORY_PICKER_COLORS) assert.equal(categoryTextColor(s.value), '#FFFFFF', s.name);
 });
 
-test('brand colours dark enough for white text pass', () => {
-  for (const hex of ['#1F6F8B', '#000000', '#0A66C2', '#B91C1C', '#22c55e']) assert.equal(categoryColorProblem(hex), null, hex);
-});
-
-test('yellows, pastels, light greys and white are refused', () => {
-  for (const hex of ['#FFFFFF', '#FACC15', '#FDE68A', '#A7F3D0', '#E5E7EB', '#84CC16']) {
-    assert.equal(categoryColorProblem(hex), 'Too light for white text. Pick a darker colour.', hex);
+test('dark brand colours keep white text and their own ink', () => {
+  for (const hex of ['#1F6F8B', '#000000', '#0A66C2', '#B91C1C', '#22c55e']) {
+    assert.equal(categoryTextColor(hex), '#FFFFFF', hex);
+    assert.equal(categoryInkColor(hex), hex, hex);
   }
 });
 
-test('not a colour', () => {
+test('light colours (the picked lime, yellows, pastels, greys, white) get black text', () => {
+  for (const hex of ['#C8F562', '#FFFFFF', '#FACC15', '#FDE68A', '#A7F3D0', '#E5E7EB', '#84CC16']) {
+    assert.ok(isLightCategoryColor(hex), hex);
+    assert.equal(categoryTextColor(hex), CATEGORY_DARK_TEXT, hex);
+    assert.equal(categoryInkColor(hex), CATEGORY_DARK_TEXT, hex);
+  }
+});
+
+test('not a colour: left as is (white text)', () => {
   assert.equal(categoryContrastWithWhite('red'), null);
-  assert.ok(categoryColorProblem('#12'));
+  assert.equal(isLightCategoryColor('#12'), false);
+  assert.equal(categoryTextColor(''), '#FFFFFF');
 });

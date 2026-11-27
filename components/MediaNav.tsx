@@ -18,7 +18,7 @@ import { compressImage, processVideo, formatFileSize, generateFileId, isSupporte
 import { getCategoryColor } from "../constants/mediaConstants";
 import { dashboardAPI, userDisplayUtils } from "../utils/authUtils";
 import { recheckMemoryLimit } from "../hooks/useMemoryLimit";
-import { updateCategoryColor } from "../utils/categoryColorManager";
+import { categoryInkColor, updateCategoryColor } from "../utils/categoryColorManager";
 import AddMediaToMemoryModal from "./AddMediaToMemoryModal";
 import { mapLimit, uploadLimit } from "../utils/requestLimit";
 import { campaignsWillAppear, categoryDisplayName, isEmptyCatalogueCategory, noCampaignsTitle } from "../utils/products";
@@ -2842,7 +2842,7 @@ export default function MediaNav({
                           className="w-full px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                           style={{
                             borderColor: getCategoryColor(category.name, categoriesWithColors),
-                            color: getCategoryColor(category.name, categoriesWithColors)
+                            color: categoryInkColor(getCategoryColor(category.name, categoriesWithColors))
                           }}
                         >
                           <Plus className="w-4 h-4" />
@@ -2889,7 +2889,7 @@ export default function MediaNav({
                         className="w-full mt-2 px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                         style={{
                           borderColor: getCategoryColor(category.name, categoriesWithColors),
-                          color: getCategoryColor(category.name, categoriesWithColors)
+                          color: categoryInkColor(getCategoryColor(category.name, categoriesWithColors))
                         }}
                       >
                         <Plus className="w-4 h-4" />
@@ -2929,7 +2929,7 @@ export default function MediaNav({
                           className="w-full px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                           style={{
                             borderColor: getCategoryColor('Unassigned', categoriesWithColors),
-                            color: getCategoryColor('Unassigned', categoriesWithColors)
+                            color: categoryInkColor(getCategoryColor('Unassigned', categoriesWithColors))
                           }}
                         >
                           <Plus className="w-4 h-4" />
@@ -2974,7 +2974,7 @@ export default function MediaNav({
                           className="w-full mt-2 px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                           style={{
                             borderColor: getCategoryColor('Unassigned', categoriesWithColors),
-                            color: getCategoryColor('Unassigned', categoriesWithColors)
+                            color: categoryInkColor(getCategoryColor('Unassigned', categoriesWithColors))
                           }}
                         >
                           <Plus className="w-4 h-4" />
@@ -3413,7 +3413,7 @@ export default function MediaNav({
                                   className="w-full px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                                   style={{
                                     borderColor: getCategoryColor('Unassigned', categoriesWithColors),
-                                    color: getCategoryColor('Unassigned', categoriesWithColors)
+                                    color: categoryInkColor(getCategoryColor('Unassigned', categoriesWithColors))
                                   }}
                                 >
                                   <Plus className="w-4 h-4" />
@@ -3455,7 +3455,7 @@ export default function MediaNav({
                                   className="w-full mt-2 px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                                   style={{
                                     borderColor: getCategoryColor('Unassigned', categoriesWithColors),
-                                    color: getCategoryColor('Unassigned', categoriesWithColors)
+                                    color: categoryInkColor(getCategoryColor('Unassigned', categoriesWithColors))
                                   }}
                                 >
                                   <Plus className="w-4 h-4" />
@@ -3493,7 +3493,7 @@ export default function MediaNav({
                                   className="w-full px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                                   style={{
                                     borderColor: getCategoryColor(category.name, categoriesWithColors),
-                                    color: getCategoryColor(category.name, categoriesWithColors)
+                                    color: categoryInkColor(getCategoryColor(category.name, categoriesWithColors))
                                   }}
                                 >
                                   <Plus className="w-4 h-4" />
@@ -3536,7 +3536,7 @@ export default function MediaNav({
                                     className="w-full mt-2 px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                                     style={{
                                       borderColor: getCategoryColor(category.name, categoriesWithColors),
-                                      color: getCategoryColor(category.name, categoriesWithColors)
+                                      color: categoryInkColor(getCategoryColor(category.name, categoriesWithColors))
                                     }}
                                   >
                                     <Plus className="w-4 h-4" />
