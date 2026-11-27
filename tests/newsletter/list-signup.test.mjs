@@ -37,3 +37,14 @@ test('review M2: a warning explains what turning confirm-by-email off means', as
 test('review I1: the examples never ask for a phone number', () => {
   assert.ok(!/phone/i.test(htmlFormSnippet(URL, KEY)) && !/phone/i.test(fetchSnippet(URL, KEY)));
 });
+
+test('notify emails (27 Nov): one per line, lower case, no duplicates; bad or more than 5 explained', async () => {
+  const { parseEmails, checkNotifyEmails, MAX_NOTIFY_EMAILS } = await import('../../components/leads/lists/signupSnippets.ts');
+  assert.deepEqual(parseEmails(' BGerrits@RoyalWoodShop.com \n\nbgerrits@royalwoodshop.com, chris@example.com'), ['bgerrits@royalwoodshop.com', 'chris@example.com']);
+  assert.equal(checkNotifyEmails('a@example.com\nb@example.com'), null);
+  assert.equal(checkNotifyEmails(''), null);
+  assert.match(checkNotifyEmails('a@example.com\nnot-an-email'), /"not-an-email" isn't an email address/);
+  assert.equal(MAX_NOTIFY_EMAILS, 5);
+  assert.equal(checkNotifyEmails([1, 2, 3, 4, 5, 6].map((i) => `p${i}@example.com`).join('\n')), 'Add up to 5 email addresses.');
+  assert.equal(checkNotifyEmails([1, 2, 3, 4, 5, 5].map((i) => `p${i}@example.com`).join('\n')), null);
+});
