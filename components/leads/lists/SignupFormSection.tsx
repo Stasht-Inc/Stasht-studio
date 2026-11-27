@@ -115,7 +115,8 @@ export default function SignupFormSection({ listId, listName, onShownChange }: {
 
   return (
     <section aria-labelledby={`signup-form-${listId}`} className="rounded-xl border border-gray-200 bg-white p-4 md:p-5" data-testid="list-signup-form">
-      <div className="flex items-start justify-between gap-3">
+      {/* pr-10: room for the window's close button (the form opens from the list's ⋯ menu, 27 Nov 2026). */}
+      <div className="flex items-start justify-between gap-3 pr-10">
         <div className="flex min-w-0 items-start gap-3">
           <span aria-hidden="true" className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-purple-100"><Globe className="h-5 w-5 text-[#6C60FF]" /></span>
           <div className="min-w-0">

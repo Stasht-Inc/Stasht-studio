@@ -1,7 +1,7 @@
 // c27e (27 Nov 2026): a list's "Website signup form" is reachable from the list's ⋯ menu (it sits below the people, where
 // nobody found it), and the form has "Email me when someone signs up" (up to 5 addresses, saved in the form's settings).
-// Mocked API, 1280 and 390: open a list with 120 people, ⋯ → Website signup form scrolls the section into view and
-// focuses its heading; enter addresses, Save emails sends one PUT with notify_emails (lower case, no duplicates); a bad
+// Mocked API, 1280 and 390: open a list with 120 people; the signup form is not on the page (27 Nov 2026: "we moved it
+// to the 3 dots"), ⋯ → Website signup form opens it in a window; enter addresses, Save emails sends one PUT with notify_emails (lower case, no duplicates); a bad
 // address is explained at the bottom of the card and nothing is sent; the API's 422 is shown the same way; a list
 // whose signup form isn't offered (available: false) has no menu item.
 // node tests/newsletter/ui/c27e-signup-notify.mjs   (dev server: C27_BASE, default http://localhost:5411; C27_SHOTS = screenshot dir)
@@ -114,11 +114,10 @@ try {
     await page.locator('[data-list-row="7"]').filter({ visible: true }).first().click({ timeout: 15000 });
     await page.getByRole('heading', { name: 'Royal Wood News' }).waitFor({ state: 'visible', timeout: 15000 });
     const section = page.getByTestId('list-signup-form');
-    await section.waitFor({ state: 'attached', timeout: 15000 });
     await page.getByText('Contact 50', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'visible' });
     await page.waitForTimeout(500);
     const heading = section.getByRole('heading', { name: 'Website signup form' });
-    expect(!(await inView(heading)), `${tag}: the section starts below the fold (people first)`);
+    expect(await section.count() === 0, `${tag}: the signup form is not on the list page`);
 
     // ⋯ → Website signup form, placed before Delete list.
     await page.getByRole('button', { name: 'More list actions' }).filter({ visible: true }).first().click();
@@ -127,14 +126,16 @@ try {
     expect(JSON.stringify(items.map((t) => t.trim())) === JSON.stringify(['Rename', 'Duplicate', 'Website signup form', 'Delete list']), `${tag}: menu is Rename, Duplicate, Website signup form, Delete list`);
     await shot('1-menu');
     await page.getByRole('menuitem', { name: 'Website signup form' }).click();
-    await page.waitForTimeout(1200); // smooth scroll
-    expect(await inView(heading), `${tag}: the section is scrolled into view`);
-    expect(await heading.evaluate((el) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + 20, r.top + r.height / 2); return Boolean(hit && (hit === el || el.contains(hit))); }), `${tag}: its heading is not hidden under the app header`);
-    expect(await heading.evaluate((el) => document.activeElement === el), `${tag}: its heading has focus (screen readers land there)`);
-    expect(await page.getByTestId('list-signup-anchor').evaluate((el) => getComputedStyle(el).boxShadow !== 'none'), `${tag}: the section is highlighted`);
-    await shot('2-scrolled');
-    await page.waitForTimeout(2300);
-    expect(await page.getByTestId('list-signup-anchor').evaluate((el) => getComputedStyle(el).boxShadow === 'none'), `${tag}: the highlight fades`);
+    const dialog = page.getByTestId('list-signup-dialog');
+    await dialog.waitFor({ state: 'visible', timeout: 15000 });
+    await heading.waitFor({ state: 'visible', timeout: 15000 });
+    expect(await inView(heading), `${tag}: the form opens in a window`);
+    const sw = section.getByRole('switch', { name: 'Website signup form on' });
+    const closeBtn = dialog.getByRole('button', { name: 'Close' });
+    const apart = await (async () => { const a = await sw.boundingBox(); const b = await closeBtn.boundingBox(); return a && b && (a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y); })();
+    expect(apart, `${tag}: the on/off switch and the window's close button don't overlap`);
+    expect(await sw.isVisible() && await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${tag}: nothing in the window is cut off on the right`);
+    await shot('2-window');
 
     // Notify addresses: a bad one is explained at the bottom of the card, nothing sent.
     const box = section.getByLabel(/Email me when someone signs up/);
@@ -173,15 +174,21 @@ try {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(!overflow, `${tag}: no sideways scroll`);
 
-    // A list whose signup form isn't offered: no section, no menu item.
+    // Closing the window leaves the list page without the form.
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    expect(await section.count() === 0, `${tag}: Escape closes the window`);
+
+    // A list whose signup form isn't offered (older API): the window says so.
     await page.getByRole('button', { name: 'All lists' }).filter({ visible: true }).first().click();
     await page.locator('[data-list-row="8"]').filter({ visible: true }).first().click({ timeout: 15000 });
     await page.getByRole('heading', { name: 'Old list' }).waitFor({ state: 'visible', timeout: 15000 });
     await page.waitForTimeout(800);
-    expect(await page.getByTestId('list-signup-form').count() === 0, `${tag}: no section when the form isn't offered`);
+    expect(await page.getByTestId('list-signup-form').count() === 0, `${tag}: no section on the page`);
     await page.getByRole('button', { name: 'More list actions' }).filter({ visible: true }).first().click();
-    const items2 = (await page.getByRole('menuitem').allInnerTexts()).map((t) => t.trim());
-    expect(!items2.includes('Website signup form') && items2.includes('Delete list'), `${tag}: no menu item when the form isn't offered (${JSON.stringify(items2)})`);
+    await page.getByRole('menuitem', { name: 'Website signup form' }).click();
+    await page.waitForTimeout(800);
+    expect(await page.getByTestId('list-signup-dialog').getByText('Not available yet.').count() === 1, `${tag}: the window says it isn't available`);
     await shot('5-not-offered-menu');
     await page.keyboard.press('Escape');
     await context.close();
