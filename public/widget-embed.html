@@ -67,6 +67,8 @@
       .hface img, .hface .ini, .hface .icon { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;
         border-radius: 50%; object-fit: cover; font-size: 13px; font-weight: 700; }
       .hface .icon { background: rgba(255, 255, 255, .22); color: var(--brand-ink); }
+      /* No agent picture: the white icon on the brand colour, never on the face's white fill (c28d). */
+      .hface.ai { background: var(--brand); }
       .hface svg { width: 19px; height: 19px; }
       .hface .dot { position: absolute; right: -2px; bottom: -1px; width: 12px; height: 12px; border-radius: 50%; background: #22c55e; border: 2px solid var(--brand); }
       .who { min-width: 0; }
