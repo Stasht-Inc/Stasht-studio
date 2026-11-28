@@ -17,8 +17,8 @@ const countries: Country[] = [
   { code: 'JP', name: 'Japan', dialCode: '+81' },
 ];
 
-// SVG Flag Components
-const FlagSVG = ({ code }: { code: string }) => {
+// SVG Flag Components (also drawn by the Front Desk widget preview; public/widget-core.js PHONE_FLAGS is the embed's copy)
+export const FlagSVG = ({ code }: { code: string }) => {
   const flags: Record<string, JSX.Element> = {
     IN: ( // India
       <svg width="20" height="15" viewBox="0 0 20 15" fill="none" xmlns="http://www.w3.org/2000/svg">
