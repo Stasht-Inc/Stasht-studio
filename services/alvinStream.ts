@@ -116,12 +116,16 @@ export async function streamAlvin(path: string, body: Record<string, unknown> | 
   }
 
   let result: { status: number; body: unknown } | null = null;
+  // A `result` that isn't { status: int 100–599, body: object } (review #5): an error, never a success. Read as
+  // "dropped" (generic error + the chat is read again: the answer may have been saved).
+  let broken = false;
   const parser = createSseParser(({ event, data }) => {
-    if (result) return;
+    if (result || broken) return;
     let parsed: any;
     try {
       parsed = JSON.parse(data);
     } catch {
+      if (event === 'result') broken = true;
       return;
     }
     if (event === 'step' && parsed && parsed.id != null && typeof parsed.label === 'string') {
@@ -131,8 +135,9 @@ export async function streamAlvin(path: string, body: Record<string, unknown> | 
       } catch {
         // A UI problem must not break the request.
       }
-    } else if (event === 'result' && parsed && typeof parsed === 'object') {
-      result = { status: Number(parsed.status) || 500, body: parsed.body ?? null };
+    } else if (event === 'result') {
+      result = validResult(parsed);
+      if (!result) broken = true;
     }
   });
 
@@ -143,27 +148,35 @@ export async function streamAlvin(path: string, body: Record<string, unknown> | 
       const { done, value } = await reader.read();
       if (done) break;
       parser.push(decoder.decode(value, { stream: true }));
-      if (result) break;
+      if (result || broken) break;
     }
-    if (!result) {
+    if (!result && !broken) {
       parser.push(decoder.decode());
       parser.end();
     }
   } catch {
     // Connection dropped mid-stream: handled below as "no result".
   } finally {
-    if (result) reader.cancel().catch(() => {});
+    if (result || broken) reader.cancel().catch(() => {});
   }
 
   if (!result) return { kind: 'dropped' };
   const { status, body: resultBody } = result as { status: number; body: unknown };
-  const safeStatus = status >= 200 && status <= 599 ? status : 500;
   return {
     kind: 'response',
     // A null-body status (204…) can't carry a body.
-    response: new Response(resultBody == null || [204, 205, 304].includes(safeStatus) ? null : JSON.stringify(resultBody), {
-      status: safeStatus,
+    response: new Response([204, 205, 304].includes(status) ? null : JSON.stringify(resultBody), {
+      status,
       headers: { 'Content-Type': 'application/json' },
     }),
   };
+}
+
+/** `result` data as the contract has it: { status: an HTTP status (int, 200–599), body: a JSON object }; else null. */
+export function validResult(parsed: unknown): { status: number; body: Record<string, unknown> } | null {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const { status, body } = parsed as { status?: unknown; body?: unknown };
+  if (typeof status !== 'number' || !Number.isInteger(status) || status < 200 || status > 599) return null;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  return { status, body: body as Record<string, unknown> };
 }

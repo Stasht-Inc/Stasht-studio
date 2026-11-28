@@ -5,7 +5,12 @@
 //  - confirming a card shows "Working…" + steps in the card, then "Done in N sec ›" (not on the done bubble)
 //  - a saved answer with meta.steps shows the line; an old one shows nothing
 //  - a JSON answer to the streaming request (older API / validation) works as before
-//  - a stream that ends without `result` → the generic error + the chat is read again
+//  - a stream that ends without `result` → the generic error + the chat is read again (review #2 fix round):
+//    the error, "Check again" and the person's draft / files stay until the re-read has an ANSWER after the question;
+//    re-reads at ~3/9/21/30 s; the answer showing on a later re-read replaces the error (with "Thought for N sec");
+//    the question is never sent again
+//  - a malformed `result` (body null / not an object, status not an int) is an error, never a success
+//  - a confirm whose stream drops: no endless "Working…"; the card's saved state (running → done) + the error
 //  - 1280 and 390 screenshots; reduced motion stops the shimmer
 // node tests/campaign-detail/ui/alvin-thinking.mjs  (CD_BASE = the dev server, CD_SHOTS = screenshots folder)
 import { mkdirSync } from 'fs';
@@ -79,6 +84,29 @@ const scripts = {
     await sleep(900);
     res.end();
   },
+  // A `result` that isn't { status: int, body: object }: must not count as a success.
+  async malformed(res) {
+    res.write(ev('step', { id: 's1', label: 'Reading your question' }));
+    await sleep(500);
+    res.write(ev('result', { status: 200, body: null }));
+    res.end();
+  },
+  async malformed2(res) {
+    res.write(ev('step', { id: 's1', label: 'Reading your question' }));
+    await sleep(500);
+    res.write(ev('result', { status: 'ok', body: { success: true, data: {} } }));
+    res.end();
+  },
+  // A confirm whose connection drops after two steps (no result).
+  async confirmDrop(res) {
+    res.write(`:${' '.repeat(2048)}\n\n`);
+    await sleep(600);
+    res.write(ev('step', { id: 'c1', label: 'Checking the details' }));
+    await sleep(700);
+    res.write(ev('step', { id: 'c2', label: 'Creating the campaign' }));
+    await sleep(500);
+    res.end();
+  },
   // A daily-limit answer as a streamed result (status 429).
   async limit(res) {
     res.write(ev('step', { id: 's1', label: 'Reading your question' }));
@@ -109,7 +137,7 @@ const pageErrors = [];
 const expect = (ok, label) => { if (!ok) failures.push(label); console.log(ok ? '  ok  ' : '  FAIL', label); };
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 
-async function open({ width, height, conversation = () => [], plan = [], reducedMotion = 'no-preference' }) {
+async function open({ width, height, conversation = () => [], plan = [], confirmPlan = [], reducedMotion = 'no-preference' }) {
   // plan: what each POST /alvin/messages does, in order: 'ask' | 'drop' | 'limit' (SSE) | 'json' (plain JSON answer)
   const state = { sends: [], accepts: [], confirms: 0, conversationGets: 0 };
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', locale: 'en-US', hasTouch: width < 1024, isMobile: width < 1024, reducedMotion });
@@ -161,7 +189,7 @@ async function open({ width, height, conversation = () => [], plan = [], reduced
     if (cm && m === 'POST') {
       state.confirms++;
       state.accepts.push(req.headers()['accept']);
-      return route.continue({ url: `${SSE}/sse?scenario=confirm&id=${cm[1]}` });
+      return route.continue({ url: `${SSE}/sse?scenario=${confirmPlan[state.confirms - 1] ?? 'confirm'}&id=${cm[1]}` });
     }
     if (p === '/products/status') return route.fulfill({ json: { success: true, data: { pilot: true, available: true, reason: null, can_create: true, counts: { total: 0, manual: 0, website: 0 }, default_currency: 'CAD' } } });
     if (p === '/products' && m === 'GET') return route.fulfill({ json: { success: true, data: { items: [], pagination: { current_page: 1, last_page: 1, total: 0, per_page: 24 } } } });
@@ -308,6 +336,113 @@ try {
     await ask(page, 'One more?');
     await panel(page).getByText(/30 questions today/).waitFor({ state: 'visible', timeout: 6000 });
     expect(true, 'limit: a streamed 429 result shows the daily-limit message (same handling as a 429 response)');
+    await context.close();
+  }
+
+  const ERR = "Sorry, I couldn't reach Alvin. Check your connection and try again.";
+  const checkAgain = (page) => panel(page).locator('[data-name="AlvinCheckAgain"]');
+  const bubbles = (page) => panel(page).locator('.bg-\\[\\#f4f3ff\\]').allInnerTexts();
+
+  // ---------- Dropped stream: the answer shows up on the 2nd timed re-check ----------
+  {
+    const Q = 'Which campaign got the most views?';
+    const savedQ = msg(501, 'user', Q);
+    const savedA = msg(502, 'assistant', 'Summer Sale had the most views (1,204).', { steps: [{ label: 'Reading your question' }, { label: 'Looking at your campaign views', detail: ['14 campaigns'] }], thought_ms: 7400 });
+    // GET 1 = first load; 2 = straight after the drop; 3 = +3 s; 4 = +6 s (the answer is saved by then)
+    const conv = (n) => (n <= 1 ? [] : n <= 3 ? [savedQ] : [savedQ, savedA]);
+    const { page, context, state } = await open({ width: 1280, height: 900, plan: ['drop'], conversation: conv });
+    await ask(page, Q);
+    await panel(page).getByText(ERR).waitFor({ state: 'visible', timeout: 6000 });
+    await page.waitForTimeout(800);
+    expect(state.conversationGets === 2, `recover: the chat is read again at once (${state.conversationGets} GETs)`);
+    expect(await panel(page).getByText(ERR).count() === 1, 'recover: the question is saved but not answered yet → the error note stays');
+    expect(await checkAgain(page).count() === 1, 'recover: the error note has "Check again"');
+    expect(await page.locator('#alvin-message').inputValue() === Q, 'recover: the question is back in the box');
+    await page.screenshot({ path: `${OUT}/1280-10-dropped-check-again.png` });
+    await page.waitForTimeout(3200);
+    expect(state.conversationGets === 3 && await panel(page).getByText(ERR).count() === 1, `recover: re-checked after ~3 s, still no answer → error stays (${state.conversationGets})`);
+    await panel(page).getByText('Summer Sale had the most views (1,204).').waitFor({ state: 'visible', timeout: 9000 });
+    await page.waitForTimeout(400);
+    expect(state.conversationGets === 4, `recover: the answer came on the 2nd timed re-check (GET ${state.conversationGets})`);
+    expect(await panel(page).getByText(ERR).count() === 0 && await checkAgain(page).count() === 0, 'recover: the answer replaces the error note and "Check again"');
+    const line = panel(page).locator('[data-name="AlvinThoughtLine"] button');
+    expect((await line.innerText().catch(() => '')).trim() === 'Thought for 7 sec', `recover: the answer has its "Thought for 7 sec" line (${await line.innerText().catch(() => 'none')})`);
+    expect(await page.locator('#alvin-message').inputValue() === '', 'recover: the box is emptied again (the question was answered)');
+    expect(await panel(page).getByText(Q).count() === 1, 'recover: the question shows once');
+    await page.waitForTimeout(3500);
+    expect(state.sends.length === 1 && state.conversationGets === 4, `recover: never sent again, re-checks stop (${state.sends.length} sends, ${state.conversationGets} GETs)`);
+    await page.screenshot({ path: `${OUT}/1280-11-dropped-recovered.png` });
+    await context.close();
+  }
+
+  // ---------- Dropped stream: the answer never shows up ----------
+  {
+    const Q = 'Draft a newsletter about the sale';
+    const savedQ = msg(511, 'user', Q);
+    const conv = (n) => (n <= 1 ? [] : [savedQ]);
+    const { page, context, state } = await open({ width: 1280, height: 900, plan: ['drop'], conversation: conv });
+    await page.locator('#alvin-files').setInputFiles({ name: 'sale.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') });
+    await panel(page).locator('[aria-label="Files to send"] > *').first().waitFor({ state: 'visible', timeout: 4000 });
+    await ask(page, Q);
+    await panel(page).getByText(ERR).waitFor({ state: 'visible', timeout: 8000 });
+    await page.waitForTimeout(31500);
+    expect(state.conversationGets === 6, `never: re-read at once + 4 timed re-checks, then it stops (${state.conversationGets} GETs, expected 6)`);
+    expect(await panel(page).getByText(ERR).count() === 1 && await checkAgain(page).count() === 1, 'never: the error note and "Check again" stay');
+    expect(await page.locator('#alvin-message').inputValue() === Q, 'never: the draft is kept');
+    expect(await panel(page).locator('[aria-label="Files to send"] > *').count() === 1, 'never: the attached file is kept');
+    await checkAgain(page).click();
+    await page.waitForTimeout(800);
+    expect(state.conversationGets === 7 && await panel(page).getByText(ERR).count() === 1 && await checkAgain(page).count() === 1, `never: "Check again" reads once more; still nothing → note stays (${state.conversationGets})`);
+    expect(state.sends.length === 1, `never: the question is never sent again (${state.sends.length})`);
+    await page.screenshot({ path: `${OUT}/1280-12-dropped-never-answered.png` });
+    await context.close();
+  }
+
+  // ---------- Malformed result: an error, not a success ----------
+  {
+    const { page, context, state } = await open({ width: 1280, height: 900, plan: ['malformed', 'malformed2'] });
+    await ask(page, 'Null body?');
+    await panel(page).getByText(ERR).waitFor({ state: 'visible', timeout: 6000 });
+    await page.waitForTimeout(500);
+    let texts = await bubbles(page);
+    expect(!texts.some((t) => t.trim() === ''), `malformed: {status:200, body:null} → the error note, no blank answer bubble ${JSON.stringify(texts)}`);
+    const userTexts = await panel(page).locator('.bg-\\[\\#6c60ff\\].rounded-tr-\\[4\\.75px\\]').allInnerTexts();
+    expect(userTexts.some((t) => t.trim() === 'Null body?'), `malformed: the question stays on screen ${JSON.stringify(userTexts)}`);
+    await ask(page, 'String status?');
+    await page.waitForTimeout(1800);
+    texts = await bubbles(page);
+    expect(texts.filter((t) => t.includes(ERR)).length === 2 && !texts.some((t) => t.trim() === ''), `malformed: {status:"ok"} → an error too ${JSON.stringify(texts)}`);
+    expect(state.sends.length === 2, 'malformed: nothing re-sent');
+    await context.close();
+  }
+
+  // ---------- Confirm stream drops: no endless "Working…"; the card's saved state + the error ----------
+  {
+    const proposed = msg(521, 'assistant', 'I found 2 red sofas. Shall I make a campaign?', { action: { ...cardB, id: 'r1' } });
+    const running = { ...proposed, meta: { action: { ...cardB, id: 'r1', status: 'running' } } };
+    const done = { ...proposed, meta: { action: { ...cardB, id: 'r1', status: 'done', result: { kind: 'campaign', id: 902, label: 'Open campaign' }, steps: CONFIRM_STEPS, thought_ms: 6100 } } };
+    const doneMsg = msg(522, 'assistant', 'Created Red Sofas with 2 products.', { steps: CONFIRM_STEPS, thought_ms: 6100 });
+    let dropped = 0;
+    const conv = (n) => (dropped === 0 ? [proposed] : n - dropped < 2 ? [running] : [done, doneMsg]);
+    const { page, context, state } = await open({ width: 1280, height: 900, conversation: conv, confirmPlan: ['confirmDrop'] });
+    const card = panel(page).locator('[data-name="AlvinActionCard"]').first();
+    await card.getByRole('button', { name: 'Create campaign' }).click();
+    await card.locator('[data-name="AlvinCardWorking"]').waitFor({ state: 'visible', timeout: 4000 });
+    dropped = state.conversationGets;
+    await card.getByText(ERR).waitFor({ state: 'visible', timeout: 6000 });
+    await page.waitForTimeout(500);
+    expect(await card.locator('[data-name="AlvinCardWorking"]').count() === 0, 'card drop: the "Working…" steps stop');
+    expect(/Working…/.test(await card.locator('span.rounded-full').first().innerText()) && await card.getByText('Alvin is still working on this.').count() === 1, 'card drop: the saved state (running) shows, with its "Check again"');
+    expect(await card.getByText(ERR).count() === 1, 'card drop: today\'s error shows under it');
+    await card.screenshot({ path: `${OUT}/1280-13-card-dropped-running.png` });
+    await card.locator('[data-name="AlvinResultButton"]').waitFor({ state: 'visible', timeout: 6000 });
+    await page.waitForTimeout(300);
+    expect(await card.getByText(ERR).count() === 0, 'card drop: once the re-read shows it done, the error goes');
+    expect((await card.locator('[data-name="AlvinThoughtLine"] button').innerText().catch(() => '')).trim() === 'Done in 6 sec', 'card drop: "Done in 6 sec" from the saved card');
+    const gets = state.conversationGets;
+    await page.waitForTimeout(3500);
+    expect(state.confirms === 1 && state.conversationGets === gets, `card drop: never confirmed again, re-checks stop (${state.confirms} confirms, GETs ${gets} → ${state.conversationGets})`);
+    await card.screenshot({ path: `${OUT}/1280-14-card-dropped-done.png` });
     await context.close();
   }
 

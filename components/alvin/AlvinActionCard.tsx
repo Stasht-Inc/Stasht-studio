@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   alvinAPI,
   type AlvinActionCard as Card,
@@ -314,6 +314,15 @@ export default function AlvinActionCard({
   // The live "Working…" steps while confirming; then what it did, for "Done in N sec" when the card itself doesn't carry it.
   const [working, setWorking] = useState<{ startedAt: number; steps: AlvinLiveStep[] } | null>(null);
   const [doneTrace, setDoneTrace] = useState<{ steps: AlvinStep[]; ms?: number } | null>(null);
+  // The card's saved state when a confirm stream broke: that error shows until the saved state moves on (re-read).
+  const droppedAt = useRef<string | null>(null);
+  const savedState = `${card.status}|${card.problem ?? ''}`;
+  useEffect(() => {
+    if (droppedAt.current !== null && card.status !== 'running' && savedState !== droppedAt.current) {
+      droppedAt.current = null;
+      setError(null);
+    }
+  }, [savedState, card.status]);
 
   const open = card.status === 'proposed' || card.status === 'failed';
   const isRequired = (f: AlvinActionField) => !!f.required_unless ? values[f.required_unless.key] !== f.required_unless.value : !!f.required;
@@ -352,7 +361,10 @@ export default function AlvinActionCard({
       if (Array.isArray(meta?.steps)) setDoneTrace({ steps: meta!.steps!, ms: meta!.thought_ms });
       else if (liveSteps.length) setDoneTrace({ steps: liveSteps.map(({ label, detail }) => ({ label, detail })), ms: Date.now() - startedAt });
     }
-    if (res.dropped) onResync?.();
+    if (res.dropped) {
+      droppedAt.current = savedState;
+      onResync?.();
+    }
     if (res.card) {
       onUpdate(res.card, res.done);
       setValues(initialValues((res.card.meta.action as Card).fields));
@@ -448,6 +460,10 @@ export default function AlvinActionCard({
           Alvin is still working on this.{' '}
           <button type="button" onClick={recheck} className="font-medium text-[#6c60ff] underline underline-offset-2">Check again</button>
         </p>
+      )}
+      {/* A confirm whose stream broke and the saved card says it's still running: today's error under it. */}
+      {card.status === 'running' && error && (
+        <p role="alert" className="mt-[7px] rounded-[8px] bg-[#fff4e5] px-[9px] py-[6px] text-[11.5px] leading-[16px] text-[#8a4b00]">{error.text}</p>
       )}
       {/* Done, but only part of it worked: what was made (no retry, so nothing is made twice). */}
       {card.status === 'done' && card.partial && card.problem && (

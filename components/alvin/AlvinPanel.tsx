@@ -31,6 +31,14 @@ const DEFAULT_SUGGESTIONS = [
 // doneFor: the "done" message of a card confirmed here — its steps show on the card ("Done in N sec"), not here.
 type ChatItem = AlvinMessage & { local?: boolean; pending?: boolean; doneFor?: string };
 
+// A stream that broke before its result (review #2): the server may still be answering (it saves the question first).
+// Re-read the chat at about 3, 9, 21 and 30 s; the person can also press "Check again". Nothing is ever re-sent.
+const RECHECK_DELAYS = [3000, 6000, 12000, 9000];
+
+// The question being recovered: its error note, the server messages known before it was sent, and what was put back in
+// the composer (cleared again only if it's still untouched when the answer shows up).
+type Recovery = { noteId: string; tempId: string; known: Set<string>; draft: string | null; files: File[]; tries: number; timer: number | null };
+
 // "08:50 AM", as in the design.
 function timeLabel(iso: string | null | undefined): string {
   const d = iso ? new Date(iso) : new Date();
@@ -191,6 +199,24 @@ export default function AlvinPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const recoveryRef = useRef<Recovery | null>(null);
+  // The error note showing "Check again", and whether a re-read is under way.
+  const [recovering, setRecovering] = useState<{ noteId: string; checking: boolean } | null>(null);
+  const cardTimer = useRef<number | null>(null);
+
+  const stopRecovery = useCallback(() => {
+    const r = recoveryRef.current;
+    if (r?.timer) window.clearTimeout(r.timer);
+    recoveryRef.current = null;
+    setRecovering(null);
+  }, []);
+  useEffect(
+    () => () => {
+      if (recoveryRef.current?.timer) window.clearTimeout(recoveryRef.current.timer);
+      if (cardTimer.current) window.clearTimeout(cardTimer.current);
+    },
+    [],
+  );
 
   // Load the saved chat the first time the panel opens.
   useEffect(() => {
@@ -276,16 +302,68 @@ export default function AlvinPanel({
       { id: `note-${Date.now()}`, role: 'assistant', body, meta: { failed: true, links }, created_at: new Date().toISOString(), local: true },
     ]);
 
-  // Read the saved chat again (a stream that broke before its result): show it when it has something this browser
-  // doesn't — otherwise keep what's on screen, error note included.
+  // Read the saved chat again (a card's confirm stream broke): show it when it has something this browser doesn't —
+  // otherwise keep what's on screen.
   const resync = useCallback(async () => {
     const conv = await alvinAPI.getConversation();
-    if (!conv) return;
+    if (!conv) return null;
     setMessages((prev) => {
       const known = new Set(prev.filter((m) => !m.local && !m.pending).map((m) => String(m.id)));
       const changed = conv.messages.some((m) => !known.has(String(m.id)) || m.meta?.action?.status !== prev.find((p) => String(p.id) === String(m.id))?.meta?.action?.status);
       return changed ? conv.messages : prev;
     });
+    return conv;
+  }, []);
+
+  // A confirm whose stream broke: show the card's saved state now, then re-read until it has finished (done,
+  // cancelled, or a new state that isn't "running"), at the same 3/9/21/30 s as a question. Never confirms again.
+  const recoverCard = useCallback(
+    (cardId: string, statusBefore: string) => {
+      if (cardTimer.current) window.clearTimeout(cardTimer.current);
+      let tries = 0;
+      const check = async () => {
+        cardTimer.current = null;
+        const conv = await resync();
+        const status = (conv?.messages.find((m) => String(m.id) === cardId)?.meta?.action as AlvinCard | undefined)?.status;
+        const finished = status === 'done' || status === 'cancelled' || (status !== undefined && status !== 'running' && status !== statusBefore);
+        if (!finished && tries < RECHECK_DELAYS.length) cardTimer.current = window.setTimeout(() => void check(), RECHECK_DELAYS[tries++]);
+      };
+      void check();
+    },
+    [resync],
+  );
+
+  // One re-read for a question whose stream broke: done only when the saved chat has an ANSWER after that question.
+  // Until then the error note (with "Check again") and the person's draft / files stay.
+  const checkAnswer = useCallback(async () => {
+    const r = recoveryRef.current;
+    if (!r) return;
+    if (r.timer) {
+      window.clearTimeout(r.timer);
+      r.timer = null;
+    }
+    setRecovering({ noteId: r.noteId, checking: true });
+    const conv = await alvinAPI.getConversation();
+    if (recoveryRef.current !== r) return; // a newer question, Start over, or another check took over
+    const msgs = conv?.messages ?? [];
+    let qi = -1;
+    msgs.forEach((m, i) => {
+      if (m.role === 'user' && !r.known.has(String(m.id))) qi = i;
+    });
+    const answered = qi !== -1 && msgs.slice(qi + 1).some((m) => m.role === 'assistant');
+    if (conv && answered) {
+      recoveryRef.current = null;
+      setRecovering(null);
+      const questionId = String(msgs[qi].id);
+      setPreviews((prev) => (prev[r.tempId] ? { ...prev, [questionId]: prev[r.tempId] } : prev));
+      setMessages(conv.messages);
+      if (r.draft !== null) setDraft((d) => (d === r.draft ? '' : d));
+      if (r.files.length) setPending((p) => (p.length === r.files.length && p.every((f, i) => f === r.files[i]) ? [] : p));
+      refreshAlvinStatus();
+      return;
+    }
+    setRecovering({ noteId: r.noteId, checking: false });
+    if (r.tries < RECHECK_DELAYS.length) r.timer = window.setTimeout(() => void checkAnswer(), RECHECK_DELAYS[r.tries++]);
   }, []);
 
   const send = useCallback(
@@ -306,6 +384,9 @@ export default function AlvinPanel({
         return;
       }
 
+      stopRecovery();
+      // The server messages on screen before this question (a dropped stream looks for the question after them).
+      const known = new Set(messages.filter((m) => !m.local && !m.pending).map((m) => String(m.id)));
       const tempId = `pending-${Date.now()}`;
       const now = new Date().toISOString();
       const meta = files.length ? { attachments: files.map(attachmentInfo) } : {};
@@ -359,8 +440,14 @@ export default function AlvinPanel({
       });
       setSending(false);
       if (result.ok) refreshAlvinStatus();
-      // The stream broke before the answer: the question (and answer) may still have been saved.
-      if (result.dropped) void resync();
+      // The stream broke before the answer: the question (and answer) may still be saved, maybe later. Keep the note
+      // and put the question back in the box (if it was emptied and is still empty), then re-read with backoff.
+      if (result.dropped) {
+        const putBack = !fromOutside && text !== '';
+        if (putBack) setDraft((d) => (d === '' ? text : d));
+        recoveryRef.current = { noteId: `${tempId}-note`, tempId, known, draft: putBack ? text : null, files, tries: 0, timer: null };
+        void checkAnswer();
+      }
       // The server names what it worked on (meta.context): keep the strip's name in step.
       const answered = result.ok ? (result.data?.answer.meta?.context as { type?: string; id?: number | string; name?: string } | undefined) : undefined;
       if (context && answered?.name && `${answered.type}:${answered.id}` === `${context.type}:${context.id}`) {
@@ -368,7 +455,7 @@ export default function AlvinPanel({
       }
       inputRef.current?.focus();
     },
-    [sending, currentPage, context, resync],
+    [sending, currentPage, context, messages, stopRecovery, checkAnswer],
   );
 
   // A question handed over by the Get Started checklist: ask it once the saved chat has loaded
@@ -434,6 +521,7 @@ export default function AlvinPanel({
 
   const startOver = async () => {
     if (sending) return;
+    stopRecovery();
     if (!(await alvinAPI.startOver())) {
       setMessages((prev) => [
         ...prev,
@@ -581,11 +669,22 @@ export default function AlvinPanel({
                 after={
                   <>
                     {m.meta?.links?.length ? <PageLinks links={m.meta.links} onNavigate={closeOnPhone} /> : null}
+                    {recovering && recovering.noteId === String(m.id) ? (
+                      <button
+                        type="button"
+                        onClick={() => void checkAnswer()}
+                        disabled={recovering.checking}
+                        data-name="AlvinCheckAgain"
+                        className="mt-[5px] ml-[3.5px] text-[11.5px] font-medium text-[#6c60ff] underline underline-offset-2 disabled:no-underline disabled:text-[#99a1af] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff] rounded-[4px]"
+                      >
+                        {recovering.checking ? 'Checking…' : 'Check again'}
+                      </button>
+                    ) : null}
                     {m.meta?.action && !m.local ? (
                       <AlvinActionCard
                         message={m}
                         onUpdate={updateCard}
-                        onResync={resync}
+                        onResync={() => recoverCard(String(m.id), String((m.meta.action as AlvinCard).status))}
                         onNavigate={(page) => {
                           window.dispatchEvent(new CustomEvent('app-navigate', { detail: page }));
                           closeOnPhone();
