@@ -61,6 +61,9 @@ const state = {
   errors: {},
   values: { name: '', mobile: '', email: '', company: '', message: '' },
   contactMethod: DEFAULT_CONTACT_METHOD, // 'mobile' | 'email': which one the visitor fills in when the form offers both
+  // The Mobile Number's country code (Chris, 28 Nov 2026), starting on where the visitor seems to be. Null with a
+  // cached older widget-core.js: the single Mobile Number box then, as before.
+  mobileCode: typeof core.detectDialCode === 'function' ? core.detectDialCode(core.browserLocation()) : null,
   calloutDismissed: readDismissed(),
   // Live chat
   token: null,
@@ -557,9 +560,10 @@ function form() {
       id, name: f.key, required: f.required, placeholder: placeholderFor(f),
       'aria-label': f.required ? f.label : `${f.label} (optional)`, 'aria-invalid': e[f.key] ? 'true' : false, oninput: bind(f.key),
     };
-    const control = f.key === 'message'
-      ? h('textarea', { ...common, maxlength: MESSAGE_MAX }, v.message)
-      : h('input', { ...common, ...INPUTS[f.key], value: v[f.key] });
+    let control;
+    if (f.key === 'message') control = h('textarea', { ...common, maxlength: MESSAGE_MAX }, v.message);
+    else if (f.key === 'mobile' && state.mobileCode) control = phoneRow(common, send);
+    else control = h('input', { ...common, ...INPUTS[f.key], value: v[f.key] });
     return [
       choice && f.key === state.contactMethod && contactChoice(all),
       control, e[f.key] && h('span', { class: 'err', role: 'alert' }, e[f.key]),
@@ -573,6 +577,58 @@ function form() {
       h('p', { class: 'legal' }, consentText(state.config.business_name, activeFields().some((f) => f.key === 'mobile') ? 'sms' : 'email')),
       e.form && h('div', { class: 'err', role: 'alert' }, e.form),
       send));
+}
+
+// A flag from widget-core's PHONE_FLAGS (Studio's CountrySelect flags), built with createElementNS; null without one.
+function flagSvg(country) {
+  const spec = country && core.PHONE_FLAGS ? core.PHONE_FLAGS[country.code] : null;
+  if (!spec) return null;
+  const [width, height, ...parts] = spec;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  for (const [k, val] of Object.entries({ width, height, viewBox: `0 0 ${width} ${height}`, fill: 'none', 'aria-hidden': 'true' })) {
+    svg.setAttribute(k, String(val));
+  }
+  for (const [tag, attrs] of parts) {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, val] of Object.entries(attrs)) el.setAttribute(k, String(val));
+    svg.append(el);
+  }
+  return svg;
+}
+
+// Mobile Number as Studio's phone fields have it (Chris, 28 Nov 2026): the country code (flag + dial code,
+// starting on where the visitor seems to be) beside the number. A full "+44 …" typed or pasted into the
+// number moves its code to the picker; /submit gets E.164.
+function phoneRow(common, send) {
+  const flag = h('span', { class: 'flag', 'aria-hidden': 'true' }, flagSvg(core.phoneCountryFor(state.mobileCode)));
+  const showFlag = () => {
+    const svg = flagSvg(core.phoneCountryFor(state.mobileCode));
+    if (svg) flag.replaceChildren(svg);
+    else flag.replaceChildren();
+  };
+  const select = h('select', {
+    id: 'f-mobile-cc', name: 'mobile_country', 'aria-label': 'Country code', autocomplete: 'tel-country-code',
+    onchange: (ev) => {
+      state.mobileCode = ev.target.value;
+      showFlag();
+    },
+  }, core.PHONE_COUNTRIES.map((c) => h('option', { value: c.dialCode, selected: c.dialCode === state.mobileCode }, c.dialCode)));
+  const input = h('input', {
+    ...common, type: 'tel', inputmode: 'tel', autocomplete: 'tel-national', maxlength: 20, value: state.values.mobile,
+    oninput: (ev) => {
+      const next = core.splitTypedPhone(state.mobileCode, ev.target.value);
+      if (next.countryCode !== state.mobileCode) {
+        state.mobileCode = next.countryCode;
+        select.value = next.countryCode;
+        ev.target.value = next.number;
+        showFlag();
+      }
+      state.values.mobile = next.number;
+      send.disabled = !canSend();
+    },
+  });
+  return h('div', { class: 'phone' }, h('span', { class: 'cc' }, flag, select), input);
 }
 
 function clock(date) {
@@ -1127,7 +1183,9 @@ async function submit(ev) {
   const v = state.values;
   const all = fields();
   const shown = fieldsForMethod(all, state.contactMethod);
-  const errors = validateValues(shown, v);
+  // With the country-code picker the mobile box holds the number after the code (checked and sent as E.164).
+  const phone = { mobileCode: state.mobileCode || undefined };
+  const errors = validateValues(shown, v, phone);
   state.errors = errors;
   if (Object.keys(errors).length) {
     render();
@@ -1148,7 +1206,7 @@ async function submit(ev) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
-        ...submissionValues(all, v, state.contactMethod),
+        ...submissionValues(all, v, state.contactMethod, phone),
         host_origin: HOST_PAGE,
       }),
     });

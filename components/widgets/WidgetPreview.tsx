@@ -5,6 +5,7 @@ import {
   fieldPlaceholder, isContactChoice, resolveFormFields, safeColor, safeHttpsUrl, STASHT_MARK_PATH, STASHT_MARK_VIEWBOX,
 } from './widgetHelpers';
 import type { FormFieldSettings, WidgetBubblePosition } from '../../services/widgetsAPI';
+import { FlagSVG } from '../CountrySelect';
 
 export interface WidgetPreviewValues {
   agentName: string;
@@ -141,14 +142,29 @@ export function WidgetPreview({ values, mode }: { values: WidgetPreviewValues; m
               <span style={{ flex: 'none', overflow: 'hidden', borderRadius: '50%' }}>{picture(32, 16, brand)}</span>
               <div style={{ maxWidth: '82%', padding: '12px 16px', borderRadius: 16, background: '#f3f4f6', fontSize: 16, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{welcome}</div>
             </div>
-            {shown.map((key) => (
-              <Fragment key={key}>
-                {choice && key === 'mobile' && <ContactChoice fields={fields} brand={brand} />}
-                <div style={{ ...inputStyle, minHeight: key === 'message' ? 96 : undefined }}>
+            {shown.map((key) => {
+              const box = (
+                <div style={{ ...inputStyle, minHeight: key === 'message' ? 96 : undefined, ...(key === 'mobile' ? { flex: 1, minWidth: 0 } : {}) }}>
                   {fieldPlaceholder(key, choice && key === 'mobile' ? { ...fields[key], required: true } : fields[key])}
                 </div>
-              </Fragment>
-            ))}
+              );
+              return (
+                <Fragment key={key}>
+                  {choice && key === 'mobile' && <ContactChoice fields={fields} brand={brand} />}
+                  {key === 'mobile' ? (
+                    // The country code beside the number, as on the widget (widget-embed.html .phone / .cc).
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <div style={{ position: 'relative', flex: 'none', width: 112, display: 'flex', alignItems: 'center', boxSizing: 'border-box', padding: '0 32px 0 40px', border: '1px solid #d1d5db', borderRadius: 11, background: '#fff', color: '#1f2937', fontSize: 16 }}>
+                        <span style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', display: 'flex' }}><FlagSVG code="CA" /></span>
+                        +1
+                        <svg width="12" height="12" viewBox="0 0 12 12" style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)' }}><path fill="#666" d="M6 9L1 4h10z" /></svg>
+                      </div>
+                      {box}
+                    </div>
+                  ) : box}
+                </Fragment>
+              );
+            })}
             <p style={{ margin: '2px 0 0', fontSize: 12.5, lineHeight: 1.5, color: '#6b7280' }}>{consentLine(values.businessName, shown.includes('mobile') ? 'sms' : 'email')}</p>
             <div style={{ height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 12, background: brand, color: ink, fontSize: 16, fontWeight: 600, opacity: 0.45 }}>
               Send Message

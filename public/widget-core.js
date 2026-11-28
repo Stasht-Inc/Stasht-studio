@@ -139,14 +139,22 @@ const REQUIRED_MESSAGES = {
   message: 'Enter a message.',
 };
 
-/** Errors keyed by field for the shown fields only. */
-export function validateValues(fields, values) {
+/**
+ * Errors keyed by field for the shown fields only. With `mobileCode` (the country-code picker) the mobile
+ * box holds the number after that code, checked as Studio's split phone fields are (isPlausibleSplitPhone).
+ */
+export function validateValues(fields, values, { mobileCode } = {}) {
   const errors = {};
   for (const field of fields) {
     const value = String(values[field.key] || '').trim();
+    const phoneOk = (v) => {
+      if (!mobileCode) return isPlausiblePhone(v);
+      const split = splitTypedPhone(mobileCode, v);
+      return isPlausibleSplitPhone(split.countryCode, split.number);
+    };
     if (!value) {
       if (field.required) errors[field.key] = REQUIRED_MESSAGES[field.key];
-    } else if (field.key === 'mobile' && !isPlausiblePhone(value)) {
+    } else if (field.key === 'mobile' && !phoneOk(value)) {
       errors.mobile = 'Enter a valid phone number, including the area code.';
     } else if (field.key === 'email' && !isPlausibleEmail(value)) {
       errors.email = 'Enter a valid email address.';
@@ -186,9 +194,198 @@ export function fieldsForMethod(fields, method) {
     .map((f) => (f.key === chosen ? { ...f, required: true } : f));
 }
 
-/** What /submit receives: the filled-in fields only (the unchosen contact value is left out). */
-export function submissionValues(fields, values, method) {
-  return Object.fromEntries(fieldsForMethod(fields, method).map((f) => [f.key, String(values[f.key] || '').trim()]));
+/**
+ * What /submit receives: the filled-in fields only (the unchosen contact value is left out). With `mobileCode`
+ * (the country-code picker) the mobile number goes as E.164, e.g. "+14165550123".
+ */
+export function submissionValues(fields, values, method, { mobileCode } = {}) {
+  return Object.fromEntries(fieldsForMethod(fields, method).map((f) => {
+    const value = String(values[f.key] || '').trim();
+    if (f.key !== 'mobile' || !mobileCode || !value) return [f.key, value];
+    const split = splitTypedPhone(mobileCode, value);
+    return [f.key, phoneE164(split.countryCode, split.number)];
+  }));
+}
+
+// --- Mobile number: country code + number (Chris, 28 Nov 2026) ------------------------------------
+// "why is phone number not showing country dropdown ... it should know where you live based off location."
+// The same picker as Studio's phone fields (components/CountrySelect.tsx: these countries, in this order,
+// the dial code as the option and the flag beside it) and the same rules (utils/phoneUtils.ts); the
+// tests check both copies match. The visitor's country is guessed in the browser (timezone first, then
+// the browser language's region; nothing is sent anywhere for it), else +1. /submit gets E.164
+// ("+14165550123"), which the server's PhoneCanonicalizer::toE164 keeps as is.
+//
+// The embed reaches these through `import * as core` (see the cache note above PRODUCT_CARDS_MAX): with a
+// cached older widget-core.js the form keeps its single Mobile Number box.
+
+export const PHONE_COUNTRIES = [
+  { code: 'IN', name: 'India', dialCode: '+91' },
+  { code: 'CA', name: 'Canada', dialCode: '+1' },
+  { code: 'GB', name: 'United Kingdom', dialCode: '+44' },
+  { code: 'CN', name: 'China', dialCode: '+86' },
+  { code: 'AU', name: 'Australia', dialCode: '+61' },
+  { code: 'FR', name: 'France', dialCode: '+33' },
+  { code: 'DE', name: 'Germany', dialCode: '+49' },
+  { code: 'JP', name: 'Japan', dialCode: '+81' },
+];
+
+/** North America: Studio's phone fields start on it too. */
+export const DEFAULT_DIAL_CODE = '+1';
+
+const DIAL_CODES = PHONE_COUNTRIES.map((c) => c.dialCode);
+const TRUNK_ZERO_DIAL_CODES = DIAL_CODES.filter((code) => code !== '+1');
+
+// The flags Studio draws (CountrySelect's FlagSVG), as SVG element specs: [width, height, [tag, attributes]...].
+export const PHONE_FLAGS = {
+  IN: [20, 15, ['rect', { width: 20, height: 5, fill: '#FF9933' }], ['rect', { y: 5, width: 20, height: 5, fill: '#FFFFFF' }],
+    ['rect', { y: 10, width: 20, height: 5, fill: '#138808' }], ['circle', { cx: 10, cy: 7.5, r: 2, fill: '#000080', stroke: '#000080', 'stroke-width': 0.3 }]],
+  CA: [24, 18, ['rect', { width: 24, height: 18, fill: '#FFFFFF', stroke: '#D3D3D3', 'stroke-width': 0.5 }], ['rect', { width: 6, height: 18, fill: '#FF0000' }],
+    ['rect', { x: 18, width: 6, height: 18, fill: '#FF0000' }], ['path', { d: 'M12 5L11.2 7.5L9 8L11.2 8.5L12 11L12.8 8.5L15 8L12.8 7.5L12 5Z', fill: '#FF0000' }],
+    ['rect', { x: 10.5, y: 8, width: 3, height: 3, fill: '#FF0000' }]],
+  GB: [20, 15, ['rect', { width: 20, height: 15, fill: '#012169' }], ['path', { d: 'M0 0L20 15M20 0L0 15', stroke: '#FFFFFF', 'stroke-width': 3 }],
+    ['path', { d: 'M0 0L20 15M20 0L0 15', stroke: '#C8102E', 'stroke-width': 2 }], ['path', { d: 'M10 0V15M0 7.5H20', stroke: '#FFFFFF', 'stroke-width': 5 }],
+    ['path', { d: 'M10 0V15M0 7.5H20', stroke: '#C8102E', 'stroke-width': 3 }]],
+  CN: [20, 15, ['rect', { width: 20, height: 15, fill: '#DE2910' }],
+    ['path', { d: 'M3 3L3.5 4.5L2 4.5L3.5 5.5L3 7L4.5 6L6 7L5.5 5.5L7 4.5L5.5 4.5L3 3Z', fill: '#FFDE00' }]],
+  AU: [20, 15, ['rect', { width: 20, height: 15, fill: '#012169' }],
+    ['path', { d: 'M15 9L15.3 10L16 9.5L15.5 10.3L16.2 11L15.3 10.7L15 11.5L14.7 10.7L13.8 11L14.5 10.3L14 9.5L14.7 10L15 9Z', fill: '#FFFFFF' }]],
+  FR: [20, 15, ['rect', { width: 6.67, height: 15, fill: '#002395' }], ['rect', { x: 6.67, width: 6.67, height: 15, fill: '#FFFFFF' }],
+    ['rect', { x: 13.33, width: 6.67, height: 15, fill: '#ED2939' }]],
+  DE: [20, 15, ['rect', { width: 20, height: 5, fill: '#000000' }], ['rect', { y: 5, width: 20, height: 5, fill: '#DD0000' }],
+    ['rect', { y: 10, width: 20, height: 5, fill: '#FFCE00' }]],
+  JP: [20, 15, ['rect', { width: 20, height: 15, fill: '#FFFFFF' }], ['circle', { cx: 10, cy: 7.5, r: 4, fill: '#BC002D' }]],
+};
+
+/** The picker's entry for a dial code (+1 is Canada's, as in Studio); the first entry for anything else, like Studio. */
+export function phoneCountryFor(dialCode) {
+  return PHONE_COUNTRIES.find((c) => c.dialCode === dialCode) || PHONE_COUNTRIES[0];
+}
+
+const COUNTRY_DIAL = { IN: '+91', CA: '+1', US: '+1', GB: '+44', CN: '+86', AU: '+61', FR: '+33', DE: '+49', JP: '+81' };
+
+/** The dial code the picker offers for a country (ISO 3166 alpha-2), or null. The US is +1 too. */
+export function dialCodeForCountry(iso) {
+  return COUNTRY_DIAL[String(iso || '').toUpperCase()] || null;
+}
+
+// IANA timezones of the countries the picker offers (with the older names browsers may still report).
+const ZONES = {
+  US: ['America/New_York', 'America/Detroit', 'America/Kentucky/Louisville', 'America/Kentucky/Monticello', 'America/Indiana/Indianapolis',
+    'America/Indiana/Vincennes', 'America/Indiana/Winamac', 'America/Indiana/Marengo', 'America/Indiana/Petersburg', 'America/Indiana/Vevay',
+    'America/Chicago', 'America/Indiana/Tell_City', 'America/Indiana/Knox', 'America/Menominee', 'America/North_Dakota/Center',
+    'America/North_Dakota/New_Salem', 'America/North_Dakota/Beulah', 'America/Denver', 'America/Boise', 'America/Phoenix', 'America/Los_Angeles',
+    'America/Anchorage', 'America/Juneau', 'America/Sitka', 'America/Metlakatla', 'America/Yakutat', 'America/Nome', 'America/Adak',
+    'Pacific/Honolulu', 'America/Puerto_Rico', 'America/Indianapolis', 'America/Fort_Wayne', 'America/Louisville', 'America/Knox_IN',
+    'America/Shiprock', 'America/Atka', 'Navajo', 'EST5EDT', 'CST6CDT', 'MST7MDT', 'PST8PDT'],
+  CA: ['America/St_Johns', 'America/Halifax', 'America/Glace_Bay', 'America/Moncton', 'America/Goose_Bay', 'America/Toronto', 'America/Iqaluit',
+    'America/Winnipeg', 'America/Resolute', 'America/Rankin_Inlet', 'America/Regina', 'America/Swift_Current', 'America/Edmonton',
+    'America/Cambridge_Bay', 'America/Inuvik', 'America/Dawson_Creek', 'America/Fort_Nelson', 'America/Whitehorse', 'America/Dawson',
+    'America/Vancouver', 'America/Atikokan', 'America/Blanc-Sablon', 'America/Creston', 'America/Montreal', 'America/Nipigon',
+    'America/Thunder_Bay', 'America/Rainy_River', 'America/Pangnirtung', 'America/Yellowknife'],
+  IN: ['Asia/Kolkata', 'Asia/Calcutta'],
+  GB: ['Europe/London', 'Europe/Belfast', 'Europe/Jersey', 'Europe/Guernsey', 'Europe/Isle_of_Man', 'GB', 'GB-Eire'],
+  CN: ['Asia/Shanghai', 'Asia/Urumqi', 'Asia/Chongqing', 'Asia/Chungking', 'Asia/Harbin', 'Asia/Kashgar', 'PRC'],
+  FR: ['Europe/Paris'],
+  DE: ['Europe/Berlin', 'Europe/Busingen'],
+  JP: ['Asia/Tokyo', 'Japan'],
+};
+const ZONE_COUNTRY = new Map(Object.entries(ZONES).flatMap(([iso, zones]) => zones.map((z) => [z.toLowerCase(), iso])));
+
+/** The country of an IANA timezone among those the picker offers ("America/Toronto" → "CA"), else null. */
+export function countryFromTimeZone(timeZone) {
+  const tz = String(timeZone || '').trim().toLowerCase();
+  if (!tz) return null;
+  if (ZONE_COUNTRY.has(tz)) return ZONE_COUNTRY.get(tz);
+  if (tz.startsWith('us/')) return 'US';
+  if (tz.startsWith('canada/')) return 'CA';
+  if (tz.startsWith('australia/')) return 'AU';
+  return null;
+}
+
+/** The first browser language whose region the picker offers ("en-CA" → "CA"), else null. */
+export function countryFromLanguages(languages) {
+  for (const tag of Array.isArray(languages) ? languages : [languages]) {
+    const match = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2})(?:-|$)/i.exec(String(tag || '').trim());
+    if (match && dialCodeForCountry(match[1])) return match[1].toUpperCase();
+  }
+  return null;
+}
+
+/**
+ * The dial code to start the picker on, from where the visitor seems to be: their timezone (where they are)
+ * first, then their browser language's region, else +1 (North America).
+ */
+export function detectDialCode({ timeZone, languages } = {}) {
+  const iso = countryFromTimeZone(timeZone) || countryFromLanguages(languages);
+  return dialCodeForCountry(iso) || DEFAULT_DIAL_CODE;
+}
+
+/** The browser's own signals for detectDialCode (never throws). */
+export function browserLocation(nav = globalThis.navigator) {
+  let timeZone = '';
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch { /* no Intl: languages only */ }
+  const languages = nav && Array.isArray(nav.languages) && nav.languages.length ? [...nav.languages] : [nav?.language].filter(Boolean);
+  return { timeZone, languages };
+}
+
+/** utils/phoneUtils.ts parsePhonePrefill: a supported code + the rest, or a generic one after an explicit "+". */
+function parsePhone(raw) {
+  const cleaned = String(raw || '').trim().replace(/[\s()\-.]/g, '');
+  if (!cleaned) return { countryCode: null, number: '' };
+  const withPlus = cleaned.startsWith('+') ? cleaned : `+${cleaned}`;
+  const matched = DIAL_CODES.find((code) => withPlus.startsWith(code));
+  if (matched) return { countryCode: matched, number: withPlus.slice(matched.length) };
+  if (cleaned.startsWith('+')) {
+    const m = cleaned.match(/^(\+\d{1,3})(\d+)$/);
+    if (m) return { countryCode: m[1], number: m[2] };
+  }
+  return { countryCode: null, number: cleaned.replace(/^\+/, '') };
+}
+
+/**
+ * utils/phoneUtils.ts splitTypedPhone: a full international number typed or pasted into the number box
+ * ("+44 7911 123456") moves its code to the picker. Anything else is returned unchanged.
+ */
+export function splitTypedPhone(dialCode, typed) {
+  if (!String(typed || '').trim().startsWith('+')) return { countryCode: dialCode, number: typed };
+  const parsed = parsePhone(typed);
+  if (parsed.countryCode && DIAL_CODES.includes(parsed.countryCode) && parsed.number) {
+    return { countryCode: parsed.countryCode, number: parsed.number };
+  }
+  return { countryCode: dialCode, number: typed };
+}
+
+/**
+ * utils/phoneUtils.ts toE164: "+" and digits only, or '' with no digits. A number still starting with "+" is
+ * already international; a typed leading 1 (+1) or trunk 0 (other codes) is dropped so it isn't doubled.
+ */
+export function phoneE164(dialCode, national) {
+  const raw = String(national || '').trim();
+  if (raw.startsWith('+')) {
+    const intl = raw.replace(/\D/g, '');
+    return intl ? `+${intl}` : '';
+  }
+  let digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  if (dialCode === '+1' && digits.length === 11 && digits[0] === '1') {
+    digits = digits.slice(1);
+  } else if (TRUNK_ZERO_DIAL_CODES.includes(dialCode) && digits.length > 1 && digits[0] === '0') {
+    digits = digits.slice(1);
+  }
+  return `+${String(dialCode).replace(/\D/g, '')}${digits}`;
+}
+
+/** utils/phoneUtils.ts isPlausibleSplitPhone: +1 needs 10 digits after the code, others 7+, 15 digits at most. */
+export function isPlausibleSplitPhone(dialCode, national) {
+  const e164 = phoneE164(dialCode, national);
+  if (!e164) return false;
+  const total = e164.length - 1;
+  if (total > 15) return false;
+  if (String(national || '').trim().startsWith('+')) return total >= 8;
+  const nationalDigits = total - String(dialCode).replace(/\D/g, '').length;
+  return dialCode === '+1' ? nationalDigits === 10 : nationalDigits >= 7;
 }
 
 // Copy from Chris's ContactWidget design.
