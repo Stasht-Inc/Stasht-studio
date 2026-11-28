@@ -1,5 +1,8 @@
-import { apiRequest, API_BASE_URL } from '../utils/authUtils';
+import { apiRequest, API_BASE_URL, clearApiCache, readApiResponse, type ApiResponse } from '../utils/authUtils';
 import { currentPropertyViewHeaders } from '../utils/inventoryView';
+import { streamAlvin, type OnAlvinStep } from './alvinStream';
+
+export type { AlvinLiveStep, OnAlvinStep } from './alvinStream';
 
 // Alvin AI help centre chat (ClickUp wdy2xh1r0r), /api/react/alvin/*.
 
@@ -82,6 +85,9 @@ export interface AlvinActionCard {
   // Set when done (Alvin v2): what was made, for the "Open campaign" / "Open draft" / … button.
   result?: AlvinActionResultLink | null;
   needs_cards?: number;
+  // What confirming did ("Done in N sec"), when the API keeps it on the card (thinking contract §3).
+  steps?: AlvinStep[];
+  thought_ms?: number;
 }
 
 export interface AlvinActionResultLink {
@@ -109,13 +115,30 @@ export interface AlvinActionResult {
   done?: AlvinMessage;
   code?: string;
   message?: string;
+  // The stream ended before its result: the action may still have run (re-read the chat).
+  dropped?: boolean;
+}
+
+// A finished "Thinking" step as saved on a message (Alvin thinking contract §3).
+export interface AlvinStep {
+  label: string;
+  detail?: string[];
 }
 
 export interface AlvinMessage {
   id: number | string;
   role: AlvinRole;
   body: string;
-  meta: { failed?: boolean; links?: AlvinPageLink[]; attachments?: AlvinAttachmentInfo[]; action?: AlvinActionCard; [key: string]: unknown };
+  meta: {
+    failed?: boolean;
+    links?: AlvinPageLink[];
+    attachments?: AlvinAttachmentInfo[];
+    action?: AlvinActionCard;
+    // What Alvin did to answer ("Thought for N sec"), and how long it took (server-measured).
+    steps?: AlvinStep[];
+    thought_ms?: number;
+    [key: string]: unknown;
+  };
   created_at: string | null;
 }
 
@@ -141,6 +164,8 @@ export interface AlvinSendResult {
   // 'no_credits' (reading files needs an AI credit), 'file_rejected', 'daily_limit'
   code?: string;
   message?: string;
+  // The stream ended before its result: the answer may still have been saved (re-read the chat).
+  dropped?: boolean;
 }
 
 const NETWORK_ERROR = "Sorry, I couldn't reach Alvin. Check your connection and try again.";
@@ -160,33 +185,30 @@ export const alvinAPI = {
   },
 
   // `cards: 2` = Studio renders Alvin v2 cards (new field types, new actions); always sent.
-  async send(message: string, page: string | null, context?: AlvinContextRef | null): Promise<AlvinSendResult> {
+  // With onStep: asks for the live "Thinking" stream (onStep per step); the result goes through the same handling.
+  async send(message: string, page: string | null, context?: AlvinContextRef | null, onStep?: OnAlvinStep): Promise<AlvinSendResult> {
+    const body = { message, page, cards: 2, ...(context ? { context: { type: context.type, id: Number(context.id) } } : {}) };
     try {
+      if (onStep) {
+        const out = await streamAlvin('/alvin/messages', body, onStep);
+        if (out.kind === 'dropped') return { ok: false, dropped: true, message: NETWORK_ERROR };
+        if (out.kind === 'expired') return { ok: false, message: 'Authentication token has expired. Please log in again.' };
+        return sendResult(await readWrite('/alvin/messages', out.response));
+      }
       const res = await apiRequest<{ data?: AlvinAnswer }>('/alvin/messages', {
         method: 'POST',
-        body: JSON.stringify({ message, page, cards: 2, ...(context ? { context: { type: context.type, id: Number(context.id) } } : {}) }),
+        body: JSON.stringify(body),
         // A 429 here is the daily question limit or the per-minute throttle: retrying can't help.
         noRateLimitRetry: true,
       } as RequestInit);
-
-      const answer = res.success ? res.data?.data : undefined;
-      if (answer?.question && answer?.answer) {
-        return { ok: true, data: answer };
-      }
-      const r = res as any;
-      return {
-        ok: false,
-        code: r.code,
-        dailyLimit: r.code === 'daily_limit',
-        message: r.message || r.error || NETWORK_ERROR,
-      };
+      return sendResult(res);
     } catch {
       return { ok: false, dailyLimit: false, message: NETWORK_ERROR };
     }
   },
 
   // Multipart, so it can't go through apiRequest (which always sends JSON).
-  async sendWithFiles(message: string, page: string | null, files: File[], context?: AlvinContextRef | null): Promise<AlvinSendResult> {
+  async sendWithFiles(message: string, page: string | null, files: File[], context?: AlvinContextRef | null, onStep?: OnAlvinStep): Promise<AlvinSendResult> {
     const form = new FormData();
     if (message) form.append('message', message);
     if (page) form.append('page', page);
@@ -198,36 +220,23 @@ export const alvinAPI = {
     files.forEach((f) => form.append('files[]', f));
 
     try {
-      const token = localStorage.getItem('stasht_token');
-      const res = await fetch(`${API_BASE_URL}/alvin/messages`, {
-        method: 'POST',
-        // The property view too (utils/inventoryView): Alvin offers the main account's cars only from the External view.
-        headers: { Accept: 'application/json', ...currentPropertyViewHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: form,
-      });
+      let res: Response;
+      if (onStep) {
+        const out = await streamAlvin('/alvin/messages', form, onStep);
+        if (out.kind === 'dropped') return { ok: false, dropped: true, message: NETWORK_ERROR };
+        if (out.kind === 'expired') return { ok: false, message: 'Your session has ended. Please sign in again.' };
+        res = out.response;
+      } else {
+        const token = localStorage.getItem('stasht_token');
+        res = await fetch(`${API_BASE_URL}/alvin/messages`, {
+          method: 'POST',
+          // The property view too (utils/inventoryView): Alvin offers the main account's cars only from the External view.
+          headers: { Accept: 'application/json', ...currentPropertyViewHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: form,
+        });
+      }
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.data?.question && data?.data?.answer) {
-        return { ok: true, data: data.data };
-      }
-      if (res.status === 401) {
-        return { ok: false, message: 'Your session has ended. Please sign in again.' };
-      }
-      if (res.status === 413) {
-        return { ok: false, message: 'These files are too big to send together. Try fewer or smaller files.' };
-      }
-      if (res.status === 429 && data?.code !== 'daily_limit') {
-        return { ok: false, message: "You're sending messages quickly. Please wait a moment and try again." };
-      }
-      if (res.status === 422 && !data?.code && data?.errors && Object.keys(data.errors).some((k) => k.startsWith('files'))) {
-        return { ok: false, message: "A file didn't upload. Files can be up to 10 MB (images up to 5 MB), and up to 5 at a time." };
-      }
-      const firstError = data?.errors ? (Object.values(data.errors)[0] as string[] | undefined)?.[0] : undefined;
-      return {
-        ok: false,
-        code: data?.code,
-        dailyLimit: data?.code === 'daily_limit',
-        message: (data?.code ? data?.message : firstError || data?.message) || NETWORK_ERROR,
-      };
+      return filesResult(res.status, data);
     } catch {
       return { ok: false, message: NETWORK_ERROR };
     }
@@ -235,8 +244,19 @@ export const alvinAPI = {
 
   // Confirm (with the person's edits) or cancel a confirmation card. Errors still return the updated card.
   // cards: 2 — the web API only lets a client that renders v2 cards confirm a v2 card.
-  async confirmAction(messageId: number | string, fields: Record<string, unknown>): Promise<AlvinActionResult> {
-    return actionCall(`/alvin/actions/${messageId}/confirm`, { fields, cards: 2 });
+  // With onStep: the live "Working…" steps while it runs (same handling of the result).
+  async confirmAction(messageId: number | string, fields: Record<string, unknown>, onStep?: OnAlvinStep): Promise<AlvinActionResult> {
+    const path = `/alvin/actions/${messageId}/confirm`;
+    const body = { fields, cards: 2 };
+    if (!onStep) return actionCall(path, body);
+    try {
+      const out = await streamAlvin(path, body, onStep);
+      if (out.kind === 'dropped') return { ok: false, dropped: true, message: NETWORK_ERROR };
+      if (out.kind === 'expired') return { ok: false, message: 'Authentication token has expired. Please log in again.' };
+      return actionResult(await readWrite(path, out.response));
+    } catch {
+      return { ok: false, message: NETWORK_ERROR };
+    }
   },
 
   async cancelAction(messageId: number | string): Promise<AlvinActionResult> {
@@ -269,20 +289,72 @@ export const alvinAPI = {
   },
 };
 
+// A write's response, read as apiRequest reads it (and, as apiRequest does after a write, the GET cache cleared).
+async function readWrite(path: string, response: Response): Promise<ApiResponse<any>> {
+  const res = await readApiResponse<any>(path, response);
+  if (res.success) clearApiCache();
+  return res;
+}
+
+// POST /alvin/messages (JSON) → the send result. apiRequest's `data` is the whole body ({ success, data }).
+function sendResult(res: ApiResponse<{ data?: AlvinAnswer }>): AlvinSendResult {
+  const answer = res.success ? res.data?.data : undefined;
+  if (answer?.question && answer?.answer) {
+    return { ok: true, data: answer };
+  }
+  const r = res as any;
+  return {
+    ok: false,
+    code: r.code,
+    dailyLimit: r.code === 'daily_limit',
+    message: r.message || r.error || NETWORK_ERROR,
+  };
+}
+
+// POST /alvin/messages (multipart) → the send result, from the HTTP status and the JSON body.
+function filesResult(status: number, data: any): AlvinSendResult {
+  if (status >= 200 && status < 300 && data?.data?.question && data?.data?.answer) {
+    return { ok: true, data: data.data };
+  }
+  if (status === 401) {
+    return { ok: false, message: 'Your session has ended. Please sign in again.' };
+  }
+  if (status === 413) {
+    return { ok: false, message: 'These files are too big to send together. Try fewer or smaller files.' };
+  }
+  if (status === 429 && data?.code !== 'daily_limit') {
+    return { ok: false, message: "You're sending messages quickly. Please wait a moment and try again." };
+  }
+  if (status === 422 && !data?.code && data?.errors && Object.keys(data.errors).some((k) => k.startsWith('files'))) {
+    return { ok: false, message: "A file didn't upload. Files can be up to 10 MB (images up to 5 MB), and up to 5 at a time." };
+  }
+  const firstError = data?.errors ? (Object.values(data.errors)[0] as string[] | undefined)?.[0] : undefined;
+  return {
+    ok: false,
+    code: data?.code,
+    dailyLimit: data?.code === 'daily_limit',
+    message: (data?.code ? data?.message : firstError || data?.message) || NETWORK_ERROR,
+  };
+}
+
 async function actionCall(path: string, body: Record<string, unknown>): Promise<AlvinActionResult> {
   try {
     const res = await apiRequest<any>(path, { method: 'POST', body: JSON.stringify(body), noRateLimitRetry: true } as RequestInit);
-    // Success: `data` is the whole body ({ success, data }). Errors: the body is spread into the result.
-    const r = res as any;
-    const payload = res.success ? r.data?.data : r.data;
-    return {
-      ok: !!res.success,
-      card: payload?.card,
-      done: payload?.done,
-      code: r.code,
-      message: res.success ? undefined : r.message || r.error || NETWORK_ERROR,
-    };
+    return actionResult(res);
   } catch {
     return { ok: false, message: NETWORK_ERROR };
   }
+}
+
+// Success: `data` is the whole body ({ success, data }). Errors: the body is spread into the result.
+function actionResult(res: ApiResponse<any>): AlvinActionResult {
+  const r = res as any;
+  const payload = res.success ? r.data?.data : r.data;
+  return {
+    ok: !!res.success,
+    card: payload?.card,
+    done: payload?.done,
+    code: r.code,
+    message: res.success ? undefined : r.message || r.error || NETWORK_ERROR,
+  };
 }
