@@ -94,7 +94,8 @@ const emptyForm: FormState = {
   hoursOn: false,
   hours: DEFAULT_WEEK_HOURS,
   timezone: '',
-  aiEnabled: false,
+  // A new Front Desk starts with the AI on (Chris 28 Nov 2026: "it should always be active no matter what").
+  aiEnabled: true,
   aiNotes: '',
 };
 
