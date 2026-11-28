@@ -3,6 +3,9 @@
 // AfterHoursSettings right under "Notes for the AI" — the three feed the widget AI together.
 // Unlike the rest of the builder, changes here save immediately (one file/import/delete at a
 // time), not as part of the form's "Save changes".
+// First setup (Chris 28 Nov 2026: "also needs to go on setup as well"): a widget that isn't saved
+// yet shows the same controls when the builder passes `ensurePublicId`. Picking a file or clicking
+// Import first saves the widget (that one call creates it; the builder stays open), then carries on.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { AlertTriangle, Copy, FileText, Loader2, RotateCw, Upload, X } from 'lucide-react';
@@ -58,11 +61,14 @@ function FileRow({ source, busy, onRemove }: { source: KnowledgeSource; busy: bo
   );
 }
 
-export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChange }: {
+export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChange, ensurePublicId }: {
   publicId: string | null;
   idPrefix: string;
   firstDomain?: string;
   onHasContentChange?: (hasContent: boolean) => void;
+  // Unsaved widget: saves it and resolves with its id, or null if it couldn't be saved (the
+  // builder shows why). Without it an unsaved widget only gets the "Save the widget" note.
+  ensurePublicId?: () => Promise<string | null>;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   const [loading, setLoading] = useState(false);
@@ -78,6 +84,11 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
   const [websiteBusy, setWebsiteBusy] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [copied, setCopied] = useState(false);
+  // The id this component's own first upload/import just created: a brand-new widget has no
+  // sources, so there's nothing to load — and loading would race (and could undo) that upload.
+  const createdHereRef = useRef<string | null>(null);
+  // Set once the owner edits the website field, so the first-domain prefill never overwrites it.
+  const urlTouchedRef = useRef(false);
 
   // Reset (not just declare) on mount: React 18 StrictMode dev double-invokes effects —
   // mount, cleanup, mount again — on the SAME ref, so only setting true in the cleanup would
@@ -91,7 +102,9 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
   // Re-runs when publicId goes from null (unsaved) to a real id — WidgetBuilder updates its
   // `saved` widget in place on first save rather than remounting, so this can't be a mount-once effect.
   useEffect(() => {
-    if (!publicId) { setSources(null); return; }
+    // Unsaved: nothing to load. With ensurePublicId the controls show as for a widget with no sources.
+    if (!publicId) { setSources(ensurePublicId ? [] : null); return; }
+    if (publicId === createdHereRef.current) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -118,15 +131,27 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
   useEffect(() => {
     if (sources === null) return;
     if (websiteSource) { setWebsiteUrl(websiteSource.name); return; }
+    if (urlTouchedRef.current) return;
     setWebsiteUrl((prev) => (prev || (firstDomain ? `https://${firstDomain}` : '')));
+    // firstDomain too: during first setup the domain is often added after this section mounts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sources, websiteSource]);
+  }, [sources, websiteSource, firstDomain]);
 
   const onHasContentRef = useRef(onHasContentChange);
   useEffect(() => { onHasContentRef.current = onHasContentChange; });
   useEffect(() => {
     onHasContentRef.current?.((sources || []).some((s) => s.status === 'ready'));
   }, [sources]);
+
+  // The widget's id, saving the widget first if it's new. null = not saved (nothing to do).
+  const resolvePublicId = async (): Promise<string | null> => {
+    if (publicId) return publicId;
+    if (createdHereRef.current) return createdHereRef.current;
+    if (!ensurePublicId) return null;
+    const created = await ensurePublicId();
+    if (created) createdHereRef.current = created;
+    return created;
+  };
 
   function upsertWebsiteSource(source: KnowledgeSource) {
     setSources((prev) => {
@@ -142,13 +167,16 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
   const onFilePicked = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // allow re-picking the same file
-    if (!file || !publicId) return;
+    if (!file || (!publicId && !ensurePublicId)) return;
     if (file.size > MAX_FILE_BYTES) {
       toast.error('Files can be 10 MB at most.');
       return;
     }
     setUploading(true);
-    const res = await widgetsAPI.uploadKnowledgeFile(publicId, file);
+    const pid = await resolvePublicId();
+    if (unmountedRef.current) return;
+    if (!pid) { setUploading(false); return; }
+    const res = await widgetsAPI.uploadKnowledgeFile(pid, file);
     if (unmountedRef.current) return;
     setUploading(false);
     if (!res.ok || !res.data) {
@@ -161,13 +189,14 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
   };
 
   const removeSource = async (source: KnowledgeSource) => {
-    if (!publicId) return;
+    const pid = publicId || createdHereRef.current;
+    if (!pid) return;
     const prompt = source.kind === 'website'
       ? "Remove your website from the AI's knowledge? This can't be undone."
       : `Remove "${source.name}"? This can't be undone.`;
     if (!window.confirm(prompt)) return;
     setRemovingId(source.id);
-    const res = await widgetsAPI.removeKnowledgeSource(publicId, source.id);
+    const res = await widgetsAPI.removeKnowledgeSource(pid, source.id);
     if (unmountedRef.current) return;
     setRemovingId(null);
     if (!res.ok) {
@@ -182,7 +211,7 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
   };
 
   const startImport = async () => {
-    if (!publicId || websiteBusy) return;
+    if ((!publicId && !ensurePublicId) || websiteBusy) return;
     const url = websiteUrl.trim();
     if (!url) {
       toast.error("Enter your website's address, like https://example.com.");
@@ -190,7 +219,10 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
     }
     setWebsiteBusy(true);
     setProgress(null);
-    const res = await widgetsAPI.startWebsiteImport(publicId, url);
+    const pid = await resolvePublicId();
+    if (unmountedRef.current) return;
+    if (!pid) { setWebsiteBusy(false); return; }
+    const res = await widgetsAPI.startWebsiteImport(pid, url);
     if (unmountedRef.current) return;
     if (!res.ok || !res.data) {
       setWebsiteBusy(false);
@@ -211,7 +243,7 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
     setProgress({ done: 0, total: pages.length });
     for (let i = 0; i < pages.length; i++) {
       if (unmountedRef.current) return; // builder closed mid-import: just stop, the server expires it
-      const pr = await widgetsAPI.importWebsitePage(publicId, importId, pages[i]);
+      const pr = await widgetsAPI.importWebsitePage(pid, importId, pages[i]);
       if (unmountedRef.current) return;
       if (!pr.ok) {
         // The import itself died server-side (not just one blocked/failed page, which doesn't
@@ -224,7 +256,7 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
       setProgress({ done: i + 1, total: pages.length });
     }
 
-    const fin = await widgetsAPI.finishWebsiteImport(publicId, importId);
+    const fin = await widgetsAPI.finishWebsiteImport(pid, importId);
     if (unmountedRef.current) return;
     setWebsiteBusy(false);
     setProgress(null);
@@ -247,7 +279,7 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
     }
   };
 
-  if (!publicId) {
+  if (!publicId && !ensurePublicId) {
     return (
       <div className="rounded-xl border border-dashed border-gray-300 p-3 text-xs text-gray-400">
         Save the widget to add files and import your website.
@@ -307,7 +339,7 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
             type="text"
             inputMode="url"
             value={websiteUrl}
-            onChange={(e) => setWebsiteUrl(e.target.value)}
+            onChange={(e) => { urlTouchedRef.current = true; setWebsiteUrl(e.target.value); }}
             disabled={importBusy}
             placeholder="https://example.com"
             className="w-full bg-gray-100 border border-gray-200 rounded-xl px-4 py-2.5 text-sm placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/40 focus:border-[#6C60FF] disabled:opacity-60 min-w-0"

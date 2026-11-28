@@ -238,6 +238,7 @@ function WidgetBuilder({
   widget,
   onBack,
   onSaved,
+  onCreatedInPlace,
   onDeleted,
   onDirtyChange,
   onOpenGuide,
@@ -249,6 +250,8 @@ function WidgetBuilder({
   widget: ContactWidget | null; // null = creating
   onBack: () => void;
   onSaved: (w: ContactWidget, created: boolean) => void;
+  // A new widget saved without leaving the builder (first file upload / website import during setup).
+  onCreatedInPlace: (w: ContactWidget) => void;
   onDeleted: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onOpenGuide: (w: ContactWidget) => void;
@@ -289,6 +292,12 @@ function WidgetBuilder({
   const recipientsEditedRef = useRef(false);
   // Set once a save succeeds; the opening GET is then older than what the save returned.
   const savedSinceOpenRef = useRef(false);
+  // First setup (Chris 28 Nov 2026): uploading a file or importing the website saves a new widget
+  // first and the builder stays open. The id is kept in a ref too so a second upload in the same
+  // tick can't create a second widget, and the later "Save changes" still counts as the create.
+  const savedIdRef = useRef<string | null>(widget?.id ?? null);
+  const createdHereRef = useRef(false);
+  const creatingRef = useRef<Promise<ContactWidget | null> | null>(null);
 
   const onAvatarPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
@@ -469,35 +478,39 @@ function WidgetBuilder({
     return e;
   };
 
-  const save = async () => {
-    if (saving) return;
+  // Validates and saves (create or update). Resolves with the saved widget, or null when nothing
+  // was saved (invalid form, API error — both already shown) or a save is already running.
+  const persist = async (): Promise<{ widget: ContactWidget; created: boolean } | null> => {
+    if (saving) return null;
     const domains = addDomain(domainInput, form.domains);
-    if (domains === null) return;
+    if (domains === null) return null;
     const shownPaths = addPage(pageInput, form.shownPaths, domains);
-    if (shownPaths === null) return;
+    if (shownPaths === null) return null;
     const hidePaths = addHide(hideInput, form.hidePaths, domains);
-    if (hidePaths === null) return;
+    if (hidePaths === null) return null;
     const clientErrors = validate(shownPaths);
     setErrors(clientErrors);
     if (Object.keys(clientErrors).length) {
       toast.error('Please fix the highlighted fields.');
-      return;
+      return null;
     }
 
     setSaving(true);
+    const existingId = saved?.id ?? savedIdRef.current;
     const payload = inputFromForm(form, domains, shownPaths, hidePaths, propertyId != null || teamOptions.length > 0, !!saved?.lead_recipients);
-    const res = saved ? await widgetsAPI.update(saved.id, payload) : await widgetsAPI.create(payload);
+    const res = existingId ? await widgetsAPI.update(existingId, payload) : await widgetsAPI.create(payload);
     setSaving(false);
 
     if (!res.ok || !res.data) {
       setErrors(res.fieldErrors);
       if (res.fieldErrors.allowed_domains) setDomainError(res.fieldErrors.allowed_domains);
       toast.error(res.error || 'Could not save the widget.');
-      return;
+      return null;
     }
 
-    const created = !saved;
+    const created = !existingId;
     savedSinceOpenRef.current = true;
+    savedIdRef.current = res.data.id;
     setSaved(res.data);
     setForm(formFromWidget(res.data));
     setDomainInput('');
@@ -507,10 +520,39 @@ function WidgetBuilder({
     setHideInput('');
     setHideError('');
     setErrors({});
+    return { widget: res.data, created };
+  };
+
+  const save = async () => {
+    const result = await persist();
+    if (!result) return;
     // Any successful save sends the manager back to the list (this builder unmounts). A new widget
-    // gets its own toast there; an update keeps this one.
-    onSaved(res.data, created);
+    // gets its own toast there (also when the first upload/import already created it); an update keeps this one.
+    const created = result.created || createdHereRef.current;
+    onSaved(result.widget, created);
     if (!created) toast.success('Widget saved');
+  };
+
+  // AiKnowledge during first setup: save the new widget (once — concurrent callers share the same
+  // save) and stay in the builder, now editing it. Resolves with its id, or null if it wasn't saved.
+  const ensureSavedForKnowledge = async (): Promise<string | null> => {
+    if (savedIdRef.current) return savedIdRef.current;
+    if (!creatingRef.current) {
+      creatingRef.current = persist()
+        .then((result) => {
+          if (!result) return null;
+          if (result.created) {
+            createdHereRef.current = true;
+            onCreatedInPlace(result.widget);
+          }
+          return result.widget;
+        })
+        .finally(() => { creatingRef.current = null; });
+    }
+    const w = await creatingRef.current;
+    // The name is the one required field and sits at the top, far from this section: take the owner to it.
+    if (!w && !form.name.trim()) document.getElementById(id('name'))?.focus();
+    return w?.id ?? null;
   };
 
   const remove = async () => {
@@ -1136,6 +1178,7 @@ function WidgetBuilder({
               errors={errors}
               publicId={saved?.id ?? null}
               firstDomain={form.domains[0]}
+              ensurePublicId={saved ? undefined : ensureSavedForKnowledge}
             />
 
             {/* Submit on Enter from single-line inputs */}
@@ -1367,6 +1410,14 @@ export function ContactWidgetManager({
     };
   }, [requestClose]);
 
+  // First setup: the first file upload / website import saved the new widget and the builder stays
+  // open on it. List it now (once — handleSaved de-dupes too), so Back, close or a later save can't
+  // leave it out or add it twice; it's marked New on the list like any just-created widget.
+  const handleCreatedInPlace = (w: ContactWidget) => {
+    setWidgets((list) => [w, ...(list || []).filter((x) => x.id !== w.id)]);
+    setJustCreatedId(w.id);
+  };
+
   const handleSaved = (w: ContactWidget, created: boolean) => {
     setWidgets((list) => {
       const current = list || [];
@@ -1470,6 +1521,7 @@ export function ContactWidgetManager({
             widget={editing}
             onBack={backToList}
             onSaved={handleSaved}
+            onCreatedInPlace={handleCreatedInPlace}
             onDeleted={handleDeleted}
             onDirtyChange={setDirty}
             onOpenGuide={openInstall}

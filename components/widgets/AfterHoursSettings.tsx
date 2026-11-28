@@ -21,7 +21,7 @@ export interface AfterHoursValue {
 
 export const AI_NOTES_NUDGE = 'Add a few notes so the AI can answer questions accurately.';
 
-export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId, firstDomain }: {
+export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId, firstDomain, ensurePublicId }: {
   value: AfterHoursValue;
   onChange: (patch: Partial<AfterHoursValue>) => void;
   errors: Record<string, string>;
@@ -29,6 +29,8 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
   // Widget AI knowledge (spec 2026-10-02 §5): null until the widget is first saved.
   publicId: string | null;
   firstDomain?: string;
+  // First setup: saves the new widget so files and the website can be added before it exists (see AiKnowledge).
+  ensurePublicId?: () => Promise<string | null>;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   // Files/website feed the AI alongside notes; the nudge below should only fire when all three
@@ -175,6 +177,7 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
         publicId={publicId}
         firstDomain={firstDomain}
         onHasContentChange={setHasKnowledgeContent}
+        ensurePublicId={ensurePublicId}
       />
     </section>
   );
