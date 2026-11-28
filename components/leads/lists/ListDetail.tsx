@@ -94,7 +94,7 @@ export default function ListDetail({ list, otherLists, onBack, onAction, onListC
   // The page's "choose everyone" checkboxes: the table header (md+) and the row above the phone cards.
   const headerBox = useRef<HTMLInputElement>(null);
   const phoneBox = useRef<HTMLInputElement>(null);
-  // ⋯ → Website signup form opens it in a window; it is no longer on the page (Deepak 27 Nov 2026: "we moved it to the 3 dots").
+  // ⋯ → Settings (the website signup form, renamed 28 Nov 2026: "this should just say settings") opens it in a window; it is no longer on the page (Deepak 27 Nov 2026: "we moved it to the 3 dots").
   const [signupOpen, setSignupOpen] = useState(false);
   const [signupShown, setSignupShown] = useState(true);
 
@@ -325,7 +325,7 @@ export default function ListDetail({ list, otherLists, onBack, onAction, onListC
               <DropdownMenuContent align="end" className="w-52 rounded-md border border-gray-200 bg-white shadow-lg" onCloseAutoFocus={keyboardOnlyFocusReturn}>
                 <DropdownMenuItem className={MENU_ITEM} onSelect={later(() => onAction('rename', list))}><Pencil className="h-4 w-4" aria-hidden="true" />Rename</DropdownMenuItem>
                 <DropdownMenuItem className={MENU_ITEM} onSelect={later(() => onAction('duplicate', list))}><Copy className="h-4 w-4" aria-hidden="true" />Duplicate</DropdownMenuItem>
-                <DropdownMenuItem className={MENU_ITEM} onSelect={later(() => setSignupOpen(true))}><Globe className="h-4 w-4" aria-hidden="true" />Website signup form</DropdownMenuItem>
+                <DropdownMenuItem className={MENU_ITEM} onSelect={later(() => setSignupOpen(true))}><Globe className="h-4 w-4" aria-hidden="true" />Settings</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem className={MENU_DANGER} onSelect={later(() => onAction('delete', list))}><Trash2 className="h-4 w-4" aria-hidden="true" />Delete list</DropdownMenuItem>
               </DropdownMenuContent>
@@ -386,21 +386,21 @@ export default function ListDetail({ list, otherLists, onBack, onAction, onListC
 
       <Dialog open={signupOpen} onOpenChange={setSignupOpen}>
         <DialogContent className="block max-h-[90vh] min-w-0 overflow-y-auto overflow-x-hidden border-0 bg-transparent p-0 shadow-none sm:max-w-3xl [&>section]:min-w-0" data-testid="list-signup-dialog">
-          <DialogTitle className="sr-only">Website signup form</DialogTitle>
+          <DialogTitle className="sr-only">Settings</DialogTitle>
           <DialogDescription className="sr-only">People who sign up for your newsletter on your website join {list.name}.</DialogDescription>
           {signupForms ? (
             <>
               <SignupFormSection listId={list.id} listName={list.name} onShownChange={setSignupShown} />
               {!signupShown ? (
                 <section className="rounded-xl border border-gray-200 bg-white p-4 pr-12 md:p-5 md:pr-12">
-                  <h3 className="text-base font-semibold text-gray-900">Website signup form</h3>
+                  <h3 className="text-base font-semibold text-gray-900">Settings</h3>
                   <p className="mt-1 text-sm text-gray-600">Not available yet.</p>
                 </section>
               ) : null}
             </>
           ) : (
             <section className="rounded-xl border border-gray-200 bg-white p-4 pr-12 md:p-5 md:pr-12" data-testid="list-signup-form-plan">
-              <h3 className="text-base font-semibold text-gray-900">Website signup form</h3>
+              <h3 className="text-base font-semibold text-gray-900">Settings</h3>
               <p className="mt-1 text-sm text-gray-600">
                 Available on the Teams and Business plans.{' '}
                 <button type="button" onClick={() => { setSignupOpen(false); requestUpgrade(SIGNUP_FORMS_PLAN_MESSAGE); }} className="font-medium text-[#6C60FF] hover:underline">See plans</button>

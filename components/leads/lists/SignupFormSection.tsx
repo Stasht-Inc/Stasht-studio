@@ -120,14 +120,14 @@ export default function SignupFormSection({ listId, listName, onShownChange }: {
         <div className="flex min-w-0 items-start gap-3">
           <span aria-hidden="true" className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-purple-100"><Globe className="h-5 w-5 text-[#6C60FF]" /></span>
           <div className="min-w-0">
-            <h3 id={`signup-form-${listId}`} data-signup-heading tabIndex={-1} className="rounded text-base font-semibold text-gray-900 outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40">Website signup form</h3>
+            <h3 id={`signup-form-${listId}`} data-signup-heading tabIndex={-1} className="rounded text-base font-semibold text-gray-900 outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40">Settings</h3>
             <p className="mt-0.5 text-sm text-gray-600">People who sign up for your newsletter on your website join &ldquo;{listName}&rdquo;.</p>
           </div>
         </div>
         {form ? (
           <div className="flex flex-shrink-0 items-center gap-2 pt-1">
             {busy === 'enabled' ? <Loader2 className="h-4 w-4 animate-spin text-[#6C60FF]" aria-hidden="true" /> : null}
-            <Switch checked={on} disabled={busy !== null} aria-label="Website signup form on" onCheckedChange={(v) => void save({ enabled: v }, 'enabled')} />
+            <Switch checked={on} disabled={busy !== null} aria-label="Signup form on" onCheckedChange={(v) => void save({ enabled: v }, 'enabled')} />
           </div>
         ) : null}
       </div>
