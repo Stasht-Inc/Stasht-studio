@@ -381,6 +381,198 @@ export const postFormData = async (endpoint: string, body: FormData, opts: { net
   return response;
 };
 
+/**
+ * Turns a response into apiRequest's ApiResponse (JSON parsing, the session-ended logout, 401 / 403 plan_required /
+ * 409 / 429 handling). Exported so a call that can't go through apiRequest's fetch — Alvin's streamed answers, whose
+ * final `result` event carries the status + body the plain endpoint would have sent — gets exactly the same handling.
+ */
+export const readApiResponse = async <T = any>(endpoint: string, response: Response): Promise<ApiResponse<T>> => {
+  let data;
+  try {
+    const responseText = await response.text();
+    devLog(`🔍 API Response Text for ${endpoint}:`, responseText);
+    devLog(`🔍 Response Status: ${response.status} ${response.statusText}`);
+    devLog(`🔍 Response OK: ${response.ok}`);
+
+    if (responseText.trim() === '') {
+      devLog('🔍 Empty response received');
+      // Handle specific HTTP error codes
+      if (response.status === 500) {
+        devLog('🔍 HTTP 500 with empty response - likely backend server unavailable');
+        const isDevelopment = import.meta.env.DEV;
+        const devMessage = isDevelopment
+          ? ' (Development: Check if the Laravel backend server is running at localhost/stasht-for-multiple-admins/public)'
+          : '';
+
+        data = {
+          success: false,
+          error: `Backend server is currently unavailable. Please try again later or contact support.${devMessage}`
+        };
+      } else if (response.status >= 400 && response.status < 500) {
+        devLog('🔍 HTTP 4xx with empty response - client error');
+        data = {
+          success: false,
+          error: `Request failed (${response.status}). Please check your input and try again.`
+        };
+      } else if (response.ok) {
+        devLog('🔍 Empty response with OK status - treating as successful empty response');
+        data = { success: true };
+      } else {
+        devLog('🔍 Empty response with error status - treating as error');
+        data = {
+          success: false,
+          error: `Server returned empty response with status ${response.status}`
+        };
+      }
+    } else {
+      try {
+        data = JSON.parse(responseText);
+        seedBrandPictures(data); // brand covers (Chris, 7 Nov 2026): the API's logo / photo answers
+      } catch (jsonError) {
+        // If JSON parsing fails and response is OK, treat the text as the data itself
+        // This handles cases where API returns plain text/URL instead of JSON
+        if (response.ok) {
+          devLog('🔍 Response is not JSON but status is OK, treating as plain text data');
+          data = responseText; // Use the plain text as data
+        } else {
+          throw jsonError; // Re-throw if response is not OK
+        }
+      }
+    }
+  } catch (parseError) {
+    console.error(`🔴 JSON Parse Error for ${endpoint}:`, parseError);
+    console.error('🔴 Response was not valid JSON, treating as error');
+
+    return {
+      success: false,
+      error: `Invalid response format from server (${response.status} ${response.statusText})`,
+    };
+  }
+
+  // Check for authentication errors in response body
+  if (!response.ok && data) {
+    // Skip authentication error handling for OAuth callback endpoints
+    const isOAuthCallback = endpoint.includes('/auth/google/callback') ||
+                           endpoint.includes('/auth/facebook/callback') ||
+                           endpoint.includes('/oauth/callback');
+
+    // Skip redirect for public endpoints (accessible without login)
+    const isPublicEndpoint = endpoint.includes('/published-memories');
+
+    // Check for specific "Unauthenticated" error with "Authentication token is required"
+    if (!isOAuthCallback && !isPublicEndpoint &&
+        ((data.message === 'Unauthenticated' && data.error === 'Authentication token is required') ||
+        (data.success === false && data.message === 'Unauthenticated'))) {
+      devLog('🔒 Authentication error detected:', data);
+      devLog('Automatically logging out user due to authentication failure');
+
+      // Clear all auth data
+      userUtils.clearAuthData();
+
+      // Force page reload to clear all state and redirect to login
+      setTimeout(() => {
+        window.location.href = '/login'; // Redirect directly to login page
+      }, 100);
+
+      return {
+        success: false,
+        error: 'Your session has expired. Please log in again.',
+        message: data.message
+      };
+    }
+  }
+
+  // Handle 401 Unauthorized responses
+  if (response.status === 401) {
+    devLog('Received 401 Unauthorized for endpoint:', endpoint);
+
+    // Skip authentication error handling for OAuth callback endpoints
+    const isOAuthCallback = endpoint.includes('/auth/google/callback') ||
+                           endpoint.includes('/auth/facebook/callback') ||
+                           endpoint.includes('/oauth/callback');
+
+    // Don't trigger logout for optional endpoints, OAuth callbacks, or public endpoints
+    const isOptionalEndpoint = endpoint.includes('/invites') ||
+                              endpoint.includes('/memory-limit') ||
+                              endpoint.includes('/check-memory-limit') ||
+                              endpoint.includes('/published-memories') ||
+                              isOAuthCallback;
+
+    if (!isOptionalEndpoint) {
+      devLog('Critical endpoint failed, clearing auth data and reloading');
+      userUtils.clearAuthData();
+      // Force page reload to clear all state and redirect to login
+      setTimeout(() => {
+        window.location.href = '/login'; // Redirect directly to login page
+      }, 100);
+    } else {
+      devLog('Optional endpoint or OAuth callback failed, not triggering logout');
+    }
+
+    return {
+      success: false,
+      error: isOAuthCallback ? 'OAuth authentication failed' : 'Authentication failed. Please log in again.',
+    };
+  }
+
+  if (!response.ok) {
+    // Still throttled after every retry — say so plainly rather than "HTTP 429",
+    // which reads as a crash to the user.
+    if (response.status === RATE_LIMIT_STATUS) {
+      console.warn(`🚦 Rate limited on ${endpoint} after ${MAX_RATE_LIMIT_RETRIES} retries`);
+      return {
+        success: false,
+        error: 'Too many requests right now. Please wait a moment and try again.',
+        message: data?.message,
+        code: data?.code,
+        rateLimited: true,
+        statusCode: RATE_LIMIT_STATUS,
+      } as ApiResponse<T>;
+    }
+
+    // Paid-plan-only features (Connectors) answer 403 plan_required on the free plan: open the
+    // upgrade plans wherever the user is (App listens), and hand the caller a plain error.
+    if (response.status === 403 && data?.code === 'plan_required') {
+      requestUpgrade(data.message);
+      return {
+        success: false,
+        error: data.message || 'Upgrade your plan to use this.',
+        message: data.message,
+        code: data?.code,
+        statusCode: 403,
+      } as ApiResponse<T>;
+    }
+
+    // Handle 409 Conflict specifically for login conflicts
+    if (response.status === 409) {
+      return {
+        success: false,
+        error: data.message || data.error || 'Conflict detected',
+        message: data.message,
+        conflict: true,
+        currentUser: data.currentUser,
+        ...data, // Include all response data
+        statusCode: response.status,
+      };
+    }
+
+    return {
+      success: false,
+      error: data.message || data.error || `HTTP ${response.status}`,
+      message: data.message,
+      errors: data.errors, // Preserve validation errors
+      ...data, // Include all response data
+      // The HTTP status, so callers can tell a server error (5xx, worth retrying) from a refusal (4xx).
+      statusCode: response.status,
+    };
+  }
+
+  return {
+    success: true,
+    data,
+  };
+};
+
 const performApiRequest = async <T = any>(
   endpoint: string,
   options: RequestInit = {}
@@ -425,190 +617,7 @@ const performApiRequest = async <T = any>(
       credentials: 'same-origin', // Ensure cookies are sent with same-origin requests
     }, noRateLimitRetry ? 0 : MAX_RATE_LIMIT_RETRIES);
 
-    let data;
-    try {
-      const responseText = await response.text();
-      devLog(`🔍 API Response Text for ${endpoint}:`, responseText);
-      devLog(`🔍 Response Status: ${response.status} ${response.statusText}`);
-      devLog(`🔍 Response OK: ${response.ok}`);
-
-      if (responseText.trim() === '') {
-        devLog('🔍 Empty response received');
-        // Handle specific HTTP error codes
-        if (response.status === 500) {
-          devLog('🔍 HTTP 500 with empty response - likely backend server unavailable');
-          const isDevelopment = import.meta.env.DEV;
-          const devMessage = isDevelopment
-            ? ' (Development: Check if the Laravel backend server is running at localhost/stasht-for-multiple-admins/public)'
-            : '';
-
-          data = {
-            success: false,
-            error: `Backend server is currently unavailable. Please try again later or contact support.${devMessage}`
-          };
-        } else if (response.status >= 400 && response.status < 500) {
-          devLog('🔍 HTTP 4xx with empty response - client error');
-          data = {
-            success: false,
-            error: `Request failed (${response.status}). Please check your input and try again.`
-          };
-        } else if (response.ok) {
-          devLog('🔍 Empty response with OK status - treating as successful empty response');
-          data = { success: true };
-        } else {
-          devLog('🔍 Empty response with error status - treating as error');
-          data = {
-            success: false,
-            error: `Server returned empty response with status ${response.status}`
-          };
-        }
-      } else {
-        try {
-          data = JSON.parse(responseText);
-          seedBrandPictures(data); // brand covers (Chris, 7 Nov 2026): the API's logo / photo answers
-        } catch (jsonError) {
-          // If JSON parsing fails and response is OK, treat the text as the data itself
-          // This handles cases where API returns plain text/URL instead of JSON
-          if (response.ok) {
-            devLog('🔍 Response is not JSON but status is OK, treating as plain text data');
-            data = responseText; // Use the plain text as data
-          } else {
-            throw jsonError; // Re-throw if response is not OK
-          }
-        }
-      }
-    } catch (parseError) {
-      console.error(`🔴 JSON Parse Error for ${endpoint}:`, parseError);
-      console.error('🔴 Response was not valid JSON, treating as error');
-
-      return {
-        success: false,
-        error: `Invalid response format from server (${response.status} ${response.statusText})`,
-      };
-    }
-
-    // Check for authentication errors in response body
-    if (!response.ok && data) {
-      // Skip authentication error handling for OAuth callback endpoints
-      const isOAuthCallback = endpoint.includes('/auth/google/callback') ||
-                             endpoint.includes('/auth/facebook/callback') ||
-                             endpoint.includes('/oauth/callback');
-
-      // Skip redirect for public endpoints (accessible without login)
-      const isPublicEndpoint = endpoint.includes('/published-memories');
-
-      // Check for specific "Unauthenticated" error with "Authentication token is required"
-      if (!isOAuthCallback && !isPublicEndpoint &&
-          ((data.message === 'Unauthenticated' && data.error === 'Authentication token is required') ||
-          (data.success === false && data.message === 'Unauthenticated'))) {
-        devLog('🔒 Authentication error detected:', data);
-        devLog('Automatically logging out user due to authentication failure');
-
-        // Clear all auth data
-        userUtils.clearAuthData();
-
-        // Force page reload to clear all state and redirect to login
-        setTimeout(() => {
-          window.location.href = '/login'; // Redirect directly to login page
-        }, 100);
-
-        return {
-          success: false,
-          error: 'Your session has expired. Please log in again.',
-          message: data.message
-        };
-      }
-    }
-
-    // Handle 401 Unauthorized responses
-    if (response.status === 401) {
-      devLog('Received 401 Unauthorized for endpoint:', endpoint);
-
-      // Skip authentication error handling for OAuth callback endpoints
-      const isOAuthCallback = endpoint.includes('/auth/google/callback') ||
-                             endpoint.includes('/auth/facebook/callback') ||
-                             endpoint.includes('/oauth/callback');
-
-      // Don't trigger logout for optional endpoints, OAuth callbacks, or public endpoints
-      const isOptionalEndpoint = endpoint.includes('/invites') ||
-                                endpoint.includes('/memory-limit') ||
-                                endpoint.includes('/check-memory-limit') ||
-                                endpoint.includes('/published-memories') ||
-                                isOAuthCallback;
-
-      if (!isOptionalEndpoint) {
-        devLog('Critical endpoint failed, clearing auth data and reloading');
-        userUtils.clearAuthData();
-        // Force page reload to clear all state and redirect to login
-        setTimeout(() => {
-          window.location.href = '/login'; // Redirect directly to login page
-        }, 100);
-      } else {
-        devLog('Optional endpoint or OAuth callback failed, not triggering logout');
-      }
-
-      return {
-        success: false,
-        error: isOAuthCallback ? 'OAuth authentication failed' : 'Authentication failed. Please log in again.',
-      };
-    }
-
-    if (!response.ok) {
-      // Still throttled after every retry — say so plainly rather than "HTTP 429",
-      // which reads as a crash to the user.
-      if (response.status === RATE_LIMIT_STATUS) {
-        console.warn(`🚦 Rate limited on ${endpoint} after ${MAX_RATE_LIMIT_RETRIES} retries`);
-        return {
-          success: false,
-          error: 'Too many requests right now. Please wait a moment and try again.',
-          message: data?.message,
-          code: data?.code,
-          rateLimited: true,
-          statusCode: RATE_LIMIT_STATUS,
-        } as ApiResponse<T>;
-      }
-
-      // Paid-plan-only features (Connectors) answer 403 plan_required on the free plan: open the
-      // upgrade plans wherever the user is (App listens), and hand the caller a plain error.
-      if (response.status === 403 && data?.code === 'plan_required') {
-        requestUpgrade(data.message);
-        return {
-          success: false,
-          error: data.message || 'Upgrade your plan to use this.',
-          message: data.message,
-          code: data?.code,
-          statusCode: 403,
-        } as ApiResponse<T>;
-      }
-
-      // Handle 409 Conflict specifically for login conflicts
-      if (response.status === 409) {
-        return {
-          success: false,
-          error: data.message || data.error || 'Conflict detected',
-          message: data.message,
-          conflict: true,
-          currentUser: data.currentUser,
-          ...data, // Include all response data
-          statusCode: response.status,
-        };
-      }
-
-      return {
-        success: false,
-        error: data.message || data.error || `HTTP ${response.status}`,
-        message: data.message,
-        errors: data.errors, // Preserve validation errors
-        ...data, // Include all response data
-        // The HTTP status, so callers can tell a server error (5xx, worth retrying) from a refusal (4xx).
-        statusCode: response.status,
-      };
-    }
-
-    return {
-      success: true,
-      data,
-    };
+    return await readApiResponse<T>(endpoint, response);
   } catch (error) {
     console.error('API Request Error:', error);
 
