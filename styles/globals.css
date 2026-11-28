@@ -734,3 +734,41 @@ input[type="date"] ~ * [aria-selected="true"] {
   background-color: #1f2937 !important;
   color: #ffffff !important;
 }
+
+/* Alvin "Thinking" steps (components/alvin/AlvinThinking.tsx): grey shimmer lines before the first step, and the
+   current step's text shimmering. No motion when the person asks for reduced motion. */
+@keyframes alvinShimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.alvin-shimmer-bar {
+  background: linear-gradient(90deg, #ececef 0%, #ececef 35%, #f7f7f9 50%, #ececef 65%, #ececef 100%);
+  background-size: 200% 100%;
+  animation: alvinShimmer 1.6s linear infinite;
+}
+
+.alvin-shimmer-text {
+  background: linear-gradient(90deg, #364153 0%, #364153 35%, #b4bac4 50%, #364153 65%, #364153 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: alvinShimmer 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alvin-shimmer-bar {
+    animation: none;
+    background: #ececef;
+  }
+  .alvin-shimmer-text {
+    animation: none;
+    background: none;
+    color: #364153;
+  }
+}

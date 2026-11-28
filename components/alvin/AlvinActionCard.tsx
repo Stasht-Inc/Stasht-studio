@@ -5,11 +5,15 @@ import {
   type AlvinActionField,
   type AlvinActionResultLink,
   type AlvinChecklistItem,
+  type AlvinLiveStep,
   type AlvinMediaItem,
   type AlvinMessage,
   type AlvinMoney,
   type AlvinSectionItem,
+  type AlvinStep,
 } from '../../services/alvinAPI';
+import { upsertStep } from '../../services/alvinStream';
+import { AlvinThinking, AlvinThoughtLine } from './AlvinThinking';
 
 // The confirmation card under Alvin's message when Alvin offers to do something (web API
 // app/Services/Alvin/Actions). Nothing happens until the person clicks the confirm button; they can
@@ -292,9 +296,12 @@ export default function AlvinActionCard({
   onUpdate,
   onNavigate,
   onOpenResult,
+  onResync,
 }: {
   message: AlvinMessage;
   onUpdate: (card: AlvinMessage, done?: AlvinMessage) => void;
+  // Read the saved chat again (the confirm stream broke before its result: the action may still have run).
+  onResync?: () => void;
   onNavigate: (page: string) => void;
   // A done card's "Open campaign" / "Open draft" / "Open product" / "View campaigns".
   onOpenResult?: (result: AlvinActionResultLink) => void;
@@ -304,6 +311,9 @@ export default function AlvinActionCard({
   const [values, setValues] = useState<Values>(() => initialValues(card.fields));
   const [busy, setBusy] = useState<'' | 'confirm' | 'cancel'>('');
   const [error, setError] = useState<{ text: string; code?: string } | null>(null);
+  // The live "Working…" steps while confirming; then what it did, for "Done in N sec" when the card itself doesn't carry it.
+  const [working, setWorking] = useState<{ startedAt: number; steps: AlvinLiveStep[] } | null>(null);
+  const [doneTrace, setDoneTrace] = useState<{ steps: AlvinStep[]; ms?: number } | null>(null);
 
   const open = card.status === 'proposed' || card.status === 'failed';
   const isRequired = (f: AlvinActionField) => !!f.required_unless ? values[f.required_unless.key] !== f.required_unless.value : !!f.required;
@@ -325,8 +335,24 @@ export default function AlvinActionCard({
   const run = async (kind: 'confirm' | 'cancel') => {
     setBusy(kind);
     setError(null);
-    const res = kind === 'confirm' ? await alvinAPI.confirmAction(message.id, toEdits(card.fields, values)) : await alvinAPI.cancelAction(message.id);
+    const startedAt = Date.now();
+    let liveSteps: AlvinLiveStep[] = [];
+    if (kind === 'confirm') setWorking({ startedAt, steps: [] });
+    const onStep = (step: AlvinLiveStep) => {
+      liveSteps = upsertStep(liveSteps, step);
+      setWorking({ startedAt, steps: liveSteps });
+    };
+    const res = kind === 'confirm' ? await alvinAPI.confirmAction(message.id, toEdits(card.fields, values), onStep) : await alvinAPI.cancelAction(message.id);
     setBusy('');
+    setWorking(null);
+    if (kind === 'confirm' && res.ok) {
+      // Fallback when the card has no meta.action.steps: the done message's meta (thinking contract §3), else the steps
+      // shown while it ran.
+      const meta = res.done?.meta;
+      if (Array.isArray(meta?.steps)) setDoneTrace({ steps: meta!.steps!, ms: meta!.thought_ms });
+      else if (liveSteps.length) setDoneTrace({ steps: liveSteps.map(({ label, detail }) => ({ label, detail })), ms: Date.now() - startedAt });
+    }
+    if (res.dropped) onResync?.();
     if (res.card) {
       onUpdate(res.card, res.done);
       setValues(initialValues((res.card.meta.action as Card).fields));
@@ -443,7 +469,20 @@ export default function AlvinActionCard({
         </button>
       )}
 
-      {open && (
+      {/* "Done in N sec ›": the card's own record of the work, else what came with this confirm. */}
+      {card.status === 'done' && (Array.isArray(card.steps) ? (
+        <div className="mt-[9px]"><AlvinThoughtLine verb="Done in" ms={card.thought_ms} steps={card.steps} /></div>
+      ) : doneTrace ? (
+        <div className="mt-[9px]"><AlvinThoughtLine verb="Done in" ms={doneTrace.ms} steps={doneTrace.steps} /></div>
+      ) : null)}
+
+      {open && working && (
+        <div className="mt-[10px] rounded-[10px] border border-[#f0f0f5] bg-white px-[10px] py-[9px]" data-name="AlvinCardWorking">
+          <AlvinThinking label="Working…" startedAt={working.startedAt} steps={working.steps} />
+        </div>
+      )}
+
+      {open && !working && (
         <>
           <p className={`mt-[9px] text-[11px] ${shortOfCredits ? 'text-[#c2410c]' : 'text-[#99a1af]'}`}>
             Uses {card.credits} AI credits
