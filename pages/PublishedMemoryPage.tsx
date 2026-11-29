@@ -1967,22 +1967,31 @@ export default function PublishedMemoryPage() {
                   </Badge>
                 )}
               </div>
-              <div className="flex items-center gap-4 text-white text-base">
-                <div className="flex items-center gap-1.5">
-                  <Heart className="w-5 h-5" />
-                  <span>{memoryData.likes_count || 0}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <MessageSquare className="w-5 h-5" />
+              <div className="relative z-10 flex items-center gap-4 text-white text-base pointer-events-auto">
+                {/* Comments: opens the comments of the first moment */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const first = (memoryData?.posts || []).filter((p: any) => p.admin_approval !== 0)[0];
+                    if (first) handleCommentClick(first, 0);
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/50 backdrop-blur-sm">
+                    <MessageSquare className="w-5 h-5" />
+                  </span>
                   <span>{memoryData.comments_count || 0}</span>
-                </div>
+                </button>
                 {/* Share button */}
                 <div className="relative" ref={mobileShareMenuRef}>
                   <button
+                    type="button"
                     onClick={() => setShowMobileShareMenu(!showMobileShareMenu)}
                     className="flex items-center gap-1.5"
                   >
-                    <Share2 className="w-5 h-5" />
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/50 backdrop-blur-sm">
+                      <Share2 className="w-5 h-5" />
+                    </span>
                     <span>{memoryData.shares_count || 0}</span>
                   </button>
                   {showMobileShareMenu && (
