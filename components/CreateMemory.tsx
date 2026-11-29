@@ -60,6 +60,7 @@ import { PublishChoiceValueProvider, usePublishChoice, usePublishChoiceState } f
 import CampaignPublishing from './storeel/CampaignPublishing';
 import { senderBusinessFor, senderLabelFor } from './storeel/lib/storeelSms';
 import { sentMessage, type StoreelSendSummary } from './storeel/lib/storeelSend';
+import { leadToOpen, requestOpenLead } from './storeel/lib/openLead';
 import { addWidgetOptions, type AddWidgetKind, type AddWidgetOption } from './widgets/addWidgetOptions';
 import { postIdsAfterCreate, widgetAnchorPostId, type PreviewCardButton, type PreviewWidget } from './storeel/lib/storeelWidgets';
 import { failedWidgetsMessage, isPinnedPending, movePending, orderedPending, pendingCreateBodies, pendingMoves, pendingPreviewWidgets, resolveAnchor, type PendingWidget } from './storeel/lib/pendingWidgets';
@@ -3271,6 +3272,10 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     const id = flowCampaignRef.current?.id;
     if (id) onCampaignSaved?.(id);
     handleModalClose();
+    // A Single person send: on to that person's conversation in Leads (Chris, 29 Nov 2026), as a text from
+    // "+ Send Message" shows up there. Bulk sends (and an older API, with no lead_id) stay here.
+    const leadId = leadToOpen(summary);
+    if (leadId !== null) requestOpenLead(leadId);
   };
 
   // [wdy2xh2t3z] The Storeel tab in the same full-window frame as the Newsletter tab (NewsletterComposer): the top
