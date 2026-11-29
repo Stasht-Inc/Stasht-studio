@@ -1828,7 +1828,7 @@ export default function PublishedMemoryPage() {
 
   return (
     <>
-      {showAllComments && (
+      {showAllComments && memoryData?.published === 1 && (
         <AllCommentsPanel
           posts={(memoryData?.posts || []).filter((p: any) => p.admin_approval !== 0)}
           onClose={() => setShowAllComments(false)}
@@ -1976,17 +1976,19 @@ export default function PublishedMemoryPage() {
                 )}
               </div>
               <div className="relative z-10 flex items-center gap-4 text-white text-base pointer-events-auto">
-                {/* Comments: every comment in the campaign */}
-                <button
-                  type="button"
-                  onClick={() => setShowAllComments(true)}
-                  className="flex items-center gap-1.5"
-                >
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/50 backdrop-blur-sm">
-                    <MessageSquare className="w-5 h-5" />
-                  </span>
-                  <span>{memoryData.comments_count || 0}</span>
-                </button>
+                {/* Comments: every comment in the campaign. Only for public campaigns; view only has comments off. */}
+                {memoryData.published === 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllComments(true)}
+                    className="flex items-center gap-1.5"
+                  >
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/50 backdrop-blur-sm">
+                      <MessageSquare className="w-5 h-5" />
+                    </span>
+                    <span>{memoryData.comments_count || 0}</span>
+                  </button>
+                )}
                 {/* Share button */}
                 <div className="relative" ref={mobileShareMenuRef}>
                   <button
