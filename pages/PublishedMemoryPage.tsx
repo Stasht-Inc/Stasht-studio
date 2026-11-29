@@ -3764,52 +3764,60 @@ export default function PublishedMemoryPage() {
 }
 
 
-/** Every comment in the campaign, newest first, each with the moment it was left on. */
+/** Every comment in the campaign, newest first, styled like the Flutter comments sheet. View only: no input. */
 function AllCommentsPanel({ posts, onClose }: { posts: any[]; onClose: () => void }) {
   const items = posts
     .flatMap((post: any) => (post.comments || []).map((c: any) => ({ c, post })))
     .sort((a: any, b: any) => new Date(b.c.created_at || 0).getTime() - new Date(a.c.created_at || 0).getTime());
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50" onClick={onClose}>
-      <div className="w-full max-h-[80vh] overflow-y-auto rounded-t-3xl bg-white p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-gray-300" />
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-[#101828]">Comments ({items.length})</h2>
-          <button type="button" onClick={onClose} className="rounded-full bg-gray-100 p-2" aria-label="Close comments">
-            <X className="h-4 w-4" />
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40" onClick={onClose}>
+      <div
+        className="flex max-h-[85vh] w-full flex-col rounded-t-[24px] bg-white"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-[#D1D5DB]" />
+        <div className="flex items-center justify-between border-b border-[#E5E7EB] px-5 py-4">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-semibold text-[#111827]">Comments</h2>
+            <span className="rounded-full bg-[#F3F4F6] px-2 py-0.5 text-xs font-medium text-[#6B7280]">{items.length}</span>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-full p-1.5 text-[#6B7280] hover:bg-gray-100" aria-label="Close comments">
+            <X className="h-5 w-5" />
           </button>
         </div>
-        {items.length === 0 && <p className="text-sm text-gray-500">No comments yet</p>}
-        <div className="space-y-4">
-          {items.map(({ c, post }: any) => (
-            <div key={c.id} className="flex gap-3">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#6C60FF] text-sm font-semibold text-white">
-                {c.user?.profile_image ? (
-                  <img src={c.user.profile_image} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  (c.user?.name || 'A').charAt(0).toUpperCase()
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-sm font-semibold text-[#101828]">{c.user?.name || 'Anonymous'}</span>
-                  {c.created_at && (
-                    <span className="text-xs text-gray-500">
-                      {new Date(c.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                    </span>
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          {items.length === 0 && <p className="py-10 text-center text-sm text-[#9CA3AF]">No comments yet</p>}
+          <div className="space-y-5">
+            {items.map(({ c, post }: any) => (
+              <div key={c.id} className="flex gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#6C60FF] text-sm font-semibold text-white">
+                  {c.user?.profile_image ? (
+                    <img src={c.user.profile_image} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    (c.user?.name || 'A').charAt(0).toUpperCase()
                   )}
                 </div>
-                <p className="text-sm text-[#364153]">{c.description || c.comment}</p>
-                {post.description && (
-                  <div className="mt-2 flex items-center gap-2">
-                    {post.image_link && <img src={post.image_link} alt="" className="h-7 w-7 rounded-md object-cover" />}
-                    <span className="truncate text-xs text-gray-500">On: {post.description}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[13px] font-semibold text-[#111827]">{c.user?.name || 'Anonymous'}</span>
+                    {c.created_at && (
+                      <span className="text-xs text-[#9CA3AF]">
+                        {new Date(c.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      </span>
+                    )}
                   </div>
-                )}
+                  <p className="mt-0.5 text-sm text-[#374151]">{c.description || c.comment}</p>
+                  {post.description && (
+                    <div className="mt-2 flex items-center gap-2">
+                      {post.image_link && <img src={post.image_link} alt="" className="h-7 w-7 rounded-md object-cover" />}
+                      <span className="truncate text-xs text-[#9CA3AF]">On: {post.description}</span>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </div>
     </div>
