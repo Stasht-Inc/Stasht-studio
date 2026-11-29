@@ -13,8 +13,8 @@ import { Button } from '../ui/button';
 import { Progress } from '../ui/progress';
 import { usePublishChoice } from './PublishChoice';
 import {
-  PUBLISH_CHOICES, PUBLISHING_SECTION_ID, defaultPublishChoice, publishChoiceNote, publishStatus, publishingLine, rightAwayLine,
-  type PublishRole,
+  PUBLISH_CHOICES, PUBLISHING_SECTION_ID, defaultPublishChoice, publishChoiceNote, publishStatus, publishedStatusLabel, publishingBusyLabel,
+  publishingLine, rightAwayLine, type PublishRole,
 } from './lib/publishing';
 
 const ICONS: Record<PublishRole, ReactNode> = {
@@ -33,9 +33,11 @@ export interface CampaignPublishingProps {
   onUnpublish(): void;
   /** The published box (components/campaign/PublishedLinkPanel), shown once published. */
   linkPanel?: ReactNode;
+  /** The page's save-only button, named in the Private note (Create Campaign: "Save as Draft"). */
+  saveLabel?: string;
 }
 
-export default function CampaignPublishing({ published, canPublish, isPublishing, publishProgress, onUnpublish, linkPanel }: CampaignPublishingProps) {
+export default function CampaignPublishing({ published, canPublish, isPublishing, publishProgress, onUnpublish, linkPanel, saveLabel }: CampaignPublishingProps) {
   const status = publishStatus(published);
   // The shared choice (the Send step sends it); a local one if this card is ever shown outside the stepper.
   const shared = usePublishChoice();
@@ -45,7 +47,9 @@ export default function CampaignPublishing({ published, canPublish, isPublishing
   // Which action is running: Unpublish here, or a publish / mode switch made by Save Changes.
   const [action, setAction] = useState<'publish' | 'unpublish'>('publish');
   const line = publishingLine(published);
-  const note = publishChoiceNote(published, choice);
+  const note = publishChoiceNote(published, choice, saveLabel);
+  // "Published · Public" — never "Published" for a private link (Chris 29 Nov 2026, point 2b: the next line says it).
+  const statusLabel = publishedStatusLabel(published);
   const rightAway = rightAwayLine(published);
   const disabled = isPublishing || !canPublish;
   const unpublish = () => { setAction('unpublish'); onUnpublish(); };
@@ -53,7 +57,7 @@ export default function CampaignPublishing({ published, canPublish, isPublishing
 
   return (
     <div className="space-y-3" data-testid="st-publishing">
-      {status.live ? <p className="text-sm text-gray-600">Published · <span className="font-medium text-gray-900">{status.label}</span></p> : null}
+      {statusLabel ? <p className="text-sm text-gray-600">Published · <span className="font-medium text-gray-900">{statusLabel}</span></p> : null}
       {line ? <p className="text-sm text-gray-600">{line}</p> : null}
       {/* Everything else here waits for Save Changes; Unpublish doesn't (review fix, 8 Nov 2026 (b)). */}
       {rightAway ? <p className="text-xs text-gray-500">{rightAway}</p> : null}
@@ -90,7 +94,7 @@ export default function CampaignPublishing({ published, canPublish, isPublishing
       {isPublishing ? (
         <div role="status" className="space-y-2">
           <div className="flex items-center justify-between text-sm">
-            <span className="font-medium text-gray-900">{unpublishing ? 'Unpublishing…' : 'Publishing Campaign...'}</span>
+            <span className="font-medium text-gray-900">{unpublishing ? 'Unpublishing…' : publishingBusyLabel(choice)}</span>
             {unpublishing ? null : <span className="text-gray-500">{publishProgress}%</span>}
           </div>
           {unpublishing ? null : <Progress value={publishProgress} className="h-2" />}

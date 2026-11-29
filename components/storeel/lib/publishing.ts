@@ -61,13 +61,42 @@ export function saveAppliesChoice(published: unknown, choice: PublishRole | null
   return role === 0 ? choice === 3 : role !== choice;
 }
 
-/** The line under the options: why Private can't be sent, or that another mode switches a published campaign. */
-export function publishChoiceNote(published: unknown, choice: PublishRole): string | null {
+/** The line under the options: why Private can't be sent, or that another mode switches a published campaign.
+ *  saveLabel: the page's save-only button (Create Campaign: "Save as Draft" — Chris 29 Nov 2026, point 1b). */
+export function publishChoiceNote(published: unknown, choice: PublishRole, saveLabel = 'Save Changes'): string | null {
   const role = publishedRole(published);
   if (choice === role) return null;
-  if (choice === 3) return "A Private campaign can't be sent: only people with its private link can open it. Save Changes makes that link.";
+  if (choice === 3) return `A Private campaign can't be sent: only people with its private link can open it. ${saveLabel} makes that link.`;
   return role === 0 ? null : `Save Changes or Save & Send changes it to ${LABELS[choice]}.`;
 }
+
+/**
+ * "Private should not show Published" (Chris 29 Nov 2026, point 2b): what a private-link campaign says instead — the
+ * toast once its link is made (no "Published!" modal), the green link box's heading, and the busy line while it is made.
+ */
+export const PRIVATE_SAVED_TOAST = 'Private link saved';
+export const PRIVATE_LINK_TITLE = 'Private link';
+
+/** The Visibility section's status line ("Published · Public"): not for a private link — the line under it says
+ *  "Private link only: …". null: no status line. */
+export function publishedStatusLabel(published: unknown): 'Public' | 'View Only' | null {
+  const role = publishedRole(published);
+  return role === 1 ? 'Public' : role === 2 ? 'View Only' : null;
+}
+
+/** The green link box's heading (components/campaign/PublishedLinkPanel): a private link is not "Published". */
+export function linkPanelTitle(published: unknown): string {
+  return publishedRole(published) === 3 ? PRIVATE_LINK_TITLE : 'Published Campaign';
+}
+
+/** The busy line while Save Changes applies the choice: making a private link is not "Publishing". */
+export function publishingBusyLabel(choice: PublishRole | null | undefined): string {
+  return choice === 3 ? 'Saving private link…' : 'Publishing Campaign...';
+}
+
+/** Create Campaign's Save as Draft with Private: the campaign is made but its private link isn't (it stays open, as
+ *  Edit Campaign, so Save Changes tries again). */
+export const PRIVATE_LINK_FAILED = "Saved as a draft, but the private link wasn't made. Try Save Changes again.";
 
 /** What happens at once, without Save Changes (everything else on the page waits for it): Unpublish, when published. */
 export function rightAwayLine(published: unknown): string | null {

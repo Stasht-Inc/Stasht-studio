@@ -94,7 +94,7 @@ import { seedFromMemory } from "../components/storeel/lib/storeelFlow";
 import PublishedLinkPanel from "../components/campaign/PublishedLinkPanel";
 import CampaignPublishing from "../components/storeel/CampaignPublishing";
 import { PublishChoiceProvider } from "../components/storeel/PublishChoice";
-import { switchNeedsRepublish } from "../components/storeel/lib/publishing";
+import { PRIVATE_SAVED_TOAST, switchNeedsRepublish } from "../components/storeel/lib/publishing";
 import { campaignCanOpenStepper, publishedRole, type StepperOpensAt } from "../components/storeel/lib/publishing";
 import { campaignPageInventory } from "../components/storeel/campaignPageInventory";
 import { campaignModerationOf, moderationTabVisible } from "../components/storeel/lib/moderation";
@@ -5759,7 +5759,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           setIsPublishing(false);
           // The "Published!" modal says it; its duplicate toast (and the progress toast) would sit on top of it.
           toast.dismiss(PUBLISH_PROGRESS_TOAST);
-          setIsPublishModalOpen(true);
+          // Private (access-token link): not "Published!" (Chris 29 Nov 2026, point 2b) — a short toast; the page's
+          // green box shows the private link with Copy / Share / QR.
+          if (role === 3) toast.success(PRIVATE_SAVED_TOAST);
+          else setIsPublishModalOpen(true);
           return true;
         } else {
           throw new Error(response.error || 'Failed to publish campaign');

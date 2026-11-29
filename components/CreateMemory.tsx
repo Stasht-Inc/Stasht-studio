@@ -56,7 +56,8 @@ import {
   type CampaignSeed, type SaveProblemField,
 } from './storeel/lib/storeelFlow';
 import { jumpToField, shown } from './storeel/lib/jumpToField';
-import { usePublishChoice } from './storeel/PublishChoice';
+import { PublishChoiceValueProvider, usePublishChoice, usePublishChoiceState } from './storeel/PublishChoice';
+import CampaignPublishing from './storeel/CampaignPublishing';
 import { senderBusinessFor, senderLabelFor } from './storeel/lib/storeelSms';
 import { sentMessage, type StoreelSendSummary } from './storeel/lib/storeelSend';
 import { addWidgetOptions, type AddWidgetKind, type AddWidgetOption } from './widgets/addWidgetOptions';
@@ -68,7 +69,10 @@ import LabelPicker from './storeel/LabelPicker';
 import { mediaAPI } from '../services/mediaAPI';
 import { useProductsStatus } from '../hooks/useProductsStatus';
 import { campaignPreviewMoments, linkedCampaignsMessage, type CampaignPick } from './storeel/lib/momentCampaigns';
-import { PUBLISHING_SECTION_ID, opensAtTarget, saveAppliesChoice, type StepperOpensAt } from './storeel/lib/publishing';
+import {
+  PRIVATE_LINK_FAILED, PRIVATE_SAVED_TOAST, PUBLISHING_SECTION_ID, defaultPublishChoice, opensAtTarget, publishedRole, saveAppliesChoice,
+  switchNeedsRepublish, type PublishRole, type StepperOpensAt,
+} from './storeel/lib/publishing';
 import { EMPTY_LINKS, LINKS_FAILED, LINKS_SAVE_NOTE, editPickerCampaigns, linkChanges, savedLinkedCampaignIds, selectVisible, deselectVisible, tickedLinks, toggleLink, type LinkChanges } from './storeel/lib/editLinks';
 import { defaultCampaignLocation, placeLabel, withDefaultLocation } from './storeel/lib/deviceLocation';
 import { ACTION_TOAST_MS } from './newsletters/lib/blocks';
@@ -1202,8 +1206,19 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
   // Save & Send pressed (or the red line clicked) while a send reason stops it: each new number asks the Send card to
   // take the person to that reason's field (Chris 29 Nov 2026, point 2).
   const [sendProblemRequest, setSendProblemRequest] = useState(0);
-  // The campaign page's Visibility choice (null in Create Campaign): Save Changes applies it where a send can't.
-  const publishChoice = usePublishChoice();
+  // The campaign page's Visibility choice: Save Changes applies it where a send can't.
+  const outerChoice = usePublishChoice();
+  // Create Campaign (Chris 29 Nov 2026, point 1b: "Yes, show Visibility choice"): the same choice, held here (no campaign
+  // page around it) — View Only / Public / Private, Public pre-selected. Save & Send sends it as publish_role; Private
+  // can't be sent, and Save as Draft / Save Changes makes its link (POST /memories/{id}/publish, the campaign page's call).
+  const ownVisibility = !outerChoice && !campaignId;
+  const applyOwnVisibilityRef = useRef<(role: PublishRole) => Promise<boolean>>(async () => false);
+  const applyOwnVisibility = useCallback((role: PublishRole) => applyOwnVisibilityRef.current(role), []);
+  const ownChoice = usePublishChoiceState(flowCampaign?.published ?? 0, applyOwnVisibility);
+  const publishChoice = outerChoice ?? (ownVisibility ? ownChoice : null);
+  const resetOwnChoice = ownChoice.setRole;
+  // A new Create Campaign starts on Public again.
+  useEffect(() => { if (!open) resetOwnChoice(defaultPublishChoice(0)); }, [open, resetOwnChoice]);
   // What still stops a send (the Send card says), shown at the bottom Save & Send button.
   const [sendBlocker, setSendBlocker] = useState<string | null>(null);
   // Which bottom button is working (its spinner).
@@ -2514,7 +2529,18 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
         // The widgets added here, at their places (P1, 24 Nov 2026), before the page closes or the Send card asks.
         if (created) await flushPendingWidgets(created.id, true);
         if (onMemoryCreated) await onMemoryCreated();
-        if (!andSend || !created) {
+        if (!andSend && created && ownVisibility && publishChoice?.apply && saveAppliesChoice(0, publishChoice.role)) {
+          // Save as Draft with Private chosen (Chris 29 Nov 2026, point 1b): the campaign is made, then its private link
+          // (POST /memories/{id}/publish role 3) — "Private link saved", not "Saved as a draft" (point 2b).
+          const applied = await publishChoice.apply(publishChoice.role);
+          if (!applied) {
+            // Made but no link: stay open as Edit Campaign (saving again is a PUT, never a second campaign).
+            setFlowCreated(true);
+            showActionError(PRIVATE_LINK_FAILED, PUBLISHING_SECTION_ID);
+            return;
+          }
+          handleModalClose();
+        } else if (!andSend || !created) {
           // Save as Draft: done — the Campaigns list shows it (a filled-in Send card was not sent).
           toast.success(createdToast(sendFilled));
           handleModalClose();
@@ -2608,6 +2634,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
           // can't: a published campaign switched to another mode, or Private (it makes the private link). An
           // unpublished campaign with Public / View Only stays a draft: Save & Send publishes it. The page's own call.
           const choice = publishChoice;
+          let madePrivate = false;
           if (choice?.apply && saveAppliesChoice(flowCampaignRef.current?.published ?? c.published, choice.role)) {
             const applied = await choice.apply(choice.role);
             if (!applied) {
@@ -2615,8 +2642,10 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
               showActionError("Your changes are saved, but the visibility didn't change. Try Save Changes again.", PUBLISHING_SECTION_ID);
               return;
             }
+            madePrivate = choice.role === 3;
           }
-          toast.success(view.savedToast);
+          // A private link made: its own toast said "Private link saved" (Chris 29 Nov 2026, point 2b), not two toasts.
+          if (!madePrivate) toast.success(view.savedToast);
           handleModalClose();
         }
         return;
@@ -2638,6 +2667,46 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     } finally {
       setIsSubmitting(false);
       setSavingAction(null);
+    }
+  };
+
+  /**
+   * Create Campaign's own Visibility applied (Save as Draft / Save Changes with Private — lib/publishing
+   * saveAppliesChoice): POST /memories/{id}/publish, the campaign page's call (switch_role: never the old toggle's
+   * unpublish; review I1's republish once on an API without it). Private says "Private link saved", never "Published"
+   * (Chris 29 Nov 2026, point 2b). True when it worked.
+   */
+  applyOwnVisibilityRef.current = async (role: PublishRole): Promise<boolean> => {
+    const c = flowCampaignRef.current;
+    if (!c) return false;
+    const wasPublished = publishedRole(c.published) !== 0;
+    try {
+      let res = await dashboardAPI.publishMemory(String(c.id), role, true);
+      if (res.success && switchNeedsRepublish({ switchRole: true, wasPublished, role, reply: res.data })) {
+        res = await dashboardAPI.publishMemory(String(c.id), role);
+        if (res.success && Number(res.data?.published) !== role) return false;
+      }
+      if (!res.success) return false;
+      const latest = flowCampaignRef.current ?? c;
+      setFlowCampaign({ ...latest, published: role, slug: res.data?.slug ?? latest.slug });
+      void triggerMemoryCountsRefresh();
+      if (role === 3) toast.success(PRIVATE_SAVED_TOAST);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** Create Campaign's Unpublish (its Visibility section shows it only once the campaign is live): the page's call. */
+  const unpublishOwn = async () => {
+    const c = flowCampaignRef.current;
+    if (!c) return;
+    const res = await dashboardAPI.unpublishMemory(String(c.id)).catch(() => null);
+    if (res?.success) {
+      setFlowCampaign({ ...(flowCampaignRef.current ?? c), published: 0 });
+      void triggerMemoryCountsRefresh();
+      toast.success('Campaign unpublished successfully!');
+    } else {
+      toast.error('Failed to unpublish campaign. Please try again.');
     }
   };
 
@@ -4107,7 +4176,19 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
               onSeePlans={() => setPlansAsk('Upgrade your plan to send more messages this month.')}
               // "Publish on Send" (Deepak, 9 Nov 2026): the campaign page's Visibility options at the top of the Send card —
               // only on a saved campaign opened from its page, which renders them (same calls as before).
-              publishing={publishing && flowCampaign && !flowLoading && !flowLoadError ? publishing : null}
+              // Create Campaign: its own Visibility section, the same component (Chris 29 Nov 2026, point 1b), shown
+              // before the campaign exists.
+              publishing={publishing ? (flowCampaign && !flowLoading && !flowLoadError ? publishing : null)
+                : ownVisibility ? (
+                  <CampaignPublishing
+                    published={publishedRole(flowCampaign?.published)}
+                    canPublish={canSend}
+                    isPublishing={false}
+                    publishProgress={0}
+                    onUnpublish={() => { void unpublishOwn(); }}
+                    saveLabel={view.save.label}
+                  />
+                ) : null}
             />
 
 
@@ -4207,7 +4288,8 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
   return (
     <>
       {/* Render modal in portal only when open */}
-      {open && campaignType === 'storeel' && createPortal(modalContent, document.body)}
+      {/* The Visibility choice for this page's Send card (Create Campaign's own; the campaign page's passes through). */}
+      {open && campaignType === 'storeel' && createPortal(<PublishChoiceValueProvider value={publishChoice}>{modalContent}</PublishChoiceValueProvider>, document.body)}
       {open && (campaignType === 'newsletter' || composerMounted) && createPortal(
         <NewsletterComposer
           ref={newsletterComposerRef}
