@@ -625,6 +625,7 @@ export default function PublishedMemoryPage() {
   const [showMobileShareMenu, setShowMobileShareMenu] = useState(false);
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [showMobileComments, setShowMobileComments] = useState(false);
+  const [showAllComments, setShowAllComments] = useState(false);
   const [mobileCarouselIndex, setMobileCarouselIndex] = useState(0);
   const [showMobileSearch, setShowMobileSearch] = useState(false);
   const [showStickyMenu, setShowStickyMenu] = useState(false);
@@ -1827,6 +1828,13 @@ export default function PublishedMemoryPage() {
 
   return (
     <>
+      {showAllComments && (
+        <AllCommentsPanel
+          posts={(memoryData?.posts || []).filter((p: any) => p.admin_approval !== 0)}
+          onClose={() => setShowAllComments(false)}
+        />
+      )}
+
       {/* Toast notifications */}
       <Toaster position="top-right" richColors />
 
@@ -1968,13 +1976,10 @@ export default function PublishedMemoryPage() {
                 )}
               </div>
               <div className="relative z-10 flex items-center gap-4 text-white text-base pointer-events-auto">
-                {/* Comments: opens the comments of the first moment */}
+                {/* Comments: every comment in the campaign */}
                 <button
                   type="button"
-                  onClick={() => {
-                    const first = (memoryData?.posts || []).filter((p: any) => p.admin_approval !== 0)[0];
-                    if (first) handleCommentClick(first, 0);
-                  }}
+                  onClick={() => setShowAllComments(true)}
                   className="flex items-center gap-1.5"
                 >
                   <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/50 backdrop-blur-sm">
@@ -3753,5 +3758,58 @@ export default function PublishedMemoryPage() {
         variant="public"
       />
     </>
+  );
+}
+
+
+/** Every comment in the campaign, newest first, each with the moment it was left on. */
+function AllCommentsPanel({ posts, onClose }: { posts: any[]; onClose: () => void }) {
+  const items = posts
+    .flatMap((post: any) => (post.comments || []).map((c: any) => ({ c, post })))
+    .sort((a: any, b: any) => new Date(b.c.created_at || 0).getTime() - new Date(a.c.created_at || 0).getTime());
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50" onClick={onClose}>
+      <div className="w-full max-h-[80vh] overflow-y-auto rounded-t-3xl bg-white p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-gray-300" />
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-[#101828]">Comments ({items.length})</h2>
+          <button type="button" onClick={onClose} className="rounded-full bg-gray-100 p-2" aria-label="Close comments">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        {items.length === 0 && <p className="text-sm text-gray-500">No comments yet</p>}
+        <div className="space-y-4">
+          {items.map(({ c, post }: any) => (
+            <div key={c.id} className="flex gap-3">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#6C60FF] text-sm font-semibold text-white">
+                {c.user?.profile_image ? (
+                  <img src={c.user.profile_image} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  (c.user?.name || 'A').charAt(0).toUpperCase()
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-sm font-semibold text-[#101828]">{c.user?.name || 'Anonymous'}</span>
+                  {c.created_at && (
+                    <span className="text-xs text-gray-500">
+                      {new Date(c.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm text-[#364153]">{c.description || c.comment}</p>
+                {post.description && (
+                  <div className="mt-2 flex items-center gap-2">
+                    {post.image_link && <img src={post.image_link} alt="" className="h-7 w-7 rounded-md object-cover" />}
+                    <span className="truncate text-xs text-gray-500">On: {post.description}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
