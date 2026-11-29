@@ -9,7 +9,7 @@ import {
   STOREEL_WORST_NAME, STOREEL_SMS_HELP, storeelSmsText, storeelSmsParts, storeelSmsPreview, senderLabelFor, senderBusinessFor,
 } from '../../components/storeel/lib/storeelSms.ts';
 import {
-  NOT_AVAILABLE_ERROR, countFromResponse, sendFailure, sendProblem, sentMessage,
+  NOT_AVAILABLE_ERROR, countFromResponse, sendFailure, sendProblem, sendCheck, sentMessage,
 } from '../../components/storeel/lib/storeelSend.ts';
 import { smsSegments, MAX_SMS_PARTS, SMS_BODY_MAX } from '../../components/newsletters/lib/smsParts.ts';
 
@@ -105,6 +105,24 @@ test('Send now checks: who, how, the message, the text, nobody reachable, the pe
     'This Storeel would go out as 1,200 messages, more than the 1,000 one send can make. Send it to fewer people at a time.');
   assert.equal(sendProblem({ ...base, audience: [{ type: 'person', email: 'jordan@example' }] }), 'Enter an email address like name@example.com.');
   assert.equal(sendProblem({ ...base, counts: null }), null, 'still counting: the API decides');
+});
+
+// Chris 29 Nov 2026 (point 2): pressing Send while a reason stops it takes the person to the field it is about.
+test('each Send now problem names its field (where Send takes you)', () => {
+  const base = { audience: [{ type: 'list', id: 7 }], channels: ['email'], message: 'Hi', counts: { ...ZERO, email: 3 }, smsProblem: null, limit: null };
+  const field = (input) => sendCheck(input)?.field ?? null;
+  assert.equal(sendCheck(base), null);
+  assert.deepEqual(sendCheck({ ...base, audience: [] }), { problem: 'Choose who gets this Storeel.', field: 'audience' });
+  assert.equal(field({ ...base, channels: [] }), 'channels');
+  assert.equal(field({ ...base, audience: [{ type: 'person', email: 'jordan@example' }] }), 'person');
+  assert.equal(field({ ...base, message: '  ' }), 'message');
+  assert.equal(field({ ...base, channels: ['sms'], counts: { ...ZERO, sms: 2 }, smsProblem: 'Too long.' }), 'message', 'a text too long: the Message box');
+  assert.equal(field({ ...base, counts: ZERO }), 'audience', 'nobody reachable: who gets it');
+  assert.equal(field({ ...base, limit: { max_messages: 1000, needed: 1200, over_limit: true } }), 'audience', 'over the cap: who gets it');
+  // The same words as sendProblem, always.
+  for (const input of [base, { ...base, audience: [] }, { ...base, channels: [] }, { ...base, message: '' }, { ...base, counts: ZERO }]) {
+    assert.equal(sendCheck(input)?.problem ?? null, sendProblem(input));
+  }
 });
 
 test('the count answer: the newsletter counts, the Storeel cap, and the allowance when the API sends it', () => {
