@@ -240,8 +240,12 @@ export function getPersistentCategoryColor(categoryName: string): string {
 /**
  * Initialize colors for multiple categories at once
  * This is useful when loading categories from API
+ *
+ * fromServer (Chris, 29 Nov 2026): the list is the web API's answer, whose colours are now each category's one stored
+ * (or fixed) colour, the same on every request. Then a valid #RRGGBB colour replaces whatever this browser stored for
+ * that name earlier (older API answers were random), so every device shows the server's colour.
  */
-export function initializeCategoryColors(categories: Array<{ name: string; color?: string }>): void {
+export function initializeCategoryColors(categories: Array<{ name: string; color?: string }>, fromServer = false): void {
   const storedColors = getStoredColors();
   let hasNewColors = false;
   
@@ -256,13 +260,26 @@ export function initializeCategoryColors(categories: Array<{ name: string; color
       return;
     }
 
+    // The web API's colour wins over an earlier one this browser stored.
+    const serverColor = fromServer && typeof category.color === 'string' && /^#[0-9A-Fa-f]{6}$/.test(category.color)
+      ? category.color.toUpperCase()
+      : null;
+    if (serverColor) {
+      if (storedColors[category.name] !== serverColor) {
+        storedColors[category.name] = serverColor;
+        usedColors.add(serverColor);
+        hasNewColors = true;
+      }
+      return;
+    }
+
     // Skip if already has stored color
     if (storedColors[category.name]) {
       return;
     }
 
-    // Use color from API if available
-    if (category.color) {
+    // Use color from API if available (a web API answer's colour that isn't #RRGGBB is not used)
+    if (category.color && !fromServer) {
       storedColors[category.name] = category.color;
       usedColors.add(category.color);
       hasNewColors = true;

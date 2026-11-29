@@ -3381,10 +3381,11 @@ function MainApp() {
             }));
 
           syncCustomCategoryColors(actualData.sidebar.categories.items);
+          // Chris, 29 Nov 2026: the web API's colours are stable now, so they replace any this browser stored earlier.
           initializeCategoryColors(apiCategories.map(cat => ({
             name: cat.name,
             color: cat.color
-          })));
+          })), true);
           // Chris, 26 Nov 2026: the same category colour on every device — save this browser's automatic colours once.
           if (!isPropertyFetch && !isPartialAdmin()) saveAutoCategoryColors(actualData.sidebar.categories.items);
 
