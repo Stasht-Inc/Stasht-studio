@@ -91,6 +91,31 @@ test('the line under the options: Private can\'t be sent; another mode on a publ
   assert.equal(publishing.publishChoiceNote(3, 1), 'Save Changes or Save & Send changes it to Public.');
 });
 
+test('Create Campaign (Chris 29 Nov, point 1b): the Private note names its save button, Save as Draft', () => {
+  assert.equal(publishing.publishChoiceNote(0, 3, 'Save as Draft'),
+    "A Private campaign can't be sent: only people with its private link can open it. Save as Draft makes that link.");
+  assert.equal(publishing.publishChoiceNote(0, 1, 'Save as Draft'), null);
+  assert.equal(publishing.publishChoiceNote(0, 2, 'Save as Draft'), null);
+});
+
+test('"Private should not show Published" (Chris 29 Nov, point 2b): toast, link box heading, status line, busy line', () => {
+  assert.equal(publishing.PRIVATE_SAVED_TOAST, 'Private link saved');
+  assert.equal(publishing.linkPanelTitle(3), 'Private link');
+  assert.equal(publishing.linkPanelTitle('3'), 'Private link');
+  assert.equal(publishing.linkPanelTitle(1), 'Published Campaign');
+  assert.equal(publishing.linkPanelTitle(2), 'Published Campaign');
+  assert.equal(publishing.publishedStatusLabel(1), 'Public');
+  assert.equal(publishing.publishedStatusLabel(2), 'View Only');
+  assert.equal(publishing.publishedStatusLabel(3), null, 'no "Published · Private": the line under it says Private link only');
+  assert.equal(publishing.publishedStatusLabel(0), null);
+  assert.equal(publishing.publishingBusyLabel(3), 'Saving private link…');
+  assert.equal(publishing.publishingBusyLabel(1), 'Publishing Campaign...');
+  assert.equal(publishing.publishingBusyLabel(2), 'Publishing Campaign...');
+  for (const text of [publishing.PRIVATE_SAVED_TOAST, publishing.linkPanelTitle(3), publishing.publishingBusyLabel(3), publishing.PRIVATE_LINK_FAILED, publishing.publishingLine(3)]) {
+    assert.equal(/Publish/i.test(text ?? ''), false, text);
+  }
+});
+
 test('what applies right away (no Save Changes): Unpublish, once published', () => {
   assert.equal(publishing.rightAwayLine(0), null);
   assert.equal(publishing.rightAwayLine(null), null);

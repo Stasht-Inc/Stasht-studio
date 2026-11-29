@@ -371,19 +371,19 @@ try {
       expect(((await pub(page).textContent()) ?? '').includes("Unpublish applies right away. It doesn't need Save Changes."), `${tag}: published: Unpublish applies right away`);
       const putsBeforeSwitch = state.puts.length;
       await flow(page).getByRole('button', { name: 'Save Changes', exact: true }).filter({ visible: true }).last().click();
-      await page.getByText('Public URL').first().waitFor({ timeout: 10000 }).catch(() => {});
+      // Chris 29 Nov 2026 (2b): Private shows no "Published!" modal — "Private link saved" (c29b covers it all).
+      expect(await toast(page, 'Private link saved'), `${tag}: Save Changes → Private: "Private link saved"`);
       expect(state.puts.length === putsBeforeSwitch + 1, `${tag}: Save Changes → PUT`);
       expect(JSON.stringify(state.publishes.at(-1)) === '{"role":3,"switch_role":true}' && state.unpublishes === 1, `${tag}: Save Changes switches Public → Private in one call (${JSON.stringify(state.publishes.at(-1))})`);
-      const done = page.getByRole('button', { name: 'Done', exact: true }).filter({ visible: true }).last();
-      await page.screenshot({ path: `${OUT}/${tag}-04-published-modal-after-save.png` });
-      await done.click().catch(() => {});
+      expect(!(await page.getByText('Public URL').filter({ visible: true }).count()), `${tag}: Save Changes → Private: no "Published!" modal`);
+      await page.screenshot({ path: `${OUT}/${tag}-04-private-saved-after-save.png` });
       await page.waitForTimeout(700);
       expect(!(await flow(page).count()), `${tag}: Save Changes closes the stepper`);
       await sendButton(page).click();
       await flow(page).locator('#st-step-send').waitFor({ timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(1200);
       const p3 = (await pub(page).textContent()) ?? '';
-      expect(p3.includes('Published · Private') && p3.includes("Private link only: it can't be sent. Choose Public or View Only to send it."), `${tag}: Published · Private, and it says it can't be sent`);
+      expect(!p3.includes('Published') && p3.includes("Private link only: it can't be sent. Choose Public or View Only to send it."), `${tag}: Private: no "Published", and it says it can't be sent`);
       expect(await pub(page).locator(`input[value="${LINK}?access_token=tok123"]`).count() === 1, `${tag}: the private (access-token) link is shown`);
       await pub(page).scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${OUT}/${tag}-08-published-private.png` });

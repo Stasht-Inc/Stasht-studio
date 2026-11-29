@@ -326,8 +326,10 @@ try {
       await vis(page).locator('label', { hasText: 'Only visible with a valid access token' }).click();
       await page.waitForTimeout(300);
       await bottomSave(page).click();
-      await page.getByText('Public URL').first().waitFor({ timeout: 10000 }).catch(() => {});
+      // Chris 29 Nov 2026 (2b): Private shows no "Published!" modal — a "Private link saved" toast (c29b covers it all).
+      expect(await toast(page, 'Private link saved'), `${tag}: Private + Save Changes → "Private link saved"`);
       await page.waitForTimeout(600);
+      expect(!(await page.getByText('Public URL').filter({ visible: true }).count()), `${tag}: Private + Save Changes → no "Published!" modal`);
       expect(JSON.stringify(state.publishes) === '[{"role":3,"switch_role":true}]' && state.published === 3, `${tag}: unpublished + Private + Save Changes → POST /publish role 3 (${JSON.stringify(state.publishes)})`);
       expect(await page.locator(`input[value="${LINK}?access_token=tok123"]`).count() > 0 || await page.getByText(`${LINK}?access_token=tok123`).count() > 0, `${tag}: the private (access-token) link is shown`);
       await page.screenshot({ path: `${OUT}/${tag}-11-save-changes-private-link.png` });
@@ -365,7 +367,7 @@ try {
     }
   }
 
-  // ── Create Campaign (new): no title → Save & Send goes to the title; no Visibility / Publish now there (Public on send) ──
+  // ── Create Campaign (new): no title → Save & Send goes to the title; no Publish now there (its Visibility: c29b) ──
   {
     const { page, context, state } = await open({ width: 1280, height: 900 });
     await page.getByText(/^Thomas Jeeps Inventory/).filter({ visible: true }).first().waitFor({ timeout: 30000 });
