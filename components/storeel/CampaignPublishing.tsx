@@ -1,19 +1,19 @@
-// The Storeel stepper's "Publishing" section (top of the Send card, Deepak 9 Nov 2026) (Chris, 8 Nov 2026 (b), point 2): the campaign page's Publish button is
-// now Send, and every publish option is here instead — nothing removed. Not published: Publish as View Only / Public /
-// Private (the access-token link), the same three choices and descriptions as the old Publish menu. Published: the
-// campaign page's own published box (link, Copy, Share, QR, share message) and Unpublish. Every action is the campaign
-// page's handlePublish (same calls, toasts and "Published!" modal as before).
-// Chris 9 Nov 2026 (point 6): the three options are now ONE CHOICE (radio cards in the Send by Email / SMS card look),
-// Public pre-selected when not published, the current mode when published. Tapping one publishes nothing: Save & Send
-// applies it (PublishChoice → storeel-send publish_role). "Publish now" publishes (or switches a published campaign to)
-// the chosen option without sending; Unpublish and the published box are as before.
+// The Storeel stepper's "Visibility" section (top of the Send card, Deepak 9 Nov 2026) (Chris, 8 Nov 2026 (b), point 2): the campaign page's Publish button is
+// now Send, and every publish option is here instead. View Only / Public / Private (the access-token link), the same
+// three choices and descriptions as the old Publish menu. Published: the campaign page's own published box (link, Copy,
+// Share, QR, share message) and Unpublish (the campaign page's handlePublish: same calls, toasts as before).
+// Chris 9 Nov 2026 (point 6): the three options are ONE CHOICE (radio cards in the Send by Email / SMS card look),
+// Public pre-selected when not published, the current mode when published. Tapping one publishes nothing.
+// Chris 29 Nov 2026 (point 1): "we need to remove this step" — no "Publish now" and no publish-first text. Save & Send
+// publishes with the choice (PublishChoice → storeel-send publish_role); Save Changes applies it where a send can't (a
+// live campaign switched to another mode, or Private — lib/publishing saveAppliesChoice).
 import { useState, type ReactNode } from 'react';
 import { Eye, Globe, Lock } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Progress } from '../ui/progress';
 import { usePublishChoice } from './PublishChoice';
 import {
-  PUBLISH_CHOICES, PUBLISHING_SECTION_ID, canPublishNow, defaultPublishChoice, publishChoiceNote, publishStatus, publishingLine, rightAwayLine,
+  PUBLISH_CHOICES, PUBLISHING_SECTION_ID, defaultPublishChoice, publishChoiceNote, publishStatus, publishingLine, rightAwayLine,
   type PublishRole,
 } from './lib/publishing';
 
@@ -23,13 +23,6 @@ const ICONS: Record<PublishRole, ReactNode> = {
   3: <Lock className="w-6 h-6 text-orange-600 flex-shrink-0 mt-0.5" aria-hidden="true" />,
 };
 
-/** "Publish now" shows the chosen option's icon (review M5). */
-const BUTTON_ICONS: Record<PublishRole, ReactNode> = {
-  2: <Eye className="w-4 h-4 mr-2" aria-hidden="true" />,
-  1: <Globe className="w-4 h-4 mr-2" aria-hidden="true" />,
-  3: <Lock className="w-4 h-4 mr-2" aria-hidden="true" />,
-};
-
 export interface CampaignPublishingProps {
   /** memories.published: 0 / null not published, 1 public, 2 view only, 3 private. */
   published: unknown;
@@ -37,26 +30,24 @@ export interface CampaignPublishingProps {
   canPublish: boolean;
   isPublishing: boolean;
   publishProgress: number;
-  /** Publish now: publish with this role, or switch a published campaign to it (never unpublishes). */
-  onPublish(role: PublishRole): void;
   onUnpublish(): void;
   /** The published box (components/campaign/PublishedLinkPanel), shown once published. */
   linkPanel?: ReactNode;
 }
 
-export default function CampaignPublishing({ published, canPublish, isPublishing, publishProgress, onPublish, onUnpublish, linkPanel }: CampaignPublishingProps) {
+export default function CampaignPublishing({ published, canPublish, isPublishing, publishProgress, onUnpublish, linkPanel }: CampaignPublishingProps) {
   const status = publishStatus(published);
   // The shared choice (the Send step sends it); a local one if this card is ever shown outside the stepper.
   const shared = usePublishChoice();
   const [localRole, setLocalRole] = useState<PublishRole>(() => defaultPublishChoice(published));
   const choice = shared ? shared.role : localRole;
   const choose = shared ? shared.setRole : setLocalRole;
-  // Which right-away action is running (a mode switch on a published campaign is a publish, not an unpublish).
+  // Which action is running: Unpublish here, or a publish / mode switch made by Save Changes.
   const [action, setAction] = useState<'publish' | 'unpublish'>('publish');
   const line = publishingLine(published);
   const note = publishChoiceNote(published, choice);
+  const rightAway = rightAwayLine(published);
   const disabled = isPublishing || !canPublish;
-  const publishNow = () => { setAction('publish'); onPublish(choice); };
   const unpublish = () => { setAction('unpublish'); onUnpublish(); };
   const unpublishing = action === 'unpublish' && status.live;
 
@@ -64,8 +55,8 @@ export default function CampaignPublishing({ published, canPublish, isPublishing
     <div className="space-y-3" data-testid="st-publishing">
       {status.live ? <p className="text-sm text-gray-600">Published · <span className="font-medium text-gray-900">{status.label}</span></p> : null}
       {line ? <p className="text-sm text-gray-600">{line}</p> : null}
-      {/* Everything else here waits for Save Changes; these don't (review fix, 8 Nov 2026 (b)). */}
-      <p className="text-xs text-gray-500">{rightAwayLine(published, choice)}</p>
+      {/* Everything else here waits for Save Changes; Unpublish doesn't (review fix, 8 Nov 2026 (b)). */}
+      {rightAway ? <p className="text-xs text-gray-500">{rightAway}</p> : null}
 
       {/* One of three, in the Send by Email / SMS look (AudiencePicker channelBox): purple border + tint when chosen. */}
       <div role="radiogroup" aria-labelledby={`${PUBLISHING_SECTION_ID}-title`} className="space-y-2">
@@ -104,20 +95,6 @@ export default function CampaignPublishing({ published, canPublish, isPublishing
           </div>
           {unpublishing ? null : <Progress value={publishProgress} className="h-2" />}
         </div>
-      ) : null}
-
-      {canPublishNow(published, choice) ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={publishNow}
-          disabled={disabled}
-          className="hover:bg-[#6C60FF] hover:text-white border-[#6C60FF] text-[#6C60FF] disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {BUTTON_ICONS[choice]}
-          Publish now
-        </Button>
       ) : null}
 
       {status.live ? (

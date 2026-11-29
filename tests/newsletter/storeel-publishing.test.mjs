@@ -1,7 +1,7 @@
 // Chris 8 Nov 2026 (b), point 2: the campaign page's "Publish" is replaced by "Send", which opens the Storeel stepper at
-// its Send step (Edit still opens it at step 1). Every publish option moves into the stepper's "Publishing" card —
-// nothing is removed: Publish as View Only (2) / Public (1) / Private (3, the access-token link), Unpublish, and the
-// published link's tools (copy, share, QR, share message).
+// its Send step (Edit still opens it at step 1). Every publish option moves into the stepper's Send card: View Only (2)
+// / Public (1) / Private (3, the access-token link), Unpublish, and the published link's tools (copy, share, QR,
+// share message). Chris 29 Nov 2026 (point 1): no "Publish now" — a "Visibility" choice that sending publishes with.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -10,9 +10,10 @@ import {
 import * as publishing from '../../components/storeel/lib/publishing.ts';
 import { FLOW_STEPS } from '../../components/storeel/lib/storeelFlow.ts';
 
-test('the three publish choices of today, in today\'s order and roles, with today\'s descriptions', () => {
+test('the three visibility choices, in today\'s order and roles, with today\'s descriptions (Chris 29 Nov: plain names)', () => {
   assert.deepEqual(PUBLISH_CHOICES.map((c) => [c.key, c.role]), [['view-only', 2], ['public', 1], ['private', 3]]);
-  assert.deepEqual(PUBLISH_CHOICES.map((c) => c.title), ['Publish as View Only', 'Publish as Public', 'Publish as Private']);
+  assert.deepEqual(PUBLISH_CHOICES.map((c) => c.title), ['View Only', 'Public', 'Private']);
+  assert.equal(publishing.VISIBILITY_TITLE, 'Visibility');
   assert.deepEqual(PUBLISH_CHOICES.map((c) => c.description), [
     'Users can only view the campaign, no comments allowed',
     'Anyone can view and leave comments',
@@ -33,12 +34,11 @@ test('Publishing is a section at the top of the Send card (Deepak, 9 Nov): no se
   assert.equal('publishingStepNumber' in publishing, false);
 });
 
-// Chris 9 Nov 2026 (point 6): the three options are one choice (Public pre-selected), applied by Save & Send; Publish
-// now publishes without sending; tapping an option publishes nothing.
-test('the Send card\'s publishing line follows what Save & Send does', () => {
-  const NOT_YET = 'Not published yet. Save & Send publishes it with the option chosen below, or use Publish now to publish it without sending.';
-  assert.equal(publishingLine(0), NOT_YET);
-  assert.equal(publishingLine(null), NOT_YET);
+// Chris 9 Nov 2026 (point 6): the three options are one choice (Public pre-selected), applied by Save & Send; tapping
+// an option publishes nothing. Chris 29 Nov 2026 (point 1): no "Publish now" and no publish-first line.
+test('the Visibility line: nothing on an unpublished campaign (sending publishes it), only Private has one', () => {
+  assert.equal(publishingLine(0), null);
+  assert.equal(publishingLine(null), null);
   assert.equal(publishingLine(1), null);
   assert.equal(publishingLine(2), null);
   assert.equal(publishingLine(3), "Private link only: it can't be sent. Choose Public or View Only to send it.");
@@ -51,29 +51,51 @@ test('the choice the Publishing card opens with: Public when not published, else
   assert.equal(publishing.defaultPublishChoice('3'), 3);
 });
 
-test('Publish now: offered when not published, or when another mode is chosen on a published campaign', () => {
-  for (const c of [1, 2, 3]) assert.equal(publishing.canPublishNow(0, c), true, `unpublished, ${c}`);
-  assert.equal(publishing.canPublishNow(1, 1), false, 'already Public');
-  assert.equal(publishing.canPublishNow(1, 2), true, 'Public → View Only');
-  assert.equal(publishing.canPublishNow(3, 1), true, 'Private → Public');
+test('no "Publish now" any more (Chris 29 Nov 2026): no helper offers it', () => {
+  assert.equal('canPublishNow' in publishing, false);
+  for (const [k, v] of Object.entries(publishing)) {
+    if (typeof v === 'string') assert.equal(/Publish now/.test(v), false, k);
+  }
+  for (const r of [0, 1, 2, 3]) for (const c of [1, 2, 3]) {
+    assert.equal(/Publish now/.test(publishing.publishChoiceNote(r, c) ?? ''), false, `note ${r}/${c}`);
+    assert.equal(/Publish now/.test(publishing.rightAwayLine(r) ?? ''), false, `right away ${r}`);
+    assert.equal(/Publish now|Not published yet/.test(publishingLine(r) ?? ''), false, `line ${r}`);
+  }
+});
+
+test('Save Changes applies the choice only where a send can\'t: a live campaign\'s new mode, or Private', () => {
+  const a = publishing.saveAppliesChoice;
+  assert.equal(a(0, 1), false, 'unpublished + Public: stays a draft (Save & Send publishes it)');
+  assert.equal(a(0, 2), false, 'unpublished + View Only: stays a draft');
+  assert.equal(a(0, 3), true, 'unpublished + Private: saving makes the private link (it can never be sent)');
+  assert.equal(a(null, 3), true);
+  assert.equal(a(1, 1), false, 'same mode: nothing to do');
+  assert.equal(a('2', 2), false);
+  assert.equal(a(1, 2), true, 'live Public → View Only');
+  assert.equal(a(2, 1), true, 'live View Only → Public');
+  assert.equal(a(1, 3), true, 'live Public → Private');
+  assert.equal(a(3, 1), true, 'Private → Public');
+  assert.equal(a(1, null), false, 'no choice (Create Campaign)');
+  assert.equal(a(0, undefined), false);
 });
 
 test('the line under the options: Private can\'t be sent; another mode on a published campaign switches it', () => {
-  const PRIVATE = "A Private campaign can't be sent: only people with its private link can open it. Publish now makes that link.";
+  const PRIVATE = "A Private campaign can't be sent: only people with its private link can open it. Save Changes makes that link.";
   assert.equal(publishing.publishChoiceNote(0, 1), null);
   assert.equal(publishing.publishChoiceNote(0, 2), null);
   assert.equal(publishing.publishChoiceNote(0, 3), PRIVATE);
   assert.equal(publishing.publishChoiceNote(1, 3), PRIVATE);
   assert.equal(publishing.publishChoiceNote(3, 3), null, 'already private: the line above says it');
   assert.equal(publishing.publishChoiceNote(1, 1), null);
-  assert.equal(publishing.publishChoiceNote(1, 2), 'Save & Send or Publish now changes it to View Only.');
-  assert.equal(publishing.publishChoiceNote(3, 1), 'Save & Send or Publish now changes it to Public.');
+  assert.equal(publishing.publishChoiceNote(1, 2), 'Save Changes or Save & Send changes it to View Only.');
+  assert.equal(publishing.publishChoiceNote(3, 1), 'Save Changes or Save & Send changes it to Public.');
 });
 
-test('what applies right away (no Save Changes): Publish now and / or Unpublish', () => {
-  assert.equal(publishing.rightAwayLine(0, 1), "Publish now applies right away. It doesn't need Save Changes.");
-  assert.equal(publishing.rightAwayLine(1, 1), "Unpublish applies right away. It doesn't need Save Changes.");
-  assert.equal(publishing.rightAwayLine(1, 2), "Publish now and Unpublish apply right away. They don't need Save Changes.");
+test('what applies right away (no Save Changes): Unpublish, once published', () => {
+  assert.equal(publishing.rightAwayLine(0), null);
+  assert.equal(publishing.rightAwayLine(null), null);
+  assert.equal(publishing.rightAwayLine(1), "Unpublish applies right away. It doesn't need Save Changes.");
+  assert.equal(publishing.rightAwayLine(3), "Unpublish applies right away. It doesn't need Save Changes.");
 });
 
 test('Save & Send: the mode it sends in, and Private blocks it', () => {
@@ -81,7 +103,7 @@ test('Save & Send: the mode it sends in, and Private blocks it', () => {
   assert.equal(publishing.sendRoleFor(0, null), 1, 'no choice (Create Campaign): Public, as the API does');
   assert.equal(publishing.sendRoleFor(2, null), 2);
   assert.equal(publishing.sendRoleFor(1, 3), 3);
-  assert.equal(publishing.choiceSendProblem(3), 'Choose Public or View Only in Publishing. A Private campaign can\'t be sent.');
+  assert.equal(publishing.choiceSendProblem(3), 'Choose Public or View Only in Visibility. A Private campaign can\'t be sent.');
   for (const c of [1, 2, null, undefined]) assert.equal(publishing.choiceSendProblem(c), null, String(c));
 });
 
@@ -106,8 +128,8 @@ test('the stepper opens only on a saved campaign id (else the old Publish contro
   for (const v of ['car:5', 'catalog_item:3', '', null, undefined, 'abc']) assert.equal(campaignCanOpenStepper(v), false, String(v));
 });
 
-test('a private campaign: the send confirm points at the top of the Send card', () => {
-  assert.equal(PRIVATE_LINK_SEND_LINE, 'This campaign is shared by private link only. Publish it as Public or View Only at the top of the Send card, then send it.');
+test('a private campaign: the send confirm points at Visibility, at the top of the Send card', () => {
+  assert.equal(PRIVATE_LINK_SEND_LINE, 'This campaign is shared by private link only. Choose Public or View Only in Visibility at the top of the Send card, then send it.');
 });
 
 // Review fixes (8 Nov 2026 b): one published normaliser; the device location never replaces a saved campaign's.
@@ -165,10 +187,10 @@ test('placeLabel: "City, Country" from the reverse-geocode answer', () => {
   assert.equal(placeLabel(null), '');
 });
 
-// Review I1: "Publish now" on a published campaign against an API without switch_role toggles it OFF (published 0):
+// Review I1: a mode switch on a published campaign (Save Changes; "Publish now" before 29 Nov) against an API without switch_role toggles it OFF (published 0):
 // Studio publishes it again in the chosen mode, once. Never on the new API (it answers the chosen mode) or when the
 // answer doesn't say (a second call would toggle it off).
-test('Publish now repairs a switch only when the answer says it ended in another mode', () => {
+test('a visibility switch is repaired only when the answer says it ended in another mode', () => {
   const r = publishing.switchNeedsRepublish;
   assert.equal(r({ switchRole: true, wasPublished: true, role: 2, reply: { published: 0 } }), true, 'old API toggled it off');
   assert.equal(r({ switchRole: true, wasPublished: true, role: 2, reply: { published: '0' } }), true);

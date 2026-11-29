@@ -5625,9 +5625,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   };
 
   const PUBLISH_PROGRESS_TOAST = 'campaign-publish-progress';
-  // switchRole (Chris 9 Nov 2026, the Publishing card's "Publish now"): publish with roleOverride, or switch a published
-  // campaign to it — never the old toggle's unpublish.
-  const handlePublish = async (roleOverride?: number, switchRole = false) => {
+  // switchRole (Chris 9 Nov 2026; since 29 Nov the stepper's Save Changes applying its Visibility choice): publish with
+  // roleOverride, or switch a published campaign to it — never the old toggle's unpublish. True when it worked.
+  const handlePublish = async (roleOverride?: number, switchRole = false): Promise<boolean> => {
     // Check if memory is published (published can be 1, 2, or 3)
     // One normaliser for the published state (components/storeel/lib/publishing.ts), as the Publishing card and the box use.
     const isCurrentlyPublished = publishedRole(apiMemoryData?.published) !== 0;
@@ -5659,9 +5659,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           
           setIsPublishing(false);
           toast.success("Campaign unpublished successfully!");
+          return true;
         } else {
           setIsPublishing(false);
           toast.error(`Failed to unpublish campaign: ${response.error || 'Unknown error'}`);
+          return false;
         }
       } else {
         // Publish the memory
@@ -5758,6 +5760,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           // The "Published!" modal says it; its duplicate toast (and the progress toast) would sit on top of it.
           toast.dismiss(PUBLISH_PROGRESS_TOAST);
           setIsPublishModalOpen(true);
+          return true;
         } else {
           throw new Error(response.error || 'Failed to publish campaign');
         }
@@ -5768,6 +5771,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       setIsPublishing(false);
       setPublishProgress(0);
       toast.error(isCurrentlyPublished && !switchRole ? "Failed to unpublish campaign. Please try again." : "Failed to publish campaign. Please try again.");
+      return false;
     }
   };
 
@@ -17490,8 +17494,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       {/* Edit = the Storeel flow on this campaign: step 1 prefilled (Save Changes = PUT /memories/{id}), then Send
           (optional) or Done back to this page. The preview shows this campaign's moments. */}
       {storeelFlow ? (
-        // The Send card's Publishing choice (Chris 9 Nov 2026), shared by its Publishing card and Save & Send.
-        <PublishChoiceProvider published={apiMemoryData?.published}>
+        // The Send card's Visibility choice (Chris 9 Nov 2026), shared by its Visibility section and Save & Send; Save
+        // Changes applies it where a send can't (Chris 29 Nov 2026: no "Publish now") — the same publish call.
+        <PublishChoiceProvider published={apiMemoryData?.published} onApply={(role) => handlePublish(role, true)}>
         <CreateMemory
           open
           onOpenChange={(o) => { if (!o) setStoreelFlow(false); }}
@@ -17509,7 +17514,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           widgetOptions={addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })}
           previewWidgets={previewWidgetsFrom({ html: htmlWidgets, youtube: youtubeWidgets, quote: quoteWidgets, cta: ctaWidgets, aiCreator: aiCreatorWidgets, product: productWidgets })}
           previewCardButtons={previewCardButtons(ctaWidgets)}
-          // The "Published!" modal opens over the stepper (published from its Publishing card), like a widget editor.
+          // The "Published!" modal opens over the stepper (its Visibility applied by Save Changes), like a widget editor.
           widgetEditorOpen={widgetEditorOpen || isPublishModalOpen}
           opensAt={storeelFlow}
           publishing={(
@@ -17518,7 +17523,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               canPublish={isOwner}
               isPublishing={isPublishing}
               publishProgress={publishProgress}
-              onPublish={(role) => { void handlePublish(role, true); }}
               onUnpublish={() => { void handlePublish(); }}
               linkPanel={(
                 <PublishedLinkPanel

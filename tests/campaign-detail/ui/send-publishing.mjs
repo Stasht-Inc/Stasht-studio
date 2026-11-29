@@ -8,6 +8,9 @@
 // Chris 9 Nov 2026 (point 6): the three options are ONE CHOICE (radio cards, Send by Email look), Public pre-selected;
 // tapping publishes nothing; Save & Send applies it (storeel-send publish_role); "Publish now" publishes (or switches a
 // published campaign: publish switch_role) without sending; Private can't be sent (Save & Send off, reason at the bottom).
+// Chris 29 Nov 2026 (point 1): "Publish now" and the publish-first text are gone; the section is "Visibility" with
+// View Only / Public / Private. Save & Send publishes with the choice; Save Changes applies it only where a send can't
+// (a published campaign switched to another mode, or Private); Unpublish and the published box stay.
 // node tests/campaign-detail/ui/send-publishing.mjs   (needs the dev server: CD_BASE, default http://localhost:5351)
 // Every API call is answered here and every non-local request is aborted: nothing leaves this machine.
 import { mkdirSync } from 'fs';
@@ -143,12 +146,14 @@ const inViewport = async (page, loc) => {
   const vp = page.viewportSize();
   return Boolean(box && box.y >= -1 && box.x >= -1 && box.y + Math.min(box.height, 40) <= vp.height && box.x + box.width <= vp.width + 1);
 };
-const NOT_YET = 'Not published yet. Save & Send publishes it with the option chosen below, or use Publish now to publish it without sending.';
-const PRIVATE_NOTE = "A Private campaign can't be sent: only people with its private link can open it. Publish now makes that link.";
-const PRIVATE_SEND_REASON = "Choose Public or View Only in Publishing. A Private campaign can't be sent";
-const radio = (page, title) => pub(page).locator('label', { hasText: title }).locator('input[type="radio"]');
+const PUBLISH_FIRST = /Publish now|Not published yet|publishes it with the option/;
+const PRIVATE_NOTE = "A Private campaign can't be sent: only people with its private link can open it. Save Changes makes that link.";
+const PRIVATE_SEND_REASON = "Choose Public or View Only in Visibility. A Private campaign can't be sent";
+// The Visibility cards by their exact name (View Only / Public / Private since Chris 29 Nov 2026).
+const choiceCard = (page, title) => pub(page).locator('label').filter({ has: page.locator('span.font-semibold', { hasText: new RegExp(`^${title}$`) }) });
+const radio = (page, title) => choiceCard(page, title).locator('input[type="radio"]');
 const checkedChoice = (page) => pub(page).locator('label:has(input[type="radio"]:checked)').evaluate((l) => l.querySelector('.font-semibold')?.textContent ?? '').catch(() => null);
-const choiceLooksSelected = (page, title) => pub(page).locator('label', { hasText: title }).evaluate((l) => { const cs = getComputedStyle(l); return cs.borderTopColor === 'rgb(108, 96, 255)' && cs.borderTopWidth === '2px' && cs.backgroundColor !== 'rgb(255, 255, 255)'; }).catch(() => false);
+const choiceLooksSelected = (page, title) => choiceCard(page, title).evaluate((l) => { const cs = getComputedStyle(l); return cs.borderTopColor === 'rgb(108, 96, 255)' && cs.borderTopWidth === '2px' && cs.backgroundColor !== 'rgb(255, 255, 255)'; }).catch(() => false);
 const sendButton = (page) => page.getByRole('button', { name: 'Send', exact: true }).filter({ visible: true }).first();
 const toast = async (page, text) => { await page.getByText(text).first().waitFor({ timeout: 6000 }).catch(() => {}); return page.getByText(text).first().isVisible().catch(() => false); };
 
@@ -210,47 +215,45 @@ try {
         await page.waitForTimeout(600);
       }
 
-      // Publishing: a section at the top of the Send card; ONE choice, Public pre-selected (Chris 9 Nov 2026, point 6)
-      expect(await pub(page).count() === 1, `${tag}: Publishing is a section inside the Send card`);
+      // Visibility: a section at the top of the Send card; ONE choice, Public pre-selected (Chris 9 Nov 2026, point 6;
+      // "Visibility", no Publish now, Chris 29 Nov 2026)
+      expect(await pub(page).count() === 1, `${tag}: Visibility is a section inside the Send card`);
       expect(!(await flow(page).locator('#st-step-publishing').count()), `${tag}: no separate Publishing card`);
-      expect(await inViewport(page, pub(page).getByText('Publishing', { exact: true })), `${tag}: Send opens with Publishing at the top of the Send card`);
+      expect(await inViewport(page, pub(page).getByText('Visibility', { exact: true })), `${tag}: Send opens with Visibility at the top of the Send card`);
       const ptext = (await pub(page).textContent()) ?? '';
-      expect(ptext.includes(NOT_YET), `${tag}: Publishing says Save & Send publishes it with the option chosen (or Publish now)`);
-      expect(ptext.includes("Publish now applies right away. It doesn't need Save Changes."), `${tag}: Publishing says Publish now applies right away`);
-      for (const t of ['Publish as View Only', 'Publish as Public', 'Publish as Private', 'Users can only view the campaign, no comments allowed', 'Anyone can view and leave comments', 'Only visible with a valid access token']) expect(ptext.includes(t), `${tag}: Publishing offers "${t}"`);
+      expect(!PUBLISH_FIRST.test(ptext) && !ptext.includes('applies right away'), `${tag}: no publish-first / Publish now text`);
+      for (const t of ['View Only', 'Public', 'Private', 'Users can only view the campaign, no comments allowed', 'Anyone can view and leave comments', 'Only visible with a valid access token']) expect(ptext.includes(t), `${tag}: Visibility offers "${t}"`);
+      expect(!ptext.includes('Publish as'), `${tag}: the cards are plain names`);
       const order = await flow(page).evaluate((el) => ['#st-step-send', '#st-publishing', '#st-send-to-label', '#st-actions'].map((s) => el.querySelector(s)?.getBoundingClientRect().top ?? -1));
       expect(order[0] < order[1] && order[1] < order[2] && order[2] < order[3], `${tag}: Send card: Publishing first, then Send to, then the actions (${order})`);
       expect(await pub(page).getByRole('radiogroup').count() === 1, `${tag}: the options are a radiogroup`);
-      expect(await checkedChoice(page) === 'Publish as Public', `${tag}: Public is pre-selected (${await checkedChoice(page)})`);
-      expect(await choiceLooksSelected(page, 'Publish as Public') && !(await choiceLooksSelected(page, 'Publish as View Only')), `${tag}: Public has the Email-card selected look (purple border + tint), the others don't`);
-      expect(await inViewport(page, radio(page, 'Publish as Public')), `${tag}: the pre-selected Public option is in the viewport`);
-      expect(await pub(page).getByRole('button', { name: 'Publish now' }).isVisible(), `${tag}: Publish now (without sending) is offered`);
-      expect(await pub(page).getByRole('button', { name: 'Publish now' }).locator('svg.lucide-globe').count() === 1, `${tag}: Publish now shows the Public (globe) icon`);
+      expect(await checkedChoice(page) === 'Public', `${tag}: Public is pre-selected (${await checkedChoice(page)})`);
+      expect(await choiceLooksSelected(page, 'Public') && !(await choiceLooksSelected(page, 'View Only')), `${tag}: Public has the Email-card selected look (purple border + tint), the others don't`);
+      expect(await inViewport(page, radio(page, 'Public')), `${tag}: the pre-selected Public option is in the viewport`);
+      expect(!(await flow(page).getByRole('button', { name: /Publish now/ }).count()), `${tag}: no Publish now (Chris 29 Nov 2026)`);
       await pub(page).scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${OUT}/${tag}-03-publishing-public-preselected.png` });
 
       // Tapping an option only selects it: nothing is published
-      await pub(page).getByText('Publish as View Only').click();
+      await choiceCard(page, 'View Only').click();
       await page.waitForTimeout(500);
-      expect(await checkedChoice(page) === 'Publish as View Only' && await choiceLooksSelected(page, 'Publish as View Only'), `${tag}: tap View Only → it is the selected option`);
+      expect(await checkedChoice(page) === 'View Only' && await choiceLooksSelected(page, 'View Only'), `${tag}: tap View Only → it is the selected option`);
       expect(state.publishes.length === 0 && state.puts.length === 0 && state.unpublishes === 0, `${tag}: tapping an option publishes / saves nothing (${JSON.stringify(state.publishes)})`);
       expect(!(await page.getByText('Public URL').filter({ visible: true }).count()), `${tag}: no "Published!" modal on tap`);
       // Keyboard: arrows move the choice (native radios)
-      await radio(page, 'Publish as View Only').focus();
+      await radio(page, 'View Only').focus();
       await page.keyboard.press('ArrowDown');
       await page.waitForTimeout(200);
-      expect(await checkedChoice(page) === 'Publish as Public', `${tag}: ArrowDown from View Only → Public`);
+      expect(await checkedChoice(page) === 'Public', `${tag}: ArrowDown from View Only → Public`);
       await page.keyboard.press('ArrowUp');
       await page.waitForTimeout(200);
-      expect(await checkedChoice(page) === 'Publish as View Only' && state.publishes.length === 0, `${tag}: ArrowUp → View Only, still nothing published`);
-      expect(await pub(page).getByRole('button', { name: 'Publish now' }).locator('svg.lucide-eye').count() === 1, `${tag}: View Only chosen → Publish now shows the eye icon`);
+      expect(await checkedChoice(page) === 'View Only' && state.publishes.length === 0, `${tag}: ArrowUp → View Only, still nothing published`);
       await page.screenshot({ path: `${OUT}/${tag}-03b-view-only-chosen.png` });
 
       // Private: can't be sent — the line under the options, and Save & Send off with the reason at the bottom
-      await pub(page).getByText('Publish as Private').click();
+      await choiceCard(page, 'Private').click();
       await page.waitForTimeout(400);
-      expect(((await pub(page).textContent()) ?? '').includes(PRIVATE_NOTE), `${tag}: Private: the line under the options says it can't be sent`);
-      expect(await pub(page).getByRole('button', { name: 'Publish now' }).locator('svg.lucide-lock').count() === 1, `${tag}: Private chosen → Publish now shows the lock icon`);
+      expect(((await pub(page).textContent()) ?? '').includes(PRIVATE_NOTE), `${tag}: Private: the line under the options says it can't be sent (Save Changes makes its link)`);
       const sendCard = flow(page).locator('#st-step-send');
       // Storeel Send by starts Text message only (Chris, 11 Nov 2026): tick Email to send by email.
       await sendCard.getByRole('checkbox', { name: 'Email', exact: true }).check();
@@ -267,7 +270,7 @@ try {
       expect(state.publishes.length === 0 && !state.sends, `${tag}: still nothing published or sent`);
 
       // View Only → Save & Send: the confirm says it publishes View Only; Back sends / publishes nothing
-      await pub(page).getByText('Publish as View Only').click();
+      await choiceCard(page, 'View Only').click();
       await page.waitForTimeout(800);
       expect(!(await saveSend.isDisabled()), `${tag}: View Only → Save & Send is on again`);
       await saveSend.click();
@@ -279,7 +282,7 @@ try {
       await confirm.getByRole('button', { name: 'Back', exact: true }).click();
       await page.waitForTimeout(500);
       expect(!state.sends && state.published === 0 && state.publishes.length === 0, `${tag}: Back → nothing sent, still not published`);
-      expect(await checkedChoice(page) === 'Publish as View Only', `${tag}: Back keeps the chosen option`);
+      expect(await checkedChoice(page) === 'View Only', `${tag}: Back keeps the chosen option`);
       // Send Now → storeel-send publish_role 2 (the API publishes it View Only in the send)
       await saveSend.click();
       await confirm.waitFor({ timeout: 8000 }).catch(() => {});
@@ -297,8 +300,8 @@ try {
       await flow(page).locator('#st-step-send').waitFor({ timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(1200);
       const p1 = (await pub(page).textContent()) ?? '';
-      expect(p1.includes('Published · View Only') && await checkedChoice(page) === 'Publish as View Only', `${tag}: published → its mode (View Only) is selected`);
-      expect(!(await pub(page).getByRole('button', { name: 'Publish now' }).count()), `${tag}: same mode → no Publish now`);
+      expect(p1.includes('Published · View Only') && await checkedChoice(page) === 'View Only', `${tag}: published → its mode (View Only) is selected`);
+      expect(!(await flow(page).getByRole('button', { name: /Publish now/ }).count()), `${tag}: published → no Publish now`);
       expect(p1.includes("Unpublish applies right away. It doesn't need Save Changes."), `${tag}: published: Unpublish applies right away`);
 
       // Unpublish → not published, Public pre-selected again
@@ -306,30 +309,28 @@ try {
       expect(await toast(page, 'Campaign unpublished successfully!'), `${tag}: Unpublish → toast`);
       await page.waitForTimeout(500);
       expect(state.unpublishes === 1, `${tag}: POST /memories/memory-unpublished`);
-      expect(((await pub(page).textContent()) ?? '').includes(NOT_YET) && await checkedChoice(page) === 'Publish as Public', `${tag}: unpublished → Public pre-selected again`);
+      const pu = (await pub(page).textContent()) ?? '';
+      expect(!pu.includes('Published ·') && !PUBLISH_FIRST.test(pu) && await checkedChoice(page) === 'Public', `${tag}: unpublished → Public pre-selected again, no publish-first text`);
 
-      // Publish now (Public) → same call (+ switch_role) → "Published!" modal over the stepper → Done → the published box
-      const putsBeforePublish = state.puts.length;
-      await pub(page).getByRole('button', { name: 'Publish now' }).click();
-      await page.getByText('Public URL').first().waitFor({ timeout: 10000 }).catch(() => {});
-      expect(JSON.stringify(state.publishes) === '[{"role":1,"switch_role":true}]', `${tag}: Publish now → POST /memories/901/publish role 1 (${JSON.stringify(state.publishes)})`);
-      const done = page.getByRole('button', { name: 'Done', exact: true }).filter({ visible: true }).last();
-      const top = await done.evaluate((b) => { const r = b.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return Boolean(hit && b.contains(hit)); }).catch(() => false);
-      expect(top, `${tag}: the "Published!" modal is on top of the stepper (Done is clickable)`);
-      expect(await page.getByText(LINK).first().isVisible().catch(() => false) || (await page.locator(`input[value="${LINK}"]`).filter({ visible: true }).count()) > 0, `${tag}: the modal shows the link`);
-      await page.waitForTimeout(700);
-      // Publishing's own toasts (progress / published) never sit over the modal. (The earlier Send's "Sent" and the
-      // Unpublish toast may still be showing in this run: they are not about this publish.)
-      const toastTexts = await page.locator('[data-sonner-toast]').filter({ visible: true }).allTextContents();
-      expect(!toastTexts.some((t) => /Preparing campaign|Uploading to server|Setting up sharing|published/i.test(t) && !/unpublished|^Sent:/i.test(t)), `${tag}: no publishing toasts over the "Published!" modal (${JSON.stringify(toastTexts)})`);
-      await page.screenshot({ path: `${OUT}/${tag}-04-published-modal-over-stepper.png` });
-      await done.click();
-      await page.waitForTimeout(700);
-      expect(await flow(page).isVisible().catch(() => false), `${tag}: Done → still in the stepper`);
+      // Send it again (Public): published in the send, then the published box in the Visibility section
+      await sendCard.getByRole('checkbox', { name: 'Email', exact: true }).check();
+      await sendCard.getByLabel('Email address').fill('jordan@example.com');
+      await sendCard.getByLabel(/^Message/).fill('New Jeeps in.');
+      await page.waitForTimeout(1200);
+      await saveSend.click();
+      await confirm.waitFor({ timeout: 8000 }).catch(() => {});
+      expect(((await confirm.textContent().catch(() => '')) ?? '').includes('Sending publishes your campaign (Public), so people can open it.'), `${tag}: confirm: "Sending publishes your campaign (Public)"`);
+      await confirm.getByRole('button', { name: 'Send Now' }).click();
+      await page.waitForTimeout(1500);
+      expect(state.sendBodies.at(-1)?.publish_role === 1 && state.published === 1 && state.publishes.length === 0, `${tag}: Save & Send publishes it Public (${JSON.stringify(state.sendBodies.at(-1))})`);
+      expect(await toast(page, 'Your campaign is now published (Public).'), `${tag}: the Sent toast says it is published (Public)`);
+      await sendButton(page).click();
+      await flow(page).locator('#st-step-send').waitFor({ timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(1200);
       const p2 = (await pub(page).textContent()) ?? '';
-      expect(p2.includes('Published · Public') && p2.includes('Published Campaign') && p2.includes('Live'), `${tag}: Publishing shows Published · Public with the published box`);
-      expect(await pub(page).locator(`input[value="${LINK}"]`).count() === 1, `${tag}: the link is in the Publishing card`);
-      expect(await checkedChoice(page) === 'Publish as Public', `${tag}: published → Public selected`);
+      expect(p2.includes('Published · Public') && p2.includes('Published Campaign') && p2.includes('Live'), `${tag}: Visibility shows Published · Public with the published box`);
+      expect(await pub(page).locator(`input[value="${LINK}"]`).count() === 1, `${tag}: the link is in the Visibility section`);
+      expect(await checkedChoice(page) === 'Public', `${tag}: published → Public selected`);
       await pub(page).scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${OUT}/${tag}-05-publishing-published.png` });
 
@@ -362,16 +363,25 @@ try {
       expect(await toast(page, 'Share message saved'), `${tag}: Share message saved`);
       expect(state.shareMessages.at(-1) === 'Fresh Jeeps this week' && state.shareMessages.length === 1, `${tag}: POST share-message once (${JSON.stringify(state.shareMessages)})`);
 
-      // Switch a published campaign: Private chosen → note + Publish now → switch_role (never unpublished)
-      await pub(page).getByText('Publish as Private').click();
+      // Switch a published campaign: Private chosen → the note; Save Changes switches it (switch_role, never unpublished)
+      await choiceCard(page, 'Private').click();
       await page.waitForTimeout(400);
-      expect(((await pub(page).textContent()) ?? '').includes(PRIVATE_NOTE) && state.publishes.length === 1, `${tag}: published Public, Private chosen → the note; nothing published yet`);
-      expect(((await pub(page).textContent()) ?? '').includes("Publish now and Unpublish apply right away. They don't need Save Changes."), `${tag}: another mode chosen → Publish now and Unpublish apply right away`);
-      await pub(page).getByRole('button', { name: 'Publish now' }).click();
+      const publishesBeforeSwitch = state.publishes.length;
+      expect(((await pub(page).textContent()) ?? '').includes(PRIVATE_NOTE) && state.publishes.length === publishesBeforeSwitch, `${tag}: published Public, Private chosen → the note; nothing published yet`);
+      expect(((await pub(page).textContent()) ?? '').includes("Unpublish applies right away. It doesn't need Save Changes."), `${tag}: published: Unpublish applies right away`);
+      const putsBeforeSwitch = state.puts.length;
+      await flow(page).getByRole('button', { name: 'Save Changes', exact: true }).filter({ visible: true }).last().click();
       await page.getByText('Public URL').first().waitFor({ timeout: 10000 }).catch(() => {});
-      await page.getByRole('button', { name: 'Done', exact: true }).filter({ visible: true }).last().click();
-      await page.waitForTimeout(600);
-      expect(JSON.stringify(state.publishes.at(-1)) === '{"role":3,"switch_role":true}' && state.unpublishes === 1, `${tag}: Publish now switches Public → Private in one call (${JSON.stringify(state.publishes.at(-1))})`);
+      expect(state.puts.length === putsBeforeSwitch + 1, `${tag}: Save Changes → PUT`);
+      expect(JSON.stringify(state.publishes.at(-1)) === '{"role":3,"switch_role":true}' && state.unpublishes === 1, `${tag}: Save Changes switches Public → Private in one call (${JSON.stringify(state.publishes.at(-1))})`);
+      const done = page.getByRole('button', { name: 'Done', exact: true }).filter({ visible: true }).last();
+      await page.screenshot({ path: `${OUT}/${tag}-04-published-modal-after-save.png` });
+      await done.click().catch(() => {});
+      await page.waitForTimeout(700);
+      expect(!(await flow(page).count()), `${tag}: Save Changes closes the stepper`);
+      await sendButton(page).click();
+      await flow(page).locator('#st-step-send').waitFor({ timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(1200);
       const p3 = (await pub(page).textContent()) ?? '';
       expect(p3.includes('Published · Private') && p3.includes("Private link only: it can't be sent. Choose Public or View Only to send it."), `${tag}: Published · Private, and it says it can't be sent`);
       expect(await pub(page).locator(`input[value="${LINK}?access_token=tok123"]`).count() === 1, `${tag}: the private (access-token) link is shown`);
@@ -380,9 +390,9 @@ try {
       expect(await saveSend.isDisabled().catch(() => false), `${tag}: private campaign: Save & Send is off`);
 
       // Private → choose Public → Save & Send switches it in the send (publish_role 1)
-      await pub(page).getByText('Publish as Public').click();
+      await choiceCard(page, 'Public').click();
       await page.waitForTimeout(400);
-      expect(((await pub(page).textContent()) ?? '').includes('Save & Send or Publish now changes it to Public.'), `${tag}: Private campaign, Public chosen → "changes it to Public"`);
+      expect(((await pub(page).textContent()) ?? '').includes('Save Changes or Save & Send changes it to Public.'), `${tag}: Private campaign, Public chosen → "changes it to Public"`);
       await page.screenshot({ path: `${OUT}/${tag}-08b-private-to-public.png` });
       // Storeel Send by starts Text message only (Chris, 11 Nov 2026): tick Email to send by email.
       await sendCard.getByRole('checkbox', { name: 'Email', exact: true }).check();
@@ -398,22 +408,10 @@ try {
       expect(state.sendBodies.at(-1)?.publish_role === 1 && state.published === 1, `${tag}: Save & Send sends publish_role 1 (${JSON.stringify(state.sendBodies.at(-1))})`);
       expect(await toast(page, 'Your campaign is now Public.'), `${tag}: the Sent toast says the send switched it to Public`);
 
-      // Reopen; Unpublish; Publish now as View Only (publishing saves nothing else)
+      // Reopen: a share message typed in the card but not Saved — leaving the stepper saves it (review M2)
       await sendButton(page).click();
       await flow(page).locator('#st-step-send').waitFor({ timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(1200);
-      await pub(page).getByRole('button', { name: 'Unpublish', exact: true }).click();
-      await page.waitForTimeout(800);
-      await pub(page).getByText('Publish as View Only').click();
-      const putsMid = state.puts.length;
-      await pub(page).getByRole('button', { name: 'Publish now' }).click();
-      await page.getByText('Public URL').first().waitFor({ timeout: 10000 }).catch(() => {});
-      await page.getByRole('button', { name: 'Done', exact: true }).filter({ visible: true }).last().click();
-      await page.waitForTimeout(600);
-      expect(state.publishes.at(-1)?.role === 2 && ((await pub(page).textContent()) ?? '').includes('Published · View Only'), `${tag}: Publish now as View Only → role 2, Published · View Only`);
-      expect(state.puts.length === putsMid && putsBeforePublish <= state.puts.length, `${tag}: Publish now saves nothing else (no PUT)`);
-
-      // A share message typed in the card but not Saved: leaving the stepper saves it (review M2)
       await pub(page).getByPlaceholder('View this published storeel on stasht.').fill('Typed, not saved');
       // Close → the campaign page shows the published box as before; Send still there (no Unpublish button)
       await flow(page).getByRole('button', { name: /^(Cancel|Close)$/ }).filter({ visible: true }).last().click();
@@ -425,6 +423,20 @@ try {
       expect(await sendButton(page).isVisible().catch(() => false) && !(await page.getByRole('button', { name: /^Unpublish$/ }).filter({ visible: true }).count()), `${tag}: Send (not Unpublish) while published`);
       await page.screenshot({ path: `${OUT}/${tag}-09-page-published-send.png` });
 
+      // Reopen; Unpublish; View Only chosen → Save Changes keeps it a draft (only a send publishes it)
+      await sendButton(page).click();
+      await flow(page).locator('#st-step-send').waitFor({ timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(1200);
+      await pub(page).getByRole('button', { name: 'Unpublish', exact: true }).click();
+      await page.waitForTimeout(800);
+      await choiceCard(page, 'View Only').click();
+      const putsMid = state.puts.length;
+      const publishesMid = state.publishes.length;
+      await flow(page).getByRole('button', { name: 'Save Changes', exact: true }).filter({ visible: true }).last().click();
+      await page.getByText('Changes saved').first().waitFor({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(800);
+      expect(state.puts.length === putsMid + 1 && state.publishes.length === publishesMid && state.published === 0, `${tag}: unpublished + View Only + Save Changes → saved, still a draft (${JSON.stringify(state.publishes.slice(publishesMid))})`);
+
       // Edit → the stepper at step 1
       if (width >= 1024) await page.getByRole('button', { name: 'Edit', exact: true }).filter({ visible: true }).first().click();
       else await page.getByRole('button', { name: 'Edit Campaign' }).filter({ visible: true }).first().click();
@@ -432,19 +444,19 @@ try {
       await page.waitForTimeout(900);
       expect(await inViewport(page, flow(page).getByPlaceholder('Give your campaign a meaningful title')), `${tag}: Edit opens at step 1 (title in the viewport)`);
       expect((await flow(page).getByPlaceholder('Give your campaign a meaningful title').inputValue()) === 'Thomas Jeeps Inventory', `${tag}: step 1 prefilled`);
-      expect(await pub(page).count() === 1, `${tag}: Publishing is in the Send card from Edit too`);
+      expect(await pub(page).count() === 1, `${tag}: Visibility is in the Send card from Edit too`);
       await page.screenshot({ path: `${OUT}/${tag}-10-edit-opens-at-step-1.png` });
       await page.waitForTimeout(2000); // longer than the device-location answer
       expect((await flow(page).getByPlaceholder(/Enter location/).inputValue()) === 'Toronto, Canada', `${tag}: Edit keeps the saved Location (no device city)`);
       const putsBefore = state.puts.length;
       const publishesBefore = state.publishes.length;
-      await pub(page).getByText('Publish as Public').click(); // chosen, not applied: Save Changes doesn't publish
+      await choiceCard(page, 'Public').click(); // chosen on a draft: Save Changes doesn't publish it (a send does)
       await flow(page).getByRole('button', { name: 'Save Changes', exact: true }).filter({ visible: true }).last().click();
       await page.getByText('Changes saved').first().waitFor({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(800);
       expect(state.puts.length === putsBefore + 1 && state.puts.at(-1)?.location === 'Toronto, Canada', `${tag}: Edit → Save Changes PUT keeps the saved Location (${state.puts.at(-1)?.location})`);
       expect((await page.evaluate(() => window.__geoCalls)) === 0, `${tag}: Edit / Send never asked for the device location`);
-      expect(state.publishes.length === publishesBefore && state.published === 2 && !state.sendBodies.slice(2).length, `${tag}: Save Changes with another option chosen publishes / sends nothing (still View Only)`);
+      expect(state.publishes.length === publishesBefore && state.published === 0 && !state.sendBodies.slice(3).length, `${tag}: Save Changes on a draft with Public chosen publishes / sends nothing (still a draft)`);
 
       // Phones, scrolled: the pinned top bar (Chris, 9 Nov 2026 — it replaced the white compact header): its ⋯ has Edit
       // Campaign (from the compact header's ⋮), and its Send still opens the stepper at the Send card.
@@ -490,21 +502,20 @@ try {
       await context.close();
     }
 
-    // ── Review I1: Studio ahead of the API (no switch_role): Publish now on a published campaign still ends in the chosen mode ─
+    // ── Review I1: Studio ahead of the API (no switch_role): Save Changes switching a published campaign still ends in the chosen mode ─
     {
       const { page, context, state } = await open({ width, height }, { published: 1, oldApi: true });
       await openCampaign(page);
       await sendButton(page).click();
       await flow(page).locator('#st-step-send').waitFor({ timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(1200);
-      await pub(page).getByText('Publish as View Only').click();
-      await pub(page).getByRole('button', { name: 'Publish now' }).click();
+      await choiceCard(page, 'View Only').click();
+      await flow(page).getByRole('button', { name: 'Save Changes', exact: true }).filter({ visible: true }).last().click();
       await page.getByText('Public URL').first().waitFor({ timeout: 10000 }).catch(() => {});
       await page.getByRole('button', { name: 'Done', exact: true }).filter({ visible: true }).last().click().catch(() => {});
       await page.waitForTimeout(1200);
       expect(JSON.stringify(state.publishes) === '[{"role":2,"switch_role":true},{"role":2}]', `${tag}: old API: the toggle-off is repaired with one more publish (${JSON.stringify(state.publishes)})`);
-      expect(state.published === 2 && ((await pub(page).textContent()) ?? '').includes('Published · View Only'), `${tag}: old API: the campaign ends published View Only (state ${state.published})`);
-      await pub(page).scrollIntoViewIfNeeded();
+      expect(state.published === 2, `${tag}: old API: the campaign ends published View Only (state ${state.published})`);
       await page.screenshot({ path: `${OUT}/${tag}-14-old-api-switch-repaired.png` });
       await context.close();
     }
