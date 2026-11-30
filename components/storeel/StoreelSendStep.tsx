@@ -9,11 +9,12 @@ import { countableAudience } from '../newsletters/lib/person';
 import { defaultChannels } from '../newsletters/lib/audience';
 import StoreelSendConfirmDialog from './StoreelSendConfirmDialog';
 import { stepNumber, type CampaignSeed } from './lib/storeelFlow';
-import { PUBLISHING_SECTION_ID, choiceSendProblem, sendRoleFor } from './lib/publishing';
+import { PUBLISHING_SECTION_ID, VISIBILITY_TITLE, choiceSendProblem, sendRoleFor } from './lib/publishing';
+import { jumpToField, shown } from './lib/jumpToField';
 import { usePublishChoice } from './PublishChoice';
 import { DEFAULT_MESSAGE_ERROR, useNewsletterBrand } from '../newsletters/hooks/useNewsletterBrand';
 import { STOREEL_SMS_HELP, storeelSmsParts, storeelSmsPreview } from './lib/storeelSms';
-import { sendProblem, type SendFailure, type StoreelCount, type StoreelSendSummary } from './lib/storeelSend';
+import { sendCheck, type SendFailure, type SendProblemField, type StoreelCount, type StoreelSendSummary } from './lib/storeelSend';
 
 export const SEND_STEP_ID = 'st-step-send';
 const CANT_SEND = "Only the campaign's owner or its business's admins can send it.";
@@ -53,18 +54,63 @@ export interface StoreelSendStepProps {
   onSeePlans(): void;
   /** The API said this account may not send it (403): the top bar's Send Now goes off. */
   onForbidden?(): void;
-  /** "Publish on Send" (Deepak, 9 Nov 2026): the campaign page's publish options, at the top of this card. */
+  /** "Publish on Send" (Deepak, 9 Nov 2026): the campaign page's visibility options, at the top of this card. */
   publishing?: ReactNode;
+  /**
+   * Save / Send pressed (or the red line under the card clicked) while a send reason stops it (Chris 29 Nov 2026,
+   * point 2): each new number marks the card and takes the person to the field the reason is about.
+   */
+  problemRequest?: number;
 }
 
-/** The Publishing section at the top of the Send card, then a divider before the send part. */
+/** Where a send reason sends the person: its field (lib/storeelSend), the Visibility choice, or the card itself. */
+type BlockerField = SendProblemField | 'visibility' | 'card';
+
+/** The Visibility section at the top of the Send card (Chris 29 Nov 2026: not "Publishing"), then a divider. */
 function PublishingSection({ children }: { children: ReactNode }) {
   return (
     <section id={PUBLISHING_SECTION_ID} aria-labelledby={`${PUBLISHING_SECTION_ID}-title`} className="scroll-mt-6 space-y-2 border-b border-gray-100 pb-4">
-      <h4 id={`${PUBLISHING_SECTION_ID}-title`} className="text-sm font-semibold text-gray-900">Publishing</h4>
+      <h4 id={`${PUBLISHING_SECTION_ID}-title`} className="text-sm font-semibold text-gray-900">{VISIBILITY_TITLE}</h4>
       {children}
     </section>
   );
+}
+
+/** Brings the field a send reason is about into view, focused and flashed (lib/jumpToField). False: nothing to go to. */
+function jumpToProblem(field: BlockerField | null): boolean {
+  const byId = (id: string) => shown(document.getElementById(id));
+  switch (field) {
+    case 'visibility': {
+      const section = byId(PUBLISHING_SECTION_ID);
+      const checked = section?.querySelector<HTMLInputElement>('input[type="radio"]:checked') ?? null;
+      const card = checked?.closest('label') ?? null;
+      return jumpToField({ focus: checked ?? section, flash: [card ?? section] });
+    }
+    case 'audience': {
+      // Single person: the box to type in (it is the one marked); lists: the Send to chooser.
+      const box = byId('st-person-email') ?? byId('st-person-phone') ?? byId('st-send-to');
+      return jumpToField({ focus: box, flash: [box] });
+    }
+    case 'person': {
+      const boxes = [byId('st-person-email'), byId('st-person-phone')];
+      const box = boxes.find((el) => el?.getAttribute('aria-invalid') === 'true') ?? boxes[0] ?? boxes[1] ?? byId('st-send-to');
+      return jumpToField({ focus: box, flash: [box] });
+    }
+    case 'channels': {
+      const set = byId('st-send-by');
+      const first = set?.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)') ?? null;
+      const cards = Array.from(set?.querySelectorAll<HTMLElement>('label') ?? []);
+      return jumpToField({ focus: first, flash: cards.length ? cards : [set], scroll: set });
+    }
+    case 'message': {
+      const box = byId('st-sms-text');
+      return jumpToField({ focus: box, flash: [box] });
+    }
+    default: {
+      const card = byId(SEND_STEP_ID);
+      return jumpToField({ focus: card, flash: [card] });
+    }
+  }
 }
 
 /**
@@ -76,7 +122,7 @@ function PublishingSection({ children }: { children: ReactNode }) {
  * the message and their own tracked link.
  */
 export default function StoreelSendStep(
-  { campaign, optionalLine, sendRequest, onStatus, sender, paid, textsAllowed = true, canSend, active, onSent, onSeePlans, onForbidden, publishing = null }: StoreelSendStepProps,
+  { campaign, optionalLine, sendRequest, onStatus, sender, paid, textsAllowed = true, canSend, active, onSent, onSeePlans, onForbidden, publishing = null, problemRequest = 0 }: StoreelSendStepProps,
 ) {
   // Single person first (as newsletters). Send by: Text message (SMS) ticked, Email not (Chris, 11 Nov 2026); tick Email to send both.
   const [audience, setAudience] = useState<AudienceItem[]>([]);
@@ -138,8 +184,13 @@ export default function StoreelSendStep(
   };
 
   // What still stops a send: the bottom Save & Send button shows it (and stays off); the card marks it once tried.
-  const blocker = !canSend || forbidden ? CANT_SEND
-    : choiceSendProblem(publishChoice) ?? sendProblem({ audience, channels, message, counts: count.counts, smsProblem: parts.problem, limit });
+  // Its field: where pressing Send takes the person (Chris 29 Nov 2026, point 2).
+  const check = sendCheck({ audience, channels, message, counts: count.counts, smsProblem: parts.problem, limit });
+  const choiceProblem = choiceSendProblem(publishChoice);
+  const blocker = !canSend || forbidden ? CANT_SEND : choiceProblem ?? check?.problem ?? null;
+  const blockerField: BlockerField | null = !canSend || forbidden ? 'card' : choiceProblem ? 'visibility' : check?.field ?? null;
+  const blockerFieldRef = useRef(blockerField);
+  blockerFieldRef.current = blockerField;
   const filled = countableAudience(audience).length > 0 || message.trim().length > 0;
   const onStatusRef = useRef(onStatus);
   onStatusRef.current = onStatus;
@@ -152,6 +203,25 @@ export default function StoreelSendStep(
     el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     el?.focus({ preventScroll: true });
   };
+  // Once the marks are drawn (the next frames): the field the reason is about, else the card.
+  const jumpFrames = useRef<number[]>([]);
+  const showProblem = () => {
+    jumpFrames.current.forEach((f) => window.cancelAnimationFrame(f));
+    const outer = window.requestAnimationFrame(() => {
+      jumpFrames.current = [window.requestAnimationFrame(() => { if (!jumpToProblem(blockerFieldRef.current)) showStep(); })];
+    });
+    jumpFrames.current = [outer];
+  };
+  useEffect(() => () => jumpFrames.current.forEach((f) => window.cancelAnimationFrame(f)), []);
+
+  // Save / Send pressed while a reason stops it, or the red line clicked (Chris 29 Nov 2026, point 2).
+  const handledProblem = useRef(problemRequest);
+  useEffect(() => {
+    if (problemRequest === handledProblem.current) return;
+    handledProblem.current = problemRequest;
+    setAttempted(true);
+    showProblem();
+  }, [problemRequest]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Save & Send: the campaign is saved; ask to confirm (once per press, once the campaign is here).
   const handledRequest = useRef(sendRequest);
@@ -160,7 +230,7 @@ export default function StoreelSendStep(
     handledRequest.current = sendRequest;
     setAttempted(true);
     if (blocker) {
-      showStep();
+      showProblem();
       toast.error('Finish the step marked in red, then try again.');
       return;
     }

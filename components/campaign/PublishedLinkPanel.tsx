@@ -11,7 +11,7 @@ import { Badge } from '../ui/badge';
 import { Input } from '../ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { dashboardAPI } from '../../utils/authUtils';
-import { publishedRole } from '../storeel/lib/publishing';
+import { linkPanelTitle, publishedRole } from '../storeel/lib/publishing';
 
 // Per-campaign social share message (OG description on shared links).
 export const DEFAULT_SHARE_MESSAGE = 'View this published storeel on stasht.';
@@ -134,7 +134,8 @@ export default function PublishedLinkPanel({ apiMemoryData, uiMemory, isOwner, c
             <p className="text-xs text-green-700/70 mt-1">Shown when someone shares this campaign link. Leave as-is for the default.</p>
           </div>
           <div className="flex items-center gap-2 mb-1">
-            <h4 className="text-sm font-semibold text-green-800">Published Campaign</h4>
+            {/* A private link is not "Published" (Chris 29 Nov 2026, point 2b): "Private link", with its Private badge. */}
+            <h4 className="text-sm font-semibold text-green-800">{linkPanelTitle(role)}</h4>
             <Badge variant="secondary" className="bg-green-100 text-green-700 border-green-200 text-xs">
               Live
             </Badge>

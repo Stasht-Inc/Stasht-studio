@@ -24,10 +24,14 @@ interface LeadsPageProps {
   // Send Message dialog, then cleared through onSendMessageOpened.
   openSendMessage?: boolean;
   onSendMessageOpened?: () => void;
+  // Set by App after a Storeel is sent to a Single person (Chris 30 Nov 2026): the Leads list, with that lead's row
+  // flashing yellow as just added. Cleared through onFlashLeadHandled.
+  flashLeadId?: number | null;
+  onFlashLeadHandled?: () => void;
 }
 
 // Leads — its own top-level page (previously the first tab of the Users page).
-export default function LeadsPage({ openConversationLeadId, onConversationOpened, onNavigate, onViewStoreelReport, openLeadId: requestedLeadId, openLeadHint, onLeadOpened, openSendMessage, onSendMessageOpened }: LeadsPageProps = {}) {
+export default function LeadsPage({ openConversationLeadId, onConversationOpened, onNavigate, onViewStoreelReport, openLeadId: requestedLeadId, openLeadHint, onLeadOpened, openSendMessage, onSendMessageOpened, flashLeadId: requestedFlashLeadId, onFlashLeadHandled }: LeadsPageProps = {}) {
   const { isAuthenticated } = useAuth();
 
   // Lead / group / conversation panel state
@@ -50,6 +54,19 @@ export default function LeadsPage({ openConversationLeadId, onConversationOpened
       onLeadOpened?.();
     }
   }, [requestedLeadId]);
+  // The lead whose row flashes once the list has it (see LeadsTab). Any open lead / group / conversation closes so the
+  // list is what shows, and the list is fetched afresh so the new row is in it.
+  const [flashLeadId, setFlashLeadId] = useState<number | null>(null);
+  useEffect(() => {
+    if (requestedFlashLeadId) {
+      setSelectedLead(null);
+      setSelectedGroupId(null);
+      setSelectedConversation(null);
+      setFlashLeadId(requestedFlashLeadId);
+      setLeadsRefreshTrigger((t) => t + 1);
+      onFlashLeadHandled?.();
+    }
+  }, [requestedFlashLeadId]);
   useEffect(() => {
     if (openSendMessage) {
       setShowSendMessage(true);
@@ -164,6 +181,8 @@ export default function LeadsPage({ openConversationLeadId, onConversationOpened
               openLeadId={openLeadId}
               openLeadHint={openHint}
               onOpenLeadHandled={() => { setOpenLeadId(null); setOpenHint(null); }}
+              flashLeadId={flashLeadId}
+              onFlashLeadHandled={() => setFlashLeadId(null)}
             />
           </div>
         </div>

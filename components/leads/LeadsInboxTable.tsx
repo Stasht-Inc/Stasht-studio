@@ -36,6 +36,9 @@ interface Props {
   error: string | null;
   emptyState: React.ReactNode;
   selectedLeadId?: number | null;
+  // The just-added row (a Storeel just sent to a Single person, Chris 30 Nov 2026): yellow, then fading to its usual
+  // background once `fading`.
+  flash?: { id: number; fading: boolean } | null;
   isClosedTab: boolean;
   onSelect: (lead: Lead) => void;
   onArchive: (lead: Lead) => void;
@@ -260,8 +263,17 @@ function RowActions(props: ActionProps & { className: string }) {
   );
 }
 
+// The just-added cue (Chris 30 Nov 2026: "show it as yellow and then after a few seconds, it converts to white"):
+// the unread rows' yellow one shade deeper, then a slow (1s) fade back to the row's own background.
+export function flashTone(flash: Props['flash'], leadId: number): 'on' | 'fading' | null {
+  if (!flash || flash.id !== leadId) return null;
+  return flash.fading ? 'fading' : 'on';
+}
+const FLASH_ROW = '!bg-amber-100';
+const FLASH_CARD = '!bg-amber-100 !border-amber-300';
+
 export default function LeadsInboxTable(props: Props) {
-  const { leads, isLoading, error, emptyState, selectedLeadId, onSelect, onJoin, chosen, onChoose, onChoosePage } = props;
+  const { leads, isLoading, error, emptyState, selectedLeadId, flash, onSelect, onJoin, chosen, onChoose, onChoosePage } = props;
   const choosing = !!(chosen && onChoose && onChoosePage);
   const pageIds = choosing ? choosableLeadIds(leads) : [];
   const chosenOnPage = pageIds.filter((id) => chosen!.has(id)).length;
@@ -351,9 +363,12 @@ export default function LeadsInboxTable(props: Props) {
               const when = lead.last_activity_at || lead.last_engaged_at;
               const phone = leadPhone(lead);
               const email = leadEmail(lead);
+              const tone = flashTone(flash, lead.id);
               return (
                 <tr
                   key={lead.id}
+                  data-lead-row={lead.id}
+                  data-flash={tone ?? undefined}
                   tabIndex={0}
                   onClick={() => openOrSayClaimed(lead, onSelect, onJoin)}
                   onKeyDown={(e) => {
@@ -362,7 +377,7 @@ export default function LeadsInboxTable(props: Props) {
                       openOrSayClaimed(lead, onSelect, onJoin);
                     }
                   }}
-                  className={`group cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-400 ${rowBackground(selected, unread, isChosen)} ${unread ? 'font-semibold' : ''}`}
+                  className={`group cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-400 ${tone === 'on' ? FLASH_ROW : rowBackground(selected, unread, isChosen)} ${tone === 'fading' ? 'duration-1000' : ''} ${unread ? 'font-semibold' : ''}`}
                   style={selected ? { boxShadow: 'inset 3px 0 0 #202224' } : undefined}
                 >
                   {choosing && <td className={`${CELL} !pr-0`}>{box(lead)}</td>}
@@ -429,11 +444,14 @@ export default function LeadsInboxTable(props: Props) {
           const contact = [leadPhone(lead), leadEmail(lead)].filter(Boolean).join(' · ') || '—';
           const name = lead.user?.name?.trim();
           const isChosen = choosing && chosen!.has(lead.id);
+          const tone = flashTone(flash, lead.id);
           return (
             <div
               key={lead.id}
+              data-lead-row={lead.id}
+              data-flash={tone ?? undefined}
               onClick={() => openOrSayClaimed(lead, onSelect, onJoin)}
-              className={`rounded-xl border px-3.5 pt-3 pb-1.5 cursor-pointer transition-colors min-w-0 ${phoneCardClass(selected, unread)} ${isChosen && !selected ? '!bg-purple-50' : ''}`}
+              className={`rounded-xl border px-3.5 pt-3 pb-1.5 cursor-pointer transition-colors min-w-0 ${phoneCardClass(selected, unread)} ${isChosen && !selected ? '!bg-purple-50' : ''} ${tone === 'on' ? FLASH_CARD : tone === 'fading' ? 'duration-1000' : ''}`}
             >
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className={`flex items-center gap-1.5 min-w-0 text-[15px] text-gray-900 ${unread ? 'font-bold' : 'font-medium'}`}>

@@ -736,3 +736,11 @@ input[type="date"] ~ * [aria-selected="true"] {
   background-color: #1f2937 !important;
   color: #ffffff !important;
 }
+
+/* Storeel page (Chris 29 Nov 2026, point 2): pressing Save / Send while a reason stops it takes you to the field and
+   flashes it for a moment (components/storeel/lib/jumpToField.ts) — the newsletter HTML box's ring (ring-4, brand
+   purple at 30%). */
+[data-st-flash] {
+  box-shadow: 0 0 0 4px rgba(108, 96, 255, 0.3) !important;
+  transition: box-shadow 300ms;
+}

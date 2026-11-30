@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FLOW_STEPS, dateRangeFor, momentsOf, seedFromMemory, sendPayload, stepNumber, updatePayload, formFromSeed, coverFromSeed, flowView, CURRENT_CATEGORY,
-  saveBlockedReason, createdToast,
+  saveBlockedReason, saveBlocked, createdToast,
 } from '../../components/storeel/lib/storeelFlow.ts';
 import * as flow from '../../components/storeel/lib/storeelFlow.ts';
 
@@ -73,6 +73,11 @@ test('why the save button is off, said above the actions', () => {
   assert.equal(saveBlockedReason({ title: 'Spring', category: '', coverUploading: false }), 'Pick a category.');
   assert.equal(saveBlockedReason({ title: 'Spring', category: 'Personal', coverUploading: true }), 'Wait for the cover to finish uploading.');
   assert.equal(saveBlockedReason({ title: 'Spring', category: 'Personal', coverUploading: false }), null);
+  // Chris 29 Nov 2026 (point 2): each reason's field, where pressing Save / Send takes the person.
+  assert.deepEqual(saveBlocked({ title: '', category: 'Personal', coverUploading: false }), { reason: 'Add a campaign title.', field: 'title' });
+  assert.equal(saveBlocked({ title: 'Spring', category: '', coverUploading: false })?.field, 'category');
+  assert.equal(saveBlocked({ title: 'Spring', category: 'Personal', coverUploading: true })?.field, 'cover');
+  assert.equal(saveBlocked({ title: 'Spring', category: 'Personal', coverUploading: false }), null);
 });
 
 test('Save as Draft with a filled-in Send card says it was not sent', () => {

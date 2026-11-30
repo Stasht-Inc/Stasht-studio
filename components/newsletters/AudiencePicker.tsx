@@ -210,7 +210,7 @@ export default function AudiencePicker({
           </div>
           <Popover.Root open={open} onOpenChange={setOpen}>
             <Popover.Trigger asChild>
-              <button type="button" disabled={readOnly} aria-labelledby={`${id('send-to-label')} ${id('send-to-value')}`}
+              <button type="button" id={id('send-to')} disabled={readOnly} aria-labelledby={`${id('send-to-label')} ${id('send-to-value')}`}
                 aria-invalid={Boolean(audienceError)} aria-describedby={audienceError ? id('send-to-error') : undefined}
                 className={`${inputClass(Boolean(audienceError))} flex items-center justify-between gap-2 text-left`}>
                 <span id={id('send-to-value')} className="truncate">{label}</span>
@@ -272,7 +272,7 @@ export default function AudiencePicker({
           </div>
         </div>
 
-        <fieldset>
+        <fieldset id={id('send-by')}>
           <legend className={LABEL}>Send by</legend>
           <div className="flex flex-col gap-3 sm:flex-row">
             {channelBox('email', 'Email', Mail)}

@@ -71,12 +71,20 @@ export function flowView({ editing, created, savedNow = false, changesSaved = fa
   };
 }
 
-/** Why Save as Draft / Save Changes is off (said above the actions). null: it can be pressed. */
-export function saveBlockedReason({ title, category, coverUploading }: { title: string; category: string; coverUploading: boolean }): string | null {
-  if (!title.trim()) return 'Add a campaign title.';
-  if (!category) return 'Pick a category.';
-  if (coverUploading) return 'Wait for the cover to finish uploading.';
+/** Step 1's field a save problem belongs to (Chris 29 Nov 2026, point 2: pressing Save / Send takes you to it). */
+export type SaveProblemField = 'title' | 'category' | 'cover';
+
+/** Why Save as Draft / Save Changes is off, and its field. null: it can be pressed. */
+export function saveBlocked({ title, category, coverUploading }: { title: string; category: string; coverUploading: boolean }): { reason: string; field: SaveProblemField } | null {
+  if (!title.trim()) return { reason: 'Add a campaign title.', field: 'title' };
+  if (!category) return { reason: 'Pick a category.', field: 'category' };
+  if (coverUploading) return { reason: 'Wait for the cover to finish uploading.', field: 'cover' };
   return null;
+}
+
+/** Why Save as Draft / Save Changes is off (said above the actions). null: it can be pressed. */
+export function saveBlockedReason(input: { title: string; category: string; coverUploading: boolean }): string | null {
+  return saveBlocked(input)?.reason ?? null;
 }
 
 /** Save as Draft's toast: a filled-in Send card is not sent by it (only Save & Send sends). */

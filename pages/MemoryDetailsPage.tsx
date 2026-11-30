@@ -94,7 +94,7 @@ import { seedFromMemory } from "../components/storeel/lib/storeelFlow";
 import PublishedLinkPanel from "../components/campaign/PublishedLinkPanel";
 import CampaignPublishing from "../components/storeel/CampaignPublishing";
 import { PublishChoiceProvider } from "../components/storeel/PublishChoice";
-import { switchNeedsRepublish } from "../components/storeel/lib/publishing";
+import { PRIVATE_SAVED_TOAST, switchNeedsRepublish } from "../components/storeel/lib/publishing";
 import { campaignCanOpenStepper, publishedRole, type StepperOpensAt } from "../components/storeel/lib/publishing";
 import { campaignPageInventory } from "../components/storeel/campaignPageInventory";
 import { campaignModerationOf, moderationTabVisible } from "../components/storeel/lib/moderation";
@@ -383,6 +383,9 @@ function WidgetMoveRows({ onMoveUp, onMoveDown }: { onMoveUp?: () => void; onMov
 function CTAWidgetCard({ widget, cardRef, isActive, onEdit, onDelete, onMoveUp, onMoveDown, onDuplicate, memoryId, onRequestMoment }: {
   widget: CtaWidget;
   cardRef?: (el: HTMLDivElement | null) => void;
+  /** It is the timeline's active item (scrolled into the active band, or its nav entry picked). Marked (data-active)
+   *  only: the card never draws a purple outline (Chris 30 Nov 2026, "again with this purple outline when you add a
+   *  button": a just-added Button lands in the active band; 22 Nov the same ring came off the in-card product button). */
   isActive?: boolean;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -419,7 +422,8 @@ function CTAWidgetCard({ widget, cardRef, isActive, onEdit, onDelete, onMoveUp, 
     <div
       ref={cardRef}
       data-cta-widget-id={widget.id}
-      className={`relative rounded-2xl bg-white p-6 flex flex-col items-center text-center gap-4 ${isActive ? 'border-2 border-[#6C60FF]' : 'border border-gray-100'}`}
+      data-active={isActive ? 'true' : undefined}
+      className="relative rounded-2xl bg-white p-6 flex flex-col items-center text-center gap-4 border border-gray-100"
     >
       {(onEdit || onDelete || onMoveUp || onMoveDown) && (
         <div className="absolute top-2 right-2 z-10">
@@ -5625,9 +5629,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   };
 
   const PUBLISH_PROGRESS_TOAST = 'campaign-publish-progress';
-  // switchRole (Chris 9 Nov 2026, the Publishing card's "Publish now"): publish with roleOverride, or switch a published
-  // campaign to it — never the old toggle's unpublish.
-  const handlePublish = async (roleOverride?: number, switchRole = false) => {
+  // switchRole (Chris 9 Nov 2026; since 29 Nov the stepper's Save Changes applying its Visibility choice): publish with
+  // roleOverride, or switch a published campaign to it — never the old toggle's unpublish. True when it worked.
+  const handlePublish = async (roleOverride?: number, switchRole = false): Promise<boolean> => {
     // Check if memory is published (published can be 1, 2, or 3)
     // One normaliser for the published state (components/storeel/lib/publishing.ts), as the Publishing card and the box use.
     const isCurrentlyPublished = publishedRole(apiMemoryData?.published) !== 0;
@@ -5659,9 +5663,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           
           setIsPublishing(false);
           toast.success("Campaign unpublished successfully!");
+          return true;
         } else {
           setIsPublishing(false);
           toast.error(`Failed to unpublish campaign: ${response.error || 'Unknown error'}`);
+          return false;
         }
       } else {
         // Publish the memory
@@ -5757,7 +5763,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           setIsPublishing(false);
           // The "Published!" modal says it; its duplicate toast (and the progress toast) would sit on top of it.
           toast.dismiss(PUBLISH_PROGRESS_TOAST);
-          setIsPublishModalOpen(true);
+          // Private (access-token link): not "Published!" (Chris 29 Nov 2026, point 2b) — a short toast; the page's
+          // green box shows the private link with Copy / Share / QR.
+          if (role === 3) toast.success(PRIVATE_SAVED_TOAST);
+          else setIsPublishModalOpen(true);
+          return true;
         } else {
           throw new Error(response.error || 'Failed to publish campaign');
         }
@@ -5768,6 +5778,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       setIsPublishing(false);
       setPublishProgress(0);
       toast.error(isCurrentlyPublished && !switchRole ? "Failed to unpublish campaign. Please try again." : "Failed to publish campaign. Please try again.");
+      return false;
     }
   };
 
@@ -17490,8 +17501,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       {/* Edit = the Storeel flow on this campaign: step 1 prefilled (Save Changes = PUT /memories/{id}), then Send
           (optional) or Done back to this page. The preview shows this campaign's moments. */}
       {storeelFlow ? (
-        // The Send card's Publishing choice (Chris 9 Nov 2026), shared by its Publishing card and Save & Send.
-        <PublishChoiceProvider published={apiMemoryData?.published}>
+        // The Send card's Visibility choice (Chris 9 Nov 2026), shared by its Visibility section and Save & Send; Save
+        // Changes applies it where a send can't (Chris 29 Nov 2026: no "Publish now") — the same publish call.
+        <PublishChoiceProvider published={apiMemoryData?.published} onApply={(role) => handlePublish(role, true)}>
         <CreateMemory
           open
           onOpenChange={(o) => { if (!o) setStoreelFlow(false); }}
@@ -17509,7 +17521,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           widgetOptions={addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true })}
           previewWidgets={previewWidgetsFrom({ html: htmlWidgets, youtube: youtubeWidgets, quote: quoteWidgets, cta: ctaWidgets, aiCreator: aiCreatorWidgets, product: productWidgets })}
           previewCardButtons={previewCardButtons(ctaWidgets)}
-          // The "Published!" modal opens over the stepper (published from its Publishing card), like a widget editor.
+          // The "Published!" modal opens over the stepper (its Visibility applied by Save Changes), like a widget editor.
           widgetEditorOpen={widgetEditorOpen || isPublishModalOpen}
           opensAt={storeelFlow}
           publishing={(
@@ -17518,7 +17530,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               canPublish={isOwner}
               isPublishing={isPublishing}
               publishProgress={publishProgress}
-              onPublish={(role) => { void handlePublish(role, true); }}
               onUnpublish={() => { void handlePublish(); }}
               linkPanel={(
                 <PublishedLinkPanel

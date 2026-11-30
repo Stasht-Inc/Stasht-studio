@@ -78,26 +78,42 @@ export function sendFailure(res: NlResult<unknown>): SendFailure {
   return { message, fieldErrors: { ...(res.fieldErrors ?? {}) } };
 }
 
-/** Before Send now (the API checks again). null: nothing Studio can see is wrong. */
-export function sendProblem({ audience, channels, message, counts, smsProblem, limit }: {
+export interface SendCheckInput {
   audience: AudienceItem[];
   channels: NewsletterChannel[];
   message: string;
   counts: AudienceCount | null;
   smsProblem: string | null;
   limit: StoreelLimit | null;
-}): string | null {
-  if (!audience.length) return 'Choose who gets this Storeel.';
-  if (!channels.length) return 'Choose email, text or both.';
+}
+
+/**
+ * The field a send problem belongs to (Chris 29 Nov 2026, point 2: Send takes you to it): who gets it (Send to, or the
+ * Single person box to fill), Send by, the typed person's box, or the Message box.
+ */
+export type SendProblemField = 'audience' | 'channels' | 'person' | 'message';
+
+/** Before Send now (the API checks again): the first problem and its field. null: nothing Studio can see is wrong. */
+export function sendCheck({ audience, channels, message, counts, smsProblem, limit }: SendCheckInput): { problem: string; field: SendProblemField } | null {
+  if (!audience.length) return { problem: 'Choose who gets this Storeel.', field: 'audience' };
+  if (!channels.length) return { problem: 'Choose email, text or both.', field: 'channels' };
   const person = personSendProblem(audience, channels, counts);
-  if (person) return person;
-  if (!message.trim()) return 'Write the message people will get with your campaign.';
-  if (channels.includes('sms') && smsProblem) return smsProblem;
-  if (counts && reachable(counts, channels) === 0) return 'Nobody here can get this Storeel yet.';
+  if (person) return { problem: person, field: 'person' };
+  if (!message.trim()) return { problem: 'Write the message people will get with your campaign.', field: 'message' };
+  if (channels.includes('sms') && smsProblem) return { problem: smsProblem, field: 'message' };
+  if (counts && reachable(counts, channels) === 0) return { problem: 'Nobody here can get this Storeel yet.', field: 'audience' };
   if (limit?.over_limit) {
-    return `This Storeel would go out as ${formatCount(limit.needed, 'en-US')} messages, more than the ${formatCount(limit.max_messages, 'en-US')} one send can make. Send it to fewer people at a time.`;
+    return {
+      problem: `This Storeel would go out as ${formatCount(limit.needed, 'en-US')} messages, more than the ${formatCount(limit.max_messages, 'en-US')} one send can make. Send it to fewer people at a time.`,
+      field: 'audience',
+    };
   }
   return null;
+}
+
+/** Before Send now (the API checks again). null: nothing Studio can see is wrong. */
+export function sendProblem(input: SendCheckInput): string | null {
+  return sendCheck(input)?.problem ?? null;
 }
 
 export interface ChannelCounts { sent: number; queued: number; failed: number }
@@ -113,6 +129,9 @@ export interface StoreelSendSummary {
    *  2026). Absent from older APIs: the toast then names no mode. */
   published?: number;
   publish_switched?: boolean;
+  /** A Single person send's lead (Chris 29 Nov 2026: assigned to the sender), which Studio shows (flashing) on the Leads list after Send;
+   *  null for All leads / Lead groups / Lists sends, absent from older APIs (Studio then stays put). */
+  lead_id?: number | null;
   texts_wait_until: string | null;
   created_at?: string;
   finished_at?: string | null;

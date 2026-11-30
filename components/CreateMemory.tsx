@@ -52,11 +52,15 @@ import StepCard from './newsletters/StepCard';
 import StoreelSendStep, { SEND_STEP_ID } from './storeel/StoreelSendStep';
 import StoreelMomentsCard, { MOMENTS_STEP_ID, type MomentRow, type WidgetRow } from './storeel/StoreelMomentsCard';
 import {
-  CURRENT_CATEGORY, coverFromSeed, createdToast, flowView, formFromSeed, saveBlockedReason, seedFromMemory, stepNumber, updatePayload,
-  type CampaignSeed,
+  CURRENT_CATEGORY, coverFromSeed, createdToast, flowView, formFromSeed, saveBlocked, seedFromMemory, stepNumber, updatePayload,
+  type CampaignSeed, type SaveProblemField,
 } from './storeel/lib/storeelFlow';
+import { jumpToField, shown } from './storeel/lib/jumpToField';
+import { PublishChoiceValueProvider, usePublishChoice, usePublishChoiceState } from './storeel/PublishChoice';
+import CampaignPublishing from './storeel/CampaignPublishing';
 import { senderBusinessFor, senderLabelFor } from './storeel/lib/storeelSms';
 import { sentMessage, type StoreelSendSummary } from './storeel/lib/storeelSend';
+import { leadToOpen, requestOpenLead } from './storeel/lib/openLead';
 import { addWidgetOptions, type AddWidgetKind, type AddWidgetOption } from './widgets/addWidgetOptions';
 import { postIdsAfterCreate, widgetAnchorPostId, type PreviewCardButton, type PreviewWidget } from './storeel/lib/storeelWidgets';
 import { failedWidgetsMessage, isPinnedPending, movePending, orderedPending, pendingCreateBodies, pendingMoves, pendingPreviewWidgets, resolveAnchor, type PendingWidget } from './storeel/lib/pendingWidgets';
@@ -66,7 +70,10 @@ import LabelPicker from './storeel/LabelPicker';
 import { mediaAPI } from '../services/mediaAPI';
 import { useProductsStatus } from '../hooks/useProductsStatus';
 import { campaignPreviewMoments, linkedCampaignsMessage, type CampaignPick } from './storeel/lib/momentCampaigns';
-import { opensAtTarget, type StepperOpensAt } from './storeel/lib/publishing';
+import {
+  PRIVATE_LINK_FAILED, PRIVATE_SAVED_TOAST, PUBLISHING_SECTION_ID, defaultPublishChoice, opensAtTarget, publishedRole, saveAppliesChoice,
+  switchNeedsRepublish, type PublishRole, type StepperOpensAt,
+} from './storeel/lib/publishing';
 import { EMPTY_LINKS, LINKS_FAILED, LINKS_SAVE_NOTE, editPickerCampaigns, linkChanges, savedLinkedCampaignIds, selectVisible, deselectVisible, tickedLinks, toggleLink, type LinkChanges } from './storeel/lib/editLinks';
 import { defaultCampaignLocation, placeLabel, withDefaultLocation } from './storeel/lib/deviceLocation';
 import { ACTION_TOAST_MS } from './newsletters/lib/blocks';
@@ -74,6 +81,8 @@ import { DOCUSIGN_ENABLED } from '../constants/features.ts';
 import { isAddablePhoto } from '../utils/cameraRoll';
 
 const CAMPAIGN_STEP_ID = 'st-step-campaign';
+/** The off look for a button a reason stops (aria-disabled, still pressable: it takes you to the reason's field). */
+const ARIA_OFF = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50';
 
 interface CreateMemoryProps {
   open: boolean;
@@ -102,7 +111,7 @@ interface CreateMemoryProps {
   previewCardButtons?: ReadonlyMap<string, PreviewCardButton>; // Product moments' in-card buttons (words, colours), by post id
   widgetEditorOpen?: boolean; // One of the campaign page's widget editors is open over this page
   // Chris, 8 Nov 2026 (b), point 2: the campaign page's Send opens this page at the Send card (Edit: at the top), and
-  // the old Publish options are the "Publishing" section at the top of the Send card (the campaign page renders it).
+  // the old Publish options are the "Visibility" section at the top of the Send card (the campaign page renders it).
   opensAt?: StepperOpensAt;
   publishing?: React.ReactNode;
 }
@@ -1195,6 +1204,22 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
   const initialCoverUrlRef = useRef<string | null>(null);
   // Save & Send: each new number asks the Send card to confirm, once the campaign is saved.
   const [sendRequest, setSendRequest] = useState(0);
+  // Save & Send pressed (or the red line clicked) while a send reason stops it: each new number asks the Send card to
+  // take the person to that reason's field (Chris 29 Nov 2026, point 2).
+  const [sendProblemRequest, setSendProblemRequest] = useState(0);
+  // The campaign page's Visibility choice: Save Changes applies it where a send can't.
+  const outerChoice = usePublishChoice();
+  // Create Campaign (Chris 29 Nov 2026, point 1b: "Yes, show Visibility choice"): the same choice, held here (no campaign
+  // page around it) — View Only / Public / Private, Public pre-selected. Save & Send sends it as publish_role; Private
+  // can't be sent, and Save as Draft / Save Changes makes its link (POST /memories/{id}/publish, the campaign page's call).
+  const ownVisibility = !outerChoice && !campaignId;
+  const applyOwnVisibilityRef = useRef<(role: PublishRole) => Promise<boolean>>(async () => false);
+  const applyOwnVisibility = useCallback((role: PublishRole) => applyOwnVisibilityRef.current(role), []);
+  const ownChoice = usePublishChoiceState(flowCampaign?.published ?? 0, applyOwnVisibility);
+  const publishChoice = outerChoice ?? (ownVisibility ? ownChoice : null);
+  const resetOwnChoice = ownChoice.setRole;
+  // A new Create Campaign starts on Public again.
+  useEffect(() => { if (!open) resetOwnChoice(defaultPublishChoice(0)); }, [open, resetOwnChoice]);
   // What still stops a send (the Send card says), shown at the bottom Save & Send button.
   const [sendBlocker, setSendBlocker] = useState<string | null>(null);
   // Which bottom button is working (its spinner).
@@ -1417,7 +1442,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     return () => { window.cancelAnimationFrame(outer); window.cancelAnimationFrame(inner); };
   }, [open, opensAt, flowCampaign, flowLoading]);
 
-  // Published / unpublished from the Publishing card: the Send card's checks (a private link can't be sent; view-only
+  // Published / unpublished from the Visibility section: the Send card's checks (a private link can't be sent; view-only
   // texts) follow the campaign page's state.
   useEffect(() => {
     const cur = flowCampaignRef.current;
@@ -2505,7 +2530,18 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
         // The widgets added here, at their places (P1, 24 Nov 2026), before the page closes or the Send card asks.
         if (created) await flushPendingWidgets(created.id, true);
         if (onMemoryCreated) await onMemoryCreated();
-        if (!andSend || !created) {
+        if (!andSend && created && ownVisibility && publishChoice?.apply && saveAppliesChoice(0, publishChoice.role)) {
+          // Save as Draft with Private chosen (Chris 29 Nov 2026, point 1b): the campaign is made, then its private link
+          // (POST /memories/{id}/publish role 3) — "Private link saved", not "Saved as a draft" (point 2b).
+          const applied = await publishChoice.apply(publishChoice.role);
+          if (!applied) {
+            // Made but no link: stay open as Edit Campaign (saving again is a PUT, never a second campaign).
+            setFlowCreated(true);
+            showActionError(PRIVATE_LINK_FAILED, PUBLISHING_SECTION_ID);
+            return;
+          }
+          handleModalClose();
+        } else if (!andSend || !created) {
           // Save as Draft: done — the Campaigns list shows it (a filled-in Send card was not sent).
           toast.success(createdToast(sendFilled));
           handleModalClose();
@@ -2595,7 +2631,22 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
         void triggerMemoryCountsRefresh();
         if (andSend) { setSendRequest((n) => n + 1); if (flowEditing) setChangesSaved(true); }
         else {
-          toast.success(view.savedToast);
+          // Visibility (Chris 29 Nov 2026, point 1 — no "Publish now"): Save Changes applies the choice where a send
+          // can't: a published campaign switched to another mode, or Private (it makes the private link). An
+          // unpublished campaign with Public / View Only stays a draft: Save & Send publishes it. The page's own call.
+          const choice = publishChoice;
+          let madePrivate = false;
+          if (choice?.apply && saveAppliesChoice(flowCampaignRef.current?.published ?? c.published, choice.role)) {
+            const applied = await choice.apply(choice.role);
+            if (!applied) {
+              setSavedNow(true); // the changes are saved: Close, not Cancel
+              showActionError("Your changes are saved, but the visibility didn't change. Try Save Changes again.", PUBLISHING_SECTION_ID);
+              return;
+            }
+            madePrivate = choice.role === 3;
+          }
+          // A private link made: its own toast said "Private link saved" (Chris 29 Nov 2026, point 2b), not two toasts.
+          if (!madePrivate) toast.success(view.savedToast);
           handleModalClose();
         }
         return;
@@ -2617,6 +2668,46 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     } finally {
       setIsSubmitting(false);
       setSavingAction(null);
+    }
+  };
+
+  /**
+   * Create Campaign's own Visibility applied (Save as Draft / Save Changes with Private — lib/publishing
+   * saveAppliesChoice): POST /memories/{id}/publish, the campaign page's call (switch_role: never the old toggle's
+   * unpublish; review I1's republish once on an API without it). Private says "Private link saved", never "Published"
+   * (Chris 29 Nov 2026, point 2b). True when it worked.
+   */
+  applyOwnVisibilityRef.current = async (role: PublishRole): Promise<boolean> => {
+    const c = flowCampaignRef.current;
+    if (!c) return false;
+    const wasPublished = publishedRole(c.published) !== 0;
+    try {
+      let res = await dashboardAPI.publishMemory(String(c.id), role, true);
+      if (res.success && switchNeedsRepublish({ switchRole: true, wasPublished, role, reply: res.data })) {
+        res = await dashboardAPI.publishMemory(String(c.id), role);
+        if (res.success && Number(res.data?.published) !== role) return false;
+      }
+      if (!res.success) return false;
+      const latest = flowCampaignRef.current ?? c;
+      setFlowCampaign({ ...latest, published: role, slug: res.data?.slug ?? latest.slug });
+      void triggerMemoryCountsRefresh();
+      if (role === 3) toast.success(PRIVATE_SAVED_TOAST);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** Create Campaign's Unpublish (its Visibility section shows it only once the campaign is live): the page's call. */
+  const unpublishOwn = async () => {
+    const c = flowCampaignRef.current;
+    if (!c) return;
+    const res = await dashboardAPI.unpublishMemory(String(c.id)).catch(() => null);
+    if (res?.success) {
+      setFlowCampaign({ ...(flowCampaignRef.current ?? c), published: 0 });
+      void triggerMemoryCountsRefresh();
+      toast.success('Campaign unpublished successfully!');
+    } else {
+      toast.error('Failed to unpublish campaign. Please try again.');
     }
   };
 
@@ -2648,13 +2739,41 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     if (view.closeToast) toast.success(view.closeToast);
     handleModalClose();
   };
-  const saveDisabled = storeelSubmitDisabled || flowLoading || Boolean(flowLoadError);
-  // Why the save button is off, said above the actions (not while it is just busy).
-  const saveReason = isSubmitting || flowLoading || flowLoadError ? null
-    : saveBlockedReason({ title: formData.title, category: formData.category, coverUploading: isUploadingCover });
+  // Really off only while busy (a save on its way, the campaign still opening or not opened). A reason (no title, a
+  // send problem…) leaves the buttons pressable, marked aria-disabled: pressing one takes the person to the field the
+  // reason is about (Chris 29 Nov 2026, point 2: "Auto scroll to where the issue is!").
+  const saveBusy = isSubmitting || flowLoading || Boolean(flowLoadError);
+  // Why the save button is off, said above the actions (not while it is just busy), and its field.
+  const saveCheck = saveBusy ? null
+    : saveBlocked({ title: formData.title, category: formData.category, coverUploading: isUploadingCover });
+  const saveReason = saveCheck?.reason ?? null;
   const sendDisabledReason = !canSend || sendForbidden ? "Only the campaign's owner or its business's admins can send it." : sendBlocker;
   // What is said above the actions (Chris, 6 Nov 2026: each as "*Reason", red, left): a refused save, then why a button is off.
   const actionMessages = actionLines({ actionError, saveReason, sendReason: sendDisabledReason });
+  const saveOff = Boolean(saveReason) || storeelSubmitDisabled;
+  const sendOff = saveOff || Boolean(sendDisabledReason);
+
+  /** Step 1's field a save reason is about: in view, focused, flashed (lib/jumpToField). */
+  const jumpToSaveProblem = (field: SaveProblemField) => {
+    const el = field === 'title' ? titleInputRef.current
+      : field === 'category' ? document.getElementById('st-category')
+      : document.querySelector<HTMLElement>('[data-testid^="cover-choice-"]');
+    const focus = field === 'cover' ? el?.querySelector<HTMLElement>('button') ?? null : el;
+    jumpToField({ focus: shown(focus), flash: [shown(el)], scroll: shown(el) });
+  };
+  /** A reason stops this button: take the person to its field (the save reason first, as the line above says). */
+  const showBlocker = (andSend: boolean): boolean => {
+    if (saveCheck) { jumpToSaveProblem(saveCheck.field); return true; }
+    if (andSend && sendDisabledReason) { setSendProblemRequest((n) => n + 1); return true; }
+    return false;
+  };
+  const pressSave = (andSend: boolean) => { if (!showBlocker(andSend)) saveFlow(andSend); };
+  /** The red line under the card, clicked: the same as pressing the button it explains. */
+  const lineJump = (id: string): (() => void) | null => (
+    id === 'st-save-reason' ? () => { showBlocker(false); }
+      : id === 'st-send-reason' ? () => { showBlocker(true); }
+        : null
+  );
 
   /** A saved campaign's real moments (GET /memories/{id}): step 2 and the preview show them, with their ids. */
   const refreshSavedMoments = async (id: number): Promise<PreviewMoment[] | null> => {
@@ -3153,6 +3272,10 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     const id = flowCampaignRef.current?.id;
     if (id) onCampaignSaved?.(id);
     handleModalClose();
+    // A Single person send: on to the Leads list, that person's row flashing yellow as just added (Chris, 29 + 30 Nov
+    // 2026), as a text from "+ Send Message" shows up there. Bulk sends (and an older API, with no lead_id) stay here.
+    const leadId = leadToOpen(summary);
+    if (leadId !== null) requestOpenLead(leadId);
   };
 
   // [wdy2xh2t3z] The Storeel tab in the same full-window frame as the Newsletter tab (NewsletterComposer): the top
@@ -3198,14 +3321,14 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
             const topOnly = flowEditing || flowCampaign ? '' : 'hidden md:inline-flex';
             return (
               <>
-                <button type="button" data-testid="st-top-save" onClick={() => saveFlow(false)} disabled={saveDisabled}
-                  aria-describedby={saveReason ? 'st-save-reason' : undefined}
-                  className={cn(BUTTON_SECONDARY, 'h-9 whitespace-nowrap px-2.5 text-[13px] md:h-10 md:px-5 md:text-sm', topOnly)}>
+                <button type="button" data-testid="st-top-save" onClick={() => pressSave(false)} disabled={saveBusy}
+                  aria-disabled={saveOff || undefined} aria-describedby={saveReason ? 'st-save-reason' : undefined}
+                  className={cn(BUTTON_SECONDARY, ARIA_OFF, 'h-9 whitespace-nowrap px-2.5 text-[13px] md:h-10 md:px-5 md:text-sm', topOnly)}>
                   {savingAction === 'save' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}{view.save.label}
                 </button>
-                <button type="button" data-testid="st-top-send" onClick={() => saveFlow(true)} disabled={saveDisabled || Boolean(sendDisabledReason)}
-                  aria-describedby={saveReason ? 'st-save-reason' : sendDisabledReason ? 'st-send-reason' : undefined}
-                  className={cn(BUTTON_PRIMARY, 'h-9 whitespace-nowrap px-2.5 text-[13px] md:h-10 md:px-5 md:text-sm', topOnly)}>
+                <button type="button" data-testid="st-top-send" onClick={() => pressSave(true)} disabled={saveBusy}
+                  aria-disabled={sendOff || undefined} aria-describedby={saveReason ? 'st-save-reason' : sendDisabledReason ? 'st-send-reason' : undefined}
+                  className={cn(BUTTON_PRIMARY, ARIA_OFF, 'h-9 whitespace-nowrap px-2.5 text-[13px] md:h-10 md:px-5 md:text-sm', topOnly)}>
                   {savingAction === 'send' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="hidden h-4 w-4 sm:block" aria-hidden="true" />}{view.saveAndSend.label}
                 </button>
               </>
@@ -3305,7 +3428,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
                   onValueChange={(value) => setFormData(prev => ({ ...prev, category: value }))}
                   disabled={isLoading}
                 >
-                <SelectTrigger className="w-full h-12 md:h-10 text-base md:text-sm bg-gray-50 border-gray-200 outline-none transition-colors [&:focus-visible]:!border-gray-300 [&:focus-visible]:!ring-gray-300/50 [&:focus-visible]:!ring-2 [&:focus]:!border-gray-300 [&:focus]:!ring-gray-300/50 [&:focus]:!ring-2">
+                <SelectTrigger id="st-category" className="w-full h-12 md:h-10 text-base md:text-sm bg-gray-50 border-gray-200 outline-none transition-colors [&:focus-visible]:!border-gray-300 [&:focus-visible]:!ring-gray-300/50 [&:focus-visible]:!ring-2 [&:focus]:!border-gray-300 [&:focus]:!ring-gray-300/50 [&:focus]:!ring-2">
                   <SelectValue placeholder={isLoading ? "Loading categories..." : "Select category"} />
                 </SelectTrigger>
                 <SelectContent
@@ -4046,6 +4169,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
               campaign={flowCampaign}
               optionalLine={view.sendOptional}
               sendRequest={sendRequest}
+              problemRequest={sendProblemRequest}
               onStatus={({ problem, filled }) => { setSendBlocker(problem); setSendFilled(filled); }}
               sender={flowSender}
               paid={starterPlan.known} // lists and lead suggestions: every plan since 16 Nov 2026
@@ -4055,9 +4179,21 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
               onSent={onStoreelSent}
               onForbidden={() => setSendForbidden(true)}
               onSeePlans={() => setPlansAsk('Upgrade your plan to send more messages this month.')}
-              // "Publish on Send" (Deepak, 9 Nov 2026): the campaign page's publish options at the top of the Send card —
+              // "Publish on Send" (Deepak, 9 Nov 2026): the campaign page's Visibility options at the top of the Send card —
               // only on a saved campaign opened from its page, which renders them (same calls as before).
-              publishing={publishing && flowCampaign && !flowLoading && !flowLoadError ? publishing : null}
+              // Create Campaign: its own Visibility section, the same component (Chris 29 Nov 2026, point 1b), shown
+              // before the campaign exists.
+              publishing={publishing ? (flowCampaign && !flowLoading && !flowLoadError ? publishing : null)
+                : ownVisibility ? (
+                  <CampaignPublishing
+                    published={publishedRole(flowCampaign?.published)}
+                    canPublish={canSend}
+                    isPublishing={false}
+                    publishProgress={0}
+                    onUnpublish={() => { void unpublishOwn(); }}
+                    saveLabel={view.save.label}
+                  />
+                ) : null}
             />
 
 
@@ -4070,19 +4206,28 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
             <div id="st-actions" className={actionMessages.length || view.createdNote ? '' : 'pt-2'}>
               {actionMessages.length || view.createdNote ? (
                 <div data-testid="st-action-lines" className="space-y-1 pb-4 text-left">
-                  {actionMessages.map((line) => (
-                    <p key={line.id} id={line.id} role={line.alert ? 'alert' : undefined} className="text-sm text-red-600">{line.text}</p>
-                  ))}
+                  {/* A reason line is a link to its field (Chris 29 Nov 2026, point 2), like pressing its button. */}
+                  {actionMessages.map((line) => {
+                    const jump = lineJump(line.id);
+                    return (
+                      <p key={line.id} id={line.id} role={line.alert ? 'alert' : undefined} className="text-sm text-red-600">
+                        {jump ? (
+                          <button type="button" data-testid={`${line.id}-jump`} onClick={jump}
+                            className="rounded text-left hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40">{line.text}</button>
+                        ) : line.text}
+                      </p>
+                    );
+                  })}
                   {view.createdNote ? <p role="status" className="text-sm text-gray-700">{view.createdNote}</p> : null}
                 </div>
               ) : null}
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
                 <button type="button" onClick={closeFlow} className={`${BUTTON_OUTLINE} w-full sm:w-auto`}>{view.closeLabel}</button>
-                <button type="button" onClick={() => saveFlow(false)} disabled={saveDisabled} aria-describedby={saveReason ? 'st-save-reason' : undefined} className={`${BUTTON_SECONDARY} w-full sm:w-auto`}>
+                <button type="button" onClick={() => pressSave(false)} disabled={saveBusy} aria-disabled={saveOff || undefined} aria-describedby={saveReason ? 'st-save-reason' : undefined} className={`${BUTTON_SECONDARY} ${ARIA_OFF} w-full sm:w-auto`}>
                   {savingAction === 'save' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}{view.save.label}
                 </button>
-                <button type="button" onClick={() => saveFlow(true)} disabled={saveDisabled || Boolean(sendDisabledReason)}
-                  aria-describedby={saveReason ? 'st-save-reason' : sendDisabledReason ? 'st-send-reason' : undefined} className={`${BUTTON_PRIMARY} w-full sm:w-auto`}>
+                <button type="button" onClick={() => pressSave(true)} disabled={saveBusy} aria-disabled={sendOff || undefined}
+                  aria-describedby={saveReason ? 'st-save-reason' : sendDisabledReason ? 'st-send-reason' : undefined} className={`${BUTTON_PRIMARY} ${ARIA_OFF} w-full sm:w-auto`}>
                   {savingAction === 'send' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}{view.saveAndSend.label}
                 </button>
               </div>
@@ -4148,7 +4293,8 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
   return (
     <>
       {/* Render modal in portal only when open */}
-      {open && campaignType === 'storeel' && createPortal(modalContent, document.body)}
+      {/* The Visibility choice for this page's Send card (Create Campaign's own; the campaign page's passes through). */}
+      {open && campaignType === 'storeel' && createPortal(<PublishChoiceValueProvider value={publishChoice}>{modalContent}</PublishChoiceValueProvider>, document.body)}
       {open && (campaignType === 'newsletter' || composerMounted) && createPortal(
         <NewsletterComposer
           ref={newsletterComposerRef}
