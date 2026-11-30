@@ -2024,43 +2024,6 @@ export default function CategoryNav({
     });
   }
 
-  // Color palette for user-created categories
-  const colorPalette = [
-    '#FF6B6B', // Coral Red
-    '#4ECDC4', // Teal
-    '#45B7D1', // Sky Blue
-    '#96CEB4', // Mint Green
-    '#FFEAA7', // Warm Yellow
-    '#DDA0DD', // Plum
-    '#98D8C8', // Seafoam
-    '#F7DC6F', // Golden Yellow
-    '#BB8FCE', // Lavender
-    '#85C1E9', // Light Blue
-    '#F8C471', // Peach
-    '#82E0AA', // Light Green
-    '#F1948A', // Salmon
-    '#AED6F1', // Powder Blue
-    '#D7BDE2', // Light Purple
-    '#A9DFBF', // Sage Green
-    '#F9E79F', // Cream Yellow
-    '#D5A6BD', // Dusty Rose
-  ];
-
-  const getRandomColor = (): string => {
-    // Get colors already used by user-created categories
-    const usedColors = categories
-      .filter(cat => cat.isUserCreated && cat.color)
-      .map(cat => cat.color);
-    
-    // Get available colors (not yet used)
-    const availableColors = colorPalette.filter(color => !usedColors.includes(color));
-    
-    // If all colors are used, pick a random one from the full palette
-    const colorsToChooseFrom = availableColors.length > 0 ? availableColors : colorPalette;
-    
-    return colorsToChooseFrom[Math.floor(Math.random() * colorsToChooseFrom.length)];
-  };
-
   const handleCreateCategory = async () => {
     const trimmedName = newCategoryName.trim();
     
@@ -2087,7 +2050,9 @@ export default function CategoryNav({
           name: trimmedName,
           count: 0,
           isUserCreated: true,
-          color: getRandomColor(),
+          // Chris, 29 Nov 2026: never random. The web API saves the new category's one colour and returns it; without
+          // one the shared colour manager assigns it, and the refetch below brings the stored one.
+          color: /^#[0-9A-Fa-f]{6}$/.test(String(response.data?.color ?? '')) ? String(response.data.color).toUpperCase() : undefined,
           // The user just created this category, so they own it and can add campaigns to it.
           // Without these flags the optimistic entry fails isAddableOwnCategory (is_owner === true)
           // in MemoriesPage, so the "Create a Campaign" gate keeps saying "create one first" and
