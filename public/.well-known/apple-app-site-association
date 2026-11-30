@@ -4,15 +4,24 @@
     "details": [
       {
         "appID": "C5MPUTXW8F.com.stasht.ios",
-        "paths": ["/memories*", "/login*"]
+        "paths": [
+          "/memories*",
+          "/login*"
+        ]
       },
       {
         "appID": "UER3457KEB.com.stasht.app",
-        "paths": ["/memories*", "/login*"]
+        "paths": [
+          "/memories*",
+          "/login*"
+        ]
       },
       {
         "appID": "C5MPUTXW8F.com.stasht.app2027",
-        "paths": ["/published-memory/*", "/memories*", "/login*"]
+        "paths": [
+          "/memories*",
+          "/login*"
+        ]
       }
     ]
   }
