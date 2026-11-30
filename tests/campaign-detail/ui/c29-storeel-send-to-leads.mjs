@@ -1,10 +1,14 @@
 // Chris 29 Nov 2026: "I just sent a storeel to me@cbeckermann.com. It said it was sent, but after you send it, it should
 // take you to the leads window ... SMS does not work that way. It sends the text and shows up in leads." In the real app
-// (App → Campaigns) at 1280 and 390:
-//  A. Campaign page → Send → a Single person → Save & Send → Send Now: the Sent toast as before, then the Leads page with
-//     that person's conversation open (storeel-send answers lead_id; App opens it as a lead notification does).
-//  B. Create Campaign → Save & Send to a Single person: the same, on to Leads with the conversation open.
+// (App → Campaigns) at 1280 and 390. Chris 30 Nov 2026: "It should take you to the leads screen, and show it as a new
+// lead row as pending. We can show it as yellow and then after a few seconds, it converts to white."
+//  A. Campaign page → Send → a Single person → Save & Send → Send Now: the Sent toast as before, then the Leads LIST (no
+//     conversation open) with that person's row in view and yellow; ~4s later it is back to its usual background;
+//     clicking the row still opens the conversation.
+//  B. Create Campaign → Save & Send to a Single person: the same.
 //  C. A send that answers no lead_id (bulk sends, or an older API): stays on the campaign page, green published box shown.
+//  D. The list as filtered doesn't have the lead (GET /leads without lead_id answers none): it is looked up by lead_id
+//     and put at the top, flashing.
 // node tests/campaign-detail/ui/c29-storeel-send-to-leads.mjs   (needs the dev server: CD_BASE, default http://localhost:5361;
 //   CD_SHOTS = screenshot dir). Every API call is answered here and every non-local request is aborted.
 import { mkdirSync } from 'fs';
@@ -54,7 +58,7 @@ const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 
 /** The app with campaign 901 (unpublished). POST /memories makes 902. storeel-send answers `leadId` (null: none;
  *  `omitLeadId`: no lead_id key at all, as an older API). */
-async function open({ width, height }, { leadId = null, omitLeadId = false } = {}) {
+async function open({ width, height }, { leadId = null, omitLeadId = false, hiddenByFilters = false } = {}) {
   const camps = new Map([[901, { ...base(901, 'Thomas Jeeps Inventory', 'thomas-jeeps'), published: 0, published_url: null }]]);
   const state = { camps, creates: [], sendBodies: [], leadsQueries: [], messageLoads: [] };
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', locale: 'en-US', hasTouch: width < 1024, isMobile: width < 1024 });
@@ -120,7 +124,8 @@ async function open({ width, height }, { leadId = null, omitLeadId = false } = {
     }
     if (p === '/leads' && m === 'GET') {
       state.leadsQueries.push(url.search);
-      const leads = leadId ? [leadRow(leadId)] : [];
+      // hiddenByFilters: only the by-id lookup (lead_id=) finds it.
+      const leads = leadId && (!hiddenByFilters || url.searchParams.get('lead_id') === String(leadId)) ? [leadRow(leadId)] : [];
       return route.fulfill({ json: { total: leads.length, status_counts: {}, messages_total: leads.length, tab_counts: { open: leads.length, closed: 0 }, leads, team_leads: null, meta: { total_pages: 1 } } });
     }
     if (p === '/leads/unread-count') return route.fulfill({ json: { total_unread_messages: 0, total_unread_comments: 0, total_unread: 0 } });
@@ -184,16 +189,41 @@ async function sendNow(page, dialog) {
   await confirm.getByRole('button', { name: 'Send Now' }).click();
 }
 
-/** On the Leads page with lead `id`'s conversation open (its outbound bubble with the Storeel's text). */
-async function expectConversationOpen(page, state, id, tag) {
+const AMBER_100 = 'rgb(254, 243, 199)';
+const rowOf = (page, id) => page.locator(`[data-lead-row="${id}"]`).filter({ visible: true }).first();
+const bgOf = (loc) => loc.evaluate((el) => getComputedStyle(el).backgroundColor).catch(() => '');
+const inViewport = (loc) => loc.evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }).catch(() => false);
+const conversationBubble = (page) => page.locator('[data-outbound-bubble]').filter({ visible: true, hasText: 'Come see our spring open house.' }).first();
+
+/** On the Leads LIST with lead `id`'s row in view and flashing yellow, then (after ~4s) back to its usual background;
+ *  clicking it opens the conversation as usual. `shot` names the yellow / white screenshots (null: none). */
+async function expectRowFlash(page, state, id, tag, shot) {
   await page.waitForURL(/\/leads(\?|$)/, { timeout: 10000 }).catch(() => {});
   expect(new URL(page.url()).pathname === '/leads', `${tag}: on the Leads page (${page.url()})`);
-  const bubble = page.locator('[data-outbound-bubble]').filter({ visible: true, hasText: 'Come see our spring open house.' }).first();
-  await bubble.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-  expect(await bubble.isVisible().catch(() => false), `${tag}: the person's conversation is open (the Storeel in the thread)`);
-  expect(state.messageLoads.includes(id), `${tag}: lead ${id}'s thread was loaded (${JSON.stringify(state.messageLoads)})`);
-  expect(await page.getByText('me@cbeckermann.example').filter({ visible: true }).count() > 0, `${tag}: the lead's email shows`);
+  const row = rowOf(page, id);
+  await row.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+  expect(await row.isVisible().catch(() => false), `${tag}: the lead's row is in the list`);
+  const seenAt = Date.now();
+  expect(await row.getAttribute('data-flash').catch(() => null) === 'on', `${tag}: the row is marked just added`);
+  await page.waitForTimeout(400);
+  const yellow = await bgOf(row);
+  expect(yellow === AMBER_100, `${tag}: the row is yellow (${yellow})`);
+  expect(await inViewport(row), `${tag}: the row is scrolled into view`);
+  expect(!(await conversationBubble(page).isVisible().catch(() => false)) && !state.messageLoads.includes(id), `${tag}: the conversation is NOT opened (${JSON.stringify(state.messageLoads)})`);
+  // The desktop table shows the phone (Phone / Email share a column at this width), the phone card both.
+  const rowText = (await row.innerText().catch(() => '')).replace(/\s+/g, ' ');
+  expect(/Come see our spring open house\./.test(rowText) && /416|cbeckermann/.test(rowText), `${tag}: the row shows the person and the Storeel (${rowText.slice(0, 120)})`);
   expect(await noHorizontalScroll(page), `${tag}: no horizontal page scroll`);
+  if (shot) await page.screenshot({ path: `${OUT}/${shot}-yellow.png` });
+  await page.waitForTimeout(Math.max(0, 4300 - (Date.now() - seenAt)));
+  const after = await bgOf(row);
+  const mark = await row.getAttribute('data-flash').catch(() => 'x');
+  expect(mark === null, `${tag}: the just-added mark is gone ~4.3s after the row showed (${mark}, ${Date.now() - seenAt}ms)`);
+  expect(after === 'rgba(0, 0, 0, 0)' || after === 'rgb(255, 255, 255)', `${tag}: the row faded back to white (${after})`);
+  if (shot) await page.screenshot({ path: `${OUT}/${shot}-white.png` });
+  await row.click();
+  await conversationBubble(page).waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+  expect(await conversationBubble(page).isVisible().catch(() => false) && state.messageLoads.includes(id), `${tag}: clicking the row opens the conversation`);
 }
 
 try {
@@ -210,9 +240,7 @@ try {
       expect(await toastShown(page, 'Your campaign is now published (Public).'), `${tag} A: the Sent toast is shown as before`);
       expect(state.sendBodies.length === 1 && state.sendBodies[0].id === 901, `${tag} A: one storeel-send for campaign 901`);
       expect(!(await edit(page).count()), `${tag} A: the stepper closed`);
-      await expectConversationOpen(page, state, 2700, `${tag} A`);
-      await page.waitForTimeout(600);
-      await page.screenshot({ path: `${OUT}/${tag}-A2-leads-conversation-open.png` });
+      await expectRowFlash(page, state, 2700, `${tag} A`, `${tag}-A2-leads-row`);
       await context.close();
     }
 
@@ -226,9 +254,7 @@ try {
       expect(await toastShown(page, 'Your campaign is now published (Public).'), `${tag} B: the Sent toast is shown as before`);
       expect(state.creates.length === 1 && state.sendBodies.length === 1 && state.sendBodies[0].id === 902, `${tag} B: created 902 and sent it once`);
       expect(!(await page.getByRole('dialog', { name: 'Create Campaign' }).count()), `${tag} B: Create Campaign closed`);
-      await expectConversationOpen(page, state, 2701, `${tag} B`);
-      await page.waitForTimeout(600);
-      await page.screenshot({ path: `${OUT}/${tag}-B-create-send-leads-conversation-open.png` });
+      await expectRowFlash(page, state, 2701, `${tag} B`, null);
       await context.close();
     }
 
@@ -246,6 +272,21 @@ try {
       expect(await box.isVisible().catch(() => false), `${tag} C ${label}: the green "Published Campaign" box shows on the campaign page`);
       expect(state.messageLoads.length === 0, `${tag} C ${label}: no lead thread opened`);
       if (label === 'null') await page.screenshot({ path: `${OUT}/${tag}-C-no-lead-id-stays-on-campaign.png` });
+      await context.close();
+    }
+
+    // ── D. The filtered list lacks the lead: looked up by lead_id, put at the top, flashing ──
+    {
+      const { page, context, state } = await open({ width, height }, { leadId: 2702, hiddenByFilters: true });
+      const dialog = await openCampaignSend(page);
+      await fillPerson(page, dialog);
+      await sendNow(page, dialog);
+      await page.waitForURL(/\/leads(\?|$)/, { timeout: 10000 }).catch(() => {});
+      const row = rowOf(page, 2702);
+      await row.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+      expect(await row.isVisible().catch(() => false), `${tag} D: the row is put in the list`);
+      expect(state.leadsQueries.some((q) => q.includes('lead_id=2702')), `${tag} D: looked up by lead_id (${JSON.stringify(state.leadsQueries)})`);
+      expect(await row.getAttribute('data-flash').catch(() => null) === 'on', `${tag} D: it flashes`);
       await context.close();
     }
   }

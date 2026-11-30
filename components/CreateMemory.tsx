@@ -3272,8 +3272,8 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     const id = flowCampaignRef.current?.id;
     if (id) onCampaignSaved?.(id);
     handleModalClose();
-    // A Single person send: on to that person's conversation in Leads (Chris, 29 Nov 2026), as a text from
-    // "+ Send Message" shows up there. Bulk sends (and an older API, with no lead_id) stay here.
+    // A Single person send: on to the Leads list, that person's row flashing yellow as just added (Chris, 29 + 30 Nov
+    // 2026), as a text from "+ Send Message" shows up there. Bulk sends (and an older API, with no lead_id) stay here.
     const leadId = leadToOpen(summary);
     if (leadId !== null) requestOpenLead(leadId);
   };

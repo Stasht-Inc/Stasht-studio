@@ -220,7 +220,15 @@ interface LeadsTabProps {
   // Why it may be gone, from the notification (e.g. "accepted by Sam").
   openLeadHint?: string | null;
   onOpenLeadHandled?: () => void;
+  // Show this lead's row in the list, flashing yellow as just added (a Storeel just sent to a Single person, Chris
+  // 30 Nov 2026). Handled once the fresh list arrives; cleared through onFlashLeadHandled.
+  flashLeadId?: number | null;
+  onFlashLeadHandled?: () => void;
 }
+
+// The just-added row: yellow for FLASH_HOLD_MS, then a FLASH_FADE_MS fade to its usual background.
+const FLASH_HOLD_MS = 3000;
+const FLASH_FADE_MS = 1000;
 
 // One summary-card row above the sub-tab content, scoped to whichever
 // sub-tab (Groups / My Conversations) is currently active. Lists has its own row.
@@ -243,7 +251,7 @@ function SummaryCardRow({ cards }: { cards: SummaryCardData[] }) {
   );
 }
 
-export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, onLeadsRefreshed, onFilterChange, onCommentaryJump, selectedGroupId, onGroupSelect, selectedConversationId, onConversationSelect, unreadBreakdown, onViewStoreelReport, openLeadId, openLeadHint, onOpenLeadHandled }: LeadsTabProps) {
+export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, onLeadsRefreshed, onFilterChange, onCommentaryJump, selectedGroupId, onGroupSelect, selectedConversationId, onConversationSelect, unreadBreakdown, onViewStoreelReport, openLeadId, openLeadHint, onOpenLeadHandled, flashLeadId, onFlashLeadHandled }: LeadsTabProps) {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -265,6 +273,21 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
   // The lead link already being handled (see fetchLeads).
   const handledLeadLink = useRef<number | null>(null);
   openLeadIdRef.current = openLeadId ?? null;
+  // The lead whose row should flash (see the flashLeadId effect below); read by fetchLeads, like openLeadIdRef.
+  const flashLeadIdRef = useRef<number | null>(null);
+  const handledFlash = useRef<number | null>(null);
+  flashLeadIdRef.current = flashLeadId ?? null;
+  const [flash, setFlash] = useState<{ id: number; fading: boolean } | null>(null);
+  const flashTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const startFlash = (id: number) => {
+    flashTimers.current.forEach(clearTimeout);
+    setFlash({ id, fading: false });
+    flashTimers.current = [
+      setTimeout(() => setFlash((f) => (f && f.id === id ? { id, fading: true } : f)), FLASH_HOLD_MS),
+      setTimeout(() => setFlash((f) => (f && f.id === id ? null : f)), FLASH_HOLD_MS + FLASH_FADE_MS),
+    ];
+  };
+  useEffect(() => () => flashTimers.current.forEach(clearTimeout), []);
   const [timeFilter, setTimeFilter] = useState<'all' | 'daily' | 'weekly' | 'monthly' | 'annually'>('all');
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -698,6 +721,24 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
           }
           onOpenLeadHandled?.();
         }
+        const flashWanted = flashLeadIdRef.current;
+        // As for a lead link: only the first list load after the send handles it.
+        if (flashWanted && flashWanted !== handledFlash.current) {
+          handledFlash.current = flashWanted;
+          let shown = freshLeads.some((l) => l.id === flashWanted);
+          if (!shown) {
+            // The filters, sort or page hide it: look it up by id and put it at the top, so the cue is always seen.
+            const found = await leadsAPI.getLeads({ leadId: flashWanted })
+              .then((r) => (r.success ? (r.data?.leads ?? []).find((l) => l?.id === flashWanted) : undefined))
+              .catch(() => undefined);
+            if (found && seq === leadsReqSeq.current) {
+              setLeads((prev) => [found, ...prev.filter((l) => l.id !== found.id)]);
+              shown = true;
+            }
+          }
+          if (shown) startFlash(flashWanted);
+          onFlashLeadHandled?.();
+        }
       } else {
         setError(res.error || 'Failed to load leads');
       }
@@ -941,6 +982,24 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
       onOpenLeadHandled?.();
     }
   }, [openLeadId]);
+
+  // A lead to show as just added: on the Leads sub-view's Open tab (LeadsPage fetches the list afresh, and fetchLeads
+  // starts the flash once the row is in it).
+  useEffect(() => {
+    if (!flashLeadId) return;
+    handledFlash.current = null;
+    setLeadsView('leads');
+    if (showClosed) handleTabChange(false);
+  }, [flashLeadId]);
+  // Bring the flashing row into view (the table on desktop, the card on phones: whichever is displayed).
+  useEffect(() => {
+    if (!flash || flash.fading) return;
+    const raf = requestAnimationFrame(() => {
+      const rows = Array.from(document.querySelectorAll<HTMLElement>(`[data-lead-row="${flash.id}"]`));
+      rows.find((el) => el.getClientRects().length > 0)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [flash?.id, flash?.fading]);
 
   // Both return whether it worked, so the confirmation dialog can stay open on failure.
   const handleDeleteLead = async (leadId: number): Promise<boolean> => {
@@ -1794,6 +1853,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
             </>
           }
           selectedLeadId={selectedLead?.id ?? null}
+          flash={flash}
           isClosedTab={showClosed}
           onSelect={(lead) => onLeadSelect(lead)}
           onArchive={(lead) => (showClosed ? handleArchiveLead(lead.id) : setConfirming({ kind: 'close', lead }))}

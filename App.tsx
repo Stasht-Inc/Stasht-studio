@@ -1286,15 +1286,20 @@ function MainApp() {
     setPendingLeadHint(hint ?? null);
     handleNavigation('leads');
   }, [handleNavigation]);
-  // A Storeel sent to a Single person: Create Campaign asks to open that lead's conversation (Chris, 29 Nov 2026).
+  // A Storeel sent to a Single person: Create Campaign asks to show that lead on the Leads list, its row flashing
+  // yellow as just added (Chris, 30 Nov 2026; it opened the conversation before). Consumed (and cleared) by LeadsPage.
+  const [pendingFlashLeadId, setPendingFlashLeadId] = useState<number | null>(null);
   useEffect(() => {
     const onOpenLeadRequest = (e: Event) => {
       const id = Number((e as CustomEvent<{ leadId?: number }>).detail?.leadId);
-      if (Number.isInteger(id) && id > 0) handleOpenLead(id);
+      if (Number.isInteger(id) && id > 0) {
+        setPendingFlashLeadId(id);
+        handleNavigation('leads');
+      }
     };
     window.addEventListener(OPEN_LEAD_EVENT, onOpenLeadRequest);
     return () => window.removeEventListener(OPEN_LEAD_EVENT, onOpenLeadRequest);
-  }, [handleOpenLead]);
+  }, [handleNavigation]);
   // Phone "+" menu → Send Message: opens the Leads page's Send Message dialog.
   // Consumed (and cleared) by LeadsPage, like pendingLeadId above.
   const [pendingSendMessage, setPendingSendMessage] = useState(false);
@@ -4198,7 +4203,7 @@ function MainApp() {
     }
 
     if (currentPage === "leads") {
-      return <LeadsPage openConversationLeadId={pendingConversationLeadId} onConversationOpened={() => setPendingConversationLeadId(null)} openLeadId={pendingLeadId} openLeadHint={pendingLeadHint} onLeadOpened={() => setPendingLeadId(null)} openSendMessage={pendingSendMessage} onSendMessageOpened={() => setPendingSendMessage(false)} onNavigate={handleNavigation} onViewStoreelReport={handleViewStoreelReport} />;
+      return <LeadsPage openConversationLeadId={pendingConversationLeadId} onConversationOpened={() => setPendingConversationLeadId(null)} openLeadId={pendingLeadId} openLeadHint={pendingLeadHint} onLeadOpened={() => setPendingLeadId(null)} openSendMessage={pendingSendMessage} onSendMessageOpened={() => setPendingSendMessage(false)} flashLeadId={pendingFlashLeadId} onFlashLeadHandled={() => setPendingFlashLeadId(null)} onNavigate={handleNavigation} onViewStoreelReport={handleViewStoreelReport} />;
     }
 
     if (currentPage === "users") {

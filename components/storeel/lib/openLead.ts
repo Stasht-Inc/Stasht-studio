@@ -2,14 +2,15 @@
 // leads window ... SMS does not work that way. It sends the text and shows up in leads. So this should work the same
 // way?"). The web API assigns the person's lead to the sender and answers its id (storeel-send `lead_id`); Create
 // Campaign can be opened from the Campaigns page, the Sidebar or a campaign page, so, as for requestOpenCampaign, it
-// asks App by event, and App opens that lead's conversation on the Leads page (handleOpenLead, as a lead notification
-// does).
+// asks App by event, and App goes to the Leads list with that lead's row flashing yellow as just added (Chris, 30 Nov
+// 2026: "show it as a new lead row as pending ... yellow and then after a few seconds, it converts to white"; it opened
+// the conversation before). Clicking the row opens the conversation as usual.
 import type { StoreelSendSummary } from './storeelSend';
 
 export const OPEN_LEAD_EVENT = 'stasht-open-lead';
 
 /**
- * The lead to open after a send: only a Single person send's (the API answers lead_id for those alone). All leads,
+ * The lead to show after a send: only a Single person send's (the API answers lead_id for those alone). All leads,
  * Lead groups and Lists sends answer none, and an older API sends no lead_id at all: then Studio stays where it is.
  */
 export function leadToOpen(summary: Pick<StoreelSendSummary, 'lead_id'> | null | undefined): number | null {

@@ -129,7 +129,7 @@ export interface StoreelSendSummary {
    *  2026). Absent from older APIs: the toast then names no mode. */
   published?: number;
   publish_switched?: boolean;
-  /** A Single person send's lead (Chris 29 Nov 2026: assigned to the sender), which Studio opens in Leads after Send;
+  /** A Single person send's lead (Chris 29 Nov 2026: assigned to the sender), which Studio shows (flashing) on the Leads list after Send;
    *  null for All leads / Lead groups / Lists sends, absent from older APIs (Studio then stays put). */
   lead_id?: number | null;
   texts_wait_until: string | null;
