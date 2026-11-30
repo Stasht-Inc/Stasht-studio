@@ -383,6 +383,9 @@ function WidgetMoveRows({ onMoveUp, onMoveDown }: { onMoveUp?: () => void; onMov
 function CTAWidgetCard({ widget, cardRef, isActive, onEdit, onDelete, onMoveUp, onMoveDown, onDuplicate, memoryId, onRequestMoment }: {
   widget: CtaWidget;
   cardRef?: (el: HTMLDivElement | null) => void;
+  /** It is the timeline's active item (scrolled into the active band, or its nav entry picked). Marked (data-active)
+   *  only: the card never draws a purple outline (Chris 30 Nov 2026, "again with this purple outline when you add a
+   *  button": a just-added Button lands in the active band; 22 Nov the same ring came off the in-card product button). */
   isActive?: boolean;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -419,7 +422,8 @@ function CTAWidgetCard({ widget, cardRef, isActive, onEdit, onDelete, onMoveUp, 
     <div
       ref={cardRef}
       data-cta-widget-id={widget.id}
-      className={`relative rounded-2xl bg-white p-6 flex flex-col items-center text-center gap-4 ${isActive ? 'border-2 border-[#6C60FF]' : 'border border-gray-100'}`}
+      data-active={isActive ? 'true' : undefined}
+      className="relative rounded-2xl bg-white p-6 flex flex-col items-center text-center gap-4 border border-gray-100"
     >
       {(onEdit || onDelete || onMoveUp || onMoveDown) && (
         <div className="absolute top-2 right-2 z-10">
