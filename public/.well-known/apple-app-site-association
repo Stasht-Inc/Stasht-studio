@@ -15,6 +15,12 @@
           "/memories*",
           "/login*"
         ]
+      },
+      {
+        "appID": "C5MPUTXW8F.com.stasht.app2027",
+        "paths": [
+          "/published-memory/*"
+        ]
       }
     ]
   }
