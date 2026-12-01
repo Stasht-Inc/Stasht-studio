@@ -51,7 +51,7 @@ import { campaignGridHidesCatalogue } from '../utils/products';
 import NewslettersView from "../components/newsletters/NewslettersView";
 import SegmentedSwitch from "../components/newsletters/SegmentedSwitch";
 import { useNewsletterCount } from "../components/newsletters/hooks/useNewsletterCount";
-import { CAMPAIGNS_VIEW_OPTIONS, OPEN_NEWSLETTER_DRAFT_EVENT, OPEN_NEWSLETTER_RESULTS_EVENT, campaignsViewForPlan, readCampaignsView, takePendingNewsletterHighlight, takePendingNewsletterResults, writeCampaignsView, type CampaignsView } from "../components/newsletters/lib/campaignsView";
+import { CAMPAIGNS_VIEW_OPTIONS, OPEN_NEWSLETTER_DRAFT_EVENT, OPEN_NEWSLETTER_EDITOR_EVENT, OPEN_NEWSLETTER_RESULTS_EVENT, campaignsViewForPlan, readCampaignsView, takePendingNewsletterEditor, takePendingNewsletterHighlight, takePendingNewsletterResults, writeCampaignsView, type CampaignsView } from "../components/newsletters/lib/campaignsView";
 import { campaignTypeForView, initialCampaignType, needsCategoryFirst, type CampaignType } from "../components/newsletters/lib/campaignType";
 import { useIsStarterPlan } from "../hooks/usePlan";
 import useCanSelfUpgrade from "../hooks/useCanSelfUpgrade";
@@ -493,6 +493,32 @@ function MemoriesPageContent({
   const [photosForCreate, setPhotosForCreate] = useState<File[] | null>(null);
   const proxyInputRef = useRef<HTMLInputElement>(null);
   const [selectedCategoryForCreate, setSelectedCategoryForCreate] = useState<string | undefined>(undefined);
+  // Alvin made campaigns (Alvin v2 alvin-action-done): reload the Campaigns grid.
+  const refreshMemoriesRef = useRef(onRefreshMemories);
+  refreshMemoriesRef.current = onRefreshMemories;
+  useEffect(() => {
+    const onDone = (e: Event) => {
+      const kind = (e as CustomEvent<{ result?: { kind?: string } | null }>).detail?.result?.kind;
+      if (kind === 'campaign' || kind === 'campaigns') void refreshMemoriesRef.current?.();
+    };
+    window.addEventListener('alvin-action-done', onDone);
+    return () => window.removeEventListener('alvin-action-done', onDone);
+  }, []);
+  // Alvin's "Open draft" (Alvin v2): Campaigns › Newsletters with that draft open in the composer.
+  useEffect(() => {
+    const takeRequest = () => {
+      const id = takePendingNewsletterEditor();
+      if (id === null) return;
+      setCampaignsView('newsletters');
+      setEditNewsletterId(id);
+      setSelectedCategoryForCreate(undefined);
+      setCreateOpensOn('newsletter');
+      setShowCreateMemory(true);
+    };
+    takeRequest();
+    window.addEventListener(OPEN_NEWSLETTER_EDITOR_EVENT, takeRequest);
+    return () => window.removeEventListener(OPEN_NEWSLETTER_EDITOR_EVENT, takeRequest);
+  }, [setCampaignsView]);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [memoryToDelete, setMemoryToDelete] = useState<any>(null);
   const [showPublishModal, setShowPublishModal] = useState(false);

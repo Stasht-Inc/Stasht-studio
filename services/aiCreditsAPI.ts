@@ -85,10 +85,10 @@ export type UsageOperationType = 'ai_captions' | 'ai_memory_wizard' | 'ai_widget
 
 export const OPERATION_TYPE_LABELS: Record<string, string> = {
   ai_captions: 'AI Captions',
-  ai_memory_wizard: 'Campaign Wizard',
+  ai_memory_wizard: 'Campaign Wizard', // old rows keep their label (Alvin v2 replaced the wizard with Alvin AI actions)
   ai_widget_reply: 'Front Desk AI reply', // the website widget's after-hours AI (spec 2026-09-29 part 2 §4.4)
   ai_alvin_file: 'Alvin AI · file', // Alvin read files dropped into the chat
-  ai_alvin_action: 'Alvin AI', // Alvin did something after the person confirmed it
+  ai_alvin_action: 'Alvin AI action', // Alvin did something after the person confirmed it (2 credits)
 };
 
 export function operationTypeLabel(type: string): string {

@@ -120,6 +120,25 @@ export function takePendingNewsletterHighlight(): number | null {
   return id;
 }
 
+/** Fired (with the newsletter id as detail) to open one draft in the composer (Alvin's "Open draft", Alvin v2). */
+export const OPEN_NEWSLETTER_EDITOR_EVENT = 'stasht-open-newsletter-editor';
+
+let pendingEditorId: number | null = null;
+
+/** Go to Campaigns › Newsletters and open this draft in the composer. The id waits until the page takes it. */
+export function openNewsletterEditor(id: number): void {
+  pendingEditorId = id;
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('app-navigate', { detail: 'memories' }));
+  window.dispatchEvent(new CustomEvent(OPEN_NEWSLETTER_EDITOR_EVENT, { detail: id }));
+}
+
+export function takePendingNewsletterEditor(): number | null {
+  const id = pendingEditorId;
+  pendingEditorId = null;
+  return id;
+}
+
 /** The highlighted newsletter first, the rest in the API's order (the same array when there is nothing to move). */
 export function withHighlightFirst<T extends { id: number }>(rows: T[], id: number | null): T[] {
   if (id === null) return rows;

@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { alvinAPI, type AlvinMessage, type AlvinPageLink, type AlvinSendResult } from '../../services/alvinAPI';
+import { alvinAPI, type AlvinActionCard as AlvinCard, type AlvinLiveStep, type AlvinMessage, type AlvinPageLink, type AlvinSendResult } from '../../services/alvinAPI';
 import AlvinMessageText from './AlvinMessageText';
 import AlvinActionCard from './AlvinActionCard';
-import { refreshAlvinStatus, type AlvinSetupStep } from './useAlvinEnabled';
+import { AlvinThinking, AlvinThoughtLine } from './AlvinThinking';
+import { upsertStep } from '../../services/alvinStream';
+import { refreshAlvinStatus, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
 import { ACCEPT, DropOverlay, PendingFile, SentFile, attachmentInfo, fileProblem, isImageFile, shrinkImage } from './alvinFiles';
 import { HEIC_CONVERT_FAILED, prepareImagesForUpload } from '../../utils/uploadFiles';
+import { announceNewslettersChanged } from '../newsletters/lib/campaignsView';
+import { announceProductsChanged } from '../../hooks/useProductsStatus';
+import { recheckMemoryLimit } from '../../hooks/useMemoryLimit';
 
 // Alvin AI chat panel — Figma "Alvin AI help" › AlvinAIPanel (node 14397:15290), 380 × 779.
 // The user bubble, typing dots and error notes are not in the Figma frame; they follow Chris's
@@ -23,7 +28,16 @@ const DEFAULT_SUGGESTIONS = [
 ];
 
 // A note from Alvin that only lives in this browser (network errors, the daily limit).
-type ChatItem = AlvinMessage & { local?: boolean; pending?: boolean };
+// doneFor: the "done" message of a card confirmed here — its steps show on the card ("Done in N sec"), not here.
+type ChatItem = AlvinMessage & { local?: boolean; pending?: boolean; doneFor?: string };
+
+// A stream that broke before its result (review #2): the server may still be answering (it saves the question first).
+// Re-read the chat at about 3, 9, 21 and 30 s; the person can also press "Check again". Nothing is ever re-sent.
+const RECHECK_DELAYS = [3000, 6000, 12000, 9000];
+
+// The question being recovered: its error note, the server messages known before it was sent, and what was put back in
+// the composer (cleared again only if it's still untouched when the answer shows up).
+type Recovery = { noteId: string; tempId: string; known: Set<string>; draft: string | null; files: File[]; tries: number; timer: number | null };
 
 // "08:50 AM", as in the design.
 function timeLabel(iso: string | null | undefined): string {
@@ -87,11 +101,12 @@ function UserAvatar({ user }: { user?: any }) {
   );
 }
 
-function AlvinBubble({ children, time, after }: { children: React.ReactNode; time?: string; after?: React.ReactNode }) {
+function AlvinBubble({ children, time, after, before }: { children: React.ReactNode; time?: string; after?: React.ReactNode; before?: React.ReactNode }) {
   return (
     <div className="flex gap-[10.5px] items-start w-full">
       <AlvinAvatar size={28} />
       <div className="flex flex-col items-start min-w-0 flex-1">
+        {before && <div className="pb-[4px] max-w-full">{before}</div>}
         <div className="bg-[#f4f3ff] px-[14px] py-[10.5px] rounded-[14px] rounded-tl-[4.75px] max-w-[275px] text-[#1e2939] text-[12.25px] leading-[19.906px] tracking-[-0.018px] break-words">
           {children}
         </div>
@@ -123,19 +138,15 @@ function UserBubble({ message, time, user, previews }: { message: ChatItem; time
   );
 }
 
-function TypingDots() {
+// Replaces the old typing dots: Alvin's avatar + the live "Thinking…" block.
+function ThinkingRow({ startedAt, steps }: { startedAt: number; steps: AlvinLiveStep[] }) {
   return (
-    <AlvinBubble>
-      <span className="flex items-center gap-[4px] h-[19.906px]" role="status" aria-label="Alvin is typing">
-        {[0, 150, 300].map((delay) => (
-          <span
-            key={delay}
-            className="size-[6px] rounded-full bg-[#a29bff] animate-bounce motion-reduce:animate-none"
-            style={{ animationDelay: `${delay}ms` }}
-          />
-        ))}
-      </span>
-    </AlvinBubble>
+    <div className="flex gap-[10.5px] items-start w-full">
+      <AlvinAvatar size={28} />
+      <div className="min-w-0 flex-1 max-w-[290px] pt-[5px]">
+        <AlvinThinking label="Thinking…" startedAt={startedAt} steps={steps} />
+      </div>
+    </div>
   );
 }
 
@@ -147,6 +158,8 @@ export default function AlvinPanel({
   ask,
   onAsked,
   setup = [],
+  context = null,
+  onContextChange,
 }: {
   open: boolean;
   onClose: () => void;
@@ -157,18 +170,27 @@ export default function AlvinPanel({
   onAsked?: () => void;
   // The account's "Getting started" checklist (web API AlvinSetup), shown in an empty chat.
   setup?: AlvinSetupStep[];
+  // The campaign / newsletter / product Alvin is working on (sent with every message); × clears it.
+  context?: AlvinContext | null;
+  onContextChange?: (context: AlvinContext | null) => void;
 }) {
   const [messages, setMessages] = useState<ChatItem[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>(DEFAULT_SUGGESTIONS);
   const [suggestionsByPage, setSuggestionsByPage] = useState<Record<string, string[]>>({});
   const [loaded, setLoaded] = useState(false);
   const [sending, setSending] = useState(false);
+  // The live steps of the question being answered (null while not sending).
+  const [thinking, setThinking] = useState<{ startedAt: number; steps: AlvinLiveStep[] } | null>(null);
   const [draft, setDraft] = useState('');
   const [greetingTime, setGreetingTime] = useState(() => timeLabel(null));
   const [pending, setPending] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
   // Image previews for questions sent from this browser (the server doesn't keep the files).
   const [previews, setPreviews] = useState<Record<string, string[]>>({});
+  // Name + chips for the "Working on" strip (GET /alvin/context). Chips show until the first message about it.
+  const [contextInfo, setContextInfo] = useState<{ key: string; name: string; suggestions: string[] } | null>(null);
+  const [contextSent, setContextSent] = useState(0);
+  const contextKey = context ? `${context.type}:${context.id}` : '';
   const dragDepth = useRef(0);
   const previewsRef = useRef(previews);
   previewsRef.current = previews;
@@ -177,6 +199,24 @@ export default function AlvinPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const recoveryRef = useRef<Recovery | null>(null);
+  // The error note showing "Check again", and whether a re-read is under way.
+  const [recovering, setRecovering] = useState<{ noteId: string; checking: boolean } | null>(null);
+  const cardTimer = useRef<number | null>(null);
+
+  const stopRecovery = useCallback(() => {
+    const r = recoveryRef.current;
+    if (r?.timer) window.clearTimeout(r.timer);
+    recoveryRef.current = null;
+    setRecovering(null);
+  }, []);
+  useEffect(
+    () => () => {
+      if (recoveryRef.current?.timer) window.clearTimeout(recoveryRef.current.timer);
+      if (cardTimer.current) window.clearTimeout(cardTimer.current);
+    },
+    [],
+  );
 
   // Load the saved chat the first time the panel opens.
   useEffect(() => {
@@ -201,6 +241,31 @@ export default function AlvinPanel({
       cancelled = true;
     };
   }, [open, loaded]);
+
+  // A new context: show its name at once when known, then fetch the name (if missing) and its chips.
+  // Not found / not allowed (404) → drop the context (even when a name was passed), as the server does.
+  useEffect(() => {
+    if (!context) {
+      setContextInfo(null);
+      return;
+    }
+    const key = `${context.type}:${context.id}`;
+    setContextSent(0);
+    setContextInfo(context.name ? { key, name: context.name, suggestions: [] } : null);
+    let live = true;
+    alvinAPI.getContext(context.type, context.id).then((info) => {
+      if (!live) return;
+      if (info === 'not_found') {
+        setContextInfo(null);
+        onContextChange?.(null);
+      } else if (info) setContextInfo({ key, name: info.name || context.name || '', suggestions: info.suggestions });
+      else if (!context.name) onContextChange?.(null);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contextKey]);
 
   // Keep the newest message in view; focus the box when the panel opens.
   useEffect(() => {
@@ -237,6 +302,70 @@ export default function AlvinPanel({
       { id: `note-${Date.now()}`, role: 'assistant', body, meta: { failed: true, links }, created_at: new Date().toISOString(), local: true },
     ]);
 
+  // Read the saved chat again (a card's confirm stream broke): show it when it has something this browser doesn't —
+  // otherwise keep what's on screen.
+  const resync = useCallback(async () => {
+    const conv = await alvinAPI.getConversation();
+    if (!conv) return null;
+    setMessages((prev) => {
+      const known = new Set(prev.filter((m) => !m.local && !m.pending).map((m) => String(m.id)));
+      const changed = conv.messages.some((m) => !known.has(String(m.id)) || m.meta?.action?.status !== prev.find((p) => String(p.id) === String(m.id))?.meta?.action?.status);
+      return changed ? conv.messages : prev;
+    });
+    return conv;
+  }, []);
+
+  // A confirm whose stream broke: show the card's saved state now, then re-read until it has finished (done,
+  // cancelled, or a new state that isn't "running"), at the same 3/9/21/30 s as a question. Never confirms again.
+  const recoverCard = useCallback(
+    (cardId: string, statusBefore: string) => {
+      if (cardTimer.current) window.clearTimeout(cardTimer.current);
+      let tries = 0;
+      const check = async () => {
+        cardTimer.current = null;
+        const conv = await resync();
+        const status = (conv?.messages.find((m) => String(m.id) === cardId)?.meta?.action as AlvinCard | undefined)?.status;
+        const finished = status === 'done' || status === 'cancelled' || (status !== undefined && status !== 'running' && status !== statusBefore);
+        if (!finished && tries < RECHECK_DELAYS.length) cardTimer.current = window.setTimeout(() => void check(), RECHECK_DELAYS[tries++]);
+      };
+      void check();
+    },
+    [resync],
+  );
+
+  // One re-read for a question whose stream broke: done only when the saved chat has an ANSWER after that question.
+  // Until then the error note (with "Check again") and the person's draft / files stay.
+  const checkAnswer = useCallback(async () => {
+    const r = recoveryRef.current;
+    if (!r) return;
+    if (r.timer) {
+      window.clearTimeout(r.timer);
+      r.timer = null;
+    }
+    setRecovering({ noteId: r.noteId, checking: true });
+    const conv = await alvinAPI.getConversation();
+    if (recoveryRef.current !== r) return; // a newer question, Start over, or another check took over
+    const msgs = conv?.messages ?? [];
+    let qi = -1;
+    msgs.forEach((m, i) => {
+      if (m.role === 'user' && !r.known.has(String(m.id))) qi = i;
+    });
+    const answered = qi !== -1 && msgs.slice(qi + 1).some((m) => m.role === 'assistant');
+    if (conv && answered) {
+      recoveryRef.current = null;
+      setRecovering(null);
+      const questionId = String(msgs[qi].id);
+      setPreviews((prev) => (prev[r.tempId] ? { ...prev, [questionId]: prev[r.tempId] } : prev));
+      setMessages(conv.messages);
+      if (r.draft !== null) setDraft((d) => (d === r.draft ? '' : d));
+      if (r.files.length) setPending((p) => (p.length === r.files.length && p.every((f, i) => f === r.files[i]) ? [] : p));
+      refreshAlvinStatus();
+      return;
+    }
+    setRecovering({ noteId: r.noteId, checking: false });
+    if (r.tries < RECHECK_DELAYS.length) r.timer = window.setTimeout(() => void checkAnswer(), RECHECK_DELAYS[r.tries++]);
+  }, []);
+
   const send = useCallback(
     async (raw: string, files: File[] = [], fromOutside = false) => {
       const text = raw.trim();
@@ -255,6 +384,9 @@ export default function AlvinPanel({
         return;
       }
 
+      stopRecovery();
+      // The server messages on screen before this question (a dropped stream looks for the question after them).
+      const known = new Set(messages.filter((m) => !m.local && !m.pending).map((m) => String(m.id)));
       const tempId = `pending-${Date.now()}`;
       const now = new Date().toISOString();
       const meta = files.length ? { attachments: files.map(attachmentInfo) } : {};
@@ -267,10 +399,26 @@ export default function AlvinPanel({
         setPending([]);
       }
       setSending(true);
+      const startedAt = Date.now();
+      let liveSteps: AlvinLiveStep[] = [];
+      setThinking({ startedAt, steps: [] });
+      const onStep = (step: AlvinLiveStep) => {
+        liveSteps = upsertStep(liveSteps, step);
+        setThinking({ startedAt, steps: liveSteps });
+      };
+      if (context) setContextSent((n) => n + 1);
 
       const result: AlvinSendResult = files.length
-        ? await alvinAPI.sendWithFiles(text, currentPage ?? null, await Promise.all(files.map(shrinkImage)))
-        : await alvinAPI.send(text, currentPage ?? null);
+        ? await alvinAPI.sendWithFiles(text, currentPage ?? null, await Promise.all(files.map(shrinkImage)), context, onStep)
+        : await alvinAPI.send(text, currentPage ?? null, context, onStep);
+      setThinking(null);
+      // An API that streamed steps but didn't save them on the answer: keep what was shown for "Thought for N sec".
+      if (result.ok && result.data && liveSteps.length && !Array.isArray(result.data.answer.meta?.steps)) {
+        result.data.answer = {
+          ...result.data.answer,
+          meta: { ...(result.data.answer.meta ?? {}), steps: liveSteps.map(({ label, detail }) => ({ label, detail })), thought_ms: Date.now() - startedAt },
+        };
+      }
       const failure = result.ok ? null : result.message;
       // Not sent: put the files back so they don't have to be attached again.
       if (!result.ok && files.length) setPending(files);
@@ -292,9 +440,22 @@ export default function AlvinPanel({
       });
       setSending(false);
       if (result.ok) refreshAlvinStatus();
+      // The stream broke before the answer: the question (and answer) may still be saved, maybe later. Keep the note
+      // and put the question back in the box (if it was emptied and is still empty), then re-read with backoff.
+      if (result.dropped) {
+        const putBack = !fromOutside && text !== '';
+        if (putBack) setDraft((d) => (d === '' ? text : d));
+        recoveryRef.current = { noteId: `${tempId}-note`, tempId, known, draft: putBack ? text : null, files, tries: 0, timer: null };
+        void checkAnswer();
+      }
+      // The server names what it worked on (meta.context): keep the strip's name in step.
+      const answered = result.ok ? (result.data?.answer.meta?.context as { type?: string; id?: number | string; name?: string } | undefined) : undefined;
+      if (context && answered?.name && `${answered.type}:${answered.id}` === `${context.type}:${context.id}`) {
+        setContextInfo((prev) => (prev && prev.key === `${context.type}:${context.id}` ? { ...prev, name: answered.name! } : prev));
+      }
       inputRef.current?.focus();
     },
-    [sending, currentPage],
+    [sending, currentPage, context, messages, stopRecovery, checkAnswer],
   );
 
   // A question handed over by the Get Started checklist: ask it once the saved chat has loaded
@@ -360,6 +521,7 @@ export default function AlvinPanel({
 
   const startOver = async () => {
     if (sending) return;
+    stopRecovery();
     if (!(await alvinAPI.startOver())) {
       setMessages((prev) => [
         ...prev,
@@ -387,18 +549,39 @@ export default function AlvinPanel({
   // A confirmation card changed (confirmed, cancelled, details fixed); add Alvin's "done" message.
   const updateCard = (card: AlvinMessage, done?: AlvinMessage) => {
     if (done) refreshAlvinStatus(); // a property/campaign/invite may tick a setup step
+    const action = card.meta?.action as AlvinCard | undefined;
+    if (done && action?.status === 'done') {
+      // The top bar's AI credits number (useMemoryLimit's ai_connects) shows the charge straight away.
+      void recheckMemoryLimit();
+      // The page underneath reloads what Alvin made (campaign timeline, Newsletters, Products, Campaigns).
+      const detail: AlvinActionDone = { type: action.type, result: action.result ?? null };
+      window.dispatchEvent(new CustomEvent('alvin-action-done', { detail }));
+      // Lists that already refresh on their own change events (counts, Newsletters list, product categories).
+      if (action.result?.kind === 'newsletter' || action.type === 'draft_newsletter') announceNewslettersChanged();
+      if (action.result?.kind === 'product' || action.type === 'create_product') announceProductsChanged();
+    }
     setMessages((prev) => {
       const next = prev.map((m) => (String(m.id) === String(card.id) ? card : m));
-      return done && !next.some((m) => String(m.id) === String(done.id)) ? [...next, done] : next;
+      return done && !next.some((m) => String(m.id) === String(done.id)) ? [...next, { ...done, doneFor: String(card.id) }] : next;
     });
   };
+
+  // A done message carries the same steps as its card's meta.action.steps (thinking contract, API clarification): those
+  // show on the card as "Done in N sec", so the done message in the saved chat doesn't repeat them as "Thought for".
+  const traceKey = (m: AlvinMessage) => (m.meta?.action ? '' : JSON.stringify(m.meta?.steps ?? null));
+  const confirmTraces = new Set(
+    messages.map((m) => (m.meta?.action as AlvinCard | undefined)?.steps).filter((st): st is NonNullable<typeof st> => Array.isArray(st) && st.length > 0).map((st) => JSON.stringify(st)),
+  );
 
   const closeOnPhone = () => {
     if (window.matchMedia('(max-width: 767px)').matches) onClose();
   };
   const starterQuestions = (currentPage && suggestionsByPage[currentPage]) || suggestions;
   const canSend = (draft.trim().length > 0 || pending.length > 0) && !sending;
-  const showSuggestions = loaded && messages.length === 0 && !sending;
+  const contextChips = contextInfo && contextInfo.key === contextKey && contextSent === 0 ? contextInfo.suggestions : [];
+  const showContextChips = loaded && !sending && contextChips.length > 0;
+  const showSuggestions = loaded && messages.length === 0 && !sending && !showContextChips;
+  const contextName = contextInfo && contextInfo.key === contextKey ? contextInfo.name : '';
 
   // Portal to <body>: inside the sticky header (its own stacking layer) the panel would sit under
   // the mobile bottom bar whatever its z-index.
@@ -453,6 +636,24 @@ export default function AlvinPanel({
         </div>
       </div>
 
+      {/* What Alvin is working on (Alvin v2 page context) */}
+      {context && contextName && (
+        <div className="flex items-center gap-[8px] px-[17.5px] py-[8px] bg-[#faf9ff] border-b border-[#f0f0f5] shrink-0" data-name="AlvinContextStrip">
+          <span className="flex-1 min-w-0 truncate text-[12px] leading-[17px] text-[#6a7282]">
+            Working on: <span className="font-semibold text-[#1e2939]">{contextName}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onContextChange?.(null)}
+            aria-label="Stop working on this"
+            title="Clear"
+            className="size-[22px] flex items-center justify-center rounded-[6px] text-[#6a7282] hover:bg-[#f0eeff] hover:text-[#1e2939] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff]"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+      )}
+
       {/* Messages */}
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-[14px] py-[17.5px]" aria-live="polite">
         <div className="flex flex-col gap-[14px]">
@@ -464,15 +665,33 @@ export default function AlvinPanel({
               <AlvinBubble
                 key={m.id}
                 time={timeLabel(m.created_at)}
+                before={!m.local && !m.doneFor && Array.isArray(m.meta?.steps) && !confirmTraces.has(traceKey(m)) ? <AlvinThoughtLine verb="Thought for" ms={m.meta.thought_ms} steps={m.meta.steps} /> : null}
                 after={
                   <>
                     {m.meta?.links?.length ? <PageLinks links={m.meta.links} onNavigate={closeOnPhone} /> : null}
+                    {recovering && recovering.noteId === String(m.id) ? (
+                      <button
+                        type="button"
+                        onClick={() => void checkAnswer()}
+                        disabled={recovering.checking}
+                        data-name="AlvinCheckAgain"
+                        className="mt-[5px] ml-[3.5px] text-[11.5px] font-medium text-[#6c60ff] underline underline-offset-2 disabled:no-underline disabled:text-[#99a1af] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff] rounded-[4px]"
+                      >
+                        {recovering.checking ? 'Checking…' : 'Check again'}
+                      </button>
+                    ) : null}
                     {m.meta?.action && !m.local ? (
                       <AlvinActionCard
                         message={m}
                         onUpdate={updateCard}
+                        onResync={() => recoverCard(String(m.id), String((m.meta.action as AlvinCard).status))}
                         onNavigate={(page) => {
                           window.dispatchEvent(new CustomEvent('app-navigate', { detail: page }));
+                          closeOnPhone();
+                        }}
+                        onOpenResult={(result) => {
+                          // App.tsx opens it with Studio's own navigation (campaign, product page, draft in the composer).
+                          window.dispatchEvent(new CustomEvent('alvin-open-result', { detail: result }));
                           closeOnPhone();
                         }}
                       />
@@ -484,9 +703,25 @@ export default function AlvinPanel({
               </AlvinBubble>
             ),
           )}
-          {sending && <TypingDots />}
+          {sending && <ThinkingRow startedAt={thinking?.startedAt ?? Date.now()} steps={thinking?.steps ?? []} />}
         </div>
       </div>
+
+      {/* Chips for the item Alvin is working on (from GET /alvin/context) */}
+      {showContextChips && (
+        <div className="flex flex-col items-start gap-[6.5px] px-[14px] pb-[12px] shrink-0" data-name="AlvinContextChips">
+          {contextChips.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => send(s)}
+              className="max-w-full h-[34px] px-[14px] py-[7px] rounded-full bg-[#faf9ff] border border-[#e0deff] text-[12.25px] leading-[17.5px] font-medium tracking-[-0.018px] text-[#6c60ff] truncate hover:bg-[#f0eeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff]"
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Getting started (new accounts): each open step asks Alvin to help with it */}
       {showSuggestions && setup.some((s) => !s.done) && (

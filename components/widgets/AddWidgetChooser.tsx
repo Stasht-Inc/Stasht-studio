@@ -17,6 +17,7 @@ const ICONS: Record<AddWidgetKind, ReactNode> = {
   youtube: <Video className="w-5 h-5 text-[#FF4444]" />,
   quote: <MessageSquare className="w-5 h-5 text-[#F59E0B]" />,
   ai_creator: <Sparkles className="w-5 h-5 text-[#6C60FF]" />,
+  alvin: <img src="/alvin/alvin-logo-button.svg" alt="" width={22} height={18} className="w-[22px] h-[18px]" />,
   shopify_product: (
     <span className="flex h-full w-full items-center justify-center rounded-[8px]" style={{ background: 'linear-gradient(145deg, #95BF47, #5E8E3E)' }}>
       <ShoppingCart className="w-5 h-5 text-white" />

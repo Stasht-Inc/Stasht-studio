@@ -79,6 +79,8 @@ import { defaultCampaignLocation, placeLabel, withDefaultLocation } from './stor
 import { ACTION_TOAST_MS } from './newsletters/lib/blocks';
 import { DOCUSIGN_ENABLED } from '../constants/features.ts';
 import { isAddablePhoto } from '../utils/cameraRoll';
+import AskAlvinLink from './alvin/AskAlvinLink';
+import { openAlvin } from './alvin/useAlvinEnabled';
 
 const CAMPAIGN_STEP_ID = 'st-step-campaign';
 /** The off look for a button a reason stops (aria-disabled, still pressable: it takes you to the reason's field). */
@@ -3386,6 +3388,13 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
             ) : (
             <StepCard number={stepNumber('campaign')} title="Campaign" id={CAMPAIGN_STEP_ID} error={setupError ?? undefined}>
           <div className="space-y-3">
+
+            {/* Alvin v2 (wdy2xh3mb0): a new campaign can be built by Alvin instead; this window closes so Alvin shows. */}
+            {!flowCampaign && !flowEditing && (
+              <div className="flex justify-end">
+                <AskAlvinLink label="Ask Alvin to build it" onClick={() => { handleModalClose(); openAlvin({ ask: 'Build a campaign for me' }); }} />
+              </div>
+            )}
 
             {/* Memory Title */}
             <div>
