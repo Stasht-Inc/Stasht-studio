@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newStep } from '../../components/widgets/flows/flowModel.ts';
 import {
-  start, answer, needsAi, withAiReply, withAiError, HANDOFF_NOTE, TRANSCRIPT_MAX_TURNS,
+  start, answer, needsAi, withAiReply, withAiError, canSendForm, HANDOFF_NOTE, TRANSCRIPT_MAX_TURNS,
 } from '../../components/widgets/preview/previewChat.ts';
 
 const flowOf = (...steps) => ({ id: 1, name: 'Sales', trigger_instruction: 'x', is_enabled: true, steps });
@@ -100,4 +100,44 @@ test('the transcript keeps the form message first and at most 20 turns, last fro
   assert.equal(transcript.length, TRANSCRIPT_MAX_TURNS);
   assert.deepEqual(transcript[0], { from: 'visitor', body: 'Do you deliver?' });
   assert.deepEqual(transcript[transcript.length - 1], { from: 'visitor', body: 'final' });
+});
+
+test('D6: an AI step answered with ai:false (AI off) adds no bubble and the flow moves on', () => {
+  const after = { ...newStep('message'), prompt: 'Anything else?' };
+  const s = start(form, flowOf(newStep('ai'), after));
+  const r = withAiReply(s, { reply: 'Thanks! We will get back to you.', products: [], ai: false });
+  assert.deepEqual(r.items.map((i) => i.body), ['Do you deliver?', 'Anything else?']);
+  assert.equal(r.running, false);
+  assert.equal(needsAi(r), null);
+});
+
+test('ai:false for a typed message (no flow step) shows the fallback text, as visitors get live', () => {
+  const r = withAiReply(start(form, null), { reply: 'Thanks! We will get back to you.', products: [], ai: false });
+  assert.equal(last(r).body, 'Thanks! We will get back to you.');
+  assert.equal(last(r).kind, 'agent');
+});
+
+test('D5: after a handoff typed messages show, and the AI stays quiet', () => {
+  const s = start(form, flowOf(newStep('handoff')));
+  assert.equal(s.handedOff, true);
+  const t = answer(s, { text: 'Hello?' });
+  assert.deepEqual([last(t).kind, last(t).body], ['visitor', 'Hello?']);
+  assert.equal(needsAi(t), null);
+  assert.equal(t.pending, null);
+  const u = answer(t, { text: 'Anyone?' });
+  assert.equal(needsAi(u), null);
+  assert.equal(u.items.filter((i) => i.kind === 'visitor').length, 3);
+});
+
+test('canSendForm: required fields, a non-empty first message, and mobile or email in contact-choice mode', () => {
+  const optional = [{ key: 'name', required: false }, { key: 'mobile', required: false }, { key: 'email', required: false }, { key: 'message', required: false }];
+  assert.equal(canSendForm(optional, {}, true), false, 'everything empty');
+  assert.equal(canSendForm(optional, { name: 'Ann' }, true), false, 'no mobile or email');
+  assert.equal(canSendForm(optional, { name: 'Ann', email: 'a@b.co' }, true), true);
+  assert.equal(canSendForm(optional, { mobile: '5550100' }, true), true, 'the number is the first message');
+  assert.equal(canSendForm(optional, { name: '   ' }, false), false, 'blank is empty');
+  assert.equal(canSendForm(optional, { name: 'Ann' }, false), true);
+  const req = [{ key: 'name', required: true }, { key: 'message', required: true }];
+  assert.equal(canSendForm(req, { name: 'Ann' }, false), false);
+  assert.equal(canSendForm(req, { name: 'Ann', message: 'Hi' }, false), true);
 });

@@ -11,7 +11,7 @@ import {
   safeHttpsUrl, STASHT_MARK_PATH, STASHT_MARK_VIEWBOX,
 } from '../widgetHelpers';
 import type { HomepageChatSlot } from './FrontDeskHomepagePreview';
-import { answer, formMessage, needsAi, start, withAiError, withAiReply, type ChatState } from './previewChat';
+import { answer, canSendForm, formMessage, needsAi, start, withAiError, withAiReply, type ChatState } from './previewChat';
 import PreviewChatThread from './PreviewChatThread';
 
 // The chat bubble + form over the homepage preview: Chris's prototype JWe (FrontDeskHomepagePreview.tsx) for the
@@ -51,7 +51,7 @@ export default function FrontDeskPreviewChat({ look, publicId }: HomepageChatSlo
     label: settings[key].label.trim() || DEFAULT_FORM_FIELD_SETTINGS[key].label,
     required: settings[key].required && !(choice && (key === 'mobile' || key === 'email')),
   }));
-  const canSend = fields.every((f) => !f.required || values[f.key]?.trim());
+  const canSend = canSendForm(fields, values, choice);
 
   useEffect(() => { setPhotoFailed(false); }, [photo]);
 

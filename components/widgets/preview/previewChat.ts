@@ -22,6 +22,7 @@ export interface ChatState {
   items: ChatItem[];
   flow: ContextFlow | null;
   running: boolean; // a flow is waiting for the visitor (or for its AI step)
+  handedOff: boolean; // D5: a handoff step ran; the AI stays quiet from then on (live: until a rep hands back)
   stepIndex: number | null; // the step it waits at
   answers: FlowAnswer[];
   pending: PendingAi | null;
@@ -44,6 +45,18 @@ function push(state: ChatState, item: NewItem): ChatState {
   return { ...state, items: [...state.items, { ...item, id: state.nextId } as ChatItem], nextId: state.nextId + 1 };
 }
 
+/**
+ * Send Message is ready: every required field filled, a non-empty first message (the test-chat routes reject an
+ * empty one) and, when mobile and email are both shown (contact choice), one of them filled in, as the live widget
+ * requires the picked one.
+ */
+export function canSendForm(fields: { key: string; required: boolean }[], values: Record<string, string>, contactChoice: boolean): boolean {
+  const filled = (key: string) => !!values[key]?.trim();
+  return fields.every((f) => !f.required || filled(f.key))
+    && formMessage(values) !== ''
+    && (!contactChoice || filled('mobile') || filled('email'));
+}
+
 /** The visitor's first message: the form's message, else whatever they filled in. */
 export function formMessage(form: Record<string, string>): string {
   const message = (form.message ?? '').trim();
@@ -64,7 +77,7 @@ function advance(state: ChatState, index: number | null): ChatState {
     }
     if (step.type === 'handoff') {
       s = push(push(s, { kind: 'agent', body: step.prompt }), { kind: 'system', body: HANDOFF_NOTE });
-      return { ...s, running: false, stepIndex: null };
+      return { ...s, running: false, stepIndex: null, handedOff: true };
     }
     if (isChoiceType(step.type)) {
       s = push(s, { kind: 'agent', body: step.prompt, step: { stepId: step.id, type: step.type, options: step.options, answered: false, chosen: [] } });
@@ -95,7 +108,7 @@ function closeChips(state: ChatState, stepId: string, chosen: string[]): ChatSta
 
 /** After "Send Message": the visitor's bubble, then the picked flow's first steps, or the AI with no flow. */
 export function start(form: Record<string, string>, flow: ContextFlow | null): ChatState {
-  const s = push({ items: [], flow, running: false, stepIndex: null, answers: [], pending: null, nextId: 1 }, { kind: 'visitor', body: formMessage(form) });
+  const s = push({ items: [], flow, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: 1 }, { kind: 'visitor', body: formMessage(form) });
   if (flow && flow.steps.length) return advance(s, 0);
   return { ...s, flow: null, pending: { fromStep: null, flowPayload: null } };
 }
@@ -121,6 +134,9 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
     const s = push(state, { kind: 'visitor', body: text });
     return advance({ ...s, answers: [...s.answers, { prompt: step.prompt, answer: text }] }, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step)));
   }
+
+  // D5: after a handoff the visitor's messages are shown, and the AI stays quiet.
+  if (state.handedOff) return push(state, { kind: 'visitor', body: text });
 
   // D4: typing during a choice step ends the flow; then (and after any flow, or with none) the AI answers.
   let s = step && isChoiceType(step.type) ? closeChips(state, step.id, []) : state;
@@ -148,12 +164,16 @@ function afterAi(state: ChatState, fromStep: number | null): ChatState {
   return advance(state, routeTarget(state.flow.steps, fromStep, state.flow.steps[fromStep].next));
 }
 
-/** The AI's reply (or the AI-off fallback text, ai:false) as a bubble with its product cards. */
-export function withAiReply(state: ChatState, reply: { reply: string; products: Product[] }): ChatState {
+/**
+ * The AI's reply as a bubble with its product cards. ai:false is the AI-off fallback text: shown for a typed message
+ * (what visitors get live), but a flow's AI step is skipped silently and the flow moves on (D6).
+ */
+export function withAiReply(state: ChatState, reply: { reply: string; products: Product[]; ai?: boolean }): ChatState {
   if (!state.pending) return state;
   const { fromStep } = state.pending;
-  const s = push({ ...state, pending: null }, { kind: 'agent', body: reply.reply, products: reply.products ?? [] });
-  return afterAi(s, fromStep);
+  const cleared = { ...state, pending: null };
+  if (fromStep !== null && reply.ai === false) return afterAi(cleared, fromStep);
+  return afterAi(push(cleared, { kind: 'agent', body: reply.reply, products: reply.products ?? [] }), fromStep);
 }
 
 /** A 429 / error: the server's message as a gray line; the composer stays usable and a flow moves on. */
