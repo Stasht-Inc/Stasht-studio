@@ -1,25 +1,35 @@
+import { Button } from '../ui/button';
 import { useAlvinCreates } from './useAlvinEnabled';
 
-// "Ask Alvin to build it / draft it / add it" (Alvin v2, wdy2xh3mb0): a small link on a create flow's first step.
-// Nothing when Alvin can't create for this account (Alvin off, create actions off, partial admins). The caller closes
-// its own full-screen layer first (they trap focus / sit above the Alvin panel), then opens Alvin.
+// "Ask Alvin" (Alvin v2, wdy2xh3mb0) on Create a Campaign, the newsletter composer and Products.
+// Deepak 1 Dec 2026: a real button, not a text link, and just "Ask Alvin". It is the campaign Media panel's Alvin AI
+// button (MemoryDetailsPage, CampaignAlvinButton): white, gradient outline, Alvin logo, gradient text; as tall as the
+// buttons beside it (h-10).
+// Nothing when Alvin can't create for this account (Alvin off, create actions off, partial admins).
 
+const GRADIENT_BORDER = 'linear-gradient(#ffffff, #ffffff) padding-box, linear-gradient(173.44deg, #ff60e0 15.959%, #6c60ff 57.472%) border-box';
 const GRADIENT_TEXT = 'linear-gradient(171deg, #ff60e0 15.959%, #6c60ff 57.472%)';
 
-export default function AskAlvinLink({ label, onClick, className = '' }: { label: string; onClick: () => void; className?: string }) {
+export default function AskAlvinLink({ onClick, className = '' }: { onClick: () => void; className?: string }) {
   const on = useAlvinCreates();
   if (!on) return null;
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
+      size="sm"
       onClick={onClick}
-      data-name="AskAlvinLink"
-      className={`inline-flex items-center gap-1.5 rounded-md text-sm font-semibold hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff] ${className}`}
+      data-name="AskAlvinButton"
+      className={`h-10 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg px-4 text-sm ${className}`}
+      style={{ background: GRADIENT_BORDER, border: '1.5px solid transparent' }}
     >
-      <img src="/alvin/alvin-logo-button.svg" alt="" width={18} height={15} className="w-[18px] h-[15px] shrink-0" />
-      <span className="bg-clip-text text-transparent" style={{ backgroundImage: GRADIENT_TEXT, WebkitBackgroundClip: 'text' }}>
-        {label}
+      <img src="/alvin/alvin-logo-button.svg" alt="" width={20} height={17} className="h-[17px] w-5 flex-shrink-0" />
+      <span
+        className="font-semibold"
+        style={{ backgroundImage: GRADIENT_TEXT, WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text', display: 'inline-block' }}
+      >
+        Ask Alvin
       </span>
-    </button>
+    </Button>
   );
 }

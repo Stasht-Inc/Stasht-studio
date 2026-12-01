@@ -118,6 +118,9 @@ export interface AlvinContext {
 export interface AlvinOpenDetail {
   ask?: string;
   context?: AlvinContext;
+  /** Opened from a full-window layer (newsletter composer, Create Campaign): Alvin shows on top of it, and the layer
+   *  stays where it is (Deepak 1 Dec 2026: "open it on whichever view the user is, not jump to Home"). */
+  overLayer?: boolean;
 }
 
 // Opens Alvin from anywhere (e.g. the Get Started checklist), optionally asking a question and/or pointed at a
@@ -131,6 +134,35 @@ export function openAlvin(arg?: string | AlvinOpenDetail) {
 // Alvin stops working on that item. InteractiveNav clears its context when it is this one.
 export function clearAlvinContext(context: Pick<AlvinContext, 'type' | 'id'>) {
   window.dispatchEvent(new CustomEvent('alvin-context-clear', { detail: context }));
+}
+
+// Alvin is about to show another page (a done card's "Open draft", a help link): a full-window layer that Alvin was
+// opened over closes first, or the new page would sit hidden under it.
+export const ALVIN_LEAVE_LAYERS_EVENT = 'alvin-leave-layers';
+export function leaveLayersForAlvin() {
+  window.dispatchEvent(new Event(ALVIN_LEAVE_LAYERS_EVENT));
+}
+
+// Whether Alvin's panel is showing (InteractiveNav sets it). A full-window layer under it stops trapping the focus
+// and leaves Escape to Alvin while it shows.
+let panelOpen = false;
+export function setAlvinPanelOpen(open: boolean) {
+  if (panelOpen === open) return;
+  panelOpen = open;
+  window.dispatchEvent(new CustomEvent('alvin-visibility', { detail: open }));
+}
+export function isAlvinPanelOpen(): boolean {
+  return panelOpen;
+}
+export function useAlvinPanelOpen(): boolean {
+  const [open, setOpen] = useState(panelOpen);
+  useEffect(() => {
+    const onChange = (e: Event) => setOpen(Boolean((e as CustomEvent<boolean>).detail));
+    window.addEventListener('alvin-visibility', onChange);
+    setOpen(panelOpen);
+    return () => window.removeEventListener('alvin-visibility', onChange);
+  }, []);
+  return open;
 }
 
 // Fired after Alvin finished an action (web API meta.action.result) so the page underneath can reload.

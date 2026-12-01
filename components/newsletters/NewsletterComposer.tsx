@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FocusScope } from '@radix-ui/react-focus-scope';
-import { ArrowLeft, Globe, Loader2 } from 'lucide-react';
+import { ArrowLeft, Code2, Globe, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import ComposerToaster, { composerToast } from './ComposerToaster';
 import { useIsStarterPlan } from '../../hooks/usePlan';
@@ -42,13 +42,13 @@ import DraftNotices from './DraftNotices';
 import ComposerDialog from './ComposerDialog';
 import NameStep from './steps/NameStep';
 import FromStep from './steps/FromStep';
-import SegmentedSwitch from './SegmentedSwitch';
 import HtmlDocumentStep from './HtmlDocumentStep';
 import HtmlDocumentPreview from './HtmlDocumentPreview';
 import { useHtmlDocumentPreview } from './hooks/useHtmlDocumentPreview';
-import { CONTENT_MODE_OPTIONS, EMAIL_ONLY_NOTE, SECTIONS_HTML_FAILED, fillsFromSections, isHtmlMode, jumpToHtmlBox, sendChannels } from './lib/htmlMode';
+import { EMAIL_ONLY_NOTE, SECTIONS_HTML_FAILED, fillsFromSections, isHtmlMode, jumpToHtmlBox, sendChannels } from './lib/htmlMode';
 import type { ContentMode } from '../../services/newslettersAPI';
-import { openAlvin } from '../alvin/useAlvinEnabled';
+import { ALVIN_LEAVE_LAYERS_EVENT, isAlvinPanelOpen, openAlvin, useAlvinPanelOpen } from '../alvin/useAlvinEnabled';
+import AskAlvinLink from '../alvin/AskAlvinLink';
 
 export interface NewsletterComposerHandle {
   focusName(): void;
@@ -449,6 +449,8 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
     if (hidden) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // Alvin, opened on top of the composer, takes its own Escape (it closes; the composer stays).
+      if (isAlvinPanelOpen()) return;
       if (document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) return;
       e.preventDefault();
       void closeRef.current();
@@ -456,6 +458,21 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [hidden]);
+
+  // Alvin, opened over the composer, is showing another page ("Open draft", a help link): close (saving as usual) so
+  // that page isn't hidden under the composer (Deepak 1 Dec 2026).
+  useEffect(() => {
+    if (hidden) return undefined;
+    const leave = () => { void closeRef.current({ askPutBack: false }); };
+    window.addEventListener(ALVIN_LEAVE_LAYERS_EVENT, leave);
+    return () => window.removeEventListener(ALVIN_LEAVE_LAYERS_EVENT, leave);
+  }, [hidden]);
+
+  // Ask Alvin (Alvin v2 wdy2xh3mb0; Deepak 1 Dec 2026): Alvin opens on top of the composer, which stays open, on a new
+  // newsletter and on a draft alike. Alvin's own card makes a new newsletter draft (it never changes this one).
+  const askAlvin = () => openAlvin({ ask: 'Draft a newsletter for me', overLayer: true });
+  const alvinOnTop = useAlvinPanelOpen();
+  const editorReady = known && !planStuck && !state.loading && !state.loadError;
 
   // Save Draft: save, close, and show the draft at the top of Campaigns › Newsletters (wdy2xh2t3y). Autosaves only
   // change the small indicator in the top bar.
@@ -475,6 +492,16 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
     openNewsletterDraft(id);
   };
 
+  // Chris 22 Nov 2026 (Q4): the email is its sections or a pasted HTML template. Deepak 1 Dec 2026: one HTML button in
+  // the top bar instead of a second Sections | HTML switch; on, it turns black and the Content box is a dark code view.
+  const htmlToggle = (show: string) => (editorReady ? (
+    <button type="button" aria-pressed={htmlMode} onClick={() => pickContentMode(htmlMode ? 'sections' : 'html')} disabled={readOnly}
+      data-testid="nl-html-toggle"
+      className={`${show} h-10 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border-2 px-3 text-sm font-medium transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40 md:px-4 ${htmlMode ? 'border-black bg-black text-white hover:bg-gray-900' : 'border-gray-400 bg-white text-gray-900 hover:bg-gray-50'}`}>
+      <Code2 className="h-4 w-4" aria-hidden="true" />HTML
+    </button>
+  ) : null);
+
   const actionButtons = (sendLabel: string, extra = '') => (
     <>
       <button type="button" onClick={() => { void close(); }} disabled={closing} className={`${BUTTON_OUTLINE} ${extra}`}>Cancel</button>
@@ -490,7 +517,7 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
     <FocusScope
       asChild
       loop
-      trapped={!hidden}
+      trapped={!hidden && !alvinOnTop}
       // Don't jump to the first button (Back) with a focus ring: a new draft focuses its name field itself;
       // otherwise the layer itself takes focus.
       onMountAutoFocus={(e) => {
@@ -514,8 +541,15 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
           </button>
           <h2 id="nl-composer-title" className="truncate text-lg font-semibold text-gray-900">Create Campaign</h2>
         </div>
-        <div className="order-3 flex w-full justify-center md:order-none md:w-auto md:flex-1">{switcher}</div>
-        <div className="ml-auto flex items-center gap-3">
+        {/* Newsletter | Storeel on the left, next to the title; one switch in the bar (Deepak 1 Dec 2026). On phones it has
+            its own row, with the HTML button at its right end (the first row: title and Ask Alvin, like Storeel's). */}
+        <div className="order-3 flex w-full items-center justify-between gap-2 md:order-none md:w-auto">
+          {switcher}
+          {htmlToggle('inline-flex md:hidden')}
+        </div>
+        <div className="ml-auto flex items-center gap-2 md:gap-3">
+          {editorReady && !readOnly ? <AskAlvinLink onClick={askAlvin} /> : null}
+          {htmlToggle('hidden md:inline-flex')}
           <SaveIndicator state={state.saveState} reason={state.saveError} onRetry={state.canRetry ? state.retry : undefined} />
           {enabled ? <div className="hidden items-center gap-2 md:flex">{actionButtons(later ? 'Schedule' : 'Send Now')}</div> : null}
         </div>
@@ -544,11 +578,6 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
           </div>
         ) : (
           <div className="mx-auto grid max-w-[1180px] gap-6 px-4 py-6 md:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-7">
-            {/* Chris 22 Nov 2026 (Q4): the email is its sections or a pasted HTML template. Both are kept; the one
-                showing at Send is what goes out. */}
-            <div className="flex justify-center lg:col-span-2">
-              <SegmentedSwitch label="Email content" options={CONTENT_MODE_OPTIONS} value={draft.content.mode} onChange={pickContentMode} disabled={readOnly} />
-            </div>
             <div className="min-w-0 space-y-5">
               {readOnly && state.newsletter ? (
                 <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
@@ -568,9 +597,7 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
 
               <NameStep name={draft.name} subject={draft.subject} previewText={draft.preview_text} onNameChange={changeName} onChange={update}
                 errors={{ name: fieldError('name'), subject: fieldError('subject'), preview_text: fieldError('preview_text') }}
-                stepError={stepError('name')} readOnly={readOnly} inputRef={setNameInput} autoFocus={!newsletterId}
-                // Alvin v2 (wdy2xh3mb0): a new newsletter can be drafted by Alvin; the composer closes (saving as usual) so Alvin shows.
-                onAskAlvin={newsletterId ? undefined : () => { void close().then((closed) => { if (closed) openAlvin({ ask: 'Draft a newsletter for me' }); }); }} />
+                stepError={stepError('name')} readOnly={readOnly} inputRef={setNameInput} autoFocus={!newsletterId} />
 
               <AudiencePicker
                 textsAllowed={!isStarter}

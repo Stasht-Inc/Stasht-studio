@@ -5,7 +5,7 @@ import AlvinMessageText from './AlvinMessageText';
 import AlvinActionCard from './AlvinActionCard';
 import { AlvinThinking, AlvinThoughtLine } from './AlvinThinking';
 import { upsertStep } from '../../services/alvinStream';
-import { refreshAlvinStatus, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
+import { leaveLayersForAlvin, refreshAlvinStatus, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
 import { ACCEPT, DropOverlay, PendingFile, SentFile, attachmentInfo, fileProblem, isImageFile, shrinkImage } from './alvinFiles';
 import { HEIC_CONVERT_FAILED, prepareImagesForUpload } from '../../utils/uploadFiles';
 import { announceNewslettersChanged } from '../newsletters/lib/campaignsView';
@@ -74,6 +74,7 @@ function PageLinks({ links, onNavigate }: { links: AlvinPageLink[]; onNavigate: 
           key={l.page}
           type="button"
           onClick={() => {
+            leaveLayersForAlvin();
             window.dispatchEvent(new CustomEvent('app-navigate', { detail: l.page }));
             onNavigate();
           }}
@@ -152,6 +153,7 @@ function ThinkingRow({ startedAt, steps }: { startedAt: number; steps: AlvinLive
 
 export default function AlvinPanel({
   open,
+  overLayer = false,
   onClose,
   currentPage,
   user,
@@ -162,6 +164,9 @@ export default function AlvinPanel({
   onContextChange,
 }: {
   open: boolean;
+  // Opened from the newsletter composer or Create Campaign (z 99999): shown above that window, under its own
+  // popovers and dialogs (newsletters/lib/ui LAYER: popover 100005, dialog 100010).
+  overLayer?: boolean;
   onClose: () => void;
   currentPage?: string | null;
   user?: any;
@@ -594,6 +599,7 @@ export default function AlvinPanel({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
+      style={overLayer ? { zIndex: 100001 } : undefined}
       className="fixed z-[9000] flex flex-col overflow-hidden bg-white
         inset-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]
         md:inset-auto md:pt-0 md:pb-0 md:right-4 md:top-[64px] md:w-[380px] md:h-[min(779px,calc(100vh-80px))]
@@ -686,11 +692,13 @@ export default function AlvinPanel({
                         onUpdate={updateCard}
                         onResync={() => recoverCard(String(m.id), String((m.meta.action as AlvinCard).status))}
                         onNavigate={(page) => {
+                          leaveLayersForAlvin();
                           window.dispatchEvent(new CustomEvent('app-navigate', { detail: page }));
                           closeOnPhone();
                         }}
                         onOpenResult={(result) => {
                           // App.tsx opens it with Studio's own navigation (campaign, product page, draft in the composer).
+                          leaveLayersForAlvin();
                           window.dispatchEvent(new CustomEvent('alvin-open-result', { detail: result }));
                           closeOnPhone();
                         }}

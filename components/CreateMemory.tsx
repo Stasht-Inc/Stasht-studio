@@ -80,7 +80,7 @@ import { ACTION_TOAST_MS } from './newsletters/lib/blocks';
 import { DOCUSIGN_ENABLED } from '../constants/features.ts';
 import { isAddablePhoto } from '../utils/cameraRoll';
 import AskAlvinLink from './alvin/AskAlvinLink';
-import { openAlvin } from './alvin/useAlvinEnabled';
+import { ALVIN_LEAVE_LAYERS_EVENT, openAlvin } from './alvin/useAlvinEnabled';
 
 const CAMPAIGN_STEP_ID = 'st-step-campaign';
 /** The off look for a button a reason stops (aria-disabled, still pressable: it takes you to the reason's field). */
@@ -1576,6 +1576,15 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
   // A picked product's buttons before its details load: the account's button colour (Chris 21 Nov 2026, R2-2).
   // (A hook: above the early return.)
   const { status: productsStatus } = useProductsStatus();
+  // Alvin, opened over this window, is showing another page (a done card's "Open campaign", a help link): close like
+  // Cancel so that page isn't hidden under it (Deepak 1 Dec 2026). The newsletter composer closes itself.
+  const closeFlowRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!open || campaignType !== 'storeel') return undefined;
+    const leave = () => closeFlowRef.current();
+    window.addEventListener(ALVIN_LEAVE_LAYERS_EVENT, leave);
+    return () => window.removeEventListener(ALVIN_LEAVE_LAYERS_EVENT, leave);
+  }, [open, campaignType]);
   if (!open && !showSuccessDialog) return null;
 
   // Debug current state when modal is open
@@ -2741,6 +2750,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     if (view.closeToast) toast.success(view.closeToast);
     handleModalClose();
   };
+  closeFlowRef.current = closeFlow;
   // Really off only while busy (a save on its way, the campaign still opening or not opened). A reason (no title, a
   // send problem…) leaves the buttons pressable, marked aria-disabled: pressing one takes the person to the field the
   // reason is about (Chris 29 Nov 2026, point 2: "Auto scroll to where the issue is!").
@@ -3305,9 +3315,10 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
           </button>
           <h2 id="storeel-create-title" className={cn('truncate font-semibold text-gray-900', flowEditing || flowCampaign ? 'text-base md:text-lg' : 'text-lg')}>{view.title}</h2>
         </div>
-        {/* Newsletter | Storeel only while nothing is saved: a saved campaign is a Storeel. */}
-        {flowEditing || flowCampaign ? <div className="hidden md:block md:flex-1" /> : (
-          <div className="order-3 flex w-full justify-center md:order-none md:w-auto md:flex-1">
+        {/* Newsletter | Storeel only while nothing is saved: a saved campaign is a Storeel. On the left, next to the
+            title (Deepak 1 Dec 2026); its own row on phones. */}
+        {flowEditing || flowCampaign ? null : (
+          <div className="order-3 flex w-full md:order-none md:w-auto">
             <CampaignTypeSwitch value="storeel" onChange={chooseCampaignType} />
           </div>
         )}
@@ -3315,6 +3326,8 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
             On a saved campaign (Edit) Save Changes / Save & Send are here too (Chris, 19 Nov 2026, point 16): the same
             handlers and disabled state as the bottom ones, which stay (with the red "*To send now…" reasons). */}
         <div className="ml-auto flex flex-shrink-0 items-center gap-1.5 md:gap-2">
+          {/* Alvin v2 (wdy2xh3mb0; Deepak 1 Dec 2026): Alvin opens on top of this window, which stays as it is. */}
+          {!flowCampaign && !flowEditing && <AskAlvinLink onClick={() => openAlvin({ ask: 'Build a campaign for me', overLayer: true })} />}
           <button type="button" onClick={closeFlow} className={`${BUTTON_OUTLINE} hidden md:inline-flex`}>{view.closeLabel}</button>
           {/* Chris, 20 Nov 2026 (point 5): a NEW campaign gets Save as Draft / Save & Send in the top bar too, the way the
               Newsletter composer has its actions there (computer / tablet; on phones they stay at the end of the list,
@@ -3388,13 +3401,6 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
             ) : (
             <StepCard number={stepNumber('campaign')} title="Campaign" id={CAMPAIGN_STEP_ID} error={setupError ?? undefined}>
           <div className="space-y-3">
-
-            {/* Alvin v2 (wdy2xh3mb0): a new campaign can be built by Alvin instead; this window closes so Alvin shows. */}
-            {!flowCampaign && !flowEditing && (
-              <div className="flex justify-end">
-                <AskAlvinLink label="Ask Alvin to build it" onClick={() => { handleModalClose(); openAlvin({ ask: 'Build a campaign for me' }); }} />
-              </div>
-            )}
 
             {/* Memory Title */}
             <div>

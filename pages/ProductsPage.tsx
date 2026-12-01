@@ -241,7 +241,7 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
       </button>
       <button type="button" className={`${BUTTON_PRIMARY} flex-auto whitespace-nowrap sm:flex-none`} onClick={(e) => { editorOpener.current = e.currentTarget; setLayer({ kind: 'edit', id: null }); }}><Plus className="h-4 w-4" aria-hidden="true" />Add a product</button>
       {/* Alvin v2 (wdy2xh3mb0): Alvin adds it from photos dropped in the chat (nothing when Alvin can't create here). */}
-      <AskAlvinLink label="Ask Alvin to add it" className="w-full justify-center sm:w-auto" onClick={() => openAlvin({ ask: 'Add a product for me' })} />
+      <AskAlvinLink className="w-full sm:w-auto" onClick={() => openAlvin({ ask: 'Add a product for me' })} />
     </div>
   );
 

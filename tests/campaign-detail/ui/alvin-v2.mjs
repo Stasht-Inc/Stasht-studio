@@ -337,7 +337,7 @@ try {
     await context.close();
   }
 
-  // ---------- "Ask Alvin to …" links (S3) at 1280 and 390 ----------
+  // ---------- "Ask Alvin" buttons (S3; Deepak 1 Dec 2026) at 1280 and 390 ----------
   for (const [width, height] of [[1280, 900], [390, 844]]) {
     const tag = String(width);
     const { page, context, state } = await open({ width, height, goTo: 'list' });
@@ -357,32 +357,61 @@ try {
       await page.getByRole('radiogroup', { name: 'Campaign type' }).filter({ visible: true }).first().getByText(label, { exact: true }).click();
       await page.waitForTimeout(1200);
     };
-    const tryLink = async (text, ask, what) => {
-      const link = page.locator('[data-name="AskAlvinLink"]').filter({ hasText: text }).filter({ visible: true });
+    // Deepak 1 Dec 2026: one "Ask Alvin" button (the Media panel's Alvin AI style) in each top bar; Alvin opens ON TOP of
+    // the window, which stays open (no jump to another page). Escape closes Alvin only. When Alvin shows another page
+    // (alvin-leave-layers), the window closes.
+    const tryLink = async (ask, what, isOpen) => {
+      const link = page.locator('[data-name="AskAlvinButton"]').filter({ visible: true });
       await link.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
-      expect(await link.count() === 1, `${tag}: ${what} has "${text}"`);
+      expect(await link.count() === 1, `${tag}: ${what} has one Ask Alvin button`);
+      expect((await link.first().innerText().catch(() => '')).trim() === 'Ask Alvin', `${tag}: ${what} button says just "Ask Alvin"`);
       await page.screenshot({ path: `${OUT}/${tag}-${what.split(' ')[0].toLowerCase()}-ask-alvin.png` });
       if (!(await link.count())) return;
-      await link.click();
+      const pathBefore = await page.evaluate(() => location.pathname);
+      await link.first().click();
       await panel(page).waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
-      await page.waitForTimeout(1000);
-      expect((await composerOpen()) === 0 && (await storeelOpen()) === 0 && await panel(page).isVisible(), `${tag}: "${text}" closes ${what} and opens Alvin`);
+      await page.waitForTimeout(1200);
+      expect((await isOpen()) === 1, `${tag}: ${what} stays open under Alvin`);
+      expect(await page.evaluate(() => location.pathname) === pathBefore, `${tag}: no page change (${pathBefore})`);
+      const onTop = await page.evaluate(() => {
+        const p = document.querySelector('[data-name="AlvinAIPanel"]');
+        if (!p) return false;
+        const r = p.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return Boolean(hit && p.contains(hit));
+      });
+      expect(onTop, `${tag}: Alvin shows on top of ${what}`);
       expect(state.sends.at(-1)?.message === ask, `${tag}: asks "${ask}" (${state.sends.at(-1)?.message})`);
-      await page.getByRole('button', { name: 'Close Alvin' }).click();
+      // Typing in Alvin works over the window (its focus trap lets go).
+      const box = panel(page).locator('textarea').first();
+      await box.click().catch(() => {});
+      await page.keyboard.type('hi');
+      expect(await page.evaluate(() => document.activeElement?.closest('[data-name="AlvinAIPanel"]') !== null), `${tag}: focus stays in Alvin over ${what}`);
+      await page.screenshot({ path: `${OUT}/${tag}-${what.split(' ')[0].toLowerCase()}-alvin-on-top.png` });
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500);
+      expect(!(await panel(page).isVisible()) && (await isOpen()) === 1, `${tag}: Escape closes Alvin only; ${what} stays`);
+      // Alvin opened over it, then shows another page: the window closes.
+      await link.first().click();
+      await panel(page).waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+      await page.evaluate(() => window.dispatchEvent(new Event('alvin-leave-layers')));
+      await page.waitForTimeout(1500);
+      expect((await isOpen()) === 0, `${tag}: Alvin leaving for another page closes ${what}`);
+      if (await panel(page).isVisible()) await page.getByRole('button', { name: 'Close Alvin' }).click();
       await page.waitForTimeout(400);
     };
     for (const want of ['newsletter', 'storeel']) {
       if (!(await openCreate())) continue;
       if (want === 'newsletter' && (await storeelOpen())) await switchTo('Newsletter');
       if (want === 'storeel' && (await composerOpen())) await switchTo('Storeel');
-      if (want === 'newsletter') await tryLink('Ask Alvin to draft it', 'Draft a newsletter for me', 'Newsletter composer');
-      else await tryLink('Ask Alvin to build it', 'Build a campaign for me', 'Create-a-Campaign Storeel step 1');
+      if (want === 'newsletter') await tryLink('Draft a newsletter for me', 'Newsletter composer', composerOpen);
+      else await tryLink('Build a campaign for me', 'Create-a-Campaign Storeel', storeelOpen);
     }
     // Products: "Ask Alvin to add it".
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('app-navigate', { detail: 'products' })));
-    const add = page.locator('[data-name="AskAlvinLink"]').filter({ hasText: 'Ask Alvin to add it' }).filter({ visible: true });
+    const add = page.locator('[data-name="AskAlvinButton"]').filter({ hasText: 'Ask Alvin' }).filter({ visible: true });
     await add.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
-    expect(await add.count() === 1, `${tag}: Products has "Ask Alvin to add it"`);
+    expect(await add.count() === 1, `${tag}: Products has "Ask Alvin"`);
     await page.screenshot({ path: `${OUT}/${tag}-products-ask-alvin.png` });
     if (await add.count()) {
       await add.click();

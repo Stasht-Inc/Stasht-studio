@@ -23,8 +23,9 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
     const { page, context } = await open({ width, height, api, query: '&newsletterId=77' });
     const content = page.locator('#nl-step-content');
     const aside = page.locator('aside');
-    const modeSwitch = page.getByRole('radiogroup', { name: 'Email content' });
-    await expectVisible(modeSwitch.getByRole('radio', { name: 'Sections', checked: true }), `${tag}: opens on Sections`);
+    // Deepak 1 Dec 2026: one HTML button in the top bar (pressed = HTML) instead of a Sections | HTML switch.
+    const htmlToggle = page.getByTestId('nl-html-toggle').filter({ visible: true });
+    await expectVisible(page.locator('[data-testid="nl-html-toggle"][aria-pressed="false"]').filter({ visible: true }), `${tag}: opens on Sections (HTML off)`);
     await expectVisible(aside.getByText('Holiday lash packages').first(), `${tag}: the sections`);
     await page.waitForTimeout(1200);
     await shot(page, `${tag}-01-sections`);
@@ -32,7 +33,7 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
 
     // HTML: the box loads the sections as HTML.
     api.state.sectionsHtmlDelayMs = 1500;
-    await modeSwitch.getByRole('radio', { name: 'HTML' }).click();
+    await htmlToggle.click();
     const box = content.getByLabel('HTML Content');
     await expectVisible(content.getByText('Loading your sections…').first(), `${tag}: loading in the box area`);
     if (phone(tag)) await box.scrollIntoViewIfNeeded().catch(() => {});
@@ -88,9 +89,9 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
     expect(await content.getByText(NOTE).count() === 0, `${tag}: the note hides once edited`);
 
     // Sections and back: the box keeps its HTML, nothing fetched again.
-    await modeSwitch.getByRole('radio', { name: 'Sections' }).click();
+    await htmlToggle.click(); // off: back to Sections
     await expectVisible(aside.getByText('Holiday lash packages').first(), `${tag}: the sections are back`);
-    await modeSwitch.getByRole('radio', { name: 'HTML' }).click();
+    await htmlToggle.click();
     expect((await box.inputValue()).endsWith('<!-- edited -->'), `${tag}: the box is kept`);
     expect(api.state.sectionsHtmlCalls === 1, `${tag}: no new fetch`);
     await context.close();
@@ -102,7 +103,7 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
     const { page, context } = await open({ width, height, api });
     await page.locator('#nl-name').fill(`Mailchimp paste ${tag}`);
     await page.waitForTimeout(1200);
-    await page.getByRole('radiogroup', { name: 'Email content' }).getByRole('radio', { name: 'HTML' }).click();
+    await page.getByTestId('nl-html-toggle').filter({ visible: true }).click();
     const box = page.locator('#nl-step-content').getByLabel('HTML Content');
     await expectVisible(box, `${tag} new draft: the box`);
     await page.waitForTimeout(900);
@@ -120,7 +121,7 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
     const api = createMockApi({ newsletters: [seeded(80, { blocks: [{ id: 'nl-message', type: 'text', data: { html: '<p><br></p>' } }] })], sectionsHtml: SECTIONS });
     const { page, context } = await open({ width: 1280, height: 1000, api, query: '&newsletterId=80' });
     await page.waitForTimeout(1000);
-    await page.getByRole('radiogroup', { name: 'Email content' }).getByRole('radio', { name: 'HTML' }).click();
+    await page.getByTestId('nl-html-toggle').filter({ visible: true }).click();
     const box = page.locator('#nl-step-content').getByLabel('HTML Content');
     await expectVisible(box, 'empty Message: the box');
     await page.waitForTimeout(800);
@@ -133,7 +134,7 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
     const api = createMockApi({ newsletters: [seeded(78, { blocks: [] })], sectionsHtml: SECTIONS });
     const { page, context } = await open({ width: 1280, height: 1000, api, query: '&newsletterId=78' });
     await page.waitForTimeout(1000);
-    await page.getByRole('radiogroup', { name: 'Email content' }).getByRole('radio', { name: 'HTML' }).click();
+    await page.getByTestId('nl-html-toggle').filter({ visible: true }).click();
     const box = page.locator('#nl-step-content').getByLabel('HTML Content');
     await expectVisible(box, 'no sections: the box');
     await page.waitForTimeout(800);
@@ -148,7 +149,7 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
     api.state.sectionsHtmlFail = true;
     const { page, context } = await open({ width: 390, height: 844, api, query: '&newsletterId=79' });
     await page.waitForTimeout(1000);
-    await page.getByRole('radiogroup', { name: 'Email content' }).getByRole('radio', { name: 'HTML' }).click();
+    await page.getByTestId('nl-html-toggle').filter({ visible: true }).click();
     const content = page.locator('#nl-step-content');
     const err = content.locator('[data-nl-html-sections-error]');
     await expectVisible(err, 'failed: error shown');

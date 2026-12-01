@@ -10,7 +10,7 @@ import EnhancedSearch from "./EnhancedSearch";
 import { NotificationDropdown } from "./NotificationDropdown";
 import AlvinButton from "./alvin/AlvinButton";
 import AlvinPanel from "./alvin/AlvinPanel";
-import { useAlvinStatus, type AlvinContext, type AlvinOpenDetail } from "./alvin/useAlvinEnabled";
+import { ALVIN_LEAVE_LAYERS_EVENT, setAlvinPanelOpen, useAlvinStatus, type AlvinContext, type AlvinOpenDetail } from "./alvin/useAlvinEnabled";
 import AlvinIntroPopover, { introSeen, markSeen, visibleAlvinButton } from "./alvin/AlvinIntroPopover";
 import { ACCOUNT_STATE_CLEARED_EVENT, newAccountFlagged } from "../utils/accountState";
 import { RefreshCw } from "lucide-react";
@@ -413,8 +413,16 @@ export default function InteractiveNav({
 }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [alvinOpen, setAlvinOpen] = useState(false);
+  // Opened from a full-window layer (newsletter composer, Create Campaign): the panel shows above that layer.
+  const [alvinOverLayer, setAlvinOverLayer] = useState(false);
   const alvinStatus = useAlvinStatus();
   const alvinEnabled = alvinStatus.enabled;
+  // Layers under Alvin read this (focus trap, Escape).
+  useEffect(() => {
+    setAlvinPanelOpen(alvinEnabled && alvinOpen);
+    if (!alvinOpen) setAlvinOverLayer(false);
+  }, [alvinEnabled, alvinOpen]);
+  useEffect(() => () => setAlvinPanelOpen(false), []);
   // A question to ask as Alvin opens (e.g. from the Get Started checklist).
   const [alvinAsk, setAlvinAsk] = useState<string | null>(null);
   // The campaign / newsletter / product Alvin was opened on (Alvin v2 page context); the panel can clear it.
@@ -461,8 +469,11 @@ export default function InteractiveNav({
       // Opened without an item (Get Started, "Ask Alvin to …", the account menu): an old one doesn't carry over.
       setAlvinContext(detail?.context ?? null);
       if (detail?.ask) setAlvinAsk(detail.ask);
+      setAlvinOverLayer(Boolean(detail?.overLayer));
       setAlvinOpen(true);
     };
+    // Alvin showed another page: the layer it was opened over has closed, so it goes back to its usual level.
+    const leftLayers = () => setAlvinOverLayer(false);
     // The item's page went away or switched to another item (MemoryDetailsPage): drop the context if it was that item.
     const clear = (e: Event) => {
       const gone = (e as CustomEvent<{ type: string; id: number | string } | undefined>).detail;
@@ -470,9 +481,11 @@ export default function InteractiveNav({
     };
     window.addEventListener('alvin-open', open);
     window.addEventListener('alvin-context-clear', clear);
+    window.addEventListener(ALVIN_LEAVE_LAYERS_EVENT, leftLayers);
     return () => {
       window.removeEventListener('alvin-open', open);
       window.removeEventListener('alvin-context-clear', clear);
+      window.removeEventListener(ALVIN_LEAVE_LAYERS_EVENT, leftLayers);
     };
   }, []);
   // The header's Alvin button opens Alvin on no particular item: a context from an earlier page doesn't carry over.
@@ -620,6 +633,7 @@ export default function InteractiveNav({
 
       {alvinEnabled && <AlvinPanel
         open={alvinOpen}
+        overLayer={alvinOverLayer}
         ask={alvinAsk}
         onAsked={() => setAlvinAsk(null)}
         context={alvinContext}

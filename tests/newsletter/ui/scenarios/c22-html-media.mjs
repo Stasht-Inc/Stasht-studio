@@ -52,11 +52,12 @@ export async function run({ open, shot, expectVisible, expect, hasOverflow }) {
     const { page, context } = await open({ width, height, api });
     const content = page.locator('#nl-step-content');
     const aside = page.locator('aside');
-    const modeSwitch = page.getByRole('radiogroup', { name: 'Email content' });
+    // Deepak 1 Dec 2026: one HTML button in the top bar (pressed = HTML) instead of a Sections | HTML switch.
+    const htmlToggle = page.getByTestId('nl-html-toggle').filter({ visible: true });
 
     await page.locator('#nl-name').fill(`TBP November ${tag}`);
     await page.locator('#nl-subject').fill('November at the studio');
-    await modeSwitch.getByRole('radio', { name: 'HTML' }).click();
+    await htmlToggle.click();
     const box = content.getByLabel('HTML Content');
     await expectVisible(box, `${tag}: HTML box`);
     const addImage = content.getByRole('button', { name: 'Add image' });

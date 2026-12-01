@@ -6,7 +6,11 @@ import { useImageUpload } from './hooks/useImageUpload';
 import { LIMITS } from './lib/rules';
 import { previewSizeHint } from './lib/sendChecks';
 import { formatCount } from './lib/audience';
-import { BUTTON_SMALL, LABEL, textareaClass } from './lib/ui';
+import { BUTTON_SMALL, LABEL } from './lib/ui';
+
+// Deepak 1 Dec 2026: with the HTML button on, the box is a dark code view (dark background, light code) so the change
+// of view is obvious. Same shape and focus ring as the composer's other boxes (lib/ui textareaClass).
+const CODE_VIEW = 'w-full rounded-lg border bg-[#0d1117] px-3 py-2 text-[#e6edf3] caret-white placeholder:text-gray-500 outline-none transition-colors selection:bg-[#6C60FF]/50 focus:border-[#6C60FF] focus:ring-2 focus:ring-[#6C60FF]/30 read-only:opacity-90';
 
 /**
  * Chris 22 Nov 2026 (Q4, "Edit as HTML"): the Content step in HTML mode. One large code box for a whole email template
@@ -100,7 +104,8 @@ export default function HtmlDocumentStep({ value, readOnly, onChange, error, rem
       <textarea ref={boxRef} id="nl-html-document" value={value} readOnly={readOnly || loadingSections} aria-busy={loadingSections || undefined} spellCheck={false} autoCapitalize="off" autoCorrect="off" rows={16}
         placeholder={loadingSections ? 'Loading your sections…' : 'Paste your HTML code here...'} aria-invalid={Boolean(message)} aria-describedby="nl-html-document-hint nl-html-document-help"
         onChange={(e) => onChange(e.target.value)}
-        className={`${textareaClass(Boolean(message))} min-h-[12rem] resize-y font-mono text-xs leading-5 transition-shadow duration-300 data-[nl-flash]:ring-4 data-[nl-flash]:ring-[#6C60FF]/30`} />
+        data-nl-code-view=""
+        className={`${CODE_VIEW} ${message ? 'border-red-400 focus:!border-red-400 focus:!ring-red-400/30' : 'border-[#30363d]'} min-h-[12rem] resize-y font-mono text-xs leading-5 transition-shadow duration-300 data-[nl-flash]:ring-4 data-[nl-flash]:ring-[#6C60FF]/40`} />
       <div id="nl-html-document-help" className="mt-1.5 flex items-start justify-between gap-3 text-xs">
         <span role={message ? 'alert' : undefined} className={message ? 'text-red-600' : 'text-gray-500'}>
           {message ?? 'Scripts, forms and tracking pixels are removed — email apps don’t run them. The preview shows what people get.'}
