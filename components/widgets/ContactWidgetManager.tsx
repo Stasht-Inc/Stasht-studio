@@ -18,6 +18,7 @@ import { InstallStatusLine } from './InstallStatus';
 import { AfterHoursSettings } from './AfterHoursSettings';
 import type { AfterHoursValue } from './AfterHoursSettings';
 import { LeadRecipientsPanel } from './LeadRecipientsPanel';
+import ContextFlowsSection from './flows/ContextFlowsSection';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
 import {
   DEFAULT_BRAND, DEFAULT_CALLOUT, DEFAULT_WELCOME, DEFAULT_FORM_FIELD_SETTINGS, FORM_FIELD_KEYS, FORM_FIELD_LABEL_MAX, FORM_FIELD_NAMES, WELCOME_MAX, copyText,
@@ -948,6 +949,8 @@ function WidgetBuilder({
               </fieldset>
             </div>
 
+            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} />
+
             <div>
               <label htmlFor={id('domain')} className="block text-sm font-medium text-gray-800 mb-1.5">Allowed domains</label>
               {form.domains.length > 0 && (
@@ -1378,6 +1381,8 @@ export function ContactWidgetManager({
     dialogRef.current?.focus();
 
     const onKey = (e: KeyboardEvent) => {
+      // The Context flow builder (full-screen, portalled) handles its own Esc (unsaved-changes check) and focus.
+      if (document.querySelector('[data-cfb-root]')) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         requestClose();
