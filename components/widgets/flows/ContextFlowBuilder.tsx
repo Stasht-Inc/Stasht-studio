@@ -39,13 +39,17 @@ export default function ContextFlowBuilder({ flow: initial, onSave, onClose }: C
   const [confirmClose, setConfirmClose] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
-  const dirty = JSON.stringify(flow) !== savedJson;
+  // A flow that was never saved (no id) is always unsaved, so Back asks before dropping it.
+  const dirty = !flow.id || JSON.stringify(flow) !== savedJson;
   const full = flow.steps.length >= FLOW_LIMITS.steps;
   const selectedIndex = flow.steps.findIndex((s) => s.id === selectedId);
 
   useEffect(() => { nameRef.current?.focus(); }, []);
 
-  const requestClose = () => (dirty ? setConfirmClose(true) : onClose());
+  const requestClose = () => {
+    if (saving) return; // the save in flight decides; Back / Esc wait for it
+    if (dirty) setConfirmClose(true); else onClose();
+  };
 
   // Esc = Back, unless a menu or the confirm dialog is open (they close themselves).
   const closeRef = useRef(requestClose);

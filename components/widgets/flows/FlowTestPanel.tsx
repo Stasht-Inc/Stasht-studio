@@ -1,5 +1,6 @@
 // "Test flow" tab of the Context flow builder: a client-only script simulation (port of the prototype's test
-// panel). Same routing as the runtime: an option's route wins over the step's, 'end' finishes, a step id jumps.
+// panel). Same routing as the runtime: an option's route wins over the step's, 'end' finishes, a later step id
+// jumps, an unknown or backward one ends.
 import { useState } from 'react';
 import { ArrowRight, Check, ChevronRight, RotateCcw } from 'lucide-react';
 import { Button } from '../../ui/button';
@@ -20,8 +21,10 @@ export default function FlowTestPanel({ flow }: { flow: ContextFlow }) {
 
   const answer = (text: string, route: Route = step.next) => {
     setHistory((h) => [...h, { prompt: step.prompt, answer: text }]);
-    const target = route === 'end' ? flow.steps.length : route && route !== 'next' ? flow.steps.findIndex((s) => s.id === route) : index + 1;
-    setIndex(target < 0 ? index + 1 : target);
+    // Like the server's FlowRunner::target(): an unknown or backward step id ends the flow.
+    const jump = flow.steps.findIndex((s) => s.id === route);
+    const target = route === 'end' ? flow.steps.length : route && route !== 'next' ? (jump > index ? jump : flow.steps.length) : index + 1;
+    setIndex(target);
     setPicked([]);
     setTyped('');
   };
