@@ -84,9 +84,9 @@ const state = {
   confirmEnd: false, // ✕ with a conversation: "Would you like to end this chat?" shows over the panel
   ended: false, // the chat ended (inactivity, Chris 11 Nov 2026) while open: "This chat has ended." + Start a new one
   // Front Desk context flows (Dec 2026)
-  flowSending: null, // { stepId, optionIds }: a tapped answer on its way to /flow-answer
-  flowTicks: {}, // step id → the option ids ticked on an open checklist, kept across redraws
-  flowDone: new Set(), // step ids a 409 said are no longer the current question
+  flowSending: null, // { key, optionIds }: a tapped answer on its way to /flow-answer (key: core.flowStepKey)
+  flowTicks: {}, // flowStepKey → the option ids ticked on an open checklist, kept across redraws
+  flowDone: new Set(), // flowStepKeys a 409 said are no longer the current question
 };
 
 // The shown fields, in order (set once the config loads).
@@ -716,15 +716,16 @@ function flowChoices(m) {
   const index = state.messages.indexOf(m);
   const step = m.flowStep;
   const answered = core.flowStepAnswered(state.messages, index, state.flowDone);
-  const ticks = state.flowTicks[step.stepId] || [];
+  const key = core.flowStepKey(step);
+  const ticks = state.flowTicks[key] || [];
   return core.flowStepView(h, m, {
     answered,
     chosen: answered ? core.flowChosenIds(state.messages, index) : ticks,
-    sending: state.flowSending?.stepId === step.stepId ? state.flowSending.optionIds : null,
+    sending: state.flowSending?.key === key ? state.flowSending.optionIds : null,
     onPick: (ids) => sendFlowAnswer(step, ids),
     onToggle: (id, checked) => {
-      const rest = (state.flowTicks[step.stepId] || []).filter((x) => x !== id);
-      state.flowTicks[step.stepId] = checked ? [...rest, id] : rest;
+      const rest = (state.flowTicks[key] || []).filter((x) => x !== id);
+      state.flowTicks[key] = checked ? [...rest, id] : rest;
     },
   });
 }
@@ -983,7 +984,10 @@ function conversationGone() {
     ? core.goneOutcome({ open: state.open, phase: state.phase, messageCount: state.messages.length })
     : 'fresh';
   if (outcome === 'ended') {
-    Object.assign(state, { token: null, ended: true, chatSending: false, chatError: '', pending: null, confirmEnd: false, unread: false });
+    Object.assign(state, {
+      token: null, ended: true, chatSending: false, chatError: '', pending: null, confirmEnd: false, unread: false,
+      flowSending: null, flowTicks: {}, flowDone: new Set(),
+    });
     render();
     focusId('c-new');
     return;
@@ -993,6 +997,7 @@ function conversationGone() {
   Object.assign(state, {
     token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false, unread: false,
     pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, ended: false,
+    flowSending: null, flowTicks: {}, flowDone: new Set(),
   });
   render();
 }
@@ -1072,7 +1077,8 @@ async function sendChat() {
 async function sendFlowAnswer(step, optionIds) {
   if (typeof core.flowAnswerUrl !== 'function') return;
   if (state.flowSending || state.chatSending || state.provisional || state.phase !== 'chat' || !state.token) return;
-  state.flowSending = { stepId: step.stepId, optionIds };
+  const key = core.flowStepKey(step);
+  state.flowSending = { key, optionIds };
   state.chatError = '';
   stick = true;
   refreshChat();
@@ -1091,7 +1097,7 @@ async function sendFlowAnswer(step, optionIds) {
     }
     const json = await res.json().catch(() => null);
     if (res.status === 409) {
-      state.flowDone.add(step.stepId);
+      state.flowDone.add(key);
       conflict = true;
     } else if (res.status === 422) {
       state.chatError = firstServerError(json, 'Something went wrong. Please try again.');
@@ -1102,7 +1108,7 @@ async function sendFlowAnswer(step, optionIds) {
     } else {
       incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
       state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
-      delete state.flowTicks[step.stepId];
+      delete state.flowTicks[key];
       state.lastActivity = Date.now();
       stick = true;
       markSeen();
@@ -1128,7 +1134,7 @@ function focusNewFlowStep(incoming) {
   const m = core.activeFlowStep(state.messages, state.flowDone);
   if (!m || !incoming.some((raw) => raw && raw.id === m.id)) return false;
   if (document.activeElement?.id === 'c-input' && state.draft.trim() !== '') return false;
-  const group = [...document.querySelectorAll('[data-flow-step]')].find((el) => el.getAttribute('data-flow-step') === m.flowStep.stepId);
+  const group = [...document.querySelectorAll('[data-flow-step]')].find((el) => el.getAttribute('data-flow-step') === core.flowStepKey(m.flowStep));
   const first = group?.querySelector('button:not([disabled]), input:not([disabled])');
   if (!first) return false;
   first.focus({ preventScroll: true });

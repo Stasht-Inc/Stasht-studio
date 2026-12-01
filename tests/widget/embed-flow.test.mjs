@@ -9,7 +9,7 @@ import * as core from '../../public/widget-core.js';
 
 const {
   chatMessageFrom, flowStepFrom, flowAnswerUrl, flowAnswerRequest, flowChosenIds, flowStepAnswered, activeFlowStep,
-  flowStepView, FLOW_CONTINUE,
+  flowStepView, flowStepKey, FLOW_CONTINUE,
 } = core;
 
 // A stand-in for the embed's h(): props starting with "on" are listeners, booleans are also properties
@@ -159,7 +159,31 @@ test('a question counts as answered once the server says so, or the visitor has 
   assert.equal(flowStepAnswered([q], 0), false);
   assert.equal(flowStepAnswered([question('radio', { answered: true })], 0), true);
   assert.equal(flowStepAnswered([q, chatMessageFrom({ id: 61, from: 'visitor', body: 'Hi' })], 0), true, 'typed or tapped after it');
-  assert.equal(flowStepAnswered([q], 0, new Set(['s-1'])), true, 'marked here (a 409)');
+  assert.equal(flowStepAnswered([q], 0, new Set(['12:s-1'])), true, 'marked here (a 409)');
+});
+
+test('what the page remembers per question is keyed by run and step: the same flow run again starts fresh', () => {
+  assert.equal(flowStepKey(question('radio').flowStep), '12:s-1');
+  // A 409 locked step s-1 of run 12; the visitor lands back on the form and the same flow starts as run 13.
+  const done = new Set([flowStepKey(question('radio').flowStep)]);
+  const rerun = question('radio', { run_id: 13 });
+  assert.equal(flowStepAnswered([rerun], 0, done), false, 'same step id, new run: not locked');
+  assert.equal(activeFlowStep([rerun], done), rerun);
+  assert.equal(buttons(flowStepView(h, rerun, { answered: flowStepAnswered([rerun], 0, done) })).every((c) => !c.disabled), true);
+  // The chip group carries the same key, so the focus finds the new run's chips, not the old run's.
+  assert.equal(flowStepView(h, rerun).attrs['data-flow-step'], '13:s-1');
+  // Ticks the embed kept for run 12 aren't passed for run 13 (keyed by flowStepKey): nothing pre-ticked.
+  const ticks = { [flowStepKey(question('checkbox').flowStep)]: ['o-1'] };
+  const fresh = question('checkbox', { run_id: 13 });
+  const view = flowStepView(h, fresh, { chosen: ticks[flowStepKey(fresh.flowStep)] || [] });
+  assert.deepEqual(boxes(view).map((i) => i.checked), [false, false]);
+});
+
+test('the embed keys its flow memory by flowStepKey and clears it when the conversation is gone', () => {
+  const src = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /flow(Ticks|Done)[^\n]*stepId/, 'never by step id alone');
+  const gone = src.slice(src.indexOf('function conversationGone()'), src.indexOf('async function sendChat()'));
+  assert.equal((gone.match(/flowSending: null, flowTicks: \{\}, flowDone: new Set\(\)/g) || []).length, 2, 'both outcomes reset it');
 });
 
 test('activeFlowStep is the newest unanswered choice question (a new one gets the focus)', () => {

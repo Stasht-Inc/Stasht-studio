@@ -1289,6 +1289,14 @@ export function flowStepFrom(raw) {
   return { runId: raw.run_id, stepId: raw.step_id, type: raw.type, options, answered: raw.answered === true };
 }
 
+/**
+ * One question of one run: "{runId}:{stepId}". Step ids come from the flow's snapshot, so the same flow run
+ * again (a new chat in the same page view) repeats them; anything the page remembers per question is keyed by this.
+ */
+export function flowStepKey(step) {
+  return `${step.runId}:${step.stepId}`;
+}
+
 /** POST: a tapped answer to a scripted question. Built like messagesUrl. */
 export function flowAnswerUrl(api, widgetId) {
   return `${api}/widgets/${encodeURIComponent(widgetId)}/flow-answer`;
@@ -1312,13 +1320,13 @@ function visitorMessageAfter(messages, index) {
 
 /**
  * Has the question at messages[index] been answered? The server says so (`answered`), or the visitor has
- * written since (tapped, or typed: D4 ends the flow), or this page marked it (`done`: a 409 said it's no
+ * written since (tapped, or typed: D4 ends the flow), or this page marked it (`done`, flowStepKey()s: a 409 said it's no
  * longer the current question).
  */
 export function flowStepAnswered(messages, index, done = null) {
   const step = messages[index]?.flowStep;
   if (!step) return false;
-  return step.answered || (done ? done.has(step.stepId) : false) || visitorMessageAfter(messages, index) !== null;
+  return step.answered || (done ? done.has(flowStepKey(step)) : false) || visitorMessageAfter(messages, index) !== null;
 }
 
 /**
@@ -1401,12 +1409,12 @@ export function flowStepView(h, message, {
       inputs.push(input);
       return h('label', { class: 'fbox' }, input, h('span', {}, o.label));
     });
-    return h('fieldset', { class: answered ? 'flow fcheck done' : 'flow fcheck', 'data-flow-step': step.stepId },
+    return h('fieldset', { class: answered ? 'flow fcheck done' : 'flow fcheck', 'data-flow-step': flowStepKey(step) },
       h('legend', { class: 'sr' }, message.body), rows, cont);
   }
 
   const radio = step.type === 'radio';
-  return h('div', { class: answered ? 'flow done' : 'flow', role: 'group', 'aria-label': message.body, 'data-flow-step': step.stepId },
+  return h('div', { class: answered ? 'flow done' : 'flow', role: 'group', 'aria-label': message.body, 'data-flow-step': flowStepKey(step) },
     step.options.map((o) => h('button', {
       class: radio ? 'fchip radio' : 'fchip', type: 'button', 'aria-pressed': on.has(o.id) ? 'true' : 'false', disabled: locked,
       onclick: () => onPick([o.id]),
