@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest, isPartialAdmin } from '../../utils/authUtils';
+import type { AlvinSuggestion } from './askAlvinSuggestions';
 
 // Alvin's status for the signed-in account (web API GET /alvin/status): whether it's switched on
 // (ALVIN_ENABLED_FOR), whether they've used it (no first-time popover then) and their "Getting
@@ -117,6 +118,8 @@ export interface AlvinContext {
 
 export interface AlvinOpenDetail {
   ask?: string;
+  /** "Ask Alvin" buttons: suggestions for that screen, shown as chips; nothing is sent until one is tapped. */
+  suggestions?: AlvinSuggestion[];
   context?: AlvinContext;
   /** Opened from a full-window layer (newsletter composer, Create Campaign): Alvin shows on top of it, and the layer
    *  stays where it is (Deepak 1 Dec 2026: "open it on whichever view the user is, not jump to Home"). */

@@ -49,6 +49,7 @@ import { EMAIL_ONLY_NOTE, SECTIONS_HTML_FAILED, fillsFromSections, isHtmlMode, j
 import type { ContentMode } from '../../services/newslettersAPI';
 import { ALVIN_LEAVE_LAYERS_EVENT, isAlvinPanelOpen, openAlvin, useAlvinPanelOpen } from '../alvin/useAlvinEnabled';
 import AskAlvinLink from '../alvin/AskAlvinLink';
+import { ASK_ALVIN_SUGGESTIONS } from '../alvin/askAlvinSuggestions';
 
 export interface NewsletterComposerHandle {
   focusName(): void;
@@ -469,8 +470,9 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
   }, [hidden]);
 
   // Ask Alvin (Alvin v2 wdy2xh3mb0; Deepak 1 Dec 2026): Alvin opens on top of the composer, which stays open, on a new
-  // newsletter and on a draft alike. Alvin's own card makes a new newsletter draft (it never changes this one).
-  const askAlvin = () => openAlvin({ ask: 'Draft a newsletter for me', overLayer: true });
+  // newsletter and on a draft alike, with suggestions for newsletters (nothing is asked until one is tapped). Alvin's own
+  // card makes a new newsletter draft (it never changes this one).
+  const askAlvin = () => openAlvin({ suggestions: ASK_ALVIN_SUGGESTIONS.newsletter, overLayer: true });
   const alvinOnTop = useAlvinPanelOpen();
   const editorReady = known && !planStuck && !state.loading && !state.loadError;
 

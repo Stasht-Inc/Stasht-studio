@@ -5,6 +5,7 @@ import AlvinMessageText from './AlvinMessageText';
 import AlvinActionCard from './AlvinActionCard';
 import { AlvinThinking, AlvinThoughtLine } from './AlvinThinking';
 import { upsertStep } from '../../services/alvinStream';
+import type { AlvinSuggestion } from './askAlvinSuggestions';
 import { leaveLayersForAlvin, refreshAlvinStatus, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
 import { ACCEPT, DropOverlay, PendingFile, SentFile, attachmentInfo, fileProblem, isImageFile, shrinkImage } from './alvinFiles';
 import { HEIC_CONVERT_FAILED, prepareImagesForUpload } from '../../utils/uploadFiles';
@@ -154,6 +155,8 @@ function ThinkingRow({ startedAt, steps }: { startedAt: number; steps: AlvinLive
 export default function AlvinPanel({
   open,
   overLayer = false,
+  viewSuggestions = null,
+  onViewSuggestionsUsed,
   onClose,
   currentPage,
   user,
@@ -167,6 +170,10 @@ export default function AlvinPanel({
   // Opened from the newsletter composer or Create Campaign (z 99999): shown above that window, under its own
   // popovers and dialogs (newsletters/lib/ui LAYER: popover 100005, dialog 100010).
   overLayer?: boolean;
+  // "Ask Alvin" buttons (Deepak 1 Dec 2026): suggestions for the screen it was pressed on, shown as chips until one is
+  // used or the person sends their own question. Nothing is sent by opening.
+  viewSuggestions?: AlvinSuggestion[] | null;
+  onViewSuggestionsUsed?: () => void;
   onClose: () => void;
   currentPage?: string | null;
   user?: any;
@@ -371,6 +378,8 @@ export default function AlvinPanel({
     if (r.tries < RECHECK_DELAYS.length) r.timer = window.setTimeout(() => void checkAnswer(), RECHECK_DELAYS[r.tries++]);
   }, []);
 
+  const viewSuggestionsUsedRef = useRef(onViewSuggestionsUsed);
+  viewSuggestionsUsedRef.current = onViewSuggestionsUsed;
   const send = useCallback(
     async (raw: string, files: File[] = [], fromOutside = false) => {
       const text = raw.trim();
@@ -390,6 +399,7 @@ export default function AlvinPanel({
       }
 
       stopRecovery();
+      viewSuggestionsUsedRef.current?.();
       // The server messages on screen before this question (a dropped stream looks for the question after them).
       const known = new Set(messages.filter((m) => !m.local && !m.pending).map((m) => String(m.id)));
       const tempId = `pending-${Date.now()}`;
@@ -584,8 +594,25 @@ export default function AlvinPanel({
   const starterQuestions = (currentPage && suggestionsByPage[currentPage]) || suggestions;
   const canSend = (draft.trim().length > 0 || pending.length > 0) && !sending;
   const contextChips = contextInfo && contextInfo.key === contextKey && contextSent === 0 ? contextInfo.suggestions : [];
-  const showContextChips = loaded && !sending && contextChips.length > 0;
-  const showSuggestions = loaded && messages.length === 0 && !sending && !showContextChips;
+  const showViewChips = loaded && !sending && (viewSuggestions?.length ?? 0) > 0;
+  const showContextChips = loaded && !sending && contextChips.length > 0 && !showViewChips;
+  const showSuggestions = loaded && messages.length === 0 && !sending && !showContextChips && !showViewChips;
+  // A view suggestion: asked as it is, or (fill) put in the message box for the person to finish.
+  const pickViewSuggestion = (s: AlvinSuggestion) => {
+    if (!s.fill) {
+      void send(s.ask);
+      return;
+    }
+    onViewSuggestionsUsed?.();
+    setDraft(s.ask);
+    window.requestAnimationFrame(() => {
+      const box = inputRef.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(s.ask.length, s.ask.length);
+    });
+    if (s.attach) fileInputRef.current?.click();
+  };
   const contextName = contextInfo && contextInfo.key === contextKey ? contextInfo.name : '';
 
   // Portal to <body>: inside the sticky header (its own stacking layer) the panel would sit under
@@ -714,6 +741,25 @@ export default function AlvinPanel({
           {sending && <ThinkingRow startedAt={thinking?.startedAt ?? Date.now()} steps={thinking?.steps ?? []} />}
         </div>
       </div>
+
+      {/* Suggestions for the screen an "Ask Alvin" button was pressed on */}
+      {showViewChips && (
+        <div className="px-[14px] pb-[12px] shrink-0" data-name="AlvinViewSuggestions">
+          <p className="pb-[6px] text-[11px] font-medium text-[#6a7282]">Try asking</p>
+          <div className="flex flex-col items-start gap-[6.5px]">
+            {viewSuggestions!.map((s) => (
+              <button
+                key={s.label}
+                type="button"
+                onClick={() => pickViewSuggestion(s)}
+                className="max-w-full h-[34px] px-[14px] py-[7px] rounded-full bg-[#faf9ff] border border-[#e0deff] text-[12.25px] leading-[17.5px] font-medium tracking-[-0.018px] text-[#6c60ff] truncate hover:bg-[#f0eeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff]"
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Chips for the item Alvin is working on (from GET /alvin/context) */}
       {showContextChips && (

@@ -81,6 +81,7 @@ import { DOCUSIGN_ENABLED } from '../constants/features.ts';
 import { isAddablePhoto } from '../utils/cameraRoll';
 import AskAlvinLink from './alvin/AskAlvinLink';
 import { ALVIN_LEAVE_LAYERS_EVENT, openAlvin } from './alvin/useAlvinEnabled';
+import { ASK_ALVIN_SUGGESTIONS } from './alvin/askAlvinSuggestions';
 
 const CAMPAIGN_STEP_ID = 'st-step-campaign';
 /** The off look for a button a reason stops (aria-disabled, still pressable: it takes you to the reason's field). */
@@ -3327,7 +3328,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
             handlers and disabled state as the bottom ones, which stay (with the red "*To send now…" reasons). */}
         <div className="ml-auto flex flex-shrink-0 items-center gap-1.5 md:gap-2">
           {/* Alvin v2 (wdy2xh3mb0; Deepak 1 Dec 2026): Alvin opens on top of this window, which stays as it is. */}
-          {!flowCampaign && !flowEditing && <AskAlvinLink onClick={() => openAlvin({ ask: 'Build a campaign for me', overLayer: true })} />}
+          {!flowCampaign && !flowEditing && <AskAlvinLink onClick={() => openAlvin({ suggestions: ASK_ALVIN_SUGGESTIONS.campaign, overLayer: true })} />}
           <button type="button" onClick={closeFlow} className={`${BUTTON_OUTLINE} hidden md:inline-flex`}>{view.closeLabel}</button>
           {/* Chris, 20 Nov 2026 (point 5): a NEW campaign gets Save as Draft / Save & Send in the top bar too, the way the
               Newsletter composer has its actions there (computer / tablet; on phones they stay at the end of the list,

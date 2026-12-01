@@ -337,6 +337,9 @@ try {
     await context.close();
   }
 
+  const NEWSLETTER_CHIPS = ['Draft a newsletter about my newest products', 'Draft a newsletter about…', 'How do I send a test email?', 'How do I use my own HTML email?'];
+  const CAMPAIGN_CHIPS = ['Build a campaign with my newest products', 'Build a campaign with my latest photos', 'Build a campaign about…', 'How do I publish and share a campaign?'];
+  const PRODUCT_CHIPS = ['Add a product from photos…', 'Make a campaign with my newest products', 'Draft a newsletter about my newest products', 'How do I import products from my website?'];
   // ---------- "Ask Alvin" buttons (S3; Deepak 1 Dec 2026) at 1280 and 390 ----------
   for (const [width, height] of [[1280, 900], [390, 844]]) {
     const tag = String(width);
@@ -360,7 +363,33 @@ try {
     // Deepak 1 Dec 2026: one "Ask Alvin" button (the Media panel's Alvin AI style) in each top bar; Alvin opens ON TOP of
     // the window, which stays open (no jump to another page). Escape closes Alvin only. When Alvin shows another page
     // (alvin-leave-layers), the window closes.
-    const tryLink = async (ask, what, isOpen) => {
+    // Deepak 1 Dec 2026 (2): opening sends NOTHING; Alvin shows "Try asking" chips for that screen. A complete chip is
+    // asked as it is; a "…" chip goes into the message box (the Products photo one also opens the photo chooser).
+    const chips = () => panel(page).locator('[data-name="AlvinViewSuggestions"] button');
+    const checkChips = async (what, labels, sendLabel, fillLabel, fillText) => {
+      const before = state.sends.length;
+      await panel(page).locator('[data-name="AlvinViewSuggestions"]').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      expect(state.sends.length === before, `${tag}: opening Alvin from ${what} sends nothing (${state.sends.length - before} sent)`);
+      const got = await chips().allInnerTexts();
+      expect(JSON.stringify(got.map((t) => t.trim())) === JSON.stringify(labels), `${tag}: ${what} chips (${got.join(' | ')})`);
+      await page.screenshot({ path: `${OUT}/${tag}-${what.split(' ')[0].toLowerCase()}-suggestions.png` });
+      if (fillLabel) {
+        await chips().filter({ hasText: fillLabel }).first().click();
+        await page.waitForTimeout(400);
+        const box = panel(page).locator('textarea').first();
+        expect((await box.inputValue()) === fillText && state.sends.length === before, `${tag}: "${fillLabel}" fills the box, sends nothing (${await box.inputValue()})`);
+        expect(await page.evaluate(() => document.activeElement?.id === 'alvin-message'), `${tag}: the cursor is in the box`);
+        expect((await chips().count()) === 0, `${tag}: chips go once one is used`);
+        await box.fill('');
+        return;
+      }
+      await chips().filter({ hasText: sendLabel }).first().click();
+      await page.waitForTimeout(1200);
+      expect(state.sends.at(-1)?.message === sendLabel, `${tag}: tapping "${sendLabel}" asks it (${state.sends.at(-1)?.message})`);
+      expect((await chips().count()) === 0, `${tag}: chips go once one is asked`);
+    };
+    const tryLink = async (labels, what, isOpen, chipPlan) => {
       const link = page.locator('[data-name="AskAlvinButton"]').filter({ visible: true });
       await link.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
       expect(await link.count() === 1, `${tag}: ${what} has one Ask Alvin button`);
@@ -381,7 +410,7 @@ try {
         return Boolean(hit && p.contains(hit));
       });
       expect(onTop, `${tag}: Alvin shows on top of ${what}`);
-      expect(state.sends.at(-1)?.message === ask, `${tag}: asks "${ask}" (${state.sends.at(-1)?.message})`);
+      await checkChips(what, labels, ...chipPlan);
       // Typing in Alvin works over the window (its focus trap lets go).
       const box = panel(page).locator('textarea').first();
       await box.click().catch(() => {});
@@ -404,8 +433,8 @@ try {
       if (!(await openCreate())) continue;
       if (want === 'newsletter' && (await storeelOpen())) await switchTo('Newsletter');
       if (want === 'storeel' && (await composerOpen())) await switchTo('Storeel');
-      if (want === 'newsletter') await tryLink('Draft a newsletter for me', 'Newsletter composer', composerOpen);
-      else await tryLink('Build a campaign for me', 'Create-a-Campaign Storeel', storeelOpen);
+      if (want === 'newsletter') await tryLink(NEWSLETTER_CHIPS, 'Newsletter composer', composerOpen, ['How do I send a test email?']);
+      else await tryLink(CAMPAIGN_CHIPS, 'Create-a-Campaign Storeel', storeelOpen, [null, 'Build a campaign about…', 'Build a campaign about ']);
     }
     // Products: "Ask Alvin to add it".
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('app-navigate', { detail: 'products' })));
@@ -415,8 +444,10 @@ try {
     await page.screenshot({ path: `${OUT}/${tag}-products-ask-alvin.png` });
     if (await add.count()) {
       await add.click();
-      await page.waitForTimeout(1200);
-      expect(state.sends.at(-1)?.message === 'Add a product for me', `${tag}: asks "Add a product for me"`);
+      await panel(page).waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+      const chooser = page.waitForEvent('filechooser', { timeout: 3000 }).then(() => true).catch(() => false);
+      await checkChips('Products', PRODUCT_CHIPS, null, 'Add a product from photos…', 'Add this as a product. Price: ');
+      expect(await chooser, `${tag}: "Add a product from photos…" opens the photo chooser`);
     }
     await context.close();
   }

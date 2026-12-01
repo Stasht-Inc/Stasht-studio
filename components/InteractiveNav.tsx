@@ -10,6 +10,7 @@ import EnhancedSearch from "./EnhancedSearch";
 import { NotificationDropdown } from "./NotificationDropdown";
 import AlvinButton from "./alvin/AlvinButton";
 import AlvinPanel from "./alvin/AlvinPanel";
+import type { AlvinSuggestion } from "./alvin/askAlvinSuggestions";
 import { ALVIN_LEAVE_LAYERS_EVENT, setAlvinPanelOpen, useAlvinStatus, type AlvinContext, type AlvinOpenDetail } from "./alvin/useAlvinEnabled";
 import AlvinIntroPopover, { introSeen, markSeen, visibleAlvinButton } from "./alvin/AlvinIntroPopover";
 import { ACCOUNT_STATE_CLEARED_EVENT, newAccountFlagged } from "../utils/accountState";
@@ -420,11 +421,13 @@ export default function InteractiveNav({
   // Layers under Alvin read this (focus trap, Escape).
   useEffect(() => {
     setAlvinPanelOpen(alvinEnabled && alvinOpen);
-    if (!alvinOpen) setAlvinOverLayer(false);
+    if (!alvinOpen) { setAlvinOverLayer(false); setAlvinSuggestions(null); }
   }, [alvinEnabled, alvinOpen]);
   useEffect(() => () => setAlvinPanelOpen(false), []);
   // A question to ask as Alvin opens (e.g. from the Get Started checklist).
   const [alvinAsk, setAlvinAsk] = useState<string | null>(null);
+  // Chips for the screen an "Ask Alvin" button was pressed on (nothing is asked until one is tapped).
+  const [alvinSuggestions, setAlvinSuggestions] = useState<AlvinSuggestion[] | null>(null);
   // The campaign / newsletter / product Alvin was opened on (Alvin v2 page context); the panel can clear it.
   const [alvinContext, setAlvinContext] = useState<AlvinContext | null>(null);
   // Another Studio page: what Alvin was working on belongs to the page it was opened from.
@@ -469,6 +472,7 @@ export default function InteractiveNav({
       // Opened without an item (Get Started, "Ask Alvin to …", the account menu): an old one doesn't carry over.
       setAlvinContext(detail?.context ?? null);
       if (detail?.ask) setAlvinAsk(detail.ask);
+      setAlvinSuggestions(detail?.suggestions?.length ? detail.suggestions : null);
       setAlvinOverLayer(Boolean(detail?.overLayer));
       setAlvinOpen(true);
     };
@@ -490,7 +494,7 @@ export default function InteractiveNav({
   }, []);
   // The header's Alvin button opens Alvin on no particular item: a context from an earlier page doesn't carry over.
   const toggleAlvinFromHeader = () => {
-    if (!alvinOpen) setAlvinContext(null);
+    if (!alvinOpen) { setAlvinContext(null); setAlvinSuggestions(null); }
     setAlvinOpen(!alvinOpen);
   };
   const [showMobileSearch, setShowMobileSearch] = useState(false);
@@ -634,6 +638,8 @@ export default function InteractiveNav({
       {alvinEnabled && <AlvinPanel
         open={alvinOpen}
         overLayer={alvinOverLayer}
+        viewSuggestions={alvinSuggestions}
+        onViewSuggestionsUsed={() => setAlvinSuggestions(null)}
         ask={alvinAsk}
         onAsked={() => setAlvinAsk(null)}
         context={alvinContext}
