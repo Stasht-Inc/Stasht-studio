@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   newFlow, newStep, moveStep, validateFlow, normalizeFlow, STEP_TYPES, CHOICE_TYPES, FLOW_LIMITS,
+  firstInvalidStepIndex, forceHandoffEnd,
 } from '../../components/widgets/flows/flowModel.ts';
 
 const FLOW_MSG = 'Add a flow name, trigger, and at least one step.';
@@ -98,4 +99,25 @@ test('normalizeFlow trims name, trigger and option labels', () => {
   assert.equal(n.name, 'Sales');
   assert.equal(n.trigger_instruction, 'pricing');
   assert.equal(n.steps[0].options[0].label, 'Explore products');
+});
+
+test('firstInvalidStepIndex points at the first step validateFlow rejects', () => {
+  const f = newFlow();
+  assert.equal(firstInvalidStepIndex(f), -1);
+  f.steps.push(newStep('message'), newStep('checkbox'));
+  f.steps[3].options[1].label = '  ';
+  assert.equal(firstInvalidStepIndex(f), 3);
+  assert.equal(validateFlow(f), STEP_MSG);
+  f.steps[1].prompt = '';
+  assert.equal(firstInvalidStepIndex(f), 1);
+  f.steps[0].title = 'x'.repeat(FLOW_LIMITS.stepTitle + 1);
+  assert.equal(firstInvalidStepIndex(f), 0);
+});
+
+test('forceHandoffEnd routes every handoff step to end and leaves the others', () => {
+  const f = newFlow();
+  f.steps.push(newStep('handoff'));
+  const out = forceHandoffEnd(f);
+  assert.deepEqual(out.steps.map((s) => s.next), ['next', 'next', 'end']);
+  assert.equal(f.steps[2].next, 'next');
 });

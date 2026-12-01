@@ -138,6 +138,27 @@ function promptLimit(type: StepType): number {
   return type === 'ai' ? FLOW_LIMITS.aiInstructions : FLOW_LIMITS.message;
 }
 
+function isStepInvalid(s: FlowStep): boolean {
+  const title = s.title.trim();
+  const prompt = s.prompt.trim();
+  if (!title || !prompt || title.length > FLOW_LIMITS.stepTitle || prompt.length > promptLimit(s.type)) return true;
+  if (s.options.length > FLOW_LIMITS.options) return true;
+  if (isChoiceType(s.type)) {
+    return !s.options.length || s.options.some((o) => !o.label.trim() || o.label.trim().length > FLOW_LIMITS.option);
+  }
+  return false;
+}
+
+// Index of the first step validateFlow would reject, or -1 (the builder selects and scrolls to it).
+export function firstInvalidStepIndex(flow: ContextFlow): number {
+  return flow.steps.findIndex(isStepInvalid);
+}
+
+// The server ends the flow at a handoff step whatever its `next` says, so the builder stores 'end' too.
+export function forceHandoffEnd(flow: ContextFlow): ContextFlow {
+  return { ...flow, steps: flow.steps.map((s) => (s.type === 'handoff' && s.next !== 'end' ? { ...s, next: 'end' } : s)) };
+}
+
 // Returns one of the two verbatim messages, or null when the flow can be saved.
 export function validateFlow(flow: ContextFlow): string | null {
   const name = flow.name.trim();
@@ -149,15 +170,5 @@ export function validateFlow(flow: ContextFlow): string | null {
   ) {
     return VALIDATION_FLOW_MESSAGE;
   }
-  const badStep = flow.steps.some((s) => {
-    const title = s.title.trim();
-    const prompt = s.prompt.trim();
-    if (!title || !prompt || title.length > FLOW_LIMITS.stepTitle || prompt.length > promptLimit(s.type)) return true;
-    if (s.options.length > FLOW_LIMITS.options) return true;
-    if (isChoiceType(s.type)) {
-      return !s.options.length || s.options.some((o) => !o.label.trim() || o.label.trim().length > FLOW_LIMITS.option);
-    }
-    return false;
-  });
-  return badStep ? VALIDATION_STEP_MESSAGE : null;
+  return flow.steps.some(isStepInvalid) ? VALIDATION_STEP_MESSAGE : null;
 }

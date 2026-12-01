@@ -1,0 +1,115 @@
+// "Test flow" tab of the Context flow builder: a client-only script simulation (port of the prototype's test
+// panel). Same routing as the runtime: an option's route wins over the step's, 'end' finishes, a step id jumps.
+import { useState } from 'react';
+import { ArrowRight, Check, ChevronRight, RotateCcw } from 'lucide-react';
+import { Button } from '../../ui/button';
+import { Textarea } from '../../ui/textarea';
+import { isChoiceType, type ContextFlow, type Route } from './flowModel';
+import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
+
+interface Exchange { prompt: string; answer: string }
+
+export default function FlowTestPanel({ flow }: { flow: ContextFlow }) {
+  const [index, setIndex] = useState(0);
+  const [history, setHistory] = useState<Exchange[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [typed, setTyped] = useState('');
+  const step = flow.steps[index];
+
+  const restart = () => { setIndex(0); setHistory([]); setPicked([]); setTyped(''); };
+
+  const answer = (text: string, route: Route = step.next) => {
+    setHistory((h) => [...h, { prompt: step.prompt, answer: text }]);
+    const target = route === 'end' ? flow.steps.length : route && route !== 'next' ? flow.steps.findIndex((s) => s.id === route) : index + 1;
+    setIndex(target < 0 ? index + 1 : target);
+    setPicked([]);
+    setTyped('');
+  };
+
+  const continueStep = () => {
+    const chosen = step.options.filter((o) => picked.includes(o.id));
+    const text = step.type === 'text' ? typed
+      : chosen.length ? chosen.map((o) => o.label).join(', ')
+      : step.type === 'ai' ? 'Continue after AI response' : 'Continue';
+    const route = step.type === 'radio' && chosen[0] && chosen[0].next !== 'next' ? chosen[0].next : step.next;
+    answer(text, route);
+  };
+
+  const choice = step ? isChoiceType(step.type) : false;
+  const canContinue = !step ? false : choice ? picked.length > 0 : step.type === 'text' ? typed.trim().length > 0 : true;
+
+  return (
+    <div className="flex h-full min-h-[400px] flex-col">
+      <div className="flex items-center justify-between border-b border-[#303039] p-5">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Test conversation</h3>
+          <p className="mt-1 text-xs text-slate-300">Script simulation · no live AI</p>
+        </div>
+        <DarkGhostButton aria-label="Restart test" onClick={restart}><RotateCcw className={ICON} /></DarkGhostButton>
+      </div>
+      <div className="flex-1 space-y-5 overflow-y-auto p-5" aria-live="polite">
+        <div className="flex items-center gap-2 text-xs text-slate-300">
+          <span className="h-2 w-2 rounded-full bg-emerald-400" />Flow started
+        </div>
+        {history.map((h, i) => (
+          <div key={i} className="space-y-3">
+            <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{h.prompt}</p>
+            <p className="ml-8 whitespace-pre-wrap break-words rounded-xl rounded-tr-sm bg-[#6C60FF] p-3 text-sm leading-6 text-white">{h.answer}</p>
+          </div>
+        ))}
+        {!step ? (
+          <>
+            <div className="rounded-xl border border-emerald-700 bg-emerald-950 p-4 text-sm text-emerald-200">
+              <Check className="mb-2 h-5 w-5 shrink-0" />
+              Flow complete. Answers are available to the AI.
+            </div>
+            <div className="flex items-center gap-2 text-xs text-slate-300">
+              <span className="h-2 w-2 rounded-full bg-slate-400" />End of flow
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-4 text-sm leading-6 text-white">{step.prompt}</p>
+            {choice && (
+              <div className="space-y-2">
+                {step.options.map((o) => (step.type === 'buttons' ? (
+                  <DarkGhostButton
+                    key={o.id}
+                    className="w-full justify-start whitespace-normal border border-[#6C60FF] text-left text-white"
+                    onClick={() => answer(o.label, o.next === 'next' ? step.next : o.next)}
+                  >
+                    <span className="min-w-0 break-words">{o.label}</span><ChevronRight className={`${ICON} ml-auto`} />
+                  </DarkGhostButton>
+                ) : (
+                  <label key={o.id} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-[#3C3C48] p-3 text-sm text-white">
+                    <input
+                      type={step.type === 'checkbox' ? 'checkbox' : 'radio'}
+                      name="test-answer"
+                      checked={picked.includes(o.id)}
+                      className="h-4 w-4 accent-[#8B80FF] focus-visible:ring-2"
+                      onChange={() => setPicked((p) => (step.type === 'radio' ? [o.id] : p.includes(o.id) ? p.filter((x) => x !== o.id) : [...p, o.id]))}
+                    />
+                    <span className="min-w-0 break-words">{o.label}</span>
+                  </label>
+                )))}
+              </div>
+            )}
+            {step.type === 'text' && (
+              <Textarea aria-label="Test response" className={`${DARK_FIELD} min-h-24`} placeholder="Type your response…" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            )}
+            {step.type === 'ai' && (
+              <p className="rounded-lg border border-[#6C60FF] p-3 text-sm leading-6 text-slate-300">
+                AI would respond here using these instructions and the answers collected above. This test does not call an AI service.
+              </p>
+            )}
+            {step.type !== 'buttons' && (
+              <Button className="min-h-11 w-full bg-[#6C60FF] text-white hover:bg-[#5A4FE5]" disabled={!canContinue} onClick={continueStep}>
+                Continue<ArrowRight className={ICON} />
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

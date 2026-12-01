@@ -1,0 +1,129 @@
+// "Step settings" tab of the Context flow builder: the trigger's settings, or the selected step's
+// (name, message / AI instructions, answer options with routing, "After this step").
+import { ArrowDown, ArrowUp, GitBranch, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { Input } from '../../ui/input';
+import { Textarea } from '../../ui/textarea';
+import { FLOW_LIMITS, STEP_TYPES, isChoiceType, newId, type ContextFlow, type FlowStep, type Route } from './flowModel';
+import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
+
+export const TRIGGER_ID = 'trigger';
+
+const HINTS: Partial<Record<FlowStep['type'], string>> = {
+  ai: 'The AI receives your instructions and all answers collected in this flow.',
+  handoff: 'Your team is notified and AI replies pause at this step.',
+  text: 'This response becomes conversation context, so the AI can pick up where your script ends.',
+};
+
+interface Props {
+  flow: ContextFlow;
+  selectedId: string;
+  onTriggerChange(value: string): void;
+  onPatchStep(patch: Partial<FlowStep>): void;
+  onMove(delta: -1 | 1): void;
+  onDelete(): void;
+}
+
+export default function StepSettingsPanel({ flow, selectedId, onTriggerChange, onPatchStep, onMove, onDelete }: Props) {
+  if (selectedId === TRIGGER_ID) {
+    return (
+      <>
+        <h3 className="text-base font-semibold text-white">When should this flow start?</h3>
+        <p className="text-sm leading-6 text-slate-300">Describe the intent or event that should start this scripted conversation.</p>
+        <label className="block">
+          <FieldLabel>Trigger instruction</FieldLabel>
+          <Textarea
+            aria-label="Trigger instruction"
+            className={`${DARK_FIELD} min-h-32`}
+            value={flow.trigger_instruction}
+            maxLength={FLOW_LIMITS.trigger}
+            onChange={(e) => onTriggerChange(e.target.value)}
+          />
+        </label>
+      </>
+    );
+  }
+
+  const index = flow.steps.findIndex((s) => s.id === selectedId);
+  const step = flow.steps[index];
+  if (!step) {
+    return (
+      <div className="py-10 text-center">
+        <GitBranch className="mx-auto mb-4 h-8 w-8 shrink-0 text-[#B9B2FF]" />
+        <h3 className="text-base text-white">Build your conversation</h3>
+        <p className="mt-2 text-sm leading-6 text-slate-300">Add a step from the library, or select the trigger on the canvas.</p>
+      </div>
+    );
+  }
+
+  const later = flow.steps.slice(index + 1).map((s) => ({ id: s.id, title: s.title }));
+  const choice = isChoiceType(step.type);
+  const isHandoff = step.type === 'handoff';
+  const hint = HINTS[step.type];
+  const setOption = (id: string, patch: { label?: string; next?: Route }) =>
+    onPatchStep({ options: step.options.map((o) => (o.id === id ? { ...o, ...patch } : o)) });
+
+  return (
+    <>
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-wider text-[#C4BEFF]">{STEP_TYPES.find((t) => t.type === step.type)?.label}</span>
+        <div className="flex">
+          <DarkGhostButton aria-label="Move step up" disabled={index === 0} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
+          <DarkGhostButton aria-label="Move step down" disabled={index === flow.steps.length - 1} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
+          <DarkGhostButton aria-label="Delete step" onClick={onDelete} className="w-11 p-0 text-rose-300"><Trash2 className={ICON} /></DarkGhostButton>
+        </div>
+      </div>
+      <label className="block">
+        <FieldLabel>Step name</FieldLabel>
+        <Input aria-label="Step name" className={DARK_FIELD} value={step.title} maxLength={FLOW_LIMITS.stepTitle} onChange={(e) => onPatchStep({ title: e.target.value })} />
+      </label>
+      <label className="block">
+        <FieldLabel>{step.type === 'ai' ? 'AI instructions' : 'Message / question'}</FieldLabel>
+        <Textarea
+          className={`${DARK_FIELD} min-h-32`}
+          value={step.prompt}
+          maxLength={step.type === 'ai' ? FLOW_LIMITS.aiInstructions : FLOW_LIMITS.message}
+          onChange={(e) => onPatchStep({ prompt: e.target.value })}
+        />
+      </label>
+      {choice && (
+        <div className="space-y-3">
+          <FieldLabel>Answer options</FieldLabel>
+          <p className="text-xs leading-5 text-slate-300">
+            {step.type === 'checkbox' ? 'Visitors can select multiple. Routing applies to the whole step.' : 'Each answer can continue to a different step.'}
+          </p>
+          {step.options.map((o, i) => (
+            <div key={o.id} className="space-y-2 rounded-xl border border-[#3C3C48] p-3">
+              <div className="flex gap-1">
+                <Input aria-label={`Option ${i + 1}`} className={DARK_FIELD} value={o.label} maxLength={FLOW_LIMITS.option} onChange={(e) => setOption(o.id, { label: e.target.value })} />
+                <DarkGhostButton aria-label={`Remove option ${i + 1}`} className="w-11 p-0" onClick={() => onPatchStep({ options: step.options.filter((x) => x.id !== o.id) })}>
+                  <X className={ICON} />
+                </DarkGhostButton>
+              </div>
+              {step.type !== 'checkbox' && (
+                <RouteSelect value={o.next} onChange={(v) => setOption(o.id, { next: v })} label={`After option ${i + 1}`} later={later} />
+              )}
+            </div>
+          ))}
+          <DarkGhostButton
+            className="w-full border border-dashed border-[#67616F]"
+            disabled={step.options.length >= FLOW_LIMITS.options}
+            onClick={() => onPatchStep({ options: [...step.options, { id: newId(), label: `Option ${step.options.length + 1}`, next: 'next' }] })}
+          >
+            <Plus className={ICON} />Add option
+          </DarkGhostButton>
+        </div>
+      )}
+      <label className="block">
+        <FieldLabel>After this step</FieldLabel>
+        {/* The server always ends the flow at a team handoff, so it shows (and saves) End flow, locked. */}
+        <RouteSelect value={isHandoff ? 'end' : step.next} onChange={(v) => onPatchStep({ next: v })} label="After this step" later={later} disabled={isHandoff} />
+      </label>
+      {hint && (
+        <div className="rounded-xl border border-[#3A354F] bg-[#272333] p-4 text-sm leading-6 text-slate-300">
+          <Sparkles className="mb-2 h-4 w-4 shrink-0 text-[#C4BEFF]" />
+          {hint}
+        </div>
+      )}
+    </>
+  );
+}
