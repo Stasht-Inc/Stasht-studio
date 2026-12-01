@@ -1,0 +1,101 @@
+// tests/widget/flowModel.test.mjs — Front Desk context flow model (Task 8)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  newFlow, newStep, moveStep, validateFlow, normalizeFlow, STEP_TYPES, CHOICE_TYPES, FLOW_LIMITS,
+} from '../../components/widgets/flows/flowModel.ts';
+
+const FLOW_MSG = 'Add a flow name, trigger, and at least one step.';
+const STEP_MSG = 'Give every step a title, prompt, and non-empty choices.';
+
+test('newFlow is a radio then an AI step with the default options', () => {
+  const f = newFlow();
+  assert.equal(f.name, 'New conversation flow');
+  assert.equal(f.trigger_instruction, 'When a visitor starts a conversation');
+  assert.deepEqual(f.steps.map((s) => s.type), ['radio', 'ai']);
+  assert.deepEqual(f.steps[0].options.map((o) => o.label), ['Explore products', 'Ask a question']);
+  assert.equal(f.steps[1].prompt, "Use the visitor's answers to recommend the best next step. Be helpful and concise.");
+  assert.equal(f.is_enabled, true);
+  assert.equal(new Set(f.steps.flatMap((s) => [s.id, ...s.options.map((o) => o.id)])).size, 4);
+});
+
+test('newStep gives every type its catalogue title and prompt; only choice types get options', () => {
+  assert.deepEqual(STEP_TYPES.map((s) => s.label), ['Message', 'Radio buttons', 'Checkboxes', 'Buttons', 'Text input', 'AI response', 'Team handoff']);
+  for (const { type, label } of STEP_TYPES) {
+    const s = newStep(type);
+    assert.equal(s.title, label);
+    assert.equal(s.next, 'next');
+    assert.equal(s.options.length, CHOICE_TYPES.includes(type) ? 2 : 0);
+    assert.match(s.id, /^[A-Za-z0-9-]{1,36}$/);
+  }
+  assert.equal(newStep('handoff').prompt, "Thanks! I'll pass your answers to our team so they can help.");
+});
+
+test('moveStep resets a link that now points backwards or at itself, keeps forward ones', () => {
+  const f = newFlow();
+  f.steps = [newStep('radio'), newStep('message'), newStep('ai')];
+  const [a, b, c] = f.steps;
+  a.next = c.id;
+  a.options[0].next = b.id;
+  b.next = c.id;
+  const moved = moveStep(f, 1, -1); // order becomes b, a, c
+  assert.deepEqual(moved.steps.map((s) => s.id), [b.id, a.id, c.id]);
+  assert.equal(moved.steps[0].next, c.id);          // b -> c still forward
+  assert.equal(moved.steps[1].next, c.id);          // a -> c still forward
+  assert.equal(moved.steps[1].options[0].next, 'next'); // a -> b is now backwards
+  assert.equal(f.steps[0].options[0].next, b.id, 'input is not mutated');
+});
+
+test('moveStep keeps next/end and ignores out-of-range moves', () => {
+  const f = newFlow();
+  f.steps[0].next = 'end';
+  assert.equal(moveStep(f, 0, -1), f);
+  assert.equal(moveStep(f, 1, 1), f);
+  assert.equal(moveStep(f, 0, 1).steps[1].next, 'end');
+});
+
+test('validateFlow returns the two verbatim messages', () => {
+  assert.equal(validateFlow(newFlow()), null);
+  assert.equal(validateFlow({ ...newFlow(), name: '  ' }), FLOW_MSG);
+  assert.equal(validateFlow({ ...newFlow(), trigger_instruction: '' }), FLOW_MSG);
+  assert.equal(validateFlow({ ...newFlow(), steps: [] }), FLOW_MSG);
+  const noTitle = newFlow(); noTitle.steps[1].title = ' ';
+  assert.equal(validateFlow(noTitle), STEP_MSG);
+  const noPrompt = newFlow(); noPrompt.steps[1].prompt = '';
+  assert.equal(validateFlow(noPrompt), STEP_MSG);
+  const noOptions = newFlow(); noOptions.steps[0].options = [];
+  assert.equal(validateFlow(noOptions), STEP_MSG);
+  const blankOption = newFlow(); blankOption.steps[0].options[1].label = '   ';
+  assert.equal(validateFlow(blankOption), STEP_MSG);
+});
+
+test('validateFlow enforces the D9 limits', () => {
+  assert.equal(validateFlow({ ...newFlow(), name: 'x'.repeat(FLOW_LIMITS.name) }), null);
+  assert.equal(validateFlow({ ...newFlow(), name: 'x'.repeat(FLOW_LIMITS.name + 1) }), FLOW_MSG);
+  assert.equal(validateFlow({ ...newFlow(), trigger_instruction: 'x'.repeat(FLOW_LIMITS.trigger + 1) }), FLOW_MSG);
+  assert.equal(validateFlow({ ...newFlow(), steps: Array.from({ length: FLOW_LIMITS.steps + 1 }, () => newStep('message')) }), FLOW_MSG);
+  assert.equal(validateFlow({ ...newFlow(), steps: Array.from({ length: FLOW_LIMITS.steps }, () => newStep('message')) }), null);
+  const longTitle = newFlow(); longTitle.steps[0].title = 'x'.repeat(FLOW_LIMITS.stepTitle + 1);
+  assert.equal(validateFlow(longTitle), STEP_MSG);
+  const longMsg = newFlow(); longMsg.steps[0].prompt = 'x'.repeat(FLOW_LIMITS.message + 1);
+  assert.equal(validateFlow(longMsg), STEP_MSG);
+  const longAi = newFlow(); longAi.steps[1].prompt = 'x'.repeat(FLOW_LIMITS.aiInstructions);
+  assert.equal(validateFlow(longAi), null);
+  longAi.steps[1].prompt += 'x';
+  assert.equal(validateFlow(longAi), STEP_MSG);
+  const longOpt = newFlow(); longOpt.steps[0].options[0].label = 'x'.repeat(FLOW_LIMITS.option + 1);
+  assert.equal(validateFlow(longOpt), STEP_MSG);
+  const many = newFlow(); many.steps[0] = { ...newStep('radio'), options: Array.from({ length: FLOW_LIMITS.options + 1 }, (_, i) => ({ id: `o${i}`, label: `O${i}`, next: 'next' })) };
+  assert.equal(validateFlow(many), STEP_MSG);
+});
+
+test('normalizeFlow trims name, trigger and option labels', () => {
+  const f = newFlow();
+  f.name = '  Sales  ';
+  f.trigger_instruction = ' pricing ';
+  f.steps[0].options[0].label = '  Explore products ';
+  const n = normalizeFlow(f);
+  assert.equal(n.name, 'Sales');
+  assert.equal(n.trigger_instruction, 'pricing');
+  assert.equal(n.steps[0].options[0].label, 'Explore products');
+});

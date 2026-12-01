@@ -1,6 +1,8 @@
 import { apiRequest, fetchWithRateLimitRetry, API_BASE_URL } from '../utils/authUtils';
 import type { ApiResponse } from '../utils/authUtils';
 import { requestUpgrade } from '../utils/planEvents';
+import { normalizeFlow } from '../components/widgets/flows/flowModel';
+import type { ContextFlow } from '../components/widgets/flows/flowModel';
 
 // Contact Us widget management API (authenticated, /api/react/widgets).
 // The public embed endpoints (/widget-embed/*, /widgets/{id}/submit) are called by
@@ -371,6 +373,12 @@ async function uploadKnowledgeFile(publicId: string, file: File): Promise<Widget
   };
 }
 
+// What the server stores: trimmed text, no id/updated_at (the id is in the URL).
+function flowBody(flow: ContextFlow) {
+  const f = normalizeFlow(flow);
+  return { name: f.name, trigger_instruction: f.trigger_instruction, steps: f.steps, is_enabled: f.is_enabled };
+}
+
 export const widgetsAPI = {
   // A list must never be stale right after create/delete, so it bypasses apiRequest's short
   // GET cache (writes also clear that cache). propertyId = property view: that property's widgets.
@@ -438,4 +446,18 @@ export const widgetsAPI = {
         body: JSON.stringify({ import_id: importId }),
       }),
     ),
+
+  // ── Context flows (Front Desk). Same WidgetResult shape as the rest: errors come back as
+  // { ok: false, error } (422 carries the server's verbatim validation message, 403 is plan_required).
+  listFlows: (publicId: string) =>
+    run<ContextFlow[]>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows`, { method: 'GET', skipCache: true } as RequestInit)),
+
+  createFlow: (publicId: string, flow: ContextFlow) =>
+    run<ContextFlow>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows`, { method: 'POST', body: JSON.stringify(flowBody(flow)) })),
+
+  updateFlow: (publicId: string, id: number, flow: ContextFlow) =>
+    run<ContextFlow>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'PUT', body: JSON.stringify(flowBody(flow)) })),
+
+  deleteFlow: (publicId: string, id: number) =>
+    run<unknown>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'DELETE' })),
 };

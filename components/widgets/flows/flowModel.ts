@@ -1,0 +1,163 @@
+// Context flow model: types, step catalogue, defaults, forward-only move and validation.
+// Mirrors Chris's prototype (ky = catalogue, g9 = newStep, gq = newFlow, E = moveStep,
+// C = validation). Kept dependency-free so node --test can import it directly.
+
+export type StepType = 'message' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'handoff';
+export type Route = 'next' | 'end' | string;
+export interface FlowOption { id: string; label: string; next: Route }
+export interface FlowStep { id: string; type: StepType; title: string; prompt: string; next: Route; options: FlowOption[] }
+export interface ContextFlow {
+  id?: number;
+  name: string;
+  trigger_instruction: string;
+  steps: FlowStep[];
+  is_enabled: boolean;
+  updated_at?: string;
+}
+
+// D9 limits. These must match the server (web API); change them here and there together.
+export const FLOW_LIMITS = {
+  flowsPerWidget: 10,
+  steps: 25,
+  options: 8,
+  name: 80,
+  stepTitle: 60,
+  message: 1000,
+  aiInstructions: 2000,
+  option: 60,
+  trigger: 500,
+} as const;
+
+export const MAX_FLOWS_PER_WIDGET = FLOW_LIMITS.flowsPerWidget;
+export const MAX_STEPS = FLOW_LIMITS.steps;
+export const MAX_OPTIONS = FLOW_LIMITS.options;
+export const MAX_NAME = FLOW_LIMITS.name;
+export const MAX_STEP_TITLE = FLOW_LIMITS.stepTitle;
+export const MAX_MESSAGE = FLOW_LIMITS.message;
+export const MAX_AI_INSTRUCTIONS = FLOW_LIMITS.aiInstructions;
+export const MAX_OPTION = FLOW_LIMITS.option;
+export const MAX_TRIGGER = FLOW_LIMITS.trigger;
+
+export const DEFAULT_FLOW_NAME = 'New conversation flow';
+export const DEFAULT_TRIGGER = 'When a visitor starts a conversation';
+
+export const STEP_TYPES: { type: StepType; label: string; detail: string }[] = [
+  { type: 'message', label: 'Message', detail: 'Say something' },
+  { type: 'radio', label: 'Radio buttons', detail: 'Choose one answer' },
+  { type: 'checkbox', label: 'Checkboxes', detail: 'Choose multiple' },
+  { type: 'buttons', label: 'Buttons', detail: 'Offer quick replies' },
+  { type: 'text', label: 'Text input', detail: 'Collect a response' },
+  { type: 'ai', label: 'AI response', detail: 'Give AI instructions' },
+  { type: 'handoff', label: 'Team handoff', detail: 'Let a person take over' },
+];
+
+export const CHOICE_TYPES: StepType[] = ['radio', 'checkbox', 'buttons'];
+
+const DEFAULT_PROMPTS: Record<StepType, string> = {
+  message: "Hi there! Let's find the right fit for you.",
+  radio: 'What can we help you with today?',
+  checkbox: 'Which services are you interested in?',
+  buttons: 'What would you like to do next?',
+  text: 'Is there anything else we should know?',
+  ai: "Use the visitor's answers to recommend the best next step. Be helpful and concise.",
+  handoff: "Thanks! I'll pass your answers to our team so they can help.",
+};
+
+export const DEFAULT_OPTION_LABELS = ['Explore products', 'Ask a question'];
+
+export const VALIDATION_FLOW_MESSAGE = 'Add a flow name, trigger, and at least one step.';
+export const VALIDATION_STEP_MESSAGE = 'Give every step a title, prompt, and non-empty choices.';
+
+// Step and option ids are client UUIDs (server accepts ^[A-Za-z0-9-]{1,36}$).
+export function newId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  const hex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-${(8 + Math.floor(Math.random() * 4)).toString(16)}${hex(3)}-${hex(12)}`;
+}
+
+export function isChoiceType(type: StepType): boolean {
+  return CHOICE_TYPES.includes(type);
+}
+
+export function newStep(type: StepType): FlowStep {
+  const label = STEP_TYPES.find((s) => s.type === type)?.label ?? type;
+  return {
+    id: newId(),
+    type,
+    title: label,
+    prompt: DEFAULT_PROMPTS[type],
+    next: 'next',
+    options: isChoiceType(type) ? DEFAULT_OPTION_LABELS.map((l) => ({ id: newId(), label: l, next: 'next' as Route })) : [],
+  };
+}
+
+export function newFlow(name: string = DEFAULT_FLOW_NAME): ContextFlow {
+  return {
+    name,
+    trigger_instruction: DEFAULT_TRIGGER,
+    steps: [newStep('radio'), newStep('ai')],
+    is_enabled: true,
+  };
+}
+
+// Swap a step with its neighbour, then reset any link that no longer points forward to 'next'
+// (a link to an unknown step also becomes 'next'), so a flow always ends.
+export function moveStep(flow: ContextFlow, index: number, delta: -1 | 1): ContextFlow {
+  const target = index + delta;
+  if (index < 0 || index >= flow.steps.length || target < 0 || target >= flow.steps.length) return flow;
+  const steps = [...flow.steps];
+  [steps[index], steps[target]] = [steps[target], steps[index]];
+  const position = new Map(steps.map((s, i) => [s.id, i]));
+  const fix = (route: Route, at: number): Route =>
+    route === 'next' || route === 'end' || (position.get(route) ?? -1) > at ? route : 'next';
+  return {
+    ...flow,
+    steps: steps.map((s, i) => ({
+      ...s,
+      next: fix(s.next, i),
+      options: s.options.map((o) => ({ ...o, next: fix(o.next, i) })),
+    })),
+  };
+}
+
+// Trim what the visitor will read (name, trigger, option labels) before saving.
+export function normalizeFlow(flow: ContextFlow): ContextFlow {
+  return {
+    ...flow,
+    name: flow.name.trim(),
+    trigger_instruction: flow.trigger_instruction.trim(),
+    steps: flow.steps.map((s) => ({
+      ...s,
+      options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
+    })),
+  };
+}
+
+function promptLimit(type: StepType): number {
+  return type === 'ai' ? FLOW_LIMITS.aiInstructions : FLOW_LIMITS.message;
+}
+
+// Returns one of the two verbatim messages, or null when the flow can be saved.
+export function validateFlow(flow: ContextFlow): string | null {
+  const name = flow.name.trim();
+  const trigger = flow.trigger_instruction.trim();
+  if (
+    !name || !trigger || !flow.steps.length ||
+    name.length > FLOW_LIMITS.name || trigger.length > FLOW_LIMITS.trigger ||
+    flow.steps.length > FLOW_LIMITS.steps
+  ) {
+    return VALIDATION_FLOW_MESSAGE;
+  }
+  const badStep = flow.steps.some((s) => {
+    const title = s.title.trim();
+    const prompt = s.prompt.trim();
+    if (!title || !prompt || title.length > FLOW_LIMITS.stepTitle || prompt.length > promptLimit(s.type)) return true;
+    if (s.options.length > FLOW_LIMITS.options) return true;
+    if (isChoiceType(s.type)) {
+      return !s.options.length || s.options.some((o) => !o.label.trim() || o.label.trim().length > FLOW_LIMITS.option);
+    }
+    return false;
+  });
+  return badStep ? VALIDATION_STEP_MESSAGE : null;
+}
