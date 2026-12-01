@@ -5,7 +5,7 @@ import AlvinMessageText from './AlvinMessageText';
 import AlvinActionCard from './AlvinActionCard';
 import { AlvinThinking, AlvinThoughtLine } from './AlvinThinking';
 import { upsertStep } from '../../services/alvinStream';
-import { photoOptions, type AlvinPhotoOption, type AlvinSuggestion } from './askAlvinSuggestions';
+import { momentChoices, photoOptions, type AlvinPhotoOption, type AlvinSuggestion } from './askAlvinSuggestions';
 import { leaveLayersForAlvin, refreshAlvinStatus, useAlvinPageItem, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
 import { ACCEPT, DropOverlay, PendingFile, SentFile, attachmentInfo, fileProblem, isImageFile, shrinkImage } from './alvinFiles';
 import { HEIC_CONVERT_FAILED, prepareImagesForUpload } from '../../utils/uploadFiles';
@@ -205,6 +205,13 @@ export default function AlvinPanel({
   const contextKey = context ? `${context.type}:${context.id}` : '';
   // The campaign the page shows (a campaign page), for the photo options' "Add to this campaign".
   const pageItem = useAlvinPageItem();
+  // A photo option waiting for "one moment or one each" (2+ photos going into a campaign).
+  const [photoPick, setPhotoPick] = useState<AlvinPhotoOption | null>(null);
+  // No photos waiting (sent, removed, panel emptied): the question goes too.
+  const hasPendingPhotos = pending.some(isImageFile);
+  useEffect(() => {
+    if (!hasPendingPhotos) setPhotoPick(null);
+  }, [hasPendingPhotos]);
   const dragDepth = useRef(0);
   const previewsRef = useRef(previews);
   previewsRef.current = previews;
@@ -606,9 +613,15 @@ export default function AlvinPanel({
   const showPhotoChips = loaded && !sending && pendingPhotos > 0 && draft.trim() === '';
   const campaignHere: AlvinContext | null = context?.type === 'campaign' ? { ...context, name: contextName || context.name } : pageItem?.type === 'campaign' ? pageItem : null;
   const photoChoices = showPhotoChips ? photoOptions(pendingPhotos, { onCampaign: campaignHere !== null, campaignName: campaignHere?.name, page: currentPage }) : [];
-  const pickPhotoOption = (o: AlvinPhotoOption) => {
-    void send(o.ask, pending, false, o.context === 'here' ? campaignHere : o.context === 'none' ? null : undefined);
+  const sendPhotoOption = (o: AlvinPhotoOption, suffix = '') => {
+    setPhotoPick(null);
+    void send(o.ask + suffix, pending, false, o.context === 'here' ? campaignHere : o.context === 'none' ? null : undefined);
   };
+  const pickPhotoOption = (o: AlvinPhotoOption) => {
+    if (o.moments && pendingPhotos >= 2) setPhotoPick(o);
+    else sendPhotoOption(o);
+  };
+  const askingMoments = showPhotoChips && photoPick !== null;
   const showViewChips = loaded && !sending && !showPhotoChips && (viewSuggestions?.length ?? 0) > 0;
   const showContextChips = loaded && !sending && contextChips.length > 0 && !showViewChips && !showPhotoChips;
   const showSuggestions = loaded && messages.length === 0 && !sending && !showContextChips && !showViewChips && !showPhotoChips;
@@ -760,8 +773,31 @@ export default function AlvinPanel({
       {showPhotoChips && (
         <div className="px-[14px] pb-[12px] shrink-0" data-name="AlvinPhotoOptions">
           <p className="pb-[6px] text-[12px] font-semibold text-[#1e2939]">
-            What should I do with {pendingPhotos === 1 ? 'this photo' : `these ${pendingPhotos} photos`}?
+            {askingMoments
+              ? `How should I add these ${pendingPhotos} photos?`
+              : `What should I do with ${pendingPhotos === 1 ? 'this photo' : `these ${pendingPhotos} photos`}?`}
           </p>
+          {askingMoments ? (
+            <div className="flex flex-col items-start gap-[6.5px]" data-name="AlvinMomentChoice">
+              {momentChoices(pendingPhotos).map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onClick={() => sendPhotoOption(photoPick!, c.suffix)}
+                  className="max-w-full h-[34px] px-[14px] py-[7px] rounded-full bg-[#faf9ff] border border-[#e0deff] text-[12.25px] leading-[17.5px] font-medium tracking-[-0.018px] text-[#6c60ff] truncate hover:bg-[#f0eeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff]"
+                >
+                  {c.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setPhotoPick(null)}
+                className="h-[30px] px-[6px] text-[12px] font-medium text-[#6a7282] hover:text-[#1e2939] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff] rounded-[6px]"
+              >
+                ← Back
+              </button>
+            </div>
+          ) : (
           <div className="flex flex-col items-start gap-[6.5px]">
             {photoChoices.map((o) => (
               <button
@@ -774,6 +810,7 @@ export default function AlvinPanel({
               </button>
             ))}
           </div>
+          )}
           <p className="pt-[6px] text-[11px] text-[#6a7282]">Or type what you'd like below.</p>
         </div>
       )}

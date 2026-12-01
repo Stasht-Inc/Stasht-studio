@@ -289,11 +289,23 @@ try {
     await box.fill('put these in');
     expect(await opts.count() === 0, '1280 photos: typing hides the options');
     await box.fill('');
+    // 2+ photos into a campaign: one moment or one each first (Deepak 1 Dec 2026), nothing sent yet; Back returns.
     await opts.first().click();
+    await page.waitForTimeout(300);
+    const choice = page.locator('[data-name="AlvinMomentChoice"] button');
+    const cl = (await choice.allInnerTexts()).map((t) => t.trim());
+    expect(JSON.stringify(cl) === JSON.stringify(['One moment with all 2 photos', 'A moment for each photo', '← Back']), `1280 photos: asks one moment or one each (${cl.join(' | ')})`);
+    expect(/How should I add these 2 photos\?/.test(await page.locator('[data-name="AlvinPhotoOptions"]').innerText()), '1280 photos: "How should I add these 2 photos?"');
+    expect(state.sends.length === sentBefore, '1280 photos: still nothing sent');
+    await page.screenshot({ path: `${OUT}/1280-photo-moments-choice.png` });
+    await choice.filter({ hasText: 'Back' }).click();
+    expect(await opts.count() === 4 && await choice.count() === 0, '1280 photos: Back shows the 4 options again');
+    await opts.first().click();
+    await choice.filter({ hasText: 'A moment for each photo' }).click();
     await page.waitForTimeout(1200);
     const sent = state.sends.at(-1);
-    expect(sent?.message === 'Add these photos to this campaign' && sent?.files === 2 && sent?.context?.type === 'campaign' && sent?.context?.id === 901,
-      `1280 photos: "Add to Fall Promo" sends the photos about campaign 901 (${JSON.stringify(sent)})`);
+    expect(sent?.message === 'Add these photos to this campaign, a separate moment for each photo' && sent?.files === 2 && sent?.context?.type === 'campaign' && sent?.context?.id === 901,
+      `1280 photos: "Add to Fall Promo" + one each sends the photos about campaign 901 (${JSON.stringify(sent)})`);
     expect(await opts.count() === 0, '1280 photos: options go once used');
 
     // Products page: "Add as a product" first; "Add to a campaign" goes about no item.
