@@ -83,6 +83,10 @@ const state = {
   autoReplyOff: false, // /submit came back with replies (the AI or its notice): no static auto-reply
   confirmEnd: false, // ✕ with a conversation: "Would you like to end this chat?" shows over the panel
   ended: false, // the chat ended (inactivity, Chris 11 Nov 2026) while open: "This chat has ended." + Start a new one
+  // Front Desk context flows (Dec 2026)
+  flowSending: null, // { stepId, optionIds }: a tapped answer on its way to /flow-answer
+  flowTicks: {}, // step id → the option ids ticked on an open checklist, kept across redraws
+  flowDone: new Set(), // step ids a 409 said are no longer the current question
 };
 
 // The shown fields, in order (set once the config loads).
@@ -334,6 +338,7 @@ function forgetChat() {
     token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false,
     unread: false, pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, lastActivity: 0, ended: false,
     sending: false, errors: {}, visitorName: '', values: { name: '', mobile: '', email: '', company: '', message: '' },
+    flowSending: null, flowTicks: {}, flowDone: new Set(),
   });
 }
 
@@ -695,10 +700,33 @@ function messageRow(m) {
     m.sender ? personMini(m.sender) : h('span', { class: 'mini' }, agentPicture('')),
     h('div', { class: 'stack' },
       text.trim() !== '' && h('div', { class: 'bubble' }, richText(text)),
+      m.flowStep && flowChoices(m),
       m.campaign && campaignCard(m.campaign),
       products.length > 0 && h('div', { class: 'camps' }, products.map(productCard)),
       m.attachments.length > 0 && h('div', { class: 'atts' }, m.attachments.map(attachmentView)),
       meta.length > 0 && h('span', { class: 'time' }, meta)));
+}
+
+// A Front Desk context flow's question (Dec 2026): its answers as chips (radio: with a circle; buttons: plain
+// pills) or a checklist with Continue, under the bubble. Answered ones stay, disabled, with the visitor's
+// answer highlighted. A text question has none: the typing box answers it. Through `core`, guarded: an older
+// cached widget-core.js has no flowStep on any message, so this never runs there.
+function flowChoices(m) {
+  if (typeof core.flowStepView !== 'function') return null;
+  const index = state.messages.indexOf(m);
+  const step = m.flowStep;
+  const answered = core.flowStepAnswered(state.messages, index, state.flowDone);
+  const ticks = state.flowTicks[step.stepId] || [];
+  return core.flowStepView(h, m, {
+    answered,
+    chosen: answered ? core.flowChosenIds(state.messages, index) : ticks,
+    sending: state.flowSending?.stepId === step.stepId ? state.flowSending.optionIds : null,
+    onPick: (ids) => sendFlowAnswer(step, ids),
+    onToggle: (id, checked) => {
+      const rest = (state.flowTicks[step.stepId] || []).filter((x) => x !== id);
+      state.flowTicks[step.stepId] = checked ? [...rest, id] : rest;
+    },
+  });
 }
 
 // The AI disclosure before each run of AI replies (spec part 2 §3). Drawn here, never stored.
@@ -970,7 +998,7 @@ function conversationGone() {
 }
 
 async function sendChat() {
-  if (state.chatSending || state.provisional || state.phase !== 'chat') return;
+  if (state.chatSending || state.flowSending || state.provisional || state.phase !== 'chat') return;
   const problem = chatSendProblem(state.draft, state.files.length);
   if (problem) {
     state.chatError = problem;
@@ -993,6 +1021,7 @@ async function sendChat() {
   render();
   startTyping();
   let sent = false;
+  let incoming = [];
   try {
     const sentToken = state.token;
     const res = await fetch(messagesUrl(API, widgetId), { method: 'POST', headers: chatHeaders(true), body });
@@ -1010,7 +1039,7 @@ async function sendChat() {
     } else if (!res.ok || !json?.data?.message) {
       state.chatError = 'Something went wrong. Please try again.';
     } else {
-      const incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
+      incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
       state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
       state.pending.files.forEach(releaseFile);
       state.pending = null;
@@ -1028,9 +1057,82 @@ async function sendChat() {
     if (state.phase === 'chat') {
       render();
       if (sent) focusId('c-input');
+      if (sent) focusNewFlowStep(incoming);
       schedulePoll();
     }
   }
+}
+
+// --- Context flows (Dec 2026) ------------------------------------------------------------------
+
+// A chip tapped (or a checklist's Continue): POST /flow-answer with the chat token, like a send. The answer and
+// the scripted (or AI) replies after it come back together; a poll may bring the same ids, and mergeMessages
+// keeps one copy of each. 409: it's no longer the current question (answered in another tab, or the flow
+// moved on), so it locks here and a check fetches whatever came after.
+async function sendFlowAnswer(step, optionIds) {
+  if (typeof core.flowAnswerUrl !== 'function') return;
+  if (state.flowSending || state.chatSending || state.provisional || state.phase !== 'chat' || !state.token) return;
+  state.flowSending = { stepId: step.stepId, optionIds };
+  state.chatError = '';
+  stick = true;
+  refreshChat();
+  startTyping();
+  let incoming = [];
+  let conflict = false;
+  try {
+    const sentToken = state.token;
+    const res = await fetch(core.flowAnswerUrl(API, widgetId),
+      core.flowAnswerRequest(chatHeaders(true), { runId: step.runId, stepId: step.stepId, optionIds }));
+    if (state.token !== sentToken) return; // the visitor ended the chat meanwhile
+    if (res.status === 404) {
+      state.flowSending = null;
+      conversationGone();
+      return;
+    }
+    const json = await res.json().catch(() => null);
+    if (res.status === 409) {
+      state.flowDone.add(step.stepId);
+      conflict = true;
+    } else if (res.status === 422) {
+      state.chatError = firstServerError(json, 'Something went wrong. Please try again.');
+    } else if (res.status === 429) {
+      state.chatError = "You're sending messages quickly. Please wait a moment and try again.";
+    } else if (!res.ok || !json?.data?.message) {
+      state.chatError = 'Something went wrong. Please try again.';
+    } else {
+      incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
+      state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
+      delete state.flowTicks[step.stepId];
+      state.lastActivity = Date.now();
+      stick = true;
+      markSeen();
+    }
+  } catch {
+    state.chatError = 'Could not reach the server. Check your connection and try again.';
+  } finally {
+    stopTyping();
+    state.flowSending = null;
+    if (state.phase === 'chat') {
+      render();
+      if (!focusNewFlowStep(incoming) && usingKeyboard) focusId('c-input');
+      schedulePoll(conflict);
+    }
+  }
+}
+
+// A new question arrived in answer to the visitor (their form, a send, a tap): its first chip takes the focus.
+// Only for messages in that response, never for history or a background check, and never away from a
+// half-typed message. True when it moved the focus.
+function focusNewFlowStep(incoming) {
+  if (typeof core.activeFlowStep !== 'function' || !state.open || state.phase !== 'chat') return false;
+  const m = core.activeFlowStep(state.messages, state.flowDone);
+  if (!m || !incoming.some((raw) => raw && raw.id === m.id)) return false;
+  if (document.activeElement?.id === 'c-input' && state.draft.trim() !== '') return false;
+  const group = [...document.querySelectorAll('[data-flow-step]')].find((el) => el.getAttribute('data-flow-step') === m.flowStep.stepId);
+  const first = group?.querySelector('button:not([disabled]), input:not([disabled])');
+  if (!first) return false;
+  first.focus({ preventScroll: true });
+  return true;
 }
 
 // A send that didn't go out: its text and files go back into the typing box, before anything
@@ -1093,7 +1195,7 @@ function schedulePoll(immediately = false) {
 
 async function poll() {
   // While a send is out, its response brings the new messages (and the AI's reply); sendChat reschedules.
-  if (polling || state.chatSending || state.phase !== 'chat' || !state.token) return;
+  if (polling || state.chatSending || state.flowSending || state.phase !== 'chat' || !state.token) return;
   polling = true;
   try {
     for (;;) {
@@ -1257,6 +1359,7 @@ async function submit(ev) {
     if (focusTarget === 'errors') focusFirstError();
     else if (focusTarget === 'send') focusId('f-send');
     else if (focusTarget === 'chat' && usingKeyboard) focusId('c-input');
+    if (focusTarget === 'chat' && state.messages.some((m) => m.flowStep)) focusNewFlowStep(state.messages);
   }
 }
 
