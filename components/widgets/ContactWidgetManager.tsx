@@ -15,6 +15,7 @@ import { teamsRowActions } from '../connectors/contactWidget';
 import { WidgetPreview } from './WidgetPreview';
 import type { WidgetPreviewValues } from './WidgetPreview';
 import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
+import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
 import AllowedDomainRow from './preview/AllowedDomainRow';
 import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
@@ -672,7 +673,13 @@ function WidgetBuilder({
   return (
     <>
     {previewDomain && (
-      <FrontDeskHomepagePreview domain={previewDomain} look={look} publicId={saved?.id ?? null} onBack={closePreview} />
+      <FrontDeskHomepagePreview
+        domain={previewDomain}
+        look={look}
+        publicId={saved?.id ?? null}
+        onBack={closePreview}
+        renderChat={(slot) => <FrontDeskPreviewChat {...slot} />}
+      />
     )}
     <div className={previewDomain ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>
       {/* Builder header */}

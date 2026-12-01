@@ -3,6 +3,7 @@ import type { ApiResponse } from '../utils/authUtils';
 import { requestUpgrade } from '../utils/planEvents';
 import { normalizeFlow } from '../components/widgets/flows/flowModel';
 import type { ContextFlow } from '../components/widgets/flows/flowModel';
+import type { FlowAnswer, Product } from '../components/widgets/preview/previewChat';
 
 // Contact Us widget management API (authenticated, /api/react/widgets).
 // The public embed endpoints (/widget-embed/*, /widgets/{id}/submit) are called by
@@ -224,6 +225,15 @@ async function run<T>(request: Promise<ApiResponse<any>>): Promise<WidgetResult<
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Request failed. Please try again.', fieldErrors: {} };
   }
+}
+
+// The preview's test chat (Task 14 routes): the daily cap answers 429 with its own sentence ("You've used today's 30
+// test replies…"), which apiRequest keeps in `message` while `error` holds its generic throttle copy, so the
+// server's words win here. No 429 retry either: the cap won't lift by retrying. A 403 plan_required still opens
+// the upgrade plans through apiRequest, as every other Front Desk call does.
+async function runTestChat<T>(path: string, body: unknown): Promise<WidgetResult<T>> {
+  return run<T>(apiRequest(path, { method: 'POST', body: JSON.stringify(body), noRateLimitRetry: true } as RequestInit)
+    .then((r) => (!r.success && (r as { statusCode?: number }).statusCode === 429 && r.message ? { ...r, error: r.message } : r)));
 }
 
 // website/start and website/page each hold a per-user lock server-side (one page fetch at a
@@ -464,4 +474,15 @@ export const widgetsAPI = {
 
   deleteFlow: (publicId: string, id: number) =>
     run<unknown>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'DELETE' })),
+
+  // ── Homepage preview test chat (D12/D13): nothing is saved, no credit is used; 30 test replies a widget a day.
+  testChatPickFlow: (publicId: string, message: string) =>
+    runTestChat<{ flow: ContextFlow | null }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/pick-flow`, { message }),
+
+  testChatReply: (
+    publicId: string,
+    transcript: { from: 'visitor' | 'agent'; body: string }[],
+    flow: { instructions?: string; answers?: FlowAnswer[] } | null,
+  ) =>
+    runTestChat<{ reply: string; products: Product[]; ai: boolean }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, { transcript, flow }),
 };

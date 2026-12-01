@@ -172,3 +172,25 @@ export function validateFlow(flow: ContextFlow): string | null {
   }
   return flow.steps.some(isStepInvalid) ? VALIDATION_STEP_MESSAGE : null;
 }
+
+// Runtime routing, the same as the server's FlowRunner (resolveAnswer + target). Used by the builder's Test tab
+// and the homepage preview's test chat, so the three never disagree.
+// The route an answer takes: a radio / buttons option's own route, unless it is 'next' (or missing), in which case
+// the step's "After this step"; checkbox, text and every other step follow the step.
+export function answerRoute(step: FlowStep, optionIds: string[] = []): Route {
+  if (step.type === 'radio' || step.type === 'buttons') {
+    const chosen = step.options.find((o) => o.id === optionIds[0]);
+    const route = chosen?.next || 'next';
+    if (route !== 'next') return route;
+  }
+  return step.next || 'next';
+}
+
+// Where a route from step `from` leads: the following step for 'next', a later step by id, or null (the end) for
+// 'end', an unknown id, or one that points backwards or at itself.
+export function routeTarget(steps: FlowStep[], from: number, route: Route): number | null {
+  if (route === 'end') return null;
+  if (route === 'next' || !route) return from + 1 < steps.length ? from + 1 : null;
+  const to = steps.findIndex((s) => s.id === route);
+  return to > from ? to : null;
+}

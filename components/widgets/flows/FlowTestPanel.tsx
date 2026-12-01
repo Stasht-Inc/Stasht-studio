@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { ArrowRight, Check, ChevronRight, RotateCcw } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Textarea } from '../../ui/textarea';
-import { isChoiceType, type ContextFlow, type Route } from './flowModel';
+import { answerRoute, isChoiceType, routeTarget, type ContextFlow, type Route } from './flowModel';
 import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
 
 interface Exchange { prompt: string; answer: string }
@@ -22,9 +22,7 @@ export default function FlowTestPanel({ flow }: { flow: ContextFlow }) {
   const answer = (text: string, route: Route = step.next) => {
     setHistory((h) => [...h, { prompt: step.prompt, answer: text }]);
     // Like the server's FlowRunner::target(): an unknown or backward step id ends the flow.
-    const jump = flow.steps.findIndex((s) => s.id === route);
-    const target = route === 'end' ? flow.steps.length : route && route !== 'next' ? (jump > index ? jump : flow.steps.length) : index + 1;
-    setIndex(target);
+    setIndex(routeTarget(flow.steps, index, route) ?? flow.steps.length);
     setPicked([]);
     setTyped('');
   };
@@ -34,8 +32,7 @@ export default function FlowTestPanel({ flow }: { flow: ContextFlow }) {
     const text = step.type === 'text' ? typed
       : chosen.length ? chosen.map((o) => o.label).join(', ')
       : step.type === 'ai' ? 'Continue after AI response' : 'Continue';
-    const route = step.type === 'radio' && chosen[0] && chosen[0].next !== 'next' ? chosen[0].next : step.next;
-    answer(text, route);
+    answer(text, answerRoute(step, chosen.map((o) => o.id)));
   };
 
   const choice = step ? isChoiceType(step.type) : false;
@@ -79,7 +76,7 @@ export default function FlowTestPanel({ flow }: { flow: ContextFlow }) {
                   <DarkGhostButton
                     key={o.id}
                     className="w-full justify-start whitespace-normal border border-[#6C60FF] text-left text-white"
-                    onClick={() => answer(o.label, o.next === 'next' ? step.next : o.next)}
+                    onClick={() => answer(o.label, answerRoute(step, [o.id]))}
                   >
                     <span className="min-w-0 break-words">{o.label}</span><ChevronRight className={`${ICON} ml-auto`} />
                   </DarkGhostButton>

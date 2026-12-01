@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   newFlow, newStep, moveStep, validateFlow, normalizeFlow, STEP_TYPES, CHOICE_TYPES, FLOW_LIMITS,
-  firstInvalidStepIndex, forceHandoffEnd,
+  firstInvalidStepIndex, forceHandoffEnd, answerRoute, routeTarget,
 } from '../../components/widgets/flows/flowModel.ts';
 
 const FLOW_MSG = 'Add a flow name, trigger, and at least one step.';
@@ -120,4 +120,32 @@ test('forceHandoffEnd routes every handoff step to end and leaves the others', (
   const out = forceHandoffEnd(f);
   assert.deepEqual(out.steps.map((s) => s.next), ['next', 'next', 'end']);
   assert.equal(f.steps[2].next, 'next');
+});
+
+test('answerRoute: radio/buttons option route wins unless it is next; checkbox and others follow the step', () => {
+  const radio = { ...newStep('radio'), next: 'end' };
+  radio.options[0].next = 'next';
+  radio.options[1].next = 'abc';
+  assert.equal(answerRoute(radio, [radio.options[0].id]), 'end');
+  assert.equal(answerRoute(radio, [radio.options[1].id]), 'abc');
+  const buttons = { ...newStep('buttons'), next: 'xyz' };
+  buttons.options[1].next = 'end';
+  assert.equal(answerRoute(buttons, [buttons.options[0].id]), 'xyz');
+  assert.equal(answerRoute(buttons, [buttons.options[1].id]), 'end');
+  const box = { ...newStep('checkbox'), next: 'next' };
+  box.options[0].next = 'end';
+  assert.equal(answerRoute(box, [box.options[0].id]), 'next');
+  assert.equal(answerRoute({ ...newStep('text'), next: 'end' }), 'end');
+  assert.equal(answerRoute({ ...newStep('message'), next: 'q' }), 'q');
+});
+
+test('routeTarget: next = following step, end/unknown/backward = null, a later id jumps', () => {
+  const steps = [newStep('message'), newStep('radio'), newStep('ai')];
+  assert.equal(routeTarget(steps, 0, 'next'), 1);
+  assert.equal(routeTarget(steps, 2, 'next'), null);
+  assert.equal(routeTarget(steps, 0, 'end'), null);
+  assert.equal(routeTarget(steps, 0, steps[2].id), 2);
+  assert.equal(routeTarget(steps, 2, steps[0].id), null);
+  assert.equal(routeTarget(steps, 1, steps[1].id), null);
+  assert.equal(routeTarget(steps, 0, 'nope'), null);
 });

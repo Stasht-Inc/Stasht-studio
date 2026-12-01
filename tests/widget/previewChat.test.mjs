@@ -1,0 +1,103 @@
+// tests/widget/previewChat.test.mjs — the homepage preview's live test chat state machine (Task 16)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { newStep } from '../../components/widgets/flows/flowModel.ts';
+import {
+  start, answer, needsAi, withAiReply, withAiError, HANDOFF_NOTE, TRANSCRIPT_MAX_TURNS,
+} from '../../components/widgets/preview/previewChat.ts';
+
+const flowOf = (...steps) => ({ id: 1, name: 'Sales', trigger_instruction: 'x', is_enabled: true, steps });
+const form = { name: 'Ann', message: 'Do you deliver?' };
+const last = (s) => s.items[s.items.length - 1];
+
+test('no flow: the form message goes straight to test-chat/reply with no flow', () => {
+  const s = start(form, null);
+  assert.deepEqual(s.items.map((i) => [i.kind, i.body]), [['visitor', 'Do you deliver?']]);
+  assert.deepEqual(needsAi(s), { transcript: [{ from: 'visitor', body: 'Do you deliver?' }], flow: null });
+  const r = withAiReply(s, { reply: 'Yes we do.', products: [{ title: 'Sofa', url: 'https://x.test/sofa', image: null }] });
+  assert.equal(needsAi(r), null);
+  assert.equal(last(r).body, 'Yes we do.');
+  assert.equal(last(r).products[0].title, 'Sofa');
+  const t = answer(r, { text: 'Where?' });
+  assert.deepEqual(needsAi(t).transcript.map((x) => x.from), ['visitor', 'agent', 'visitor']);
+  assert.equal(needsAi(t).flow, null);
+});
+
+test('radio: an option routed to End finishes the flow', () => {
+  const q = newStep('radio');
+  q.options[0].next = 'end';
+  const s = start(form, flowOf(newStep('message'), q, newStep('ai')));
+  assert.deepEqual(s.items.map((i) => i.kind), ['visitor', 'agent', 'agent']);
+  assert.equal(last(s).step.options.length, 2);
+  assert.equal(needsAi(s), null, 'waits for the visitor');
+  const a = answer(s, { optionIds: [q.options[0].id] });
+  assert.equal(a.items[2].step.answered, true);
+  assert.deepEqual(a.items[2].step.chosen, [q.options[0].id]);
+  assert.deepEqual([last(a).kind, last(a).body], ['visitor', 'Explore products']);
+  assert.equal(a.running, false, 'flow finished');
+  assert.equal(needsAi(a), null, 'the AI step was skipped by the End route');
+  assert.deepEqual(a.answers, [{ prompt: q.prompt, answer: 'Explore products' }]);
+});
+
+test('an ai step makes needsAi return its instructions and the answers so far, then the flow continues', () => {
+  const q = newStep('buttons');
+  const ai = newStep('ai');
+  const after = { ...newStep('message'), prompt: 'Anything else?' };
+  const s = answer(start(form, flowOf(q, ai, after)), { optionIds: [q.options[1].id] });
+  const need = needsAi(s);
+  assert.deepEqual(need.flow, { instructions: ai.prompt, answers: [{ prompt: q.prompt, answer: 'Ask a question' }] });
+  assert.deepEqual(need.transcript, [
+    { from: 'visitor', body: 'Do you deliver?' },
+    { from: 'agent', body: q.prompt },
+    { from: 'visitor', body: 'Ask a question' },
+  ]);
+  const r = withAiReply(s, { reply: 'Sure, ask away.', products: [] });
+  assert.deepEqual(r.items.slice(-2).map((i) => i.body), ['Sure, ask away.', 'Anything else?']);
+  assert.equal(r.running, false);
+  assert.equal(needsAi(r), null);
+});
+
+test('an ai step that fails shows a gray line and the flow moves on (a flow never blocks)', () => {
+  const s = start(form, flowOf(newStep('ai'), { ...newStep('text'), prompt: 'Your postcode?' }));
+  assert.equal(needsAi(s).flow.instructions, newStep('ai').prompt);
+  const e = withAiError(s, "You've used today's 30 test replies for this widget. Try again tomorrow.");
+  assert.deepEqual(e.items.slice(-2).map((i) => [i.kind, i.body]), [
+    ['system', "You've used today's 30 test replies for this widget. Try again tomorrow."], ['agent', 'Your postcode?'],
+  ]);
+  const t = answer(e, { text: 'M1 1AA' });
+  assert.deepEqual(t.answers, [{ prompt: 'Your postcode?', answer: 'M1 1AA' }]);
+  assert.equal(t.running, false);
+});
+
+test('typing during a choice step exits the flow (D4) and asks the AI with the answers so far', () => {
+  const first = newStep('text');
+  const q = newStep('checkbox');
+  const s = answer(start(form, flowOf(first, q, newStep('ai'))), { text: 'Soon' });
+  const t = answer(s, { text: 'Actually, what are your hours?' });
+  assert.equal(t.running, false);
+  assert.equal(t.items.find((i) => i.step?.stepId === q.id).step.answered, true, 'old chips disabled');
+  const need = needsAi(t);
+  assert.deepEqual(need.flow, { answers: [{ prompt: first.prompt, answer: 'Soon' }] });
+  assert.equal(need.transcript[need.transcript.length - 1].body, 'Actually, what are your hours?');
+});
+
+test('a handoff shows its message and the gray line, then stops', () => {
+  const h = newStep('handoff');
+  const s = start(form, flowOf(h, newStep('message')));
+  assert.deepEqual(s.items.slice(-2).map((i) => [i.kind, i.body]), [['agent', h.prompt], ['system', HANDOFF_NOTE]]);
+  assert.equal(HANDOFF_NOTE, "Your team is notified here when it's live.");
+  assert.equal(s.running, false);
+  assert.equal(needsAi(s), null);
+  assert.equal(s.items.filter((i) => i.kind === 'agent').length, 1, 'nothing after the handoff');
+});
+
+test('the transcript keeps the form message first and at most 20 turns, last from the visitor', () => {
+  let s = start(form, flowOf(newStep('message')));
+  assert.equal(needsAi(s), null, 'a flow that started answers the form message itself (no Chip reply)');
+  for (let i = 0; i < 15; i++) s = withAiReply(answer(s, { text: `q${i}` }), { reply: `a${i}`, products: [] });
+  s = answer(s, { text: 'final' });
+  const { transcript } = needsAi(s);
+  assert.equal(transcript.length, TRANSCRIPT_MAX_TURNS);
+  assert.deepEqual(transcript[0], { from: 'visitor', body: 'Do you deliver?' });
+  assert.deepEqual(transcript[transcript.length - 1], { from: 'visitor', body: 'final' });
+});
