@@ -232,7 +232,8 @@ function FieldInput({ field, value, onChange }: { field: AlvinActionField; value
   if (field.type === 'select') {
     return (
       <select id={id} value={value as string} onChange={(e) => onChange(e.target.value)} className={base}>
-        <option value="">Choose…</option>
+        {/* The server's own empty choice ("Choose a campaign", "No category") replaces ours: never two (Deepak 2 Dec 2026). */}
+        {field.options?.some((o) => o.value === '') ? null : <option value="">Choose…</option>}
         {field.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     );

@@ -333,6 +333,8 @@ try {
     const picker = pickCard.locator('select#alvin-field-campaign');
     expect(await picker.isVisible().catch(() => false), '1280 photos: a card that needs a campaign opens in edit mode (picker showing)');
     expect(await pickCard.getByRole('button', { name: 'Done editing' }).count() === 1, '1280 photos: its button reads "Done editing"');
+    const pickerOpts = (await picker.locator('option').allInnerTexts()).map((t) => t.trim());
+    expect(JSON.stringify(pickerOpts) === JSON.stringify(['Choose a campaign', 'Fall Promo']), `1280 photos: one "choose" line in the picker (${pickerOpts.join(' | ')})`);
     expect(await pickCard.getByRole('button', { name: 'Add 1 photo' }).isDisabled(), '1280 photos: Add is off until a campaign is picked');
     await page.screenshot({ path: `${OUT}/1280-card-needs-campaign-edit-mode.png` });
     await picker.selectOption('901');
