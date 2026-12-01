@@ -5,8 +5,8 @@ import AlvinMessageText from './AlvinMessageText';
 import AlvinActionCard from './AlvinActionCard';
 import { AlvinThinking, AlvinThoughtLine } from './AlvinThinking';
 import { upsertStep } from '../../services/alvinStream';
-import type { AlvinSuggestion } from './askAlvinSuggestions';
-import { leaveLayersForAlvin, refreshAlvinStatus, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
+import { photoOptions, type AlvinPhotoOption, type AlvinSuggestion } from './askAlvinSuggestions';
+import { leaveLayersForAlvin, refreshAlvinStatus, useAlvinPageItem, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
 import { ACCEPT, DropOverlay, PendingFile, SentFile, attachmentInfo, fileProblem, isImageFile, shrinkImage } from './alvinFiles';
 import { HEIC_CONVERT_FAILED, prepareImagesForUpload } from '../../utils/uploadFiles';
 import { announceNewslettersChanged } from '../newsletters/lib/campaignsView';
@@ -203,6 +203,8 @@ export default function AlvinPanel({
   const [contextInfo, setContextInfo] = useState<{ key: string; name: string; suggestions: string[] } | null>(null);
   const [contextSent, setContextSent] = useState(0);
   const contextKey = context ? `${context.type}:${context.id}` : '';
+  // The campaign the page shows (a campaign page), for the photo options' "Add to this campaign".
+  const pageItem = useAlvinPageItem();
   const dragDepth = useRef(0);
   const previewsRef = useRef(previews);
   previewsRef.current = previews;
@@ -381,7 +383,10 @@ export default function AlvinPanel({
   const viewSuggestionsUsedRef = useRef(onViewSuggestionsUsed);
   viewSuggestionsUsedRef.current = onViewSuggestionsUsed;
   const send = useCallback(
-    async (raw: string, files: File[] = [], fromOutside = false) => {
+    // contextOverride: this one question's item instead of the "Working on" one (null: none), e.g. a photo option's
+    // "Add to this campaign" on a campaign page (Deepak 1 Dec 2026).
+    async (raw: string, files: File[] = [], fromOutside = false, contextOverride?: AlvinContext | null) => {
+      const ctx = contextOverride === undefined ? context : contextOverride;
       const text = raw.trim();
       if ((!text && files.length === 0) || sending) return;
       if (files.length) {
@@ -421,11 +426,11 @@ export default function AlvinPanel({
         liveSteps = upsertStep(liveSteps, step);
         setThinking({ startedAt, steps: liveSteps });
       };
-      if (context) setContextSent((n) => n + 1);
+      if (context && ctx === context) setContextSent((n) => n + 1);
 
       const result: AlvinSendResult = files.length
-        ? await alvinAPI.sendWithFiles(text, currentPage ?? null, await Promise.all(files.map(shrinkImage)), context, onStep)
-        : await alvinAPI.send(text, currentPage ?? null, context, onStep);
+        ? await alvinAPI.sendWithFiles(text, currentPage ?? null, await Promise.all(files.map(shrinkImage)), ctx, onStep)
+        : await alvinAPI.send(text, currentPage ?? null, ctx, onStep);
       setThinking(null);
       // An API that streamed steps but didn't save them on the answer: keep what was shown for "Thought for N sec".
       if (result.ok && result.data && liveSteps.length && !Array.isArray(result.data.answer.meta?.steps)) {
@@ -529,8 +534,9 @@ export default function AlvinPanel({
     dragDepth.current = 0;
     setDragging(false);
     const dropped = Array.from(e.dataTransfer.files);
-    // While Alvin is answering, dropped files wait with the others instead of being lost.
-    if (sending) addFiles(dropped);
+    // While Alvin is answering, dropped files wait with the others instead of being lost. Photos dropped with nothing
+    // typed wait too: Alvin asks what to do with them (photo options below) instead of guessing (Deepak 1 Dec 2026).
+    if (sending || (draft.trim() === '' && dropped.some(isImageFile))) addFiles(dropped);
     else send(draft, [...pending, ...dropped]);
   };
 
@@ -594,9 +600,18 @@ export default function AlvinPanel({
   const starterQuestions = (currentPage && suggestionsByPage[currentPage]) || suggestions;
   const canSend = (draft.trim().length > 0 || pending.length > 0) && !sending;
   const contextChips = contextInfo && contextInfo.key === contextKey && contextSent === 0 ? contextInfo.suggestions : [];
-  const showViewChips = loaded && !sending && (viewSuggestions?.length ?? 0) > 0;
-  const showContextChips = loaded && !sending && contextChips.length > 0 && !showViewChips;
-  const showSuggestions = loaded && messages.length === 0 && !sending && !showContextChips && !showViewChips;
+  const contextName = contextInfo && contextInfo.key === contextKey ? contextInfo.name : '';
+  // Photos waiting with nothing typed: what to do with them, for where the person is (Deepak 1 Dec 2026).
+  const pendingPhotos = pending.filter(isImageFile).length;
+  const showPhotoChips = loaded && !sending && pendingPhotos > 0 && draft.trim() === '';
+  const campaignHere: AlvinContext | null = context?.type === 'campaign' ? { ...context, name: contextName || context.name } : pageItem?.type === 'campaign' ? pageItem : null;
+  const photoChoices = showPhotoChips ? photoOptions(pendingPhotos, { onCampaign: campaignHere !== null, campaignName: campaignHere?.name, page: currentPage }) : [];
+  const pickPhotoOption = (o: AlvinPhotoOption) => {
+    void send(o.ask, pending, false, o.context === 'here' ? campaignHere : o.context === 'none' ? null : undefined);
+  };
+  const showViewChips = loaded && !sending && !showPhotoChips && (viewSuggestions?.length ?? 0) > 0;
+  const showContextChips = loaded && !sending && contextChips.length > 0 && !showViewChips && !showPhotoChips;
+  const showSuggestions = loaded && messages.length === 0 && !sending && !showContextChips && !showViewChips && !showPhotoChips;
   // A view suggestion: asked as it is, or (fill) put in the message box for the person to finish.
   const pickViewSuggestion = (s: AlvinSuggestion) => {
     if (!s.fill) {
@@ -613,7 +628,6 @@ export default function AlvinPanel({
     });
     if (s.attach) fileInputRef.current?.click();
   };
-  const contextName = contextInfo && contextInfo.key === contextKey ? contextInfo.name : '';
 
   // Portal to <body>: inside the sticky header (its own stacking layer) the panel would sit under
   // the mobile bottom bar whatever its z-index.
@@ -741,6 +755,28 @@ export default function AlvinPanel({
           {sending && <ThinkingRow startedAt={thinking?.startedAt ?? Date.now()} steps={thinking?.steps ?? []} />}
         </div>
       </div>
+
+      {/* Photos waiting, nothing typed: what Alvin should do with them */}
+      {showPhotoChips && (
+        <div className="px-[14px] pb-[12px] shrink-0" data-name="AlvinPhotoOptions">
+          <p className="pb-[6px] text-[12px] font-semibold text-[#1e2939]">
+            What should I do with {pendingPhotos === 1 ? 'this photo' : `these ${pendingPhotos} photos`}?
+          </p>
+          <div className="flex flex-col items-start gap-[6.5px]">
+            {photoChoices.map((o) => (
+              <button
+                key={o.label}
+                type="button"
+                onClick={() => pickPhotoOption(o)}
+                className="max-w-full h-[34px] px-[14px] py-[7px] rounded-full bg-[#faf9ff] border border-[#e0deff] text-[12.25px] leading-[17.5px] font-medium tracking-[-0.018px] text-[#6c60ff] truncate hover:bg-[#f0eeff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6c60ff]"
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <p className="pt-[6px] text-[11px] text-[#6a7282]">Or type what you'd like below.</p>
+        </div>
+      )}
 
       {/* Suggestions for the screen an "Ask Alvin" button was pressed on */}
       {showViewChips && (

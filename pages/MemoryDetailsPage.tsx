@@ -84,7 +84,7 @@ import RequestMomentModal from "../components/RequestMomentModal";
 import CatalogRefreshBanner from "../components/CatalogRefreshBanner";
 import { catalogueAPI, type CatalogueItemDetail } from "../services/catalogueAPI";
 import { shopifyItemsAPI, SHOPIFY_PRODUCT_MARKER } from "../services/shopifyItemsAPI";
-import { clearAlvinContext, openAlvin, useAlvinCreates } from "../components/alvin/useAlvinEnabled";
+import { clearAlvinContext, clearAlvinPageItem, openAlvin, setAlvinPageItem, useAlvinCreates } from "../components/alvin/useAlvinEnabled";
 import { productsAPI, type ProductDetail } from "../services/productsAPI";
 import { cleanSpecRows, priceLine, productPageCover, productPageDescription, productPageIdOf, productPageLinks, productPageNotes, productPageMedia, productPagePills, productPageSpecs, productPhotoName, productPhotosShown, productSpecSummary } from "../utils/products";
 import { ProductBuyButton, ProductPageActions, ProductPageDetails, useProductPageControls } from "../components/products/ProductPageControls";
@@ -4486,6 +4486,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   useEffect(() => () => {
     if (memoryId) clearAlvinContext({ type: 'campaign', id: memoryId });
   }, [memoryId]);
+  // Alvin knows this page shows this campaign, however it was opened: photos dropped in Alvin here offer "Add to this
+  // campaign" (Deepak 1 Dec 2026). Not on a product / catalogue item page.
+  const alvinPageTitle = apiMemoryData?.title ? String(apiMemoryData.title) : '';
+  useEffect(() => {
+    if (!memoryId || isCatalogItemDetail || !/^\d+$/.test(String(memoryId))) return undefined;
+    setAlvinPageItem({ type: 'campaign', id: memoryId, ...(alvinPageTitle ? { name: alvinPageTitle } : {}) });
+    return () => clearAlvinPageItem({ type: 'campaign', id: memoryId });
+  }, [memoryId, isCatalogItemDetail, alvinPageTitle]);
 
   // A product page's Edit / ⋯ (Edit settings, Duplicate, Archive / Unarchive, Delete) and its editor + delete confirm.
   // Hooks: before the early returns below. Nothing on any other page (detail null → no actions, no layers).

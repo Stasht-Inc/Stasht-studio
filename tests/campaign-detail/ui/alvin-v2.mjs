@@ -86,6 +86,14 @@ async function open({ width, height, createActions = true, goTo = 'campaign', co
     const m = req.method();
     let body = null;
     try { body = req.postData() ? JSON.parse(req.postData()) : null; } catch { body = null; }
+    // Multipart (a message with files): the fields the tests look at, and how many files.
+    if (!body && req.postData()) {
+      const raw = req.postData();
+      const field = (name) => { const mm = new RegExp(`name="${name.replace(/[[\]]/g, '\\$&')}"\\r\\n\\r\\n([^\\r]*)`).exec(raw); return mm ? mm[1] : undefined; };
+      const ct = field('context[type]');
+      body = { message: field('message') ?? '', cards: Number(field('cards') ?? 0), files: (raw.match(/name="files\[\]"/g) || []).length,
+        ...(ct ? { context: { type: ct, id: Number(field('context[id]')) } } : {}) };
+    }
     if (p === '/memories' && m === 'GET') {
       return route.fulfill({ json: { status: 'success', data: { all_memories: { data: CAMPAIGNS, total: 2 }, latest_memories: CAMPAIGNS, sidebar: { categories: { items: [{ id: 5, name: 'Campaigns', memory_count: 2 }] }, labels: { items: [] } } } } });
     }
@@ -256,6 +264,53 @@ try {
     await panel(page).waitFor({ state: 'visible', timeout: 5000 });
     await page.waitForTimeout(500);
     expect(await strip(page).count() === 0, '1280: the header Alvin button opens without the old context');
+    await context.close();
+  }
+
+  // ---------- Photos dropped / attached with nothing typed (Deepak 1 Dec 2026): what to do with them ----------
+  {
+    const { page, context, state } = await open({ width: 1280, height: 900 });
+    // Opened from the header (no "Working on"): the campaign page still says which campaign this is.
+    await page.locator('[data-name="AlvinAIButton"]').filter({ visible: true }).first().click();
+    await panel(page).waitFor({ state: 'visible', timeout: 8000 });
+    await page.waitForTimeout(800);
+    const sentBefore = state.sends.length;
+    const pic = (n) => ({ name: `shot-${n}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(`fake-jpeg-${n}`) });
+    await panel(page).locator('input[type="file"]').setInputFiles([pic(1), pic(2)]);
+    const opts = page.locator('[data-name="AlvinPhotoOptions"] button');
+    await opts.first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    expect(state.sends.length === sentBefore, '1280 photos: attaching sends nothing');
+    expect(/What should I do with these 2 photos\?/.test(await page.locator('[data-name="AlvinPhotoOptions"]').innerText().catch(() => '')), '1280 photos: asks what to do with these 2 photos');
+    const labels = (await opts.allInnerTexts()).map((t) => t.trim());
+    expect(JSON.stringify(labels) === JSON.stringify(['Add to \u201CFall Promo\u201D', 'Make a new campaign', 'Add to another campaign', 'Add as a product']), `1280 photos: campaign page options (${labels.join(' | ')})`);
+    await page.screenshot({ path: `${OUT}/1280-photo-options-campaign.png` });
+    // Typing hides them (they said what they want); clearing brings them back.
+    const box = panel(page).locator('textarea').first();
+    await box.fill('put these in');
+    expect(await opts.count() === 0, '1280 photos: typing hides the options');
+    await box.fill('');
+    await opts.first().click();
+    await page.waitForTimeout(1200);
+    const sent = state.sends.at(-1);
+    expect(sent?.message === 'Add these photos to this campaign' && sent?.files === 2 && sent?.context?.type === 'campaign' && sent?.context?.id === 901,
+      `1280 photos: "Add to Fall Promo" sends the photos about campaign 901 (${JSON.stringify(sent)})`);
+    expect(await opts.count() === 0, '1280 photos: options go once used');
+
+    // Products page: "Add as a product" first; "Add to a campaign" goes about no item.
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('app-navigate', { detail: 'products' })));
+    await page.waitForTimeout(1500);
+    if (!(await panel(page).isVisible())) await page.locator('[data-name="AlvinAIButton"]').filter({ visible: true }).first().click();
+    await panel(page).waitFor({ state: 'visible', timeout: 5000 });
+    await panel(page).locator('input[type="file"]').setInputFiles([pic(3)]);
+    await opts.first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    const pl = (await opts.allInnerTexts()).map((t) => t.trim());
+    expect(JSON.stringify(pl) === JSON.stringify(['Add as a product', 'Make a new campaign', 'Add to a campaign']), `1280 photos: Products page options (${pl.join(' | ')})`);
+    expect(/What should I do with this photo\?/.test(await page.locator('[data-name="AlvinPhotoOptions"]').innerText().catch(() => '')), '1280 photos: one photo says "this photo"');
+    await page.screenshot({ path: `${OUT}/1280-photo-options-products.png` });
+    await opts.filter({ hasText: 'Add to a campaign' }).click();
+    await page.waitForTimeout(1200);
+    const s2 = state.sends.at(-1);
+    expect(s2?.message === 'Add this photo to one of my campaigns' && s2?.files === 1 && !s2?.context, `1280 photos: "Add to a campaign" about no item (${JSON.stringify(s2)})`);
     await context.close();
   }
 

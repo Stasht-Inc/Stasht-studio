@@ -35,3 +35,32 @@ export const ASK_ALVIN_SUGGESTIONS: Record<AskAlvinView, AlvinSuggestion[]> = {
     { label: 'How do I import products from my website?', ask: 'How do I import products from my website?' },
   ],
 };
+
+// Photos dropped or attached in Alvin with nothing typed (Deepak 1 Dec 2026: "it should ask if I want to create new
+// campaign with these or add these to an already created campaign … super smart"): what to do with them, for where the
+// person is. Tapping one sends the photos with that request (web API add_photos_to_campaign, create_campaign_from_photos,
+// create_product). Newsletters come later.
+export interface AlvinPhotoOption {
+  label: string;
+  ask: string;
+  /** 'here': send it about the campaign on screen; 'none': about no item (another campaign); absent: as usual. */
+  context?: 'here' | 'none';
+}
+
+export function photoOptions(count: number, where: { campaignName?: string | null; onCampaign: boolean; page?: string | null }): AlvinPhotoOption[] {
+  const these = count === 1 ? 'this photo' : 'these photos';
+  const newCampaign: AlvinPhotoOption = { label: 'Make a new campaign', ask: `Make a new campaign with ${these}`, context: 'none' };
+  const product: AlvinPhotoOption = { label: 'Add as a product', ask: count === 1 ? 'Add this as a product' : 'Add these as a product', context: 'none' };
+  if (where.onCampaign) {
+    const name = (where.campaignName ?? '').trim();
+    return [
+      { label: name ? `Add to “${name.length > 40 ? `${name.slice(0, 39)}…` : name}”` : 'Add to this campaign', ask: `Add ${these} to this campaign`, context: 'here' },
+      newCampaign,
+      { label: 'Add to another campaign', ask: `Add ${these} to another of my campaigns`, context: 'none' },
+      product,
+    ];
+  }
+  const toCampaign: AlvinPhotoOption = { label: 'Add to a campaign', ask: `Add ${these} to one of my campaigns`, context: 'none' };
+  if (where.page === 'products') return [product, newCampaign, toCampaign];
+  return [newCampaign, toCampaign, product];
+}

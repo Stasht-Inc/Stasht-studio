@@ -139,6 +139,28 @@ export function clearAlvinContext(context: Pick<AlvinContext, 'type' | 'id'>) {
   window.dispatchEvent(new CustomEvent('alvin-context-clear', { detail: context }));
 }
 
+// The item the page itself shows (a campaign page: that campaign), whether or not Alvin was opened from it. Photos
+// dropped in Alvin there offer "Add to this campaign" (Deepak 1 Dec 2026). The page sets it and clears it on leaving.
+let pageItem: AlvinContext | null = null;
+export function setAlvinPageItem(item: AlvinContext | null) {
+  pageItem = item;
+  window.dispatchEvent(new CustomEvent('alvin-page-item', { detail: item }));
+}
+/** Clears it only when it is still this item (the next page may have set its own already). */
+export function clearAlvinPageItem(item: Pick<AlvinContext, 'type' | 'id'>) {
+  if (pageItem && pageItem.type === item.type && String(pageItem.id) === String(item.id)) setAlvinPageItem(null);
+}
+export function useAlvinPageItem(): AlvinContext | null {
+  const [item, setItem] = useState<AlvinContext | null>(pageItem);
+  useEffect(() => {
+    const onChange = (e: Event) => setItem((e as CustomEvent<AlvinContext | null>).detail ?? null);
+    window.addEventListener('alvin-page-item', onChange);
+    setItem(pageItem);
+    return () => window.removeEventListener('alvin-page-item', onChange);
+  }, []);
+  return item;
+}
+
 // Alvin is about to show another page (a done card's "Open draft", a help link): a full-window layer that Alvin was
 // opened over closes first, or the new page would sit hidden under it.
 export const ALVIN_LEAVE_LAYERS_EVENT = 'alvin-leave-layers';
