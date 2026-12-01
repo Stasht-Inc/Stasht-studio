@@ -13,6 +13,9 @@ import { WIDGET_ICON_BLUE } from '../connectors/catalog';
 import { openBillingUpgrade } from '../connectors/websiteCatalogue';
 import { teamsRowActions } from '../connectors/contactWidget';
 import { WidgetPreview } from './WidgetPreview';
+import type { WidgetPreviewValues } from './WidgetPreview';
+import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
+import AllowedDomainRow from './preview/AllowedDomainRow';
 import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
 import { AfterHoursSettings } from './AfterHoursSettings';
@@ -244,6 +247,7 @@ function WidgetBuilder({
   onDeleted,
   onDirtyChange,
   onOpenGuide,
+  onPreviewChange,
   teamOptions,
   propertyId,
   propertyName,
@@ -257,6 +261,8 @@ function WidgetBuilder({
   onDeleted: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onOpenGuide: (w: ContactWidget) => void;
+  // The homepage preview is open (the modal goes full screen around it, as in the prototype).
+  onPreviewChange?: (open: boolean) => void;
   propertyId?: number;
   propertyName?: string;
 }) {
@@ -270,6 +276,23 @@ function WidgetBuilder({
   const { user } = useAuth();
   const [form, setForm] = useState<FormState>(baseline);
   const [domainInput, setDomainInput] = useState('');
+  // Homepage preview (D16): the domain being previewed replaces the editor; the editor stays mounted (hidden) so
+  // nothing unsaved is lost, and Back returns focus to that row's Preview button.
+  const [previewDomain, setPreviewDomain] = useState<string | null>(null);
+  const lastPreviewRef = useRef<string | null>(null);
+  const closePreview = useCallback(() => setPreviewDomain(null), []);
+  useEffect(() => {
+    onPreviewChange?.(!!previewDomain);
+    if (previewDomain) {
+      lastPreviewRef.current = previewDomain;
+    } else if (lastPreviewRef.current) {
+      const back = lastPreviewRef.current;
+      lastPreviewRef.current = null;
+      Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-preview-domain]'))
+        .find((b) => b.dataset.previewDomain === back)?.focus();
+    }
+  }, [previewDomain, onPreviewChange]);
+  useEffect(() => () => onPreviewChange?.(false), [onPreviewChange]);
   const [domainError, setDomainError] = useState('');
   const [pageInput, setPageInput] = useState('');
   const [pageError, setPageError] = useState('');
@@ -633,8 +656,25 @@ function WidgetBuilder({
   const liveWithoutDomain = form.status === 'live' && form.domains.length === 0 && !domainInput.trim();
   const id = (name: string) => `${uid}-${name}`;
 
+  const look: WidgetPreviewValues = {
+    agentName: form.agentName,
+    calloutText: form.calloutText,
+    welcomeSubtext: form.welcomeSubtext,
+    primaryColor: form.primaryColor,
+    logoUrl: form.logoUrl,
+    position: form.position,
+    formFields: form.formFields,
+    online: previewOnline,
+    // Same as the server: the widget's dealership, else the owner's name.
+    businessName: teamOptions.find((t) => t.id === form.propertyId)?.name ?? propertyName ?? user?.name,
+  };
+
   return (
-    <div className="flex flex-col flex-1 min-h-0">
+    <>
+    {previewDomain && (
+      <FrontDeskHomepagePreview domain={previewDomain} look={look} publicId={saved?.id ?? null} onBack={closePreview} />
+    )}
+    <div className={previewDomain ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>
       {/* Builder header */}
       <div className="flex items-center gap-3 px-6 py-3 border-b border-gray-100 flex-wrap">
         <button
@@ -953,23 +993,6 @@ function WidgetBuilder({
 
             <div>
               <label htmlFor={id('domain')} className="block text-sm font-medium text-gray-800 mb-1.5">Allowed domains</label>
-              {form.domains.length > 0 && (
-                <ul className="flex flex-wrap gap-2 mb-2" aria-label="Allowed domains">
-                  {form.domains.map((d) => (
-                    <li key={d} className="inline-flex items-center gap-1.5 bg-[#6C60FF]/10 text-[#4a40d4] rounded-full pl-3 pr-1.5 py-1 text-sm font-medium">
-                      {d}
-                      <button
-                        type="button"
-                        aria-label={`Remove ${d}`}
-                        onClick={() => set('domains', form.domains.filter((x) => x !== d))}
-                        className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[#6C60FF]/20"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
               <div className="flex gap-2">
                 <input
                   id={id('domain')}
@@ -998,6 +1021,19 @@ function WidgetBuilder({
                   <Plus className="w-4 h-4" /> Add
                 </button>
               </div>
+              {/* Rows under the input, as in the prototype. */}
+              {form.domains.length > 0 && (
+                <ul className="space-y-2 pt-2" aria-label="Allowed domains">
+                  {form.domains.map((d) => (
+                    <AllowedDomainRow
+                      key={d}
+                      domain={d}
+                      onPreview={() => setPreviewDomain(d)}
+                      onRemove={() => set('domains', form.domains.filter((x) => x !== d))}
+                    />
+                  ))}
+                </ul>
+              )}
               <p id={id('domain-help')} className="text-xs text-gray-400 mt-1">
                 The domain(s) of the site where the widget will be installed, e.g. example.com. Press Enter to add each one.
               </p>
@@ -1230,21 +1266,7 @@ function WidgetBuilder({
                 </div>
                 <div style={{ minHeight: previewMode === 'open' ? 540 : 120 }} className="flex">
                   <div className="w-full">
-                    <WidgetPreview
-                      mode={previewMode}
-                      values={{
-                        agentName: form.agentName,
-                        calloutText: form.calloutText,
-                        welcomeSubtext: form.welcomeSubtext,
-                        primaryColor: form.primaryColor,
-                        logoUrl: form.logoUrl,
-                        position: form.position,
-                        formFields: form.formFields,
-                        online: previewOnline,
-                        // Same as the server: the widget's dealership, else the owner's name.
-                        businessName: teamOptions.find((t) => t.id === form.propertyId)?.name ?? propertyName ?? user?.name,
-                      }}
-                    />
+                    <WidgetPreview mode={previewMode} values={look} />
                   </div>
                 </div>
               </div>
@@ -1265,6 +1287,7 @@ function WidgetBuilder({
         </div>
       </div>
     </div>
+    </>
   );
 }
 
@@ -1295,6 +1318,8 @@ export function ContactWidgetManager({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState('');
   const [view, setView] = useState<'list' | 'builder' | 'install'>('list');
+  // The builder's homepage preview is open: the modal fills the screen and hides its header.
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [editing, setEditing] = useState<ContactWidget | null>(null);
   const [installing, setInstalling] = useState<ContactWidget | null>(null);
   // Bumped each time the builder opens so it always starts from fresh state.
@@ -1383,6 +1408,8 @@ export function ContactWidgetManager({
     const onKey = (e: KeyboardEvent) => {
       // The Context flow builder (full-screen, portalled) handles its own Esc (unsaved-changes check) and focus.
       if (document.querySelector('[data-cfb-root]')) return;
+      // The homepage preview handles its own Esc (leave full screen, else Back); Tab stays trapped here.
+      if (e.key === 'Escape' && document.querySelector('[data-fdp-root]')) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         requestClose();
@@ -1477,7 +1504,7 @@ export function ContactWidgetManager({
 
   return (
     <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+      className={`fixed inset-0 bg-black/50 flex items-center justify-center z-50 ${previewOpen ? 'p-0' : 'p-4'}`}
       onMouseDown={(e) => { if (e.target === e.currentTarget) requestClose(); }}
     >
       <div
@@ -1486,10 +1513,13 @@ export function ContactWidgetManager({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="bg-white rounded-2xl w-full max-w-6xl max-h-[92vh] h-[92vh] flex flex-col shadow-2xl outline-none"
+        className={previewOpen
+          // The homepage preview fills the screen (prototype: the dialog becomes h-dvh w-screen, bg-gray-100).
+          ? 'bg-gray-100 w-screen max-w-none h-dvh max-h-dvh flex flex-col overflow-hidden outline-none'
+          : 'bg-white rounded-2xl w-full max-w-6xl max-h-[92vh] h-[92vh] flex flex-col shadow-2xl outline-none'}
       >
         {/* Header */}
-        <div className="flex items-start justify-between p-6 pb-4">
+        <div className={previewOpen ? 'hidden' : 'flex items-start justify-between p-6 pb-4'}>
           <div className="flex items-start gap-3">
             <div
               className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0"
@@ -1531,6 +1561,7 @@ export function ContactWidgetManager({
             onDeleted={handleDeleted}
             onDirtyChange={setDirty}
             onOpenGuide={openInstall}
+            onPreviewChange={setPreviewOpen}
             teamOptions={teamOptions}
             propertyId={propertyId}
             propertyName={propertyName}
