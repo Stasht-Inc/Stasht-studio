@@ -97,6 +97,19 @@ export interface LeadMessage {
   is_ai?: boolean;
   // Who on the team wrote an outbound reply (several people answer one lead), null for the AI / inbound.
   sender_name?: string | null;
+  // Set on a scripted Front Desk flow bubble (Task 12); null/absent on every other message.
+  flow_step_id?: string | null;
+}
+
+// One conversation flow a visitor went through, with the answers collected (newest run first in the thread).
+export type FlowRunStatus = 'running' | 'completed' | 'handed_off' | 'exited' | 'stopped';
+export interface FlowRunAnswer { title: string; prompt: string; answer: string }
+export interface FlowRun {
+  id: number;
+  flow_name: string;
+  status: FlowRunStatus;
+  started_at?: string | null;
+  answers: FlowRunAnswer[];
 }
 
 // A line in the thread that isn't a message: "Linda joined" (Chris 13 Nov 2026 evening).
@@ -184,6 +197,8 @@ export interface WidgetAiState {
   ai_enabled: boolean;
   assistant_name: string;
   handled_by: { user_id: number; name: string; is_me: boolean } | null;
+  // A flow's Team handoff step is waiting for a person and nobody holds the chat (key only present when true).
+  handoff_waiting?: boolean;
 }
 
 export interface LeadAssignee {
@@ -494,7 +509,7 @@ export const leadsAPI = {
   // visitor_online: a Contact Us widget lead whose widget checked in within the last 20 s
   // ("On your website now"; false for every other lead).
   getMessages: async (leadId: number, fresh = false) => {
-    return apiRequest<{ messages: LeadMessage[]; events?: LeadThreadEvent[]; visitor_online?: boolean; widget_ai?: WidgetAiState | null }>(
+    return apiRequest<{ messages: LeadMessage[]; events?: LeadThreadEvent[]; visitor_online?: boolean; widget_ai?: WidgetAiState | null; flow_runs?: FlowRun[] }>(
       `/leads/${leadId}/messages${partialAdminQuery('?')}`,
       { method: 'GET', ...(fresh ? { skipCache: true } : {}) } as RequestInit,
     );

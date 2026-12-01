@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Mail, Phone, MessageSquare, X, Paperclip, Send, ChevronDown, Smile, RefreshCw, Eye, Sparkles, Search, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, Lightbulb, FileText, UserRound, Plus, ChevronLeft, Check, UserPlus } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
-import { Lead, LeadMessage, LeadMessageAttachment, LeadThreadEvent, leadsAPI, CommentaryTarget, messageChannelLabel, WidgetAiState } from '../services/leadsAPI';
+import { Lead, LeadMessage, LeadMessageAttachment, LeadThreadEvent, leadsAPI, CommentaryTarget, messageChannelLabel, WidgetAiState, FlowRun } from '../services/leadsAPI';
 import { listAddedAt } from '../utils/leadVia';
 import { useAuth } from '../contexts/AuthContext';
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
@@ -20,6 +20,7 @@ import CampaignDeletedTag from './leads/CampaignDeletedTag';
 import LeadBusinessTag from './leads/LeadBusinessTag';
 import TextsOffTag from './leads/TextsOffTag';
 import LeadDetailsSheet from './leads/LeadDetailsSheet';
+import FlowAnswersCard, { FlowTag } from './leads/FlowAnswersCard';
 import { leadAvatarStyle } from '../utils/leadAvatar';
 
 // Built-in emoji grid — kept small/lightweight, no external dependency.
@@ -186,7 +187,9 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
         {handler ? <UserRound className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
       </span>
       <p className="flex-1 min-w-0 text-sm text-gray-700" role="status">
-        {!handler ? (
+        {!handler && state.handoff_waiting ? (
+          <>This chat is <span className="font-semibold text-gray-900">waiting for your team</span></>
+        ) : !handler ? (
           <><span className="font-semibold text-gray-900">{assistantName}</span> is answering this chat</>
         ) : handler.is_me ? (
           <><span className="font-semibold text-gray-900">You're</span> handling this chat</>
@@ -194,7 +197,11 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
           <><span className="font-semibold text-gray-900">{handler.name}</span> is handling this chat</>
         )}
       </p>
-      {!handler ? (
+      {!handler && state.handoff_waiting ? (
+        <button type="button" onClick={onHandBack} disabled={busy} className={`${button} bg-white text-[#202224] border border-gray-300 hover:bg-gray-100`}>
+          {busy ? 'Handing back…' : `Hand back to ${assistantName}`}
+        </button>
+      ) : !handler ? (
         <button type="button" onClick={onTakeOver} disabled={busy} className={`${button} bg-[#202224] text-white hover:bg-[#0A0A0A]`}>
           {busy ? 'Taking over…' : 'Take over'}
         </button>
@@ -237,6 +244,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   // (the thread's widget_ai, re-read on the 5 s refresh). Drives the "Chip is answering · Take over" bar.
   const [widgetAi, setWidgetAiState] = useState<WidgetAiState | null>(null);
   const [widgetAiBusy, setWidgetAiBusy] = useState(false);
+  // Front Desk flow runs and their answers (the thread's flow_runs, newest first).
+  const [flowRuns, setFlowRuns] = useState<FlowRun[]>([]);
   // Only a real change re-renders: the 5 s refresh hands back an equal object almost every time.
   const setWidgetAi = (next: WidgetAiState | null | undefined) => {
     setWidgetAiState((prev) => (JSON.stringify(prev) === JSON.stringify(next ?? null) ? prev : (next ?? null)));
@@ -413,6 +422,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
         if (cancelled || !res.success || !res.data?.messages) return;
         setVisitorOnline(!!res.data.visitor_online);
         setWidgetAi(res.data.widget_ai);
+        setFlowRuns((prev) => (JSON.stringify(prev) === JSON.stringify(res.data?.flow_runs ?? []) ? prev : (res.data?.flow_runs ?? [])));
         setThreadEvents((prev) => (sameEvents(prev, res.data?.events ?? []) ? prev : (res.data?.events ?? [])));
         const next = res.data.messages;
         const prev = messagesRef.current;
@@ -472,6 +482,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
         setThreadEvents(res.data.events ?? []);
         setVisitorOnline(!!res.data.visitor_online);
         setWidgetAi(res.data.widget_ai);
+        setFlowRuns(res.data.flow_runs ?? []);
       }
       // mark-read also takes away this person's "marked unread" (theirs only, 13 Nov 2026 evening);
       // mark-read also clears this user's bell notifications for the lead.
@@ -542,7 +553,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   // "Chip is answering this chat · Take over" (ClickUp wdy2xh2upu): widget leads with the AI on, for
   // people who may message the lead (rollup/archived leads have no composer, so no bar either).
-  const showWidgetAiBar = isWidgetLead && !!widgetAi?.ai_enabled && !lead?.is_rollup && !isArchived && lead?.can_message !== false;
+  const showWidgetAiBar = isWidgetLead && (!!widgetAi?.ai_enabled || widgetAi?.handoff_waiting === true) && !lead?.is_rollup && !isArchived && lead?.can_message !== false;
   const assistantName = widgetAi?.assistant_name || 'Chip';
 
   // Take over: the AI stops at once, no message is sent (the visitor's widget says you joined).
@@ -954,6 +965,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                 // after-hours notices carry the badge. A rep's reply takes over from it.
                 <>
                   <span className="text-base font-semibold text-gray-900">AI assistant</span>
+                  {msg.flow_step_id && <FlowTag />}
                   <span data-ai-badge className="inline-flex items-center rounded-md bg-white px-1.5 py-0.5 text-xs font-bold tracking-wide text-[#4A5565]">
                     AI
                   </span>
@@ -1356,6 +1368,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
               return (
                 <div>
+                  <FlowAnswersCard runs={flowRuns} />
 
                   {/* Chris 7 Nov: a lead made from a newsletter list was added, not a campaign viewer. */}
                   {lead.source !== 'widget' && !lead.story && lead.source_list?.name?.trim() && (
