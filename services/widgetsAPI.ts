@@ -458,6 +458,10 @@ export const widgetsAPI = {
   updateFlow: (publicId: string, id: number, flow: ContextFlow) =>
     run<ContextFlow>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'PUT', body: JSON.stringify(flowBody(flow)) })),
 
+  // Show or hide a flow (any plan): body is exactly {is_enabled}. A running conversation keeps its snapshot.
+  setFlowEnabled: (publicId: string, id: number, enabled: boolean) =>
+    run<ContextFlow>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'PATCH', body: JSON.stringify({ is_enabled: enabled }) })),
+
   deleteFlow: (publicId: string, id: number) =>
     run<unknown>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'DELETE' })),
 };

@@ -1,9 +1,9 @@
 // "Context Flows" in the Front Desk widget editor (Chris's prototype, ContactWidgetModal.tsx): one outline row per
-// saved flow ("{name}" … "{n} steps · Edit") that opens the Context flow builder, a remove (×) icon, then "+ Add" and
+// saved flow ("{name}" … "{n} steps · Edit", or "· Hidden") that opens the Context flow builder, a remove (×) icon, then "+ Add" and
 // the helper. Flows are saved on their own (not with "Save changes"), straight from the builder.
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, Plus, X } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '../../ui/button';
 import { widgetsAPI } from '../../../services/widgetsAPI';
@@ -24,6 +24,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId }: Contex
   const [editing, setEditing] = useState<ContextFlow | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [removingId, setRemovingId] = useState<number | null>(null);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const labelId = useId();
   const widgetIdRef = useRef<string | null>(publicId);
   if (publicId) widgetIdRef.current = publicId;
@@ -72,6 +73,24 @@ export default function ContextFlowsSection({ publicId, ensurePublicId }: Contex
     return saved;
   };
 
+  // Show/hide saves at once (no Save needed): flip the row first, flip it back with the server's message on a failure.
+  const toggle = async (f: ContextFlow) => {
+    const id = widgetIdRef.current;
+    if (!id || f.id == null || togglingId != null) return;
+    const next = !f.is_enabled;
+    const setOne = (enabled: boolean) => setFlows((list) => (list ?? []).map((x) => (x.id === f.id ? { ...x, is_enabled: enabled } : x)));
+    setTogglingId(f.id);
+    setOne(next);
+    const res = await widgetsAPI.setFlowEnabled(id, f.id, next);
+    setTogglingId(null);
+    if (!res.ok) {
+      setOne(!next);
+      toast.error(res.error || 'Could not change this flow. Please try again.');
+      return;
+    }
+    toast.success(next ? 'Flow shown' : 'Flow hidden');
+  };
+
   const remove = async (f: ContextFlow) => {
     const id = widgetIdRef.current;
     if (!id || f.id == null || removingId != null) return;
@@ -100,8 +119,20 @@ export default function ContextFlowsSection({ publicId, ensurePublicId }: Contex
               className="min-h-12 min-w-0 flex-1 justify-between whitespace-normal text-left border-gray-200 hover:bg-gray-50"
               onClick={() => setEditing(f)}
             >
-              <span className="min-w-0 break-words">{f.name}</span>
-              <span className="shrink-0 text-xs text-gray-600">{f.steps.length} steps · Edit</span>
+              <span className={`min-w-0 break-words ${f.is_enabled ? '' : 'text-gray-500'}`}>{f.name}</span>
+              <span className="shrink-0 text-xs text-gray-600">{f.steps.length} steps · {f.is_enabled ? 'Edit' : 'Hidden'}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label={`${f.is_enabled ? 'Hide' : 'Show'} ${f.name}`}
+              className="h-12 w-11"
+              disabled={togglingId === f.id}
+              onClick={() => void toggle(f)}
+            >
+              {f.is_enabled
+                ? <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+                : <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />}
             </Button>
             <Button
               type="button"
