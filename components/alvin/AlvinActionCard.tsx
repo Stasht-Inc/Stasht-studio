@@ -307,8 +307,17 @@ export default function AlvinActionCard({
   onOpenResult?: (result: AlvinActionResultLink) => void;
 }) {
   const card = message.meta.action as Card;
-  const [editing, setEditing] = useState(false);
   const [values, setValues] = useState<Values>(() => initialValues(card.fields));
+  // A card that still needs something from the person (a required field left empty, e.g. "Choose a campaign") opens
+  // ready to fill in: otherwise they don't know to click Change details (Deepak 1 Dec 2026). A complete card opens to read.
+  const [editing, setEditing] = useState(() => {
+    if (card.status !== 'proposed' && card.status !== 'failed') return false;
+    const start = initialValues(card.fields);
+    return card.fields.some((f) => {
+      const required = f.required_unless ? start[f.required_unless.key] !== f.required_unless.value : !!f.required;
+      return required && !LIST_TYPES.has(f.type) && isEmpty(f, start[f.key]);
+    });
+  });
   const [busy, setBusy] = useState<'' | 'confirm' | 'cancel'>('');
   const [error, setError] = useState<{ text: string; code?: string } | null>(null);
   // The live "Working…" steps while confirming; then what it did, for "Done in N sec" when the card itself doesn't carry it.

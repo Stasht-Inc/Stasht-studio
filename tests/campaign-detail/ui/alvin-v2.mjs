@@ -51,6 +51,10 @@ const cardA = { id: 'a1', type: 'group_campaign_photos', title: 'Add moments to 
   notes: ['Moments go at the end of the timeline.'], credits: 2, credits_breakdown: '2 for the moments', credits_left: 30, status: 'proposed', needs_cards: 2 };
 const cardB = { id: 'b1', type: 'create_campaign', title: 'Create a campaign', confirm_label: 'Create campaign',
   fields: [{ key: 'name', label: 'Name', type: 'text', value: 'Spring Open House', required: true }], credits: 2, credits_left: 28, status: 'proposed' };
+// A card that still needs a pick (Deepak 1 Dec 2026: it should open ready to edit).
+const cardPick = { id: 'p1', type: 'add_photos_to_campaign', title: 'Add photos to a campaign', confirm_label: 'Add 1 photo',
+  fields: [{ key: 'campaign', label: 'Campaign', type: 'select', value: '', required: true, options: [{ value: '', label: 'Choose a campaign' }, { value: '901', label: 'Fall Promo' }] },
+    { key: 'moment_title', label: 'Moment title', type: 'text', value: 'Shots', required: false }], credits: 2, credits_left: 28, status: 'proposed' };
 const msg = (id, role, body, meta = {}) => ({ id, role, body, meta, created_at: now });
 
 const failures = [];
@@ -119,7 +123,7 @@ async function open({ width, height, createActions = true, goTo = 'campaign', co
     if (p === '/alvin/messages' && m === 'POST') {
       state.sends.push(body);
       const n = state.sends.length;
-      const card = n === 1 ? cardA : cardB;
+      const card = /one of my campaigns/.test(body.message || '') ? cardPick : n === 1 ? cardA : cardB;
       const q = msg(state.nextId++, 'user', body.message);
       const a = msg(state.nextId++, 'assistant', n === 1 ? 'Here is how I would group them.' : 'Here you go.', { action: { ...card, id: String(state.nextId) }, context: { type: 'campaign', id: 901, name: 'Fall Promo' } });
       return route.fulfill({ json: { success: true, data: { question: q, answer: a, questions_left_today: 29 } } });
@@ -323,6 +327,16 @@ try {
     await page.waitForTimeout(1200);
     const s2 = state.sends.at(-1);
     expect(s2?.message === 'Add this photo to one of my campaigns' && s2?.files === 1 && !s2?.context, `1280 photos: "Add to a campaign" about no item (${JSON.stringify(s2)})`);
+    // Its card still needs the campaign: it opens ready to edit, the picker showing, Add disabled until picked.
+    const pickCard = panel(page).locator('[data-name="AlvinActionCard"]').last();
+    await pickCard.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    const picker = pickCard.locator('select#alvin-field-campaign');
+    expect(await picker.isVisible().catch(() => false), '1280 photos: a card that needs a campaign opens in edit mode (picker showing)');
+    expect(await pickCard.getByRole('button', { name: 'Done editing' }).count() === 1, '1280 photos: its button reads "Done editing"');
+    expect(await pickCard.getByRole('button', { name: 'Add 1 photo' }).isDisabled(), '1280 photos: Add is off until a campaign is picked');
+    await page.screenshot({ path: `${OUT}/1280-card-needs-campaign-edit-mode.png` });
+    await picker.selectOption('901');
+    expect(!(await pickCard.getByRole('button', { name: 'Add 1 photo' }).isDisabled()), '1280 photos: picking one turns Add on');
     await context.close();
   }
 
