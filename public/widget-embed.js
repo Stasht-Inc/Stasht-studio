@@ -719,7 +719,8 @@ function flowChoices(m) {
   const key = core.flowStepKey(step);
   const ticks = state.flowTicks[key] || [];
   return core.flowStepView(h, m, {
-    answered,
+    // After "This chat has ended." the token is gone and a tap would be dropped: open chips render disabled too.
+    answered: answered || state.ended,
     chosen: answered ? core.flowChosenIds(state.messages, index) : ticks,
     sending: state.flowSending?.key === key ? state.flowSending.optionIds : null,
     onPick: (ids) => sendFlowAnswer(step, ids),

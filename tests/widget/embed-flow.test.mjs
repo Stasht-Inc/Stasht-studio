@@ -194,6 +194,18 @@ test('activeFlowStep is the newest unanswered choice question (a new one gets th
   assert.equal(activeFlowStep([chatMessageFrom({ id: 1, from: 'team', body: 'Hi' })]), null, 'no flow: nothing');
 });
 
+test('after the chat has ended, open chips render disabled (the tap would be dropped)', () => {
+  const src = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+  assert.match(src, /answered: answered \|\| state\.ended,/, 'flowChoices passes the ended state as answered');
+  // What that renders: an unanswered question passed answered=true has every chip disabled.
+  for (const type of ['radio', 'buttons', 'checkbox']) {
+    const view = flowStepView(h, question(type), { answered: true, chosen: [], onPick: () => assert.fail('no tap'), onToggle: () => {} });
+    const controls = [...buttons(view), ...boxes(view)];
+    assert.ok(controls.length > 0, type);
+    assert.ok(controls.every((c) => c.disabled), `${type}: every control disabled`);
+  }
+});
+
 // Same caching rule as the product helpers: an older cached widget-core.js must not stop a newer embed.
 test('the embed reaches the flow helpers through the namespace, guarded, never a named import', () => {
   const src = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');

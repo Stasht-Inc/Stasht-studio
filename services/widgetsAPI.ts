@@ -4,6 +4,7 @@ import { requestUpgrade } from '../utils/planEvents';
 import { normalizeFlow } from '../components/widgets/flows/flowModel';
 import type { ContextFlow } from '../components/widgets/flows/flowModel';
 import type { FlowAnswer, Product } from '../components/widgets/preview/previewChat';
+import { testChatServerMessage } from '../components/widgets/preview/previewChat';
 
 // Contact Us widget management API (authenticated, /api/react/widgets).
 // The public embed endpoints (/widget-embed/*, /widgets/{id}/submit) are called by
@@ -229,11 +230,15 @@ async function run<T>(request: Promise<ApiResponse<any>>): Promise<WidgetResult<
 
 // The preview's test chat (Task 14 routes): the daily cap answers 429 with its own sentence ("You've used today's 30
 // test replies…"), which apiRequest keeps in `message` while `error` holds its generic throttle copy, so the
-// server's words win here. No 429 retry either: the cap won't lift by retrying. A 403 plan_required still opens
+// server's words win here, but only for a real refusal like that: the per-minute throttle's "Too Many Attempts."
+// keeps apiRequest's friendly copy (testChatServerMessage). No 429 retry either: the cap won't lift by retrying. A 403 plan_required still opens
 // the upgrade plans through apiRequest, as every other Front Desk call does.
 async function runTestChat<T>(path: string, body: unknown): Promise<WidgetResult<T>> {
   return run<T>(apiRequest(path, { method: 'POST', body: JSON.stringify(body), noRateLimitRetry: true } as RequestInit)
-    .then((r) => (!r.success && (r as { statusCode?: number }).statusCode === 429 && r.message ? { ...r, error: r.message } : r)));
+    .then((r) => {
+      const server = !r.success && (r as { statusCode?: number }).statusCode === 429 ? testChatServerMessage(r.message) : null;
+      return server ? { ...r, error: server } : r;
+    }));
 }
 
 // website/start and website/page each hold a per-user lock server-side (one page fetch at a

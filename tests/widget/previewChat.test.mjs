@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newStep } from '../../components/widgets/flows/flowModel.ts';
 import {
-  start, answer, needsAi, withAiReply, withAiError, canSendForm, HANDOFF_NOTE, TRANSCRIPT_MAX_TURNS,
+  start, answer, needsAi, withAiReply, withAiError, canSendForm, HANDOFF_NOTE, TRANSCRIPT_MAX_TURNS, testChatServerMessage,
 } from '../../components/widgets/preview/previewChat.ts';
 
 const flowOf = (...steps) => ({ id: 1, name: 'Sales', trigger_instruction: 'x', is_enabled: true, steps });
@@ -140,4 +140,13 @@ test('canSendForm: required fields, a non-empty first message, and mobile or ema
   const req = [{ key: 'name', required: true }, { key: 'message', required: true }];
   assert.equal(canSendForm(req, { name: 'Ann' }, false), false);
   assert.equal(canSendForm(req, { name: 'Ann', message: 'Hi' }, false), true);
+});
+
+test('a 429: the daily-cap sentence is shown, Laravel\'s per-minute "Too Many Attempts." is not', () => {
+  const cap = "You've used today's 30 test replies for this widget. Try again tomorrow.";
+  assert.equal(testChatServerMessage(cap), cap);
+  assert.equal(testChatServerMessage('Too Many Attempts.'), null);
+  assert.equal(testChatServerMessage('too many attempts'), null);
+  assert.equal(testChatServerMessage(''), null);
+  assert.equal(testChatServerMessage(undefined), null);
 });

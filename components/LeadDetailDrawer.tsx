@@ -366,6 +366,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       setChatNotice(null);
       setThreadEvents([]);
       setWidgetAiState(null);
+      setFlowRuns([]); // never the previous lead's "Flow answers" if this lead's fetch fails
       autoChatBlockedRef.current = false;
       if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
       fetchMessages(lead.id);

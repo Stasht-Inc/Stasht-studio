@@ -182,3 +182,14 @@ export function withAiError(state: ChatState, message: string): ChatState {
   const { fromStep } = state.pending;
   return afterAi(push({ ...state, pending: null }, { kind: 'system', body: message }), fromStep);
 }
+
+/**
+ * A 429 from the test chat: the server's own sentence wins only when it is a real refusal such as the daily cap
+ * ("You've used today's 30 test replies…"). Laravel's per-minute throttle body ("Too Many Attempts.") returns null,
+ * so the caller keeps apiRequest's friendly throttle copy.
+ */
+export function testChatServerMessage(message: string | undefined | null): string | null {
+  const text = (message ?? '').trim();
+  if (text === '' || /^too many attempts\.?$/i.test(text)) return null;
+  return text;
+}
