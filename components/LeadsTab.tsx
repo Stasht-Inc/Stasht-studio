@@ -19,7 +19,8 @@ import LeadsInboxTable, { choosableLeadIds } from './leads/LeadsInboxTable';
 import CampaignDeletedTag from './leads/CampaignDeletedTag';
 import LeadConfirmDialog, { type LeadConfirmKind } from './leads/LeadConfirmDialog';
 import LeadsFilterSheet from './leads/LeadsFilterSheet';
-import LeadsQuickSwitch from './leads/LeadsQuickSwitch';
+import LeadsStaffSwitch from './leads/LeadsStaffSwitch';
+import type { StaffAccount } from '../services/leadsAPI';
 import { assignedParams } from '../utils/leadsAssignedFilter';
 import AssignedFilterMenu from './leads/AssignedFilterMenu';
 import PullToRefreshIndicator from './PullToRefreshIndicator';
@@ -264,6 +265,11 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
   const [teamLeads, setTeamLeads] = useState<LeadsResponse['team_leads']>(null);
   const teamLeadsRef = useRef<LeadsResponse['team_leads']>(null);
   teamLeadsRef.current = teamLeads;
+  // Leads staff dropdown (Chris 2 Dec 2026): this account's External accounts, and the one picked (null = all).
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
+  const [staffAccount, setStaffAccount] = useState<number | null>(null);
+  const staffAccountRef = useRef<number | null>(null);
+  staffAccountRef.current = staffAccount;
   const [tabCounts, setTabCounts] = useState<{ open: number; closed: number }>({ open: 0, closed: 0 });
   // Which tab counts have loaded at least once: until then the tab shows no number (never a "0" that then jumps).
   const [countsLoaded, setCountsLoaded] = useState({ leads: false, groups: false, conversations: false });
@@ -634,6 +640,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
         archived: closed ?? showClosed,
         // "Assigned to" (Chris 11 Nov 2026 (d)): default = Anyone + Open for owners / switched in, Me + Open for staff.
         ...assignedParams(effectiveAssigned, teamLeadsRef.current),
+        account: staffAccountRef.current,
       }, background ? { signal: opts?.signal, skipCache: true } : undefined);
       // Something newer was asked for (filter, tab, page, search) — this answer is stale.
       if (seq !== leadsReqSeq.current) return true;
@@ -666,6 +673,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
         lastLeadsExtras.current = [res.data.total, res.data.tab_counts, res.data.messages_total, res.data.status_counts, res.data.team_leads];
         setLeads(freshLeads);
         setTeamLeads(res.data.team_leads ?? null);
+        setStaffAccounts((s) => { const n = res.data!.staff_accounts ?? []; return sameValue(s, n) ? s : n; });
         setTotal(res.data.total ?? 0);
         setStatusCounts(res.data.status_counts ?? {});
         setMessagesTotal(res.data.messages_total ?? 0);
@@ -920,6 +928,14 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
     fetchLeads(searchQuery, statusFilter, sortField, sortDirection, 1, closed);
     // LeadsPage reads 'archived' to put the open lead view in read-only mode.
     onFilterChange?.(closed ? 'archived' : statusFilter);
+  };
+
+  const handleStaffAccountChange = (id: number | null) => {
+    if (id === staffAccountRef.current) return;
+    setStaffAccount(id);
+    staffAccountRef.current = id;
+    setPage(1);
+    fetchLeads(searchQuery, statusFilter, sortField, sortDirection, 1, showClosed);
   };
 
   const handleAssignedChange = (value: string) => {
@@ -1783,9 +1799,9 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
             {label} <span className="ml-1 text-gray-500 font-medium">({count})</span>
           </button>
         ))}
-        {/* Leads quick switch (14 Nov 2026): the Admin / Partial Admin accounts, or the way back to personal. */}
+        {/* Leads staff dropdown (Chris 2 Dec 2026): all of this account's leads, or one External account's. */}
         <div className="ml-auto flex items-center">
-          <LeadsQuickSwitch />
+          <LeadsStaffSwitch accounts={staffAccounts} value={staffAccount} onChange={handleStaffAccountChange} />
         </div>
       </div>
 
