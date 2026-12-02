@@ -254,6 +254,9 @@ export interface LeadsMeta {
   total_pages: number;
 }
 
+// An External (salesperson) account of this account, for the Leads staff dropdown (Chris 2 Dec 2026).
+export interface StaffAccount { id: number; name: string | null; profile_image: string | null; profile_color: string | null }
+
 export interface LeadsResponse {
   total: number;
   // Additive fields (Task M4): per-status breakdown and combined sent+received
@@ -268,6 +271,8 @@ export interface LeadsResponse {
   // Signed in as yourself and on another account's team (Chris 11 Nov 2026): the list shows your leads + new ones;
   // can_see_all (a full Admin) adds "Assigned to: Anyone" (team=all). Null otherwise.
   team_leads?: { staff: boolean; can_see_all: boolean; scope: 'mine_and_new' | 'all' } | null;
+  // This account's External (salesperson) accounts; empty for everyone else.
+  staff_accounts?: StaffAccount[];
   leads: Lead[];
   meta?: LeadsMeta;
 }
@@ -398,6 +403,8 @@ export const leadsAPI = {
     team?: 'all';
     // One lead by id, ignoring the list filters (still only leads this user may see).
     leadId?: number;
+    // One External (salesperson) account: the leads it owns or is working (the staff dropdown).
+    account?: number | null;
   }, init?: LiveRequestInit) => {
     const query = new URLSearchParams();
     if (params?.leadId != null) query.append('lead_id', String(params.leadId));
@@ -410,6 +417,7 @@ export const leadsAPI = {
     }
     if (params?.assigned != null) query.append('assigned', String(params.assigned));
     if (params?.team === 'all') query.append('team', 'all');
+    if (params?.account != null && params?.leadId == null) query.append('account', String(params.account));
     if (params?.sort) query.append('sort', params.sort);
     if (params?.direction) query.append('direction', params.direction);
     if (params?.page != null) query.append('page', String(params.page));
