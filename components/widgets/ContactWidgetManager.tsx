@@ -11,7 +11,8 @@ import type {
 import { useAuth } from '../../contexts/AuthContext';
 import { WIDGET_ICON_BLUE } from '../connectors/catalog';
 import { openBillingUpgrade } from '../connectors/websiteCatalogue';
-import { teamsRowActions } from '../connectors/contactWidget';
+import { teamsRowActions, statusFromShowSwitch } from '../connectors/contactWidget';
+import { Switch } from '../ui/switch';
 import { WidgetPreview } from './WidgetPreview';
 import type { WidgetPreviewValues } from './WidgetPreview';
 import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
@@ -244,6 +245,7 @@ function WidgetBuilder({
   widget,
   onBack,
   onSaved,
+  onStatusChanged,
   onCreatedInPlace,
   onDeleted,
   onDirtyChange,
@@ -257,6 +259,8 @@ function WidgetBuilder({
   widget: ContactWidget | null; // null = creating
   onBack: () => void;
   onSaved: (w: ContactWidget, created: boolean) => void;
+  /** The Show on site switch saved a new status (the builder stays open). */
+  onStatusChanged?: (w: ContactWidget) => void;
   // A new widget saved without leaving the builder (first file upload / website import during setup).
   onCreatedInPlace: (w: ContactWidget) => void;
   onDeleted: (id: string) => void;
@@ -581,6 +585,30 @@ function WidgetBuilder({
     return w?.id ?? null;
   };
 
+  // Show on site (Chris, 2 Dec 2026): hide a widget from the website without deleting it, and show it again. A saved
+  // widget saves at once (PATCH {status} alone, so other unsaved edits stay unsaved); a new one just sets the form.
+  const [statusBusy, setStatusBusy] = useState(false);
+  const onShowSwitch = async (on: boolean) => {
+    const next = statusFromShowSwitch(on, !saved);
+    if (!saved) {
+      set('status', next);
+      return;
+    }
+    if (statusBusy) return;
+    setStatusBusy(true);
+    const res = await widgetsAPI.update(saved.id, { status: next });
+    setStatusBusy(false);
+    if (!res.ok || !res.data) {
+      toast.error(res.error || 'Could not change the widget.');
+      return;
+    }
+    const status = res.data.status;
+    setSaved((prev) => (prev ? { ...prev, status } : prev));
+    setForm((f) => ({ ...f, status }));
+    onStatusChanged?.({ ...saved, status });
+    toast.success(status === 'live' ? 'Widget is Live again' : 'Widget paused');
+  };
+
   const remove = async () => {
     if (!saved || deleting) return;
     setDeleting(true);
@@ -698,6 +726,17 @@ function WidgetBuilder({
         </span>
         {saved && <StatusBadge status={saved.status} />}
         <div className="ml-auto flex items-center gap-2">
+          <label className="inline-flex items-center gap-2 px-2 py-2 text-sm font-medium text-gray-700">
+            {statusBusy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+            <Switch
+              checked={form.status === 'live'}
+              onCheckedChange={(v) => void onShowSwitch(v)}
+              disabled={statusBusy || busy}
+              aria-describedby={id('show-help')}
+            />
+            Visible
+            <span id={id('show-help')} className="sr-only">Off hides the widget from your website and keeps its settings.</span>
+          </label>
           {saved && !confirmingDelete && (
             <button
               type="button"
@@ -1458,6 +1497,11 @@ export function ContactWidgetManager({
     setJustCreatedId(w.id);
   };
 
+  // The editor's Show on site switch saved a new status: the list row follows (the builder stays open).
+  const handleStatusChanged = (w: ContactWidget) => {
+    setWidgets((list) => (list || []).map((x) => (x.id === w.id ? { ...x, status: w.status } : x)));
+  };
+
   const handleSaved = (w: ContactWidget, created: boolean) => {
     setWidgets((list) => {
       const current = list || [];
@@ -1564,6 +1608,7 @@ export function ContactWidgetManager({
             widget={editing}
             onBack={backToList}
             onSaved={handleSaved}
+            onStatusChanged={handleStatusChanged}
             onCreatedInPlace={handleCreatedInPlace}
             onDeleted={handleDeleted}
             onDirtyChange={setDirty}

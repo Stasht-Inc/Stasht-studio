@@ -44,17 +44,26 @@ export function contactWidgetCard({
 }
 
 /**
- * Extra buttons on a widget's row in the manager's list when the account is not on Business (review of 5 Nov 2026): it
- * can't open the editor, but may still switch an existing widget off and on (PATCH {status} alone) and delete it. A draft
- * is set Live from the install guide. Business owners do both in the editor, so they get none here.
+ * Extra buttons on a widget's row in the manager's list. Every plan gets Pause / Resume, so a widget can be hidden from
+ * the website and shown again without deleting it or opening the editor (Chris, 2 Dec 2026: PATCH {status} alone). A
+ * draft has no toggle: it is set Live from the install guide or the editor. Delete is here only when the account is not
+ * on Business (review of 5 Nov 2026): it can't open the editor, where Business owners delete.
  */
 export function teamsRowActions(
   status: 'draft' | 'live' | 'paused',
   businessPlanRequired: boolean,
 ): { toggle: { label: 'Pause' | 'Resume'; status: 'paused' | 'live' } | null; canDelete: boolean } {
-  if (!businessPlanRequired) return { toggle: null, canDelete: false };
   const toggle = status === 'live'
     ? { label: 'Pause' as const, status: 'paused' as const }
     : status === 'paused' ? { label: 'Resume' as const, status: 'live' as const } : null;
-  return { toggle, canDelete: true };
+  return { toggle, canDelete: businessPlanRequired };
+}
+
+/**
+ * The "Show on site" switch at the top of the widget editor (Chris, 2 Dec 2026). On means Live. Off hides the widget:
+ * Paused for a saved widget (its settings are kept), Draft for one that has never been saved.
+ */
+export function statusFromShowSwitch(on: boolean, isNew: boolean): 'draft' | 'live' | 'paused' {
+  if (on) return 'live';
+  return isNew ? 'draft' : 'paused';
 }
