@@ -111,7 +111,7 @@ export function takeOpenAlvinFromUrl(): boolean {
 
 // The page item Alvin is working on (Alvin v2 page context). Without a name the panel fetches it (GET /alvin/context).
 export interface AlvinContext {
-  type: 'campaign' | 'newsletter' | 'product';
+  type: 'campaign' | 'newsletter' | 'product' | 'lead';
   id: number | string;
   name?: string;
 }
@@ -193,5 +193,35 @@ export function useAlvinPanelOpen(): boolean {
 // Fired after Alvin finished an action (web API meta.action.result) so the page underneath can reload.
 export interface AlvinActionDone {
   type: string;
-  result: { kind: 'campaign' | 'newsletter' | 'product' | 'campaigns'; id?: number; ids?: number[]; label: string } | null;
+  result: { kind: 'campaign' | 'newsletter' | 'product' | 'campaigns' | 'leads' | 'lead'; id?: number; ids?: number[]; label: string } | null;
+}
+
+// Alvin v3 "Use this reply" (contract, Studio side): Alvin's draft goes into that lead's message box in the lead's
+// conversation (LeadDetailDrawer). Nothing is sent: the person checks it and presses the drawer's own Send.
+export const ALVIN_FILL_LEAD_EVENT = 'alvin-fill-lead-message';
+export interface AlvinLeadFill {
+  leadId: number;
+  body: string;
+  subject?: string | null;
+  channel?: 'sms' | 'email' | null;
+}
+// The lead's conversation isn't open: the fill waits here while App opens that lead, and the drawer takes it as it opens.
+// A lead that couldn't be opened (not visible any more) doesn't get it a minute later when opened by hand.
+const PENDING_FILL_MS = 60_000;
+let pendingLeadFill: (AlvinLeadFill & { at: number }) | null = null;
+export function fillLeadMessage(fill: AlvinLeadFill, drawerOpen: boolean) {
+  if (drawerOpen) {
+    pendingLeadFill = null;
+    window.dispatchEvent(new CustomEvent(ALVIN_FILL_LEAD_EVENT, { detail: fill }));
+    return;
+  }
+  pendingLeadFill = { ...fill, at: Date.now() };
+  window.dispatchEvent(new CustomEvent('alvin-open-result', { detail: { kind: 'lead', id: fill.leadId } }));
+}
+/** The waiting fill for this lead (handed over once), or null. */
+export function takePendingLeadFill(leadId: number): AlvinLeadFill | null {
+  if (!pendingLeadFill || pendingLeadFill.leadId !== leadId) return null;
+  const { at, ...fill } = pendingLeadFill;
+  pendingLeadFill = null;
+  return Date.now() - at < PENDING_FILL_MS ? fill : null;
 }

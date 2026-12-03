@@ -61,8 +61,16 @@ export interface AlvinActionField {
   required?: boolean;
   // Not required while another field has this value (e.g. campaigns aren't needed for full admins).
   required_unless?: { key: string; value: string };
-  options?: { value: string; label: string }[];
+  // A checklist with options (Alvin v3 leads cards, contract §4): one row per option, `value` = the ticked values.
+  options?: { value: string; label: string; sublabel?: string }[];
   help?: string;
+}
+
+// The confirm button's words follow the ticks on one checklist field (Alvin v3 leads cards): "Send to {n} leads".
+export interface AlvinConfirmCount {
+  field: string;
+  one: string;
+  many: string;
 }
 
 // Something Alvin offers to do; nothing happens until the person confirms.
@@ -73,7 +81,9 @@ export interface AlvinActionCard {
   confirm_label: string;
   fields: AlvinActionField[];
   notes?: string[];
+  // 0 → "Free" (Alvin v3 housekeeping cards: assign, add to group, mark read).
   credits: number;
+  confirm_count?: AlvinConfirmCount | null;
   // e.g. "2 for the draft + 5 for the header image" (Alvin v2)
   credits_breakdown?: string | null;
   credits_left?: number;
@@ -91,7 +101,8 @@ export interface AlvinActionCard {
 }
 
 export interface AlvinActionResultLink {
-  kind: 'campaign' | 'newsletter' | 'product' | 'campaigns';
+  // leads: the Leads page; lead: that lead's conversation (Alvin v3).
+  kind: 'campaign' | 'newsletter' | 'product' | 'campaigns' | 'leads' | 'lead';
   id?: number;
   ids?: number[];
   label: string;
@@ -99,8 +110,35 @@ export interface AlvinActionResultLink {
 
 // What Alvin is working on (Alvin v2 page context): POST /alvin/messages `context`, GET /alvin/context.
 export interface AlvinContextRef {
-  type: 'campaign' | 'newsletter' | 'product';
+  type: 'campaign' | 'newsletter' | 'product' | 'lead';
   id: number | string;
+  // Sent for a lead (contract §2); the other types are named by the server.
+  name?: string;
+}
+
+// Alvin v3 (contract §1): what a lookup found, listed under the answer with an Open button per row.
+export interface AlvinResultRow {
+  id: string;
+  label: string;
+  sub?: string | null;
+  time?: string | null;
+  badge?: string | null;
+  open?: { kind: 'lead' | 'campaign' | 'product' | 'newsletter'; id: number } | null;
+}
+export interface AlvinResults {
+  title: string;
+  total?: number;
+  rows: AlvinResultRow[];
+  more?: { page: string; label: string } | null;
+}
+
+// Alvin v3 (contract §3): a reply Alvin wrote for one lead. Studio only puts it in that lead's message box.
+export interface AlvinLeadDraft {
+  lead_id: number;
+  lead_name?: string | null;
+  channel: 'sms' | 'email';
+  subject?: string | null;
+  body: string;
 }
 
 export interface AlvinContextInfo extends AlvinContextRef {
@@ -134,6 +172,8 @@ export interface AlvinMessage {
     links?: AlvinPageLink[];
     attachments?: AlvinAttachmentInfo[];
     action?: AlvinActionCard;
+    results?: AlvinResults;
+    draft?: AlvinLeadDraft;
     // What Alvin did to answer ("Thought for N sec"), and how long it took (server-measured).
     steps?: AlvinStep[];
     thought_ms?: number;
@@ -187,7 +227,7 @@ export const alvinAPI = {
   // `cards: 2` = Studio renders Alvin v2 cards (new field types, new actions); always sent.
   // With onStep: asks for the live "Thinking" stream (onStep per step); the result goes through the same handling.
   async send(message: string, page: string | null, context?: AlvinContextRef | null, onStep?: OnAlvinStep): Promise<AlvinSendResult> {
-    const body = { message, page, cards: 2, ...(context ? { context: { type: context.type, id: Number(context.id) } } : {}) };
+    const body = { message, page, cards: 2, ...(context ? { context: contextBody(context) } : {}) };
     try {
       if (onStep) {
         const out = await streamAlvin('/alvin/messages', body, onStep);
@@ -216,6 +256,7 @@ export const alvinAPI = {
     if (context) {
       form.append('context[type]', context.type);
       form.append('context[id]', String(context.id));
+      if (context.type === 'lead' && context.name) form.append('context[name]', context.name);
     }
     files.forEach((f) => form.append('files[]', f));
 
@@ -288,6 +329,11 @@ export const alvinAPI = {
     }
   },
 };
+
+// The context as sent with a message: {type, id}, plus the name for a lead (contract §2).
+function contextBody(context: AlvinContextRef): { type: string; id: number; name?: string } {
+  return { type: context.type, id: Number(context.id), ...(context.type === 'lead' && context.name ? { name: context.name } : {}) };
+}
 
 // A write's response, read as apiRequest reads it (and, as apiRequest does after a write, the GET cache cleared).
 async function readWrite(path: string, response: Response): Promise<ApiResponse<any>> {
