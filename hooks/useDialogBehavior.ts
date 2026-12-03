@@ -10,11 +10,16 @@ export function useDialogBehavior(opts: {
   open: boolean;
   onClose: () => void;
   labelledBy?: string; // id of the heading element inside the panel
+  // While this says true (e.g. Alvin opened on top of the panel), Escape and Tab are left alone: the panel neither
+  // closes nor pulls the focus back into itself.
+  yieldWhile?: () => boolean;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(opts.onClose);
   onCloseRef.current = opts.onClose;
+  const yieldRef = useRef(opts.yieldWhile);
+  yieldRef.current = opts.yieldWhile;
 
   // useLayoutEffect (not useEffect) is load-bearing here, for two reasons:
   //
@@ -59,6 +64,7 @@ export function useDialogBehavior(opts: {
     (focusables()[0] ?? panel).focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (yieldRef.current?.()) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCloseRef.current();

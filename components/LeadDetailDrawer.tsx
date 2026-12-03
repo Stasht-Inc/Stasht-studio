@@ -21,6 +21,9 @@ import LeadBusinessTag from './leads/LeadBusinessTag';
 import TextsOffTag from './leads/TextsOffTag';
 import LeadDetailsSheet from './leads/LeadDetailsSheet';
 import { leadAvatarStyle } from '../utils/leadAvatar';
+import AskAlvinLink from './alvin/AskAlvinLink';
+import { ASK_ALVIN_SUGGESTIONS } from './alvin/askAlvinSuggestions';
+import { ALVIN_FILL_LEAD_EVENT, clearAlvinContext, clearAlvinPageItem, isAlvinPanelOpen, openAlvin, setAlvinPageItem, takePendingLeadFill, type AlvinLeadFill } from './alvin/useAlvinEnabled';
 
 // Built-in emoji grid — kept small/lightweight, no external dependency.
 const EMOJIS = [
@@ -323,15 +326,50 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     open: true,
     onClose,
     labelledBy: 'lead-drawer-title',
+    // Alvin opened over the conversation (Ask Alvin): Escape closes Alvin, not the conversation, and Tab may leave it.
+    yieldWhile: isAlvinPanelOpen,
   });
 
   // Phones (< md): no Contact Details column — tapping the name opens it as a sheet.
   const [showDetailsSheet, setShowDetailsSheet] = useState(false);
   useEffect(() => { setShowDetailsSheet(false); }, [lead?.id]);
 
+  // Alvin's "Use this reply" (Alvin v3): its draft goes into the message box; nothing is sent. pickChannel: the
+  // conversation was opened for it, so the draft's channel (text / email) is used when this lead can get it; otherwise
+  // the channel already picked here stays (spec B). Email also gets the subject.
+  const applyAlvinFill = (fill: AlvinLeadFill, currentVia: Via, pickChannel: boolean) => {
+    if (!lead || lead.is_rollup) return;
+    const hasPhone = !!(lead.user?.phone_number || lead.user?.phone);
+    const hasEmail = !!lead.user?.email;
+    let target = currentVia;
+    if (pickChannel && fill.channel === 'sms' && hasPhone) target = 'sms';
+    else if (pickChannel && fill.channel === 'email' && hasEmail) target = 'email';
+    if (target !== currentVia) {
+      if (target === 'sms') switchToSms();
+      autoChatBlockedRef.current = true;
+      setVia(target);
+    }
+    setMessage(fill.body);
+    setLastAiAction(null);
+    if (target === 'email' && fill.subject) setSubject(fill.subject);
+    window.requestAnimationFrame(() => {
+      const box = composeInputRef.current;
+      if (!box) return;
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(box.value.length, box.value.length);
+    });
+  };
+  const applyAlvinFillRef = useRef(applyAlvinFill);
+  applyAlvinFillRef.current = applyAlvinFill;
+
+  // The lead this compose session was set up for: a fresh copy of the SAME lead (the list refreshed, a field was
+  // patched) keeps what's in the message box (e.g. Alvin's reply put there a moment ago) instead of starting over.
+  const composeLeadIdRef = useRef<number | null>(null);
   useEffect(() => {
     if (open && lead) {
       setCurrentStatus(lead.status ?? null);
+      if (composeLeadIdRef.current === lead.id) return;
+      composeLeadIdRef.current = lead.id;
       setMessage('');
       setPickedCampaign(null);
       setExistingPicks([]);
@@ -362,8 +400,13 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       fetchMessages(lead.id);
       const hasEmail = !!lead.user?.email;
       const hasPhone = !!(lead.user?.phone_number || lead.user?.phone);
-      setVia(hasEmail ? 'email' : hasPhone ? 'sms' : 'email');
+      const startVia: Via = hasEmail ? 'email' : hasPhone ? 'sms' : 'email';
+      setVia(startVia);
+      // Opened for Alvin's "Use this reply": that reply goes in the box now.
+      const fill = takePendingLeadFill(lead.id);
+      if (fill) applyAlvinFill(fill, startVia, true);
     } else {
+      composeLeadIdRef.current = null;
       setMessages([]);
       setReplyingToMsgId(null);
       setReplyText('');
@@ -372,6 +415,33 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       setAttachments([]);
     }
   }, [open, lead]);
+
+  // Alvin v3: while this conversation shows, it is the item on screen (Alvin's "Use this reply" fills this box instead
+  // of opening the lead again), and the box takes Alvin's reply for this lead only. Closing it (or opening another
+  // lead) also stops Alvin "Working on" this lead, as leaving a campaign page does.
+  const alvinLeadName = lead ? (lead.user?.name || lead.user?.email || lead.user?.phone_number || 'Guest') : '';
+  useEffect(() => {
+    if (!open || !lead) return undefined;
+    const item = { type: 'lead' as const, id: lead.id, name: alvinLeadName };
+    setAlvinPageItem(item);
+    return () => clearAlvinPageItem(item);
+  }, [open, lead?.id, alvinLeadName]);
+  useEffect(() => {
+    if (!open || !lead) return undefined;
+    const ref = { type: 'lead' as const, id: lead.id };
+    return () => clearAlvinContext(ref);
+  }, [open, lead?.id]);
+  useEffect(() => {
+    if (!open || !lead) return undefined;
+    const leadId = lead.id;
+    const onFill = (e: Event) => {
+      const fill = (e as CustomEvent<AlvinLeadFill>).detail;
+      if (!fill || Number(fill.leadId) !== leadId) return;
+      applyAlvinFillRef.current(fill, viaRef.current, false);
+    };
+    window.addEventListener(ALVIN_FILL_LEAD_EVENT, onFill);
+    return () => window.removeEventListener(ALVIN_FILL_LEAD_EVENT, onFill);
+  }, [open, lead?.id]);
 
   // Open on the newest message/comment (not the middle of the thread), then follow
   // new messages smoothly. A Search Group jump (highlightTarget) scrolls to its own
@@ -863,6 +933,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   // Website-widget forms can hide the Name field, so fall back to how the lead can be reached.
   const leadName = lead.user?.name || lead.user?.email || lead.user?.phone_number || 'Guest';
+  // Ask Alvin (Alvin v3): Alvin opens over this conversation, working on this lead, with the lead suggestions.
+  const askAlvinAboutLead = () => openAlvin({ context: { type: 'lead', id: lead.id, name: leadName }, suggestions: ASK_ALVIN_SUGGESTIONS.lead });
   const firstName = leadName.split(' ')[0];
   const daysAsLead = getDaysAsLead(lead.first_seen_at);
   const unreadCount = lead.unread_count ?? 0;
@@ -1146,6 +1218,10 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* Ask Alvin (Alvin v3): opens on top of this conversation, which stays open, with suggestions for a lead.
+              Phones have no room in this bar (name, tags, AI Suggest, Call, close): there it sits with the message box's
+              "+ Campaign" pill instead. */}
+          {!lead.is_rollup && <AskAlvinLink className="hidden sm:inline-flex h-11" onClick={askAlvinAboutLead} />}
           <div className="relative">
             <button
               onClick={() => { if (!lead.is_rollup) setShowAiSuggest((v) => !v); }}
@@ -1668,6 +1744,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Campaign
               </button>
+              <AskAlvinLink className="sm:hidden" onClick={askAlvinAboutLead} />
             </div>
 
             <div className="flex flex-wrap items-center gap-2 mt-2">
