@@ -41,9 +41,11 @@ interface StorageOverview {
 
 interface BillingPageProps {
   onNavigateToMemory?: (memoryId: string) => void;
+  /** Open the Purchase AI Credits screen straight away (from the app's "Add credits"). */
+  openCredits?: boolean;
 }
 
-export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {}) {
+export default function BillingPage({ onNavigateToMemory, openCredits = false }: BillingPageProps = {}) {
   const { limitData, isAICreditsExceeded, checkLimit } = useMemoryLimit();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [billingHistory, setBillingHistory] = useState<BillingHistoryItem[]>([]);
@@ -54,6 +56,9 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
   const [paymentMethodToDelete, setPaymentMethodToDelete] = useState<string | null>(null);
   const [showPurchaseCreditsModal, setShowPurchaseCreditsModal] = useState(false);
+  useEffect(() => {
+    if (openCredits) setShowPurchaseCreditsModal(true);
+  }, [openCredits]);
   const [creditPackages, setCreditPackages] = useState<CreditPackage[]>([]);
 
   // Subscription data
