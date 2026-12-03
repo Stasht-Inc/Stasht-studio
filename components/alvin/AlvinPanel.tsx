@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { alvinAPI, type AlvinActionCard as AlvinCard, type AlvinLiveStep, type AlvinMessage, type AlvinPageLink, type AlvinSendResult } from '../../services/alvinAPI';
+import { alvinAPI, type AlvinActionCard as AlvinCard, type AlvinLeadDraft, type AlvinLiveStep, type AlvinMessage, type AlvinPageLink, type AlvinResults as AlvinResultList, type AlvinSendResult } from '../../services/alvinAPI';
 import AlvinMessageText from './AlvinMessageText';
 import AlvinActionCard from './AlvinActionCard';
+import { AlvinDraft, AlvinResults } from './AlvinResults';
 import { AlvinThinking, AlvinThoughtLine } from './AlvinThinking';
 import { upsertStep } from '../../services/alvinStream';
 import { momentChoices, photoOptions, type AlvinPhotoOption, type AlvinSuggestion } from './askAlvinSuggestions';
-import { leaveLayersForAlvin, refreshAlvinStatus, useAlvinPageItem, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
+import { fillLeadMessage, leaveLayersForAlvin, refreshAlvinStatus, useAlvinPageItem, type AlvinActionDone, type AlvinContext, type AlvinSetupStep } from './useAlvinEnabled';
 import { ACCEPT, DropOverlay, PendingFile, SentFile, attachmentInfo, fileProblem, isImageFile, shrinkImage } from './alvinFiles';
 import { HEIC_CONVERT_FAILED, prepareImagesForUpload } from '../../utils/uploadFiles';
 import { announceNewslettersChanged } from '../newsletters/lib/campaignsView';
@@ -604,6 +605,25 @@ export default function AlvinPanel({
   const closeOnPhone = () => {
     if (window.matchMedia('(max-width: 767px)').matches) onClose();
   };
+  // Alvin v3: a found item's Open (a lead's conversation, a campaign, a product, a newsletter) and "See all".
+  const openFound = (target: { kind: string; id: number }) => {
+    leaveLayersForAlvin();
+    window.dispatchEvent(new CustomEvent('alvin-open-result', { detail: target }));
+    closeOnPhone();
+  };
+  const seeAll = (page: string) => {
+    leaveLayersForAlvin();
+    window.dispatchEvent(new CustomEvent('app-navigate', { detail: page }));
+    closeOnPhone();
+  };
+  // "Use this reply": into the lead's message box (its conversation opens first when it isn't showing). Never sends.
+  // On phones the sheet closes so the filled box shows.
+  const applyDraft = (d: AlvinLeadDraft) => {
+    const drawerOpen = pageItem?.type === 'lead' && String(pageItem.id) === String(d.lead_id);
+    if (!drawerOpen) leaveLayersForAlvin();
+    fillLeadMessage({ leadId: Number(d.lead_id), body: d.body, subject: d.subject ?? null, channel: d.channel ?? null }, drawerOpen);
+    closeOnPhone();
+  };
   const starterQuestions = (currentPage && suggestionsByPage[currentPage]) || suggestions;
   const canSend = (draft.trim().length > 0 || pending.length > 0) && !sending;
   const contextChips = contextInfo && contextInfo.key === contextKey && contextSent === 0 ? contextInfo.suggestions : [];
@@ -729,6 +749,10 @@ export default function AlvinPanel({
                 after={
                   <>
                     {m.meta?.links?.length ? <PageLinks links={m.meta.links} onNavigate={closeOnPhone} /> : null}
+                    {!m.local && (m.meta?.results as AlvinResultList | undefined)?.rows?.length ? (
+                      <AlvinResults results={m.meta.results as AlvinResultList} onOpen={openFound} onSeeAll={seeAll} />
+                    ) : null}
+                    {!m.local && (m.meta?.draft as AlvinLeadDraft | undefined)?.body ? <AlvinDraft draft={m.meta.draft as AlvinLeadDraft} onUse={applyDraft} /> : null}
                     {recovering && recovering.noteId === String(m.id) ? (
                       <button
                         type="button"
