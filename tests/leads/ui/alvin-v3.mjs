@@ -61,7 +61,7 @@ const pageErrors = [];
 const expect = (ok, label) => { if (!ok) failures.push(label); console.log(ok ? '  ok  ' : '  FAIL', label); };
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 
-async function open({ width, height, start = '/memories', colorScheme = 'light' }) {
+async function open({ width, height, start = '/memories', colorScheme = 'light', v3 = true }) {
   const state = { sends: [], confirms: [], leadSends: [], contextGets: [], nextId: 100, cards: {} };
   const context = await browser.newContext({ viewport: { width, height }, colorScheme, serviceWorkers: 'block', locale: 'en-US', hasTouch: width < 1024, isMobile: width < 1024 });
   await context.addInitScript(([user]) => {
@@ -107,7 +107,7 @@ async function open({ width, height, start = '/memories', colorScheme = 'light' 
     if (p === '/memories' && m === 'GET') {
       return route.fulfill({ json: { status: 'success', data: { all_memories: { data: [], total: 0 }, latest_memories: [], sidebar: { categories: { items: [] }, labels: { items: [] } } } } });
     }
-    if (p === '/alvin/status') return route.fulfill({ json: { success: true, data: { enabled: true, has_used: true, setup: [], create_actions: true, v3: true } } });
+    if (p === '/alvin/status') return route.fulfill({ json: { success: true, data: { enabled: true, has_used: true, setup: [], create_actions: true, v3 } } });
     if (p === '/alvin/conversation') return route.fulfill({ json: { success: true, data: { messages: [], suggestions: ["Who's waiting for a reply?"], questions_left_today: 30 } } });
     if (p === '/alvin/context') {
       state.contextGets.push(url.search);
@@ -280,9 +280,24 @@ try {
     expect(state.leadSends.length === 0, `1440: Use this reply sends nothing (${state.leadSends.length})`);
     await shot(page, '1440-use-this-reply-filled');
 
+    // Review 3 Dec: Sam's conversation is open but Alvin's page item was replaced by another page's item: Use this reply
+    // must still fill the open box (not silently do nothing).
+    await samBox.fill('');
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('alvin-page-item', { detail: { type: 'campaign', id: 901, name: 'Fall Promo' } })));
+    await page.waitForTimeout(200);
+    await draft.getByRole('button', { name: 'Use this reply' }).click();
+    await page.waitForTimeout(800);
+    expect(await samBox.isVisible() && await samBox.inputValue() === SAM_DRAFT.body, `1440: page item replaced → Use this reply still fills Sam's open box (${await samBox.inputValue().catch(() => '')})`);
+    expect(state.leadSends.length === 0, '1440: still nothing sent');
+
+    // Review 3 Dec: Alvin open, focus back in the conversation → Escape closes the conversation (Alvin stays).
+    await samBox.click();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(600);
+    expect(!(await samBox.isVisible().catch(() => false)), '1440: Escape with focus in the conversation closes it while Alvin is open');
+    expect(await panel(page).isVisible(), '1440: Alvin stays open (Escape was the conversation\'s)');
+
     // Closed conversation: Use this reply for John opens John's conversation with the reply in the box.
-    await vis(page.getByRole('button', { name: 'Back to Leads' })).first().click();
-    await page.waitForTimeout(500);
     expect(await panel(page).locator('[data-name="AlvinContextStrip"]').count() === 0, '1440: closing the conversation stops Alvin working on Sam');
     await ask(page, 'Draft a follow-up for John');
     const draftJ = panel(page).locator('[data-name="AlvinDraft"]').last();
@@ -349,6 +364,20 @@ try {
     expect(await samBox.isVisible() && await samBox.inputValue() === SAM_DRAFT.body, '390: the filled box shows');
     expect(state.leadSends.length === 0, '390: nothing sent');
     await shot(page, '390-filled-box');
+    await context.close();
+  }
+
+  // ---------- v3 off (/alvin/status v3:false): no Ask Alvin in the conversation ----------
+  for (const [width, height, tag] of [[1440, 900, '1440'], [390, 844, '390']]) {
+    const { page, context } = await open({ width, height, start: '/leads', v3: false });
+    await vis(page.getByText('Sam Patel')).first().waitFor({ state: 'visible', timeout: 40000 });
+    await page.waitForTimeout(500);
+    await vis(page.getByText('Sam Patel')).first().click();
+    const box = vis(page.getByPlaceholder('Type a message to Sam...')).first();
+    await box.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    expect(await box.isVisible().catch(() => false), `v3 off ${tag}: Sam's conversation opens`);
+    expect(await vis(page.locator('[data-name="AskAlvinButton"]')).count() === 0, `v3 off ${tag}: no Ask Alvin button in the conversation`);
     await context.close();
   }
 

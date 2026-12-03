@@ -217,14 +217,21 @@ export interface AlvinLeadFill {
 // A lead that couldn't be opened (not visible any more) doesn't get it a minute later when opened by hand.
 const PENDING_FILL_MS = 60_000;
 let pendingLeadFill: (AlvinLeadFill & { at: number }) | null = null;
-export function fillLeadMessage(fill: AlvinLeadFill, drawerOpen: boolean) {
-  if (drawerOpen) {
+/**
+ * Asks the lead's open conversation to take the fill (the drawer marks the event handled, preventDefault). None took it:
+ * the fill waits and App opens that lead (beforeOpen runs first, e.g. leaving a full-window layer). Returns whether an
+ * open conversation took it. Never relies on Alvin's page item alone (another page may have replaced it, review 3 Dec).
+ */
+export function fillLeadMessage(fill: AlvinLeadFill, beforeOpen?: () => void): boolean {
+  const event = new CustomEvent(ALVIN_FILL_LEAD_EVENT, { detail: fill, cancelable: true });
+  if (!window.dispatchEvent(event)) {
     pendingLeadFill = null;
-    window.dispatchEvent(new CustomEvent(ALVIN_FILL_LEAD_EVENT, { detail: fill }));
-    return;
+    return true;
   }
   pendingLeadFill = { ...fill, at: Date.now() };
+  beforeOpen?.();
   window.dispatchEvent(new CustomEvent('alvin-open-result', { detail: { kind: 'lead', id: fill.leadId } }));
+  return false;
 }
 /** The waiting fill for this lead (handed over once), or null. */
 export function takePendingLeadFill(leadId: number): AlvinLeadFill | null {

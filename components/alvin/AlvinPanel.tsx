@@ -619,9 +619,7 @@ export default function AlvinPanel({
   // "Use this reply": into the lead's message box (its conversation opens first when it isn't showing). Never sends.
   // On phones the sheet closes so the filled box shows.
   const applyDraft = (d: AlvinLeadDraft) => {
-    const drawerOpen = pageItem?.type === 'lead' && String(pageItem.id) === String(d.lead_id);
-    if (!drawerOpen) leaveLayersForAlvin();
-    fillLeadMessage({ leadId: Number(d.lead_id), body: d.body, subject: d.subject ?? null, channel: d.channel ?? null }, drawerOpen);
+    fillLeadMessage({ leadId: Number(d.lead_id), body: d.body, subject: d.subject ?? null, channel: d.channel ?? null }, leaveLayersForAlvin);
     closeOnPhone();
   };
   const starterQuestions = (currentPage && suggestionsByPage[currentPage]) || suggestions;

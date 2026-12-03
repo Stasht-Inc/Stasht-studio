@@ -327,7 +327,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     onClose,
     labelledBy: 'lead-drawer-title',
     // Alvin opened over the conversation (Ask Alvin): Escape closes Alvin, not the conversation, and Tab may leave it.
-    yieldWhile: isAlvinPanelOpen,
+    yieldWhile: (e) => isAlvinPanelOpen() && e.target instanceof Element && !!e.target.closest('[data-name="AlvinAIPanel"]'),
   });
 
   // Phones (< md): no Contact Details column — tapping the name opens it as a sheet.
@@ -368,7 +368,13 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   useEffect(() => {
     if (open && lead) {
       setCurrentStatus(lead.status ?? null);
-      if (composeLeadIdRef.current === lead.id) return;
+      if (composeLeadIdRef.current === lead.id) {
+        // Same lead, fresh copy: a fill that was waiting for it still goes in (belt and braces; normally the open
+        // conversation takes it straight from the event).
+        const waiting = takePendingLeadFill(lead.id);
+        if (waiting) applyAlvinFill(waiting, viaRef.current, false);
+        return;
+      }
       composeLeadIdRef.current = lead.id;
       setMessage('');
       setPickedCampaign(null);
@@ -434,14 +440,16 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   useEffect(() => {
     if (!open || !lead) return undefined;
     const leadId = lead.id;
+    const readOnly = !!lead.is_rollup;
     const onFill = (e: Event) => {
       const fill = (e as CustomEvent<AlvinLeadFill>).detail;
-      if (!fill || Number(fill.leadId) !== leadId) return;
+      if (!fill || Number(fill.leadId) !== leadId || readOnly) return;
+      e.preventDefault(); // taken here: Alvin doesn't open the lead again
       applyAlvinFillRef.current(fill, viaRef.current, false);
     };
     window.addEventListener(ALVIN_FILL_LEAD_EVENT, onFill);
     return () => window.removeEventListener(ALVIN_FILL_LEAD_EVENT, onFill);
-  }, [open, lead?.id]);
+  }, [open, lead?.id, lead?.is_rollup]);
 
   // Open on the newest message/comment (not the middle of the thread), then follow
   // new messages smoothly. A Search Group jump (highlightTarget) scrolls to its own
