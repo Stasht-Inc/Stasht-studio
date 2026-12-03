@@ -1,5 +1,5 @@
 import { Button } from '../ui/button';
-import { useAlvinCreates } from './useAlvinEnabled';
+import { useAlvinCreates, useAlvinV3 } from './useAlvinEnabled';
 
 // "Ask Alvin" (Alvin v2, wdy2xh3mb0) on Create a Campaign, the newsletter composer and Products.
 // Deepak 1 Dec 2026: a real button, not a text link, and just "Ask Alvin". It is the campaign Media panel's Alvin AI
@@ -10,9 +10,11 @@ import { useAlvinCreates } from './useAlvinEnabled';
 const GRADIENT_BORDER = 'linear-gradient(#ffffff, #ffffff) padding-box, linear-gradient(173.44deg, #ff60e0 15.959%, #6c60ff 57.472%) border-box';
 const GRADIENT_TEXT = 'linear-gradient(171deg, #ff60e0 15.959%, #6c60ff 57.472%)';
 
-export default function AskAlvinLink({ onClick, className = '' }: { onClick: () => void; className?: string }) {
-  const on = useAlvinCreates();
-  if (!on) return null;
+// needsV3: only when Alvin v3 is on too (Ask Alvin on a lead — ALVIN_V3_FOR on the web API).
+export default function AskAlvinLink({ onClick, className = '', needsV3 = false }: { onClick: () => void; className?: string; needsV3?: boolean }) {
+  const creates = useAlvinCreates();
+  const v3 = useAlvinV3();
+  if (!creates || (needsV3 && !v3)) return null;
   return (
     <Button
       type="button"

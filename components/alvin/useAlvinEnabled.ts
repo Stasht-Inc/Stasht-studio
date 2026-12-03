@@ -22,11 +22,13 @@ export interface AlvinStatus {
   // Alvin can create and add things (web API ALVIN_CREATE_ACTIONS, Alvin v2): moments from a campaign's photos,
   // newsletter drafts, products. Off → the page keeps its own tools (e.g. the AI Campaign Wizard) instead of Alvin.
   createActions: boolean;
+  // Alvin v3 (web API ALVIN_V3_FOR): account lookups + leads helper (Ask Alvin on a lead).
+  v3: boolean;
   // useAlvinStatus only: false until the answer has arrived, so callers can wait instead of showing the "off" view first.
   ready?: boolean;
 }
 
-const OFF: AlvinStatus = { enabled: false, hasUsed: false, setup: [], createActions: false };
+const OFF: AlvinStatus = { enabled: false, hasUsed: false, setup: [], createActions: false, v3: false };
 let cached: { token: string | null; result: Promise<AlvinStatus> } | null = null;
 // A fresh check already on its way: every useAlvinStatus listening to 'alvin-status-refresh' shares it (one request, not one each).
 let freshInFlight: { token: string | null; result: Promise<AlvinStatus> } | null = null;
@@ -36,13 +38,13 @@ export function loadAlvinStatus(fresh = false): Promise<AlvinStatus> {
   const token = localStorage.getItem('stasht_token');
   if (fresh && freshInFlight && freshInFlight.token === token) return freshInFlight.result;
   if (fresh || !cached || cached.token !== token) {
-    const result = apiRequest<{ data?: { enabled?: boolean; has_used?: boolean; setup?: AlvinSetupStep[]; create_actions?: boolean } }>('/alvin/status', { method: 'GET', skipCache: true } as RequestInit)
+    const result = apiRequest<{ data?: { enabled?: boolean; has_used?: boolean; setup?: AlvinSetupStep[]; create_actions?: boolean; v3?: boolean } }>('/alvin/status', { method: 'GET', skipCache: true } as RequestInit)
       .then((res) => {
         if (!res.success) cached = null; // a failed check is asked again next time
         const d = res.success ? res.data?.data : undefined;
         // An API without create_actions (older deploy): the new create actions stay hidden.
         return d?.enabled
-          ? { enabled: true, hasUsed: !!d.has_used, setup: d.setup ?? [], createActions: d.create_actions === true }
+          ? { enabled: true, hasUsed: !!d.has_used, setup: d.setup ?? [], createActions: d.create_actions === true, v3: d.v3 === true }
           : OFF;
       })
       .catch(() => {
@@ -90,6 +92,12 @@ export default function useAlvinEnabled(): boolean {
 export function useAlvinCreates(): boolean {
   const s = useAlvinStatus();
   return s.enabled && s.createActions;
+}
+
+// Alvin v3 is on for this person (Ask Alvin on a lead, account lookups). An older API without `v3` → off.
+export function useAlvinV3(): boolean {
+  const s = useAlvinStatus();
+  return s.enabled && s.v3;
 }
 
 // "Open straight into Alvin" links (ClickUp wdy2xh2a2q): the app's "Ask Alvin" opens Studio in its WebView

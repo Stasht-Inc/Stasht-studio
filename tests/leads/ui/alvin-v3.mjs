@@ -107,7 +107,7 @@ async function open({ width, height, start = '/memories', colorScheme = 'light' 
     if (p === '/memories' && m === 'GET') {
       return route.fulfill({ json: { status: 'success', data: { all_memories: { data: [], total: 0 }, latest_memories: [], sidebar: { categories: { items: [] }, labels: { items: [] } } } } });
     }
-    if (p === '/alvin/status') return route.fulfill({ json: { success: true, data: { enabled: true, has_used: true, setup: [], create_actions: true } } });
+    if (p === '/alvin/status') return route.fulfill({ json: { success: true, data: { enabled: true, has_used: true, setup: [], create_actions: true, v3: true } } });
     if (p === '/alvin/conversation') return route.fulfill({ json: { success: true, data: { messages: [], suggestions: ["Who's waiting for a reply?"], questions_left_today: 30 } } });
     if (p === '/alvin/context') {
       state.contextGets.push(url.search);

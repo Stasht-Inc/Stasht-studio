@@ -1221,7 +1221,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
           {/* Ask Alvin (Alvin v3): opens on top of this conversation, which stays open, with suggestions for a lead.
               Phones have no room in this bar (name, tags, AI Suggest, Call, close): there it sits with the message box's
               "+ Campaign" pill instead. */}
-          {!lead.is_rollup && <AskAlvinLink className="hidden sm:inline-flex h-11" onClick={askAlvinAboutLead} />}
+          {!lead.is_rollup && <AskAlvinLink needsV3 className="hidden sm:inline-flex h-11" onClick={askAlvinAboutLead} />}
           <div className="relative">
             <button
               onClick={() => { if (!lead.is_rollup) setShowAiSuggest((v) => !v); }}
@@ -1744,7 +1744,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Campaign
               </button>
-              <AskAlvinLink className="sm:hidden" onClick={askAlvinAboutLead} />
+              <AskAlvinLink needsV3 className="sm:hidden" onClick={askAlvinAboutLead} />
             </div>
 
             <div className="flex flex-wrap items-center gap-2 mt-2">
