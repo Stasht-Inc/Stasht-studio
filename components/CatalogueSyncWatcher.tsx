@@ -50,6 +50,7 @@ export function CatalogueSyncWatcher({ enabled }: { enabled: boolean }) {
     // No routine checks outside the pilot (not_available) or while no website is connected; an announcement
     // (Connect, Sync now) is still answered, with its 2-minute fast window.
     let unavailable = false;
+    let waitingForVisible = false; // a check was skipped because the tab was hidden
 
     const ownsRunningBar = () => {
       const current = contextRef.current.syncProgress;
@@ -107,11 +108,18 @@ export function CatalogueSyncWatcher({ enabled }: { enabled: boolean }) {
         return;
       }
       if (unavailable && !importing && !announced) return;
+      // Background tab: no routine checks until it's visible again (an announced sync keeps its fast window).
+      // Tabs left open all day kept the server's CPU above its AWS baseline (4 Dec 2026).
+      if (document.hidden && !announced) {
+        waitingForVisible = true;
+        return;
+      }
       timer = window.setTimeout(check, importing || announced ? ACTIVE_MS : IDLE_MS);
     };
 
     const check = async () => {
       timer = undefined;
+      waitingForVisible = false;
       inFlight = true;
       const res = await catalogueAPI.getOverview();
       inFlight = false;
@@ -138,13 +146,30 @@ export function CatalogueSyncWatcher({ enabled }: { enabled: boolean }) {
       void check();
     };
 
+    const onVisibility = () => {
+      if (document.hidden) {
+        // Hidden: drop the routine check that's waiting (an announced sync or an end check keeps going).
+        if (timer !== undefined && !confirmingEnd && Date.now() >= announcedUntil) {
+          window.clearTimeout(timer);
+          timer = undefined;
+          waitingForVisible = true;
+        }
+        return;
+      }
+      if (!waitingForVisible || inFlight || timer !== undefined) return;
+      waitingForVisible = false;
+      void check();
+    };
+
     window.addEventListener(CATALOGUE_SYNC_STARTED_EVENT, onAnnounced);
+    document.addEventListener('visibilitychange', onVisibility);
     void check();
 
     return () => {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
       window.removeEventListener(CATALOGUE_SYNC_STARTED_EVENT, onAnnounced);
+      document.removeEventListener('visibilitychange', onVisibility);
       // Signed out or switched to a property: a bar that would no longer be updated must not stay behind.
       if (ownsRunningBar()) contextRef.current.clearSync();
     };
