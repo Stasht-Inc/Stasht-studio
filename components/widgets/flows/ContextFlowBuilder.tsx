@@ -11,7 +11,7 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '../../ui/alert-dialog';
 import {
-  FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
+  FLOW_LIMITS, PROPERTY_SAVE_MESSAGE, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
   moveStep, newStep, normalizeFlow, validateFlow, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
@@ -130,7 +130,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
     const badProperty = firstPropertyErrorIndex(flow, teams);
     if (badProperty >= 0) {
       setCheckProperty(true);
-      toast.error(PROPERTY_REQUIRED_MESSAGE);
+      toast.error(PROPERTY_SAVE_MESSAGE);
       showStep(flow.steps[badProperty].id);
       return;
     }

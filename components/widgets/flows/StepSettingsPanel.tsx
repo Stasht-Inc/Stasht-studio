@@ -158,7 +158,7 @@ export default function StepSettingsPanel({
           {hint}
         </div>
       )}
-      {isHandoff && teamsFailed && <p role="alert" className="text-xs leading-5 text-rose-300">{TEAMS_LOAD_ERROR}</p>}
+      {isHandoff && teamsFailed && <p className="text-xs leading-5 text-rose-300">{TEAMS_LOAD_ERROR}</p>}
     </>
   );
 }

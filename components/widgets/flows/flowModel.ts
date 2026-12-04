@@ -74,7 +74,9 @@ export const DEFAULT_OPTION_LABELS = ['Explore products', 'Ask a question'];
 export const VALIDATION_FLOW_MESSAGE = 'Add a flow name, trigger, and at least one step.';
 export const VALIDATION_STEP_MESSAGE = 'Give every step a title, prompt, and non-empty choices.';
 // A Team handoff without a property (or one no longer in the owner's list); the server says the same on a 422.
-export const PROPERTY_REQUIRED_MESSAGE = 'Choose a property.';
+export const PROPERTY_REQUIRED_MESSAGE = 'Choose a property.'; // the field error under the select
+// The save toast (Chris's prototype, verbatim).
+export const PROPERTY_SAVE_MESSAGE = 'Choose a property for every Team handoff step.';
 
 // Step and option ids are client UUIDs (server accepts ^[A-Za-z0-9-]{1,36}$).
 export function newId(): string {

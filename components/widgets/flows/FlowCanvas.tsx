@@ -88,7 +88,8 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
                       <Sparkles className="h-3 w-3 shrink-0" />Uses all previous answers
                     </span>
                   )}
-                  {step.type === 'handoff' && (teams || step.property_id == null) && (
+                  {/* Hidden with no properties (the select says "No properties") and, for a chosen one, until the list loads. */}
+                  {step.type === 'handoff' && !(teams && !teams.length) && (teams || step.property_id == null) && (
                     <span data-handoff-property className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
                       <Building2 className="h-3 w-3 shrink-0" />{handoffPropertyName(step, teams) || 'Choose a property'}
                     </span>

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   newFlow, newStep, moveStep, validateFlow, normalizeFlow, STEP_TYPES, CHOICE_TYPES, FLOW_LIMITS,
   firstInvalidStepIndex, forceHandoffEnd, answerRoute, routeTarget,
-  firstPropertyErrorIndex, handoffPropertyName, handedToNote, handedToValue, PROPERTY_REQUIRED_MESSAGE,
+  firstPropertyErrorIndex, handoffPropertyName, handedToNote, handedToValue, PROPERTY_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE,
 } from '../../components/widgets/flows/flowModel.ts';
 
 const FLOW_MSG = 'Add a flow name, trigger, and at least one step.';
@@ -184,6 +184,7 @@ test('firstPropertyErrorIndex: required when the owner has properties; skipped w
   assert.equal(firstPropertyErrorIndex(f, null), -1, 'list failed: only the server checks');
   assert.equal(firstPropertyErrorIndex(newFlow(), TEAMS), -1, 'no handoff step');
   assert.equal(PROPERTY_REQUIRED_MESSAGE, 'Choose a property.');
+  assert.equal(PROPERTY_SAVE_MESSAGE, 'Choose a property for every Team handoff step.');
 });
 
 test('handoffPropertyName and the Test tab note', () => {
