@@ -3,7 +3,9 @@
 import { ArrowDown, ArrowUp, GitBranch, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
-import { FLOW_LIMITS, STEP_TYPES, isChoiceType, newId, type ContextFlow, type FlowStep, type Route } from './flowModel';
+import {
+  FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, isChoiceType, newId, type ContextFlow, type FlowStep, type FlowTeam, type Route,
+} from './flowModel';
 import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
 
 export const TRIGGER_ID = 'trigger';
@@ -14,8 +16,14 @@ const HINTS: Partial<Record<FlowStep['type'], string>> = {
   text: 'This response becomes conversation context, so the AI can pick up where your script ends.',
 };
 
+// Shown at the bottom of a Team handoff's settings when flow-targets failed (saving still works; the server checks).
+export const TEAMS_LOAD_ERROR = "Couldn't load properties.";
+
 interface Props {
   flow: ContextFlow;
+  teams?: FlowTeam[] | null; // the owner's properties; null = loading or failed
+  teamsFailed?: boolean;
+  propertyError?: boolean; // a save was refused because this handoff has no property from the list
   selectedId: string;
   onTriggerChange(value: string): void;
   onPatchStep(patch: Partial<FlowStep>): void;
@@ -23,7 +31,9 @@ interface Props {
   onDelete(): void;
 }
 
-export default function StepSettingsPanel({ flow, selectedId, onTriggerChange, onPatchStep, onMove, onDelete }: Props) {
+export default function StepSettingsPanel({
+  flow, teams = null, teamsFailed = false, propertyError = false, selectedId, onTriggerChange, onPatchStep, onMove, onDelete,
+}: Props) {
   if (selectedId === TRIGGER_ID) {
     return (
       <>
@@ -85,6 +95,30 @@ export default function StepSettingsPanel({ flow, selectedId, onTriggerChange, o
           onChange={(e) => onPatchStep({ prompt: e.target.value })}
         />
       </label>
+      {isHandoff && (
+        <label className="block">
+          <FieldLabel>Property</FieldLabel>
+          {teams && !teams.length ? (
+            <select aria-label="Property" disabled value="" className={`${DARK_FIELD} w-full border px-3 focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-60`}>
+              <option value="">No properties</option>
+            </select>
+          ) : (
+            <select
+              aria-label="Property"
+              required
+              aria-invalid={propertyError || undefined}
+              value={step.property_id != null && teams?.some((t) => t.property_id === Number(step.property_id)) ? String(step.property_id) : ''}
+              onChange={(e) => onPatchStep({ property_id: e.target.value ? Number(e.target.value) : null })}
+              className={`${DARK_FIELD} w-full border px-3 focus-visible:outline-none focus-visible:ring-2`}
+            >
+              <option value="" disabled>Select a property</option>
+              {(teams ?? []).map((t) => <option key={t.property_id} value={String(t.property_id)}>{t.name}</option>)}
+            </select>
+          )}
+          {propertyError && <span role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{PROPERTY_REQUIRED_MESSAGE}</span>}
+          <span className="mt-2 block text-xs leading-5 text-slate-300">The conversation and visitor details will be handed to the team for this property.</span>
+        </label>
+      )}
       {choice && (
         <div className="space-y-3">
           <FieldLabel>Answer options</FieldLabel>
@@ -124,6 +158,7 @@ export default function StepSettingsPanel({ flow, selectedId, onTriggerChange, o
           {hint}
         </div>
       )}
+      {isHandoff && teamsFailed && <p role="alert" className="text-xs leading-5 text-rose-300">{TEAMS_LOAD_ERROR}</p>}
     </>
   );
 }

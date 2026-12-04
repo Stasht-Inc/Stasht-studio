@@ -11,9 +11,10 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '../../ui/alert-dialog';
 import {
-  FLOW_LIMITS, STEP_TYPES, firstInvalidStepIndex, forceHandoffEnd, moveStep, newStep, normalizeFlow, validateFlow,
-  type ContextFlow, type FlowStep, type StepType,
+  FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
+  moveStep, newStep, normalizeFlow, validateFlow, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
+import { widgetsAPI } from '../../../services/widgetsAPI';
 import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, STEP_ICONS } from './builderUi';
 import FlowCanvas from './FlowCanvas';
 import StepSettingsPanel, { TRIGGER_ID } from './StepSettingsPanel';
@@ -21,6 +22,8 @@ import FlowTestPanel from './FlowTestPanel';
 
 export interface ContextFlowBuilderProps {
   flow: ContextFlow;
+  // The saved widget's public id, to load the properties a Team handoff can go to (flow-targets).
+  publicId?: string | null;
   onSave(flow: ContextFlow): Promise<ContextFlow | void>;
   onClose(): void;
 }
@@ -29,7 +32,7 @@ type Tab = 'edit' | 'test';
 
 const clone = (f: ContextFlow): ContextFlow => forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow);
 
-export default function ContextFlowBuilder({ flow: initial, onSave, onClose }: ContextFlowBuilderProps) {
+export default function ContextFlowBuilder({ flow: initial, publicId = null, onSave, onClose }: ContextFlowBuilderProps) {
   const [flow, setFlow] = useState<ContextFlow>(() => clone(initial));
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial)));
   const [selectedId, setSelectedId] = useState(() => initial.steps[0]?.id ?? '');
@@ -37,6 +40,10 @@ export default function ContextFlowBuilder({ flow: initial, onSave, onClose }: C
   const [testRun, setTestRun] = useState(0);
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  // The owner's properties for Team handoff: null while loading or when the list failed (then only the server checks).
+  const [teams, setTeams] = useState<FlowTeam[] | null>(null);
+  const [teamsFailed, setTeamsFailed] = useState(false);
+  const [checkProperty, setCheckProperty] = useState(false); // a save was refused for a missing property
   const rootRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   // A flow that was never saved (no id) is always unsaved, so Back asks before dropping it.
@@ -45,6 +52,16 @@ export default function ContextFlowBuilder({ flow: initial, onSave, onClose }: C
   const selectedIndex = flow.steps.findIndex((s) => s.id === selectedId);
 
   useEffect(() => { nameRef.current?.focus(); }, []);
+
+  useEffect(() => {
+    if (!publicId) { setTeamsFailed(true); return; }
+    let live = true;
+    void widgetsAPI.flowTargets(publicId).then((res) => {
+      if (!live) return;
+      if (res.ok && Array.isArray(res.data?.teams)) setTeams(res.data.teams); else setTeamsFailed(true);
+    });
+    return () => { live = false; };
+  }, [publicId]);
 
   const requestClose = () => {
     if (saving) return; // the save in flight decides; Back / Esc wait for it
@@ -110,7 +127,18 @@ export default function ContextFlowBuilder({ flow: initial, onSave, onClose }: C
       showProblem(flow);
       return;
     }
-    const payload = normalizeFlow(forceHandoffEnd(flow));
+    const badProperty = firstPropertyErrorIndex(flow, teams);
+    if (badProperty >= 0) {
+      setCheckProperty(true);
+      toast.error(PROPERTY_REQUIRED_MESSAGE);
+      showStep(flow.steps[badProperty].id);
+      return;
+    }
+    // With no properties the select is disabled, so a stale property can't be fixed there: send none (the widget's team).
+    const ready = teams && !teams.length
+      ? { ...flow, steps: flow.steps.map((s) => (s.type === 'handoff' ? { ...s, property_id: null } : s)) }
+      : flow;
+    const payload = normalizeFlow(forceHandoffEnd(ready));
     setSaving(true);
     try {
       const saved = (await onSave(payload)) || undefined;
@@ -192,7 +220,7 @@ export default function ContextFlowBuilder({ flow: initial, onSave, onClose }: C
           </div>
         </aside>
 
-        <FlowCanvas flow={flow} selectedId={selectedId} onSelect={select} onAdd={addStep} />
+        <FlowCanvas flow={flow} teams={teams} selectedId={selectedId} onSelect={select} onAdd={addStep} />
 
         <aside className="flex min-h-[440px] min-w-0 shrink-0 flex-col border-t border-[#303039] bg-[#1C1C22] lg:w-[320px] lg:border-l lg:border-t-0 xl:w-[360px]">
           <div className="flex shrink-0 border-b border-[#303039] px-4 pt-2" role="tablist" aria-label="Flow panel">
@@ -209,11 +237,15 @@ export default function ContextFlowBuilder({ flow: initial, onSave, onClose }: C
             ))}
           </div>
           {tab === 'test' ? (
-            <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto"><FlowTestPanel key={testRun} flow={flow} /></div>
+            <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto"><FlowTestPanel key={testRun} flow={flow} teams={teams} /></div>
           ) : (
             <div role="tabpanel" className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
               <StepSettingsPanel
                 flow={flow}
+                teams={teams}
+                teamsFailed={teamsFailed}
+                propertyError={checkProperty && selectedIndex >= 0 && flow.steps[selectedIndex].type === 'handoff'
+                  && !!teams?.length && handoffPropertyName(flow.steps[selectedIndex], teams) === null}
                 selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID ? selectedId : ''}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}
                 onPatchStep={patchStep}

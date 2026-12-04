@@ -87,10 +87,14 @@ export default function FrontDeskPreviewChat({ look, publicId }: HomepageChatSlo
     const mine = session.current;
     setPhase('chat');
     setPicking(true);
-    const res = await widgetsAPI.testChatPickFlow(publicId, formMessage(form));
+    // flow-targets names a Team handoff's property in its note; if it fails the plain note shows.
+    const [res, targets] = await Promise.all([
+      widgetsAPI.testChatPickFlow(publicId, formMessage(form)),
+      widgetsAPI.flowTargets(publicId),
+    ]);
     if (mine !== session.current) return;
     setPicking(false);
-    setChat(start(form, res.ok ? res.data?.flow ?? null : null));
+    setChat(start(form, res.ok ? res.data?.flow ?? null : null, targets.ok && Array.isArray(targets.data?.teams) ? targets.data.teams : null));
   };
 
   return (

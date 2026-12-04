@@ -1,8 +1,8 @@
 // Centre canvas of the Context flow builder: the TRIGGER card, one card per step with connectors,
 // "+ Add step" (a menu of the step types) and "End of flow".
-import { ArrowDown, Check, GitBranch, MessageCircle, Plus, Sparkles } from 'lucide-react';
+import { ArrowDown, Building2, Check, GitBranch, MessageCircle, Plus, Sparkles } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../ui/dropdown-menu';
-import { FLOW_LIMITS, STEP_TYPES, isChoiceType, type ContextFlow, type StepType } from './flowModel';
+import { FLOW_LIMITS, STEP_TYPES, handoffPropertyName, isChoiceType, type ContextFlow, type FlowTeam, type StepType } from './flowModel';
 import { DarkGhostButton, ICON, STEP_ICONS } from './builderUi';
 import { TRIGGER_ID } from './StepSettingsPanel';
 
@@ -11,12 +11,13 @@ const IDLE = 'border-[#3C3C48]';
 
 interface Props {
   flow: ContextFlow;
+  teams?: FlowTeam[] | null; // the owner's properties (null while loading / failed)
   selectedId: string;
   onSelect(id: string): void;
   onAdd(type: StepType): void;
 }
 
-export default function FlowCanvas({ flow, selectedId, onSelect, onAdd }: Props) {
+export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, onAdd }: Props) {
   const full = flow.steps.length >= FLOW_LIMITS.steps;
   return (
     <main
@@ -85,6 +86,11 @@ export default function FlowCanvas({ flow, selectedId, onSelect, onAdd }: Props)
                   {step.type === 'ai' && (
                     <span className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
                       <Sparkles className="h-3 w-3 shrink-0" />Uses all previous answers
+                    </span>
+                  )}
+                  {step.type === 'handoff' && (teams || step.property_id == null) && (
+                    <span data-handoff-property className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
+                      <Building2 className="h-3 w-3 shrink-0" />{handoffPropertyName(step, teams) || 'Choose a property'}
                     </span>
                   )}
                 </span>

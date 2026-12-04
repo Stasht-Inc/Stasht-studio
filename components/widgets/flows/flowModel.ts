@@ -5,7 +5,13 @@
 export type StepType = 'message' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'handoff';
 export type Route = 'next' | 'end' | string;
 export interface FlowOption { id: string; label: string; next: Route }
-export interface FlowStep { id: string; type: StepType; title: string; prompt: string; next: Route; options: FlowOption[] }
+export interface FlowStep {
+  id: string; type: StepType; title: string; prompt: string; next: Route; options: FlowOption[];
+  // Team handoff only: the property whose team gets the conversation (null = the widget's own team). Other types never carry it.
+  property_id?: number | null;
+}
+// GET /widgets/{publicId}/flow-targets: the widget owner's properties a handoff can go to.
+export interface FlowTeam { property_id: number; name: string }
 export interface ContextFlow {
   id?: number;
   name: string;
@@ -67,6 +73,8 @@ export const DEFAULT_OPTION_LABELS = ['Explore products', 'Ask a question'];
 
 export const VALIDATION_FLOW_MESSAGE = 'Add a flow name, trigger, and at least one step.';
 export const VALIDATION_STEP_MESSAGE = 'Give every step a title, prompt, and non-empty choices.';
+// A Team handoff without a property (or one no longer in the owner's list); the server says the same on a 422.
+export const PROPERTY_REQUIRED_MESSAGE = 'Choose a property.';
 
 // Step and option ids are client UUIDs (server accepts ^[A-Za-z0-9-]{1,36}$).
 export function newId(): string {
@@ -82,7 +90,7 @@ export function isChoiceType(type: StepType): boolean {
 
 export function newStep(type: StepType): FlowStep {
   const label = STEP_TYPES.find((s) => s.type === type)?.label ?? type;
-  return {
+  const step: FlowStep = {
     id: newId(),
     type,
     title: label,
@@ -90,6 +98,15 @@ export function newStep(type: StepType): FlowStep {
     next: 'next',
     options: isChoiceType(type) ? DEFAULT_OPTION_LABELS.map((l) => ({ id: newId(), label: l, next: 'next' as Route })) : [],
   };
+  return type === 'handoff' ? { ...step, property_id: null } : step;
+}
+
+// A handoff's property_id as the server wants it (a positive int or null); every other step loses the key.
+function withPropertyShape(step: FlowStep): FlowStep {
+  const { property_id: raw, ...rest } = step;
+  if (step.type !== 'handoff') return rest;
+  const id = Number(raw ?? 0); // '' and null become 0, so null
+  return { ...rest, property_id: Number.isInteger(id) && id > 0 ? id : null };
 }
 
 export function newFlow(name: string = DEFAULT_FLOW_NAME): ContextFlow {
@@ -128,10 +145,41 @@ export function normalizeFlow(flow: ContextFlow): ContextFlow {
     name: flow.name.trim(),
     trigger_instruction: flow.trigger_instruction.trim(),
     steps: flow.steps.map((s) => ({
-      ...s,
+      ...withPropertyShape(s),
       options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
     })),
   };
+}
+
+// The chosen property's name from the loaded list, or null (none chosen, not in the list, or the list isn't loaded).
+export function handoffPropertyName(step: FlowStep, teams: FlowTeam[] | null): string | null {
+  if (step.type !== 'handoff' || step.property_id == null || !teams) return null;
+  return teams.find((t) => t.property_id === Number(step.property_id))?.name ?? null;
+}
+
+/**
+ * Index of the first Team handoff whose property is missing or not in the owner's list, or -1. With no properties
+ * ([]) the property can't be chosen, so saving is allowed; when the list failed to load (null) only the server checks.
+ */
+export function firstPropertyErrorIndex(flow: ContextFlow, teams: FlowTeam[] | null): number {
+  if (!teams || !teams.length) return -1;
+  return flow.steps.findIndex((s) => s.type === 'handoff' && handoffPropertyName(s, teams) === null);
+}
+
+/** The Test tab's gray note after a handoff bubble. */
+export function handedToNote(name: string): string {
+  return `Handed to ${name}`;
+}
+
+/**
+ * The Leads "Flow answers" value for a handoff entry. The API records "Handed to {name}", or
+ * "Handed to: not available (kept the widget's team)" when the property was gone at run time.
+ */
+export function handedToValue(answer: string): string {
+  const text = answer.trim();
+  if (/^handed to:\s*not available/i.test(text)) return 'Not available';
+  const m = /^handed to\s+(.+)$/i.exec(text);
+  return m ? m[1].trim() : text;
 }
 
 function promptLimit(type: StepType): number {

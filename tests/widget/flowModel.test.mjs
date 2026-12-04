@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   newFlow, newStep, moveStep, validateFlow, normalizeFlow, STEP_TYPES, CHOICE_TYPES, FLOW_LIMITS,
   firstInvalidStepIndex, forceHandoffEnd, answerRoute, routeTarget,
+  firstPropertyErrorIndex, handoffPropertyName, handedToNote, handedToValue, PROPERTY_REQUIRED_MESSAGE,
 } from '../../components/widgets/flows/flowModel.ts';
 
 const FLOW_MSG = 'Add a flow name, trigger, and at least one step.';
@@ -148,4 +149,53 @@ test('routeTarget: next = following step, end/unknown/backward = null, a later i
   assert.equal(routeTarget(steps, 2, steps[0].id), null);
   assert.equal(routeTarget(steps, 1, steps[1].id), null);
   assert.equal(routeTarget(steps, 0, 'nope'), null);
+});
+
+// ── R2: Team handoff → Property (Chris's prototype, 4 Dec 2026)
+const TEAMS = [{ property_id: 7, name: 'Downtown' }, { property_id: 9, name: 'Uptown' }];
+
+test('a new handoff step has property_id null; other types never carry it', () => {
+  assert.equal(newStep('handoff').property_id, null);
+  for (const { type } of STEP_TYPES.filter((t) => t.type !== 'handoff')) assert.equal('property_id' in newStep(type), false, type);
+});
+
+test('normalizeFlow keeps a handoff property_id (as a number) and strips it from every other step', () => {
+  const f = newFlow();
+  f.steps[0] = { ...f.steps[0], property_id: 7 };
+  f.steps.push({ ...newStep('handoff'), property_id: '9' });
+  f.steps.push({ ...newStep('handoff'), property_id: undefined });
+  const n = normalizeFlow(f);
+  assert.equal('property_id' in n.steps[0], false);
+  assert.equal('property_id' in n.steps[1], false);
+  assert.equal(n.steps[2].property_id, 9);
+  assert.equal(n.steps[3].property_id, null);
+});
+
+test('firstPropertyErrorIndex: required when the owner has properties; skipped with none or when the list failed', () => {
+  const f = newFlow();
+  f.steps.push(newStep('handoff'));
+  assert.equal(firstPropertyErrorIndex(f, TEAMS), 2, 'missing');
+  f.steps[2].property_id = 3;
+  assert.equal(firstPropertyErrorIndex(f, TEAMS), 2, 'not in the list');
+  f.steps[2].property_id = 9;
+  assert.equal(firstPropertyErrorIndex(f, TEAMS), -1);
+  f.steps[2].property_id = null;
+  assert.equal(firstPropertyErrorIndex(f, []), -1, 'no properties: saving is allowed');
+  assert.equal(firstPropertyErrorIndex(f, null), -1, 'list failed: only the server checks');
+  assert.equal(firstPropertyErrorIndex(newFlow(), TEAMS), -1, 'no handoff step');
+  assert.equal(PROPERTY_REQUIRED_MESSAGE, 'Choose a property.');
+});
+
+test('handoffPropertyName and the Test tab note', () => {
+  assert.equal(handoffPropertyName({ ...newStep('handoff'), property_id: 9 }, TEAMS), 'Uptown');
+  assert.equal(handoffPropertyName({ ...newStep('handoff'), property_id: 4 }, TEAMS), null);
+  assert.equal(handoffPropertyName({ ...newStep('handoff'), property_id: 9 }, null), null);
+  assert.equal(handoffPropertyName(newStep('handoff'), TEAMS), null);
+  assert.equal(handedToNote('Uptown'), 'Handed to Uptown');
+});
+
+test('handedToValue reads the recorded handoff answer for the Leads card', () => {
+  assert.equal(handedToValue('Handed to Uptown'), 'Uptown');
+  assert.equal(handedToValue("Handed to: not available (kept the widget's team)"), 'Not available');
+  assert.equal(handedToValue('something else'), 'something else');
 });

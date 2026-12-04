@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newStep } from '../../components/widgets/flows/flowModel.ts';
 import {
-  start, answer, needsAi, withAiReply, withAiError, canSendForm, HANDOFF_NOTE, TRANSCRIPT_MAX_TURNS, testChatServerMessage,
+  start, answer, needsAi, withAiReply, withAiError, canSendForm, HANDOFF_NOTE, TRANSCRIPT_MAX_TURNS, testChatServerMessage, handoffNote,
 } from '../../components/widgets/preview/previewChat.ts';
 
 const flowOf = (...steps) => ({ id: 1, name: 'Sales', trigger_instruction: 'x', is_enabled: true, steps });
@@ -149,4 +149,14 @@ test('a 429: the daily-cap sentence is shown, Laravel\'s per-minute "Too Many At
   assert.equal(testChatServerMessage('too many attempts'), null);
   assert.equal(testChatServerMessage(''), null);
   assert.equal(testChatServerMessage(undefined), null);
+});
+
+test('R2: the handoff note names the property when one is set and known', () => {
+  const h = { ...newStep('handoff'), property_id: 9 };
+  const named = start(form, flowOf(h), [{ property_id: 9, name: 'Uptown' }]);
+  assert.deepEqual(last(named), { ...last(named), kind: 'system', body: "Your Uptown team is notified here when it's live." });
+  assert.equal(last(start(form, flowOf(h))).body, HANDOFF_NOTE, 'no list: the plain note');
+  assert.equal(last(start(form, flowOf(newStep('handoff')), [{ property_id: 9, name: 'Uptown' }])).body, HANDOFF_NOTE);
+  assert.equal(handoffNote(null), HANDOFF_NOTE);
+  assert.equal(handoffNote('Uptown'), "Your Uptown team is notified here when it's live.");
 });

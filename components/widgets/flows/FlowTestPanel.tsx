@@ -5,22 +5,29 @@ import { useState } from 'react';
 import { ArrowRight, Check, ChevronRight, RotateCcw } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Textarea } from '../../ui/textarea';
-import { answerRoute, isChoiceType, routeTarget, type ContextFlow, type Route } from './flowModel';
+import { answerRoute, handedToNote, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowTeam, type Route } from './flowModel';
 import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
 
-interface Exchange { prompt: string; answer: string }
+interface Exchange { prompt: string; answer: string; note?: string | null }
 
-export default function FlowTestPanel({ flow }: { flow: ContextFlow }) {
+const NOTE = 'text-xs text-slate-300'; // gray 12px, like "Flow started"
+
+export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlow; teams?: FlowTeam[] | null }) {
   const [index, setIndex] = useState(0);
   const [history, setHistory] = useState<Exchange[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [typed, setTyped] = useState('');
   const step = flow.steps[index];
+  // A Team handoff to a known property: "Handed to {name}" under its bubble.
+  const noteFor = (s: typeof step) => {
+    const name = s ? handoffPropertyName(s, teams) : null;
+    return name ? handedToNote(name) : null;
+  };
 
   const restart = () => { setIndex(0); setHistory([]); setPicked([]); setTyped(''); };
 
   const answer = (text: string, route: Route = step.next) => {
-    setHistory((h) => [...h, { prompt: step.prompt, answer: text }]);
+    setHistory((h) => [...h, { prompt: step.prompt, answer: text, note: noteFor(step) }]);
     // Like the server's FlowRunner::target(): an unknown or backward step id ends the flow.
     setIndex(routeTarget(flow.steps, index, route) ?? flow.steps.length);
     setPicked([]);
@@ -54,6 +61,7 @@ export default function FlowTestPanel({ flow }: { flow: ContextFlow }) {
         {history.map((h, i) => (
           <div key={i} className="space-y-3">
             <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{h.prompt}</p>
+            {h.note && <p data-handed-to className={NOTE}>{h.note}</p>}
             <p className="ml-8 whitespace-pre-wrap break-words rounded-xl rounded-tr-sm bg-[#6C60FF] p-3 text-sm leading-6 text-white">{h.answer}</p>
           </div>
         ))}
@@ -70,6 +78,7 @@ export default function FlowTestPanel({ flow }: { flow: ContextFlow }) {
         ) : (
           <>
             <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-4 text-sm leading-6 text-white">{step.prompt}</p>
+            {noteFor(step) && <p data-handed-to className={NOTE}>{noteFor(step)}</p>}
             {choice && (
               <div className="space-y-2">
                 {step.options.map((o) => (step.type === 'buttons' ? (

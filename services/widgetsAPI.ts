@@ -2,7 +2,7 @@ import { apiRequest, fetchWithRateLimitRetry, API_BASE_URL } from '../utils/auth
 import type { ApiResponse } from '../utils/authUtils';
 import { requestUpgrade } from '../utils/planEvents';
 import { normalizeFlow } from '../components/widgets/flows/flowModel';
-import type { ContextFlow } from '../components/widgets/flows/flowModel';
+import type { ContextFlow, FlowTeam } from '../components/widgets/flows/flowModel';
 import type { FlowAnswer, Product } from '../components/widgets/preview/previewChat';
 import { testChatServerMessage } from '../components/widgets/preview/previewChat';
 
@@ -479,6 +479,10 @@ export const widgetsAPI = {
 
   deleteFlow: (publicId: string, id: number) =>
     run<unknown>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'DELETE' })),
+
+  // The properties a Team handoff step can send the conversation to (the widget owner's, sorted by name).
+  flowTargets: (publicId: string) =>
+    run<{ teams: FlowTeam[] }>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flow-targets`, { method: 'GET', skipCache: true } as RequestInit)),
 
   // ── Homepage preview test chat (D12/D13): nothing is saved, no credit is used; 30 test replies a widget a day.
   testChatPickFlow: (publicId: string, message: string) =>

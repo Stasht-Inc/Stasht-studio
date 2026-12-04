@@ -171,7 +171,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId }: Contex
       <p className="text-xs text-gray-400 mt-1">Allows you to guide the conversation</p>
       {/* Portalled to <body>: outside the editor's <form> (Enter in a builder field must not save the widget). */}
       {editing && createPortal(
-        <ContextFlowBuilder key={editing.id ?? 'new'} flow={editing} onSave={save} onClose={() => setEditing(null)} />,
+        <ContextFlowBuilder key={editing.id ?? 'new'} flow={editing} publicId={widgetIdRef.current} onSave={save} onClose={() => setEditing(null)} />,
         document.body,
       )}
     </div>

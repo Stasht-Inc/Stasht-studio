@@ -1,7 +1,9 @@
 // The homepage preview's live test chat (Task 16, D12): a pure, framework-free state machine. It runs a saved
 // flow's steps the way the server's FlowRunner does (shared routing from flowModel: answerRoute / routeTarget) and
 // says what to send to POST /widgets/{id}/test-chat/reply next. Nothing here talks to the network or persists.
-import { answerRoute, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type StepType } from '../flows/flowModel.ts';
+import {
+  answerRoute, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
+} from '../flows/flowModel.ts';
 
 export interface Product { title: string; url: string; image: string | null }
 export interface FlowAnswer { prompt: string; answer: string }
@@ -27,10 +29,16 @@ export interface ChatState {
   answers: FlowAnswer[];
   pending: PendingAi | null;
   nextId: number;
+  teams?: FlowTeam[] | null; // the owner's properties (flow-targets), to name a handoff's team; null = not loaded
 }
 
 /** Shown under a handoff step's message (D5 happens only on the live widget). */
 export const HANDOFF_NOTE = "Your team is notified here when it's live.";
+/** The same note naming the handoff's property, when it has one we know. */
+export function handoffNote(propertyName: string | null | undefined): string {
+  const name = (propertyName ?? '').trim();
+  return name ? `Your ${name} team is notified here when it's live.` : HANDOFF_NOTE;
+}
 /** test-chat/reply limits (WidgetTestChatController). */
 export const TRANSCRIPT_MAX_TURNS = 20;
 export const TEXT_MAX = 2000;
@@ -76,7 +84,7 @@ function advance(state: ChatState, index: number | null): ChatState {
       };
     }
     if (step.type === 'handoff') {
-      s = push(push(s, { kind: 'agent', body: step.prompt }), { kind: 'system', body: HANDOFF_NOTE });
+      s = push(push(s, { kind: 'agent', body: step.prompt }), { kind: 'system', body: handoffNote(handoffPropertyName(step, s.teams ?? null)) });
       return { ...s, running: false, stepIndex: null, handedOff: true };
     }
     if (isChoiceType(step.type)) {
@@ -106,9 +114,12 @@ function closeChips(state: ChatState, stepId: string, chosen: string[]): ChatSta
   };
 }
 
-/** After "Send Message": the visitor's bubble, then the picked flow's first steps, or the AI with no flow. */
-export function start(form: Record<string, string>, flow: ContextFlow | null): ChatState {
-  const s = push({ items: [], flow, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: 1 }, { kind: 'visitor', body: formMessage(form) });
+/**
+ * After "Send Message": the visitor's bubble, then the picked flow's first steps, or the AI with no flow.
+ * teams = the owner's properties (flow-targets) so a handoff note can name its team; null when not loaded.
+ */
+export function start(form: Record<string, string>, flow: ContextFlow | null, teams: FlowTeam[] | null = null): ChatState {
+  const s = push({ items: [], flow, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: 1, teams }, { kind: 'visitor', body: formMessage(form) });
   if (flow && flow.steps.length) return advance(s, 0);
   return { ...s, flow: null, pending: { fromStep: null, flowPayload: null } };
 }
