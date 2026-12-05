@@ -168,6 +168,16 @@ export function firstPropertyErrorIndex(flow: ContextFlow, teams: FlowTeam[] | n
   return flow.steps.findIndex((s) => s.type === 'handoff' && handoffPropertyName(s, teams) === null);
 }
 
+/**
+ * Where the builder's own toasts go (5 Dec 2026): Studio's Toaster is top-right, over the header's Test flow / Save flow,
+ * so on screens wide enough for sonner's side toasts they go bottom-right. Narrower, sonner shows them full width at the
+ * top, which clears the wrapped header's buttons: null keeps that default.
+ */
+export const BUILDER_TOAST_WIDE = '(min-width: 600px)';
+export function builderToastPosition(wide: boolean): 'bottom-right' | null {
+  return wide ? 'bottom-right' : null;
+}
+
 /** The Test tab's gray note after a handoff bubble. */
 export function handedToNote(name: string): string {
   return `Handed to ${name}`;

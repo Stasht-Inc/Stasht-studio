@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, MessageSquare, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { toUploadableImage } from '../../utils/uploadFiles';
@@ -1553,7 +1554,10 @@ export function ContactWidgetManager({
   };
 
 
-  return (
+  // Portalled to <body> (5 Dec 2026): rendered inside the page, Studio's phone bottom nav and its "+" button (z-50, later
+  // in the DOM) sat on top of this modal and of the homepage preview's test chat. On <body> it is above them, like the
+  // Context flow builder; desktop looks the same.
+  return createPortal(
     <div
       className={`fixed inset-0 bg-black/50 flex items-center justify-center z-50 ${previewOpen ? 'p-0' : 'p-4'}`}
       onMouseDown={(e) => { if (e.target === e.currentTarget) requestClose(); }}
@@ -1785,6 +1789,7 @@ export function ContactWidgetManager({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

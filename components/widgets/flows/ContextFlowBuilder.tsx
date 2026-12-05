@@ -4,14 +4,14 @@
 // updated_at are kept), or throws an Error whose message is shown as the toast (e.g. the server's 422 message).
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, GitBranch, Play, Save, Sparkles } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast, type ExternalToast } from 'sonner';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '../../ui/alert-dialog';
 import {
-  FLOW_LIMITS, PROPERTY_SAVE_MESSAGE, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
+  BUILDER_TOAST_WIDE, FLOW_LIMITS, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
   moveStep, newStep, normalizeFlow, validateFlow, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
@@ -19,6 +19,14 @@ import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, STEP_ICONS } from './bui
 import FlowCanvas from './FlowCanvas';
 import StepSettingsPanel, { TRIGGER_ID } from './StepSettingsPanel';
 import FlowTestPanel from './FlowTestPanel';
+
+// Studio's Toaster sits top-right, right over this header's Test flow / Save flow (5 Dec 2026). The builder's own toasts
+// go bottom-right instead when the screen is wide enough for sonner's side toasts (600px+; narrower, sonner shows them
+// full width at the top, which clears the wrapped header's buttons). Every other toast in the app is unchanged.
+const placed = (): ExternalToast | undefined => {
+  const position = builderToastPosition(typeof window !== 'undefined' && window.matchMedia(BUILDER_TOAST_WIDE).matches);
+  return position ? { position } : undefined;
+};
 
 export interface ContextFlowBuilderProps {
   flow: ContextFlow;
@@ -123,14 +131,14 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
   const save = async () => {
     const invalid = validateFlow(flow);
     if (invalid) {
-      toast.error(invalid);
+      toast.error(invalid, placed());
       showProblem(flow);
       return;
     }
     const badProperty = firstPropertyErrorIndex(flow, teams);
     if (badProperty >= 0) {
       setCheckProperty(true);
-      toast.error(PROPERTY_SAVE_MESSAGE);
+      toast.error(PROPERTY_SAVE_MESSAGE, placed());
       showStep(flow.steps[badProperty].id);
       return;
     }
@@ -145,9 +153,9 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
       const next = { ...payload, id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
       setFlow(next);
       setSavedJson(JSON.stringify(next));
-      toast.success('Flow saved');
+      toast.success('Flow saved', placed());
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : 'Unable to save this flow. Please try again.');
+      toast.error(e instanceof Error && e.message ? e.message : 'Unable to save this flow. Please try again.', placed());
     } finally {
       setSaving(false);
     }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   newFlow, newStep, moveStep, validateFlow, normalizeFlow, STEP_TYPES, CHOICE_TYPES, FLOW_LIMITS,
   firstInvalidStepIndex, forceHandoffEnd, answerRoute, routeTarget,
-  firstPropertyErrorIndex, handoffPropertyName, handedToNote, handedToValue, PROPERTY_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE,
+  firstPropertyErrorIndex, handoffPropertyName, handedToNote, handedToValue, builderToastPosition, BUILDER_TOAST_WIDE, PROPERTY_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE,
 } from '../../components/widgets/flows/flowModel.ts';
 
 const FLOW_MSG = 'Add a flow name, trigger, and at least one step.';
@@ -199,4 +199,12 @@ test('handedToValue reads the recorded handoff answer for the Leads card', () =>
   assert.equal(handedToValue('Handed to Uptown'), 'Uptown');
   assert.equal(handedToValue("Handed to: not available (kept the widget's team)"), 'Not available');
   assert.equal(handedToValue('something else'), 'something else');
+  // 5 Dec 2026: a rep already had the lead, so it stayed with them (the API adds " (kept with {rep})").
+  assert.equal(handedToValue('Handed to Maple Hollow – Used Cars (kept with Ann Rep)'), 'Maple Hollow – Used Cars (kept with Ann Rep)');
+});
+
+test('builder toasts go bottom-right on wide screens (clear of Test flow / Save flow), default on phones', () => {
+  assert.equal(builderToastPosition(true), 'bottom-right');
+  assert.equal(builderToastPosition(false), null);
+  assert.equal(BUILDER_TOAST_WIDE, '(min-width: 600px)');
 });
