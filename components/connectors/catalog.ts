@@ -1,6 +1,6 @@
 // Connectors offered on the Connectors page (pages/MarketplacePage.tsx).
-import { WEBSITE_CATALOG_COLOR } from '../../utils/categoryColorManager';
 import { DOCUSIGN_ENABLED } from '../../constants/features.ts';
+import { FRONT_DESK_AVATAR, FRONT_DESK_LOGO, FRONT_DESK_TILE, STOREFRONT_AVATAR, STOREFRONT_LOGO, STOREFRONT_TILE } from '../../constants/brandIcons';
 
 export type ConnectorId = 'shopify' | 'docusign' | 'autotrader' | 'contact-widget' | 'website-catalogue';
 
@@ -33,6 +33,9 @@ export const CONNECTORS: ConnectorDef[] = [
     category: 'Website Lead Capture',
     description: 'Capture leads straight from your own website with a chat-style Front Desk.',
     features: ['Customizable color, agent name, and greeting', 'Leads land in your Leads inbox', 'One-line install'],
+    bannerLogo: FRONT_DESK_LOGO,
+    iconImage: FRONT_DESK_AVATAR,
+    iconFill: true,
   },
   {
     id: 'website-catalogue',
@@ -40,6 +43,9 @@ export const CONNECTORS: ConnectorDef[] = [
     category: 'Connect your website',
     description: 'Import the products, vehicles or properties from your own website, keep them in sync every night, and build campaigns from them in a few clicks.',
     features: ['Works with most store and listing websites', 'Your items, synced nightly', 'Build campaigns from your items'],
+    bannerLogo: STOREFRONT_LOGO,
+    iconImage: STOREFRONT_AVATAR,
+    iconFill: true,
   },
   {
     id: 'shopify',
@@ -85,8 +91,8 @@ export const brandColors: Record<ConnectorId, string> = {
   shopify: 'linear-gradient(145deg, #95BF47, #5E8E3E)',
   docusign: '#ffffff',
   autotrader: '#ffffff',
-  'contact-widget': WIDGET_ICON_BLUE,
-  'website-catalogue': WEBSITE_CATALOG_COLOR,
+  'contact-widget': FRONT_DESK_TILE,
+  'website-catalogue': STOREFRONT_TILE,
 };
 
 export const brandInitials: Partial<Record<ConnectorId, string>> = {

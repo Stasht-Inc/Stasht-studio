@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, MessageSquare, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
+import { ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { toUploadableImage } from '../../utils/uploadFiles';
 import { widgetsAPI } from '../../services/widgetsAPI';
@@ -10,7 +10,7 @@ import type {
   WidgetTeamOption,
 } from '../../services/widgetsAPI';
 import { useAuth } from '../../contexts/AuthContext';
-import { WIDGET_ICON_BLUE } from '../connectors/catalog';
+import { FRONT_DESK_AVATAR } from '../../constants/brandIcons';
 import { openBillingUpgrade } from '../connectors/websiteCatalogue';
 import { teamsRowActions, statusFromShowSwitch } from '../connectors/contactWidget';
 import { Switch } from '../ui/switch';
@@ -1576,12 +1576,7 @@ export function ContactWidgetManager({
         {/* Header */}
         <div className={previewOpen ? 'hidden' : 'flex items-start justify-between p-6 pb-4'}>
           <div className="flex items-start gap-3">
-            <div
-              className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0"
-              style={{ background: WIDGET_ICON_BLUE }}
-            >
-              <MessageSquare className="w-6 h-6 text-white" aria-hidden="true" />
-            </div>
+            <img src={FRONT_DESK_AVATAR} alt="" className="w-12 h-12 rounded-xl flex-shrink-0" />
             <div>
               <h2 id={titleId} className="text-lg font-bold text-gray-900">Front Desk</h2>
               <p className="text-sm text-gray-500 mt-0.5 leading-snug">
@@ -1673,12 +1668,7 @@ export function ContactWidgetManager({
 
             {widgets !== null && widgets.length === 0 && (
               <div className="rounded-2xl border border-dashed border-gray-300 py-14 px-6 text-center">
-                <div
-                  className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center mb-4"
-                  style={{ background: WIDGET_ICON_BLUE }}
-                >
-                  <MessageSquare className="w-7 h-7 text-white" aria-hidden="true" />
-                </div>
+                <img src={FRONT_DESK_AVATAR} alt="" className="w-14 h-14 rounded-2xl mx-auto mb-4 block" />
                 <h4 className="text-lg font-bold text-gray-900">Create your first Front Desk widget</h4>
                 <p className="text-sm text-gray-500 mt-1.5 max-w-md mx-auto">
                   Pick your colors and greeting, paste one line of code on your website, and new enquiries arrive in your Leads inbox.
