@@ -11,7 +11,7 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '../../ui/alert-dialog';
 import {
-  BUILDER_TOAST_WIDE, FLOW_LIMITS, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
+  BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
   moveStep, newStep, normalizeFlow, validateFlow, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
@@ -51,6 +51,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
   // The owner's properties for Team handoff: null while loading or when the list failed (then only the server checks).
   const [teams, setTeams] = useState<FlowTeam[] | null>(null);
   const [teamsFailed, setTeamsFailed] = useState(false);
+  const [nameError, setNameError] = useState(false); // a save was refused for the flow name
   const [checkProperty, setCheckProperty] = useState(false); // a save was refused for a missing property
   const rootRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -121,7 +122,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
   // Point at what's wrong: the name field, the trigger, or the first bad step (selected and scrolled to).
   const showProblem = (f: ContextFlow) => {
     const name = f.name.trim();
-    if (!name || name.length > FLOW_LIMITS.name) { nameRef.current?.focus(); return; }
+    if (!name || name.length > FLOW_LIMITS.name) { setNameError(true); nameRef.current?.focus(); return; }
     const trigger = f.trigger_instruction.trim();
     if (!trigger || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
     const bad = firstInvalidStepIndex(f);
@@ -197,8 +198,11 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
               value={flow.name}
               maxLength={FLOW_LIMITS.name}
               className={DARK_FIELD}
-              onChange={(e) => setFlow((f) => ({ ...f, name: e.target.value }))}
+              aria-invalid={nameError || undefined}
+              aria-describedby={nameError ? 'cfb-name-error' : undefined}
+              onChange={(e) => { setNameError(false); setFlow((f) => ({ ...f, name: e.target.value })); }}
             />
+            {nameError && <span id="cfb-name-error" role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{FLOW_NAME_REQUIRED_MESSAGE}</span>}
           </label>
           <div className="my-6 h-px bg-[#303039]" />
           <h3 className="text-sm font-semibold text-white">Add a step</h3>

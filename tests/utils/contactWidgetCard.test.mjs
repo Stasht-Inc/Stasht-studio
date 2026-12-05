@@ -65,3 +65,12 @@ test('Show on site switch: on is Live; off is Paused for a saved widget and Draf
   assert.equal(statusFromShowSwitch(false, false), 'paused');
   assert.equal(statusFromShowSwitch(false, true), 'draft');
 });
+
+// Browser test 5 Dec 2026: a Draft turned visible said "Widget is Live again". "again" only after Paused.
+import { liveToast } from '../../components/connectors/contactWidget.ts';
+
+test('status toast: Live, Live again (only from Paused), Paused', () => {
+  assert.equal(liveToast('live', 'draft'), 'Widget is Live');
+  assert.equal(liveToast('live', 'paused'), 'Widget is Live again');
+  assert.equal(liveToast('paused', 'live'), 'Widget paused');
+});

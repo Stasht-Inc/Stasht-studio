@@ -67,3 +67,9 @@ export function statusFromShowSwitch(on: boolean, isNew: boolean): 'draft' | 'li
   if (on) return 'live';
   return isNew ? 'draft' : 'paused';
 }
+
+/** The toast after the widget's status changes: "Widget paused", "Widget is Live", or "… again" when it was Paused. */
+export function liveToast(next: string, before: string | undefined): string {
+  if (next !== 'live') return 'Widget paused';
+  return before === 'paused' ? 'Widget is Live again' : 'Widget is Live';
+}

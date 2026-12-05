@@ -72,6 +72,8 @@ const DEFAULT_PROMPTS: Record<StepType, string> = {
 export const DEFAULT_OPTION_LABELS = ['Explore products', 'Ask a question'];
 
 export const VALIDATION_FLOW_MESSAGE = 'Add a flow name, trigger, and at least one step.';
+/** Under the Flow name field when a save is refused for it (field errors go under the field). */
+export const FLOW_NAME_REQUIRED_MESSAGE = 'Add a flow name.';
 export const VALIDATION_STEP_MESSAGE = 'Give every step a title, prompt, and non-empty choices.';
 // A Team handoff without a property (or one no longer in the owner's list); the server says the same on a 422.
 export const PROPERTY_REQUIRED_MESSAGE = 'Choose a property.'; // the field error under the select

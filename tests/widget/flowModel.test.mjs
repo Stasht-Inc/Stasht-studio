@@ -208,3 +208,9 @@ test('builder toasts go bottom-right on wide screens (clear of Test flow / Save 
   assert.equal(builderToastPosition(false), null);
   assert.equal(BUILDER_TOAST_WIDE, '(min-width: 600px)');
 });
+
+// Browser test 5 Dec 2026: an empty flow name gets a field error under "Flow name", not only the toast.
+import { FLOW_NAME_REQUIRED_MESSAGE } from '../../components/widgets/flows/flowModel.ts';
+test('flow name field error text', () => {
+  assert.equal(FLOW_NAME_REQUIRED_MESSAGE, 'Add a flow name.');
+});

@@ -12,7 +12,7 @@ import type {
 import { useAuth } from '../../contexts/AuthContext';
 import { FRONT_DESK_AVATAR } from '../../constants/brandIcons';
 import { openBillingUpgrade } from '../connectors/websiteCatalogue';
-import { teamsRowActions, statusFromShowSwitch } from '../connectors/contactWidget';
+import { liveToast, teamsRowActions, statusFromShowSwitch } from '../connectors/contactWidget';
 import { Switch } from '../ui/switch';
 import { WidgetPreview } from './WidgetPreview';
 import type { WidgetPreviewValues } from './WidgetPreview';
@@ -607,7 +607,8 @@ function WidgetBuilder({
     setSaved((prev) => (prev ? { ...prev, status } : prev));
     setForm((f) => ({ ...f, status }));
     onStatusChanged?.({ ...saved, status });
-    toast.success(status === 'live' ? 'Widget is Live again' : 'Widget paused');
+    // "again" only when it really was Live before (a Draft going Live for the first time is just "Live").
+    toast.success(liveToast(status, saved.status));
   };
 
   const remove = async () => {
@@ -1529,7 +1530,7 @@ export function ContactWidgetManager({
     }
     const updated = res.data;
     setWidgets((list) => (list || []).map((x) => (x.id === w.id ? { ...x, ...updated } : x)));
-    toast.success(status === 'paused' ? 'Widget paused' : 'Widget is Live again');
+    toast.success(liveToast(status, w.status));
   };
 
   const removeRow = async (w: ContactWidget) => {
