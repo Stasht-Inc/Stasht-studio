@@ -99,3 +99,26 @@ test('Studio LinkifiedText uses the same grammar and punctuation as the widget',
   assert.equal(grammar(tsx), grammar(core));
   assert.equal(trailing(tsx), trailing(core));
 });
+
+// Browser test 5 Dec 2026: a bare site address ending a sentence ("…at https://site.com.") stayed plain text, because
+// the host capture took the full stop and no longer matched the parsed host.
+test('a bare https host at the end of a sentence is a link, without the full stop', () => {
+  const parts = linkParts('Check out our offerings at https://pumps-parallel-marco-time.trycloudflare.com. Ask anything!');
+  assert.deepEqual(parts, [
+    { text: 'Check out our offerings at ' },
+    { text: 'pumps-parallel-marco-time.trycloudflare.com', href: 'https://pumps-parallel-marco-time.trycloudflare.com/' },
+    { text: '. Ask anything!' },
+  ]);
+  assert.equal(linkParts('See https://site.com...').filter((p) => p.href).length, 1);
+  assert.equal(linkParts('Visit https://site.com!').find((p) => p.href)?.href, 'https://site.com/');
+});
+
+test('a trailing-dot host followed by a path still is not linked (the shown host would differ)', () => {
+  assert.equal(linkParts('https://site.com./x').filter((p) => p.href).length, 0);
+});
+
+test('Studio LinkifiedText drops a full stop from the compared host too', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const tsx = await readFile(new URL('../../components/leads/LinkifiedText.tsx', import.meta.url), 'utf8');
+  assert.match(tsx, /literalHost\.toLowerCase\(\)\.replace\(\/\\\.\+\$\/, ''\)/);
+});

@@ -1050,7 +1050,10 @@ function linkHref(raw, literalHost) {
   if (raw.includes('\\') || !/^https:\/\//i.test(raw)) return null;
   try {
     const url = new URL(raw);
-    if (url.protocol !== 'https:' || url.hostname !== String(literalHost).toLowerCase()) return null;
+    // The host capture can swallow a sentence's full stop ("…at https://site.com."): URL_TRAILING already took it
+    // off raw, so take it off the compared host too (5 Dec 2026: such links stayed plain text).
+    const shown = String(literalHost).toLowerCase().replace(/\.+$/, '');
+    if (url.protocol !== 'https:' || url.hostname !== shown) return null;
     return url.href;
   } catch {
     return null;
