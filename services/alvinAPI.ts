@@ -2,6 +2,9 @@ import { apiRequest, API_BASE_URL, clearApiCache, readApiResponse, type ApiRespo
 import { currentPropertyViewHeaders } from '../utils/inventoryView';
 import { streamAlvin, type OnAlvinStep } from './alvinStream';
 
+/** Card version this Studio renders: 3 = Alvin v3 lists, drafts and lead cards too (the web API keeps v3 from cards: 2 clients). */
+const ALVIN_CARDS = 3;
+
 export type { AlvinLiveStep, OnAlvinStep } from './alvinStream';
 
 // Alvin AI help centre chat (ClickUp wdy2xh1r0r), /api/react/alvin/*.
@@ -215,8 +218,8 @@ export const alvinAPI = {
   async getConversation(): Promise<AlvinConversation | null> {
     try {
       // apiRequest's `data` is the whole response body ({ success, data }).
-      // cards=2: Studio renders v2 cards (an older client gets them read-only).
-      const res = await apiRequest<{ data?: AlvinConversation }>('/alvin/conversation?cards=2', { method: 'GET', skipCache: true } as RequestInit);
+      // cards=3: Studio renders v2 cards + v3 lists/drafts (an older client gets cards read-only).
+      const res = await apiRequest<{ data?: AlvinConversation }>(`/alvin/conversation?cards=${ALVIN_CARDS}`, { method: 'GET', skipCache: true } as RequestInit);
       const conv = res.success ? res.data?.data : undefined;
       return conv ? { ...conv, messages: conv.messages ?? [], suggestions: conv.suggestions ?? [] } : null;
     } catch {
@@ -224,10 +227,10 @@ export const alvinAPI = {
     }
   },
 
-  // `cards: 2` = Studio renders Alvin v2 cards (new field types, new actions); always sent.
+  // `cards: 3` = Studio renders Alvin v2 cards and v3 lists/drafts/lead cards; always sent.
   // With onStep: asks for the live "Thinking" stream (onStep per step); the result goes through the same handling.
   async send(message: string, page: string | null, context?: AlvinContextRef | null, onStep?: OnAlvinStep): Promise<AlvinSendResult> {
-    const body = { message, page, cards: 2, ...(context ? { context: contextBody(context) } : {}) };
+    const body = { message, page, cards: ALVIN_CARDS, ...(context ? { context: contextBody(context) } : {}) };
     try {
       if (onStep) {
         const out = await streamAlvin('/alvin/messages', body, onStep);
@@ -252,7 +255,7 @@ export const alvinAPI = {
     const form = new FormData();
     if (message) form.append('message', message);
     if (page) form.append('page', page);
-    form.append('cards', '2');
+    form.append('cards', String(ALVIN_CARDS));
     if (context) {
       form.append('context[type]', context.type);
       form.append('context[id]', String(context.id));
@@ -288,7 +291,7 @@ export const alvinAPI = {
   // With onStep: the live "Working…" steps while it runs (same handling of the result).
   async confirmAction(messageId: number | string, fields: Record<string, unknown>, onStep?: OnAlvinStep): Promise<AlvinActionResult> {
     const path = `/alvin/actions/${messageId}/confirm`;
-    const body = { fields, cards: 2 };
+    const body = { fields, cards: ALVIN_CARDS };
     if (!onStep) return actionCall(path, body);
     try {
       const out = await streamAlvin(path, body, onStep);
@@ -301,7 +304,7 @@ export const alvinAPI = {
   },
 
   async cancelAction(messageId: number | string): Promise<AlvinActionResult> {
-    return actionCall(`/alvin/actions/${messageId}/cancel`, { cards: 2 });
+    return actionCall(`/alvin/actions/${messageId}/cancel`, { cards: ALVIN_CARDS });
   },
 
   // The item's name and its chips for the "Working on" strip. 'not_found' = the server refused it (404: gone or not
