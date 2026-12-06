@@ -1877,6 +1877,7 @@ export default function MediaPage({
 
       // Set up interval to refresh every 30 seconds while on service tab
       const refreshInterval = setInterval(() => {
+        if (document.hidden) return; // background tab: no refresh (4 Dec 2026, server CPU)
         console.log('🔄 Auto-refresh: Refreshing connected services (30s interval)');
         fetchConnectedServices();
       }, 10000); // 30 seconds

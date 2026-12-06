@@ -51,6 +51,7 @@ export function WebsiteCatalogueManageModal({
     if (!syncing) return undefined;
     let cancelled = false;
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       catalogueAPI.getOverview()
         .then((res) => { if (!cancelled && res.ok && res.data) onChangedRef.current(res.data); })
         .catch(() => {});
