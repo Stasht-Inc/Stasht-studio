@@ -211,6 +211,25 @@ function isStepInvalid(s: FlowStep): boolean {
   return false;
 }
 
+/** Field errors shown under a step's fields after a refused save (Chris, 6 Dec 2026: an empty option gave only a toast). */
+export const STEP_TITLE_REQUIRED_MESSAGE = 'Add a step name.';
+export const STEP_PROMPT_REQUIRED_MESSAGE = 'Add a message.';
+export const AI_PROMPT_REQUIRED_MESSAGE = 'Add instructions for the AI.';
+export const OPTION_REQUIRED_MESSAGE = 'Add a name for this option, or remove it.';
+export const OPTIONS_REQUIRED_MESSAGE = 'Add at least one option.';
+export interface StepFieldErrors { title?: string; prompt?: string; options?: string; option: Record<string, string> }
+
+export function stepFieldErrors(s: FlowStep): StepFieldErrors {
+  const errors: StepFieldErrors = { option: {} };
+  if (!s.title.trim()) errors.title = STEP_TITLE_REQUIRED_MESSAGE;
+  if (!s.prompt.trim()) errors.prompt = s.type === 'ai' ? AI_PROMPT_REQUIRED_MESSAGE : STEP_PROMPT_REQUIRED_MESSAGE;
+  if (isChoiceType(s.type)) {
+    if (!s.options.length) errors.options = OPTIONS_REQUIRED_MESSAGE;
+    for (const o of s.options) if (!o.label.trim()) errors.option[o.id] = OPTION_REQUIRED_MESSAGE;
+  }
+  return errors;
+}
+
 // Index of the first step validateFlow would reject, or -1 (the builder selects and scrolls to it).
 export function firstInvalidStepIndex(flow: ContextFlow): number {
   return flow.steps.findIndex(isStepInvalid);
@@ -255,4 +274,165 @@ export function routeTarget(steps: FlowStep[], from: number, route: Route): numb
   if (route === 'next' || !route) return from + 1 < steps.length ? from + 1 : null;
   const to = steps.findIndex((s) => s.id === route);
   return to > from ? to : null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Branches (Chris, 6 Dec 2026): each answer of a Radio buttons / Buttons step can start its own path, e.g. New Cars,
+// Used Cars, Hybrid, each ending with its own Team handoff. Storage is unchanged: steps stay one ordered list and an
+// option's `next` names the first step of its path (forward-only, exactly what the server and FlowRunner already run).
+// Branch steps are added at the end of the list and end the flow on their own, so a path never runs into another.
+
+/** Where a new step goes: after a step (it becomes that step's next), or as the first step of an option's branch. */
+export type StepAttach = { stepId: string; optionId?: string } | null;
+
+/** A Radio buttons / Buttons step with at least one answer that has its own route: the canvas draws it as branches. */
+export function isBranching(step: FlowStep): boolean {
+  return (step.type === 'radio' || step.type === 'buttons') && step.options.some((o) => !!o.next && o.next !== 'next');
+}
+
+function outgoing(steps: FlowStep[], i: number): (number | null)[] {
+  const step = steps[i];
+  if (isBranching(step)) return step.options.map((o) => routeTarget(steps, i, answerRoute(step, [o.id])));
+  return [routeTarget(steps, i, step.next)];
+}
+
+function reachableFrom(steps: FlowStep[], start: number): Set<number> {
+  const seen = new Set<number>();
+  const queue = [start];
+  while (queue.length) {
+    const i = queue.shift() as number;
+    if (seen.has(i)) continue;
+    seen.add(i);
+    for (const t of outgoing(steps, i)) if (t != null && !seen.has(t)) queue.push(t);
+  }
+  return seen;
+}
+
+export type FlowNode =
+  | { kind: 'step'; index: number }
+  | { kind: 'goto'; index: number } // this path continues at a step drawn elsewhere
+  | { kind: 'branches'; from: number; branches: FlowBranch[] };
+export interface FlowBranch {
+  optionId: string;
+  label: string;
+  nodes: FlowNode[];
+  /** 'end': the path ends here (the "+ Add step" goes here); 'join': it carries on below the branches; 'goto': see its last node. */
+  ending: 'end' | 'join' | 'goto';
+  /** Where "+ Add step" at the bottom of this branch attaches; null when it can't take one (it ends at a handoff). */
+  attach: StepAttach;
+}
+export interface FlowLayout {
+  nodes: FlowNode[];
+  /** Where the canvas's bottom "+ Add step" attaches (null: after a handoff, or the flow ends in branches). */
+  attach: StepAttach;
+  /** True when the main path ends in branches with nothing after them (each branch has its own "+ Add step"). */
+  endsInBranches: boolean;
+  /** Steps no answer or step leads to. They stay on the canvas so they can be edited or deleted. */
+  unreached: number[];
+}
+
+/** The canvas's tree: the main path, branches per answer, where each path ends, and steps nothing reaches. */
+export function flowLayout(steps: FlowStep[]): FlowLayout {
+  const seen = new Set<number>();
+  const walk = (start: number | null, stop: Set<number>): { nodes: FlowNode[]; ending: 'end' | 'join' | 'goto'; last: number | null } => {
+    const nodes: FlowNode[] = [];
+    let i = start;
+    let last: number | null = null;
+    while (i != null) {
+      if (stop.has(i)) return { nodes, ending: 'join', last };
+      if (seen.has(i)) { nodes.push({ kind: 'goto', index: i }); return { nodes, ending: 'goto', last }; }
+      seen.add(i);
+      nodes.push({ kind: 'step', index: i });
+      last = i;
+      const step = steps[i];
+      if (!isBranching(step)) { i = routeTarget(steps, i, step.next); continue; }
+      const targets = step.options.map((o) => routeTarget(steps, i as number, answerRoute(step, [o.id])));
+      // Where the paths meet again: the earliest step two or more answers lead to.
+      const counts = new Map<number, number>();
+      for (const t of targets) if (t != null) for (const r of reachableFrom(steps, t)) counts.set(r, (counts.get(r) ?? 0) + 1);
+      const shared = [...counts].filter(([r, n]) => n >= 2 && !stop.has(r) && !seen.has(r)).map(([r]) => r);
+      const join = shared.length ? Math.min(...shared) : null;
+      const inner = new Set(stop);
+      if (join != null) inner.add(join);
+      const from = i;
+      const branches: FlowBranch[] = step.options.map((o, k) => {
+        const t = targets[k];
+        if (t == null) return { optionId: o.id, label: o.label, nodes: [], ending: 'end' as const, attach: { stepId: step.id, optionId: o.id } };
+        const r = walk(t, inner);
+        const end = r.ending === 'end' && r.last != null ? steps[r.last] : null;
+        return {
+          optionId: o.id, label: o.label, nodes: r.nodes, ending: r.ending,
+          attach: end && end.type !== 'handoff' && !isBranching(end) ? { stepId: end.id } : null,
+        };
+      });
+      nodes.push({ kind: 'branches', from, branches });
+      if (join == null) return { nodes, ending: 'end', last: null };
+      i = join;
+      last = null;
+    }
+    return { nodes, ending: 'end', last };
+  };
+  if (!steps.length) return { nodes: [], attach: null, endsInBranches: false, unreached: [] };
+  const main = walk(0, new Set());
+  const lastStep = main.last != null ? steps[main.last] : null;
+  return {
+    nodes: main.nodes,
+    attach: lastStep && lastStep.type !== 'handoff' ? { stepId: lastStep.id } : null,
+    endsInBranches: main.last == null,
+    unreached: steps.map((_, i) => i).filter((i) => !seen.has(i)),
+  };
+}
+
+/**
+ * Add a step of `type`. With `attach` it joins a path: after that step (which must end its path) or as the first step of
+ * an option's branch; it is added at the end of the list and ends the flow itself. Adding after the very last step in a
+ * plain list keeps the old behaviour (both say 'next'). Without `attach` it is simply added at the end.
+ */
+export function appendStep(flow: ContextFlow, type: StepType, attach: StepAttach): { flow: ContextFlow; step: FlowStep } {
+  const created = newStep(type);
+  const steps = flow.steps.map((s) => ({ ...s, options: s.options.map((o) => ({ ...o })) }));
+  const last = steps[steps.length - 1];
+  const plain = !attach || (!attach.optionId && last?.id === attach.stepId && last.next === 'next' && last.type !== 'handoff');
+  if (plain) {
+    const step = type === 'handoff' ? { ...created, next: 'end' } : created;
+    return { flow: { ...flow, steps: [...steps, step] }, step };
+  }
+  // The old last step's 'next' meant "end of flow"; keep that now that a step follows it in the list.
+  if (last && last.next === 'next') last.next = 'end';
+  const step: FlowStep = { ...created, next: 'end' };
+  const owner = steps.find((s) => s.id === attach.stepId);
+  if (owner) {
+    if (attach.optionId) {
+      const option = owner.options.find((o) => o.id === attach.optionId);
+      if (option) option.next = step.id;
+    } else if (owner.type !== 'handoff') {
+      owner.next = step.id;
+    }
+  }
+  return { flow: { ...flow, steps: [...steps, step] }, step };
+}
+
+/**
+ * Delete a step. Whatever pointed at it now goes where it went, so a path stays joined up (deleting the first step of a
+ * branch keeps that branch's later steps on the answer).
+ */
+export function removeStep(flow: ContextFlow, stepId: string): ContextFlow {
+  const at = flow.steps.findIndex((s) => s.id === stepId);
+  if (at < 0) return flow;
+  const gone = flow.steps[at];
+  const after = routeTarget(flow.steps, at, gone.next);
+  const replacement: Route = after == null ? 'end' : flow.steps[after].id;
+  const fix = (route: Route, from: number): Route => {
+    if (route === stepId) return replacement;
+    if (route === 'next' && from === at - 1) return replacement; // its 'next' was the deleted step
+    return route;
+  };
+  const steps = flow.steps
+    .map((s, i) => ({
+      ...s,
+      next: fix(s.next, i),
+      options: s.options.map((o) => ({ ...o, next: o.next === stepId ? replacement : o.next })),
+    }))
+    .filter((s) => s.id !== stepId);
+  return { ...flow, steps };
 }

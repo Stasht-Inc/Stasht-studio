@@ -4,9 +4,9 @@ import { ArrowDown, ArrowUp, GitBranch, Plus, Sparkles, Trash2, X } from 'lucide
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, isChoiceType, newId, type ContextFlow, type FlowStep, type FlowTeam, type Route,
+  FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, isChoiceType, newId, stepFieldErrors, type ContextFlow, type FlowStep, type FlowTeam, type Route, type StepType,
 } from './flowModel';
-import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
+import { DarkGhostButton, DarkSelect, StepTypeMenu, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
 
 export const TRIGGER_ID = 'trigger';
 
@@ -24,15 +24,18 @@ interface Props {
   teams?: FlowTeam[] | null; // the owner's properties; null = loading or failed
   teamsFailed?: boolean;
   propertyError?: boolean; // a save was refused because this handoff has no property from the list
+  checkFields?: boolean; // a save was refused: show what's missing under each field of this step
   selectedId: string;
   onTriggerChange(value: string): void;
   onPatchStep(patch: Partial<FlowStep>): void;
   onMove(delta: -1 | 1): void;
   onDelete(): void;
+  /** "+ Branch" on an answer: start that answer's own path with a new step of this type. Undefined at the step limit. */
+  onBranch?(optionId: string, type: StepType): void;
 }
 
 export default function StepSettingsPanel({
-  flow, teams = null, teamsFailed = false, propertyError = false, selectedId, onTriggerChange, onPatchStep, onMove, onDelete,
+  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, onTriggerChange, onPatchStep, onMove, onDelete, onBranch,
 }: Props) {
   if (selectedId === TRIGGER_ID) {
     return (
@@ -69,6 +72,10 @@ export default function StepSettingsPanel({
   const choice = isChoiceType(step.type);
   const isHandoff = step.type === 'handoff';
   const hint = HINTS[step.type];
+  const fieldErrors = checkFields ? stepFieldErrors(step) : { option: {} as Record<string, string> };
+  const errorText = (fieldId: string, message?: string) =>
+    message ? <span id={fieldId} role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{message}</span> : null;
+  const invalidRing = 'border-rose-400 focus-visible:ring-rose-400';
   const setOption = (id: string, patch: { label?: string; next?: Route }) =>
     onPatchStep({ options: step.options.map((o) => (o.id === id ? { ...o, ...patch } : o)) });
 
@@ -84,36 +91,47 @@ export default function StepSettingsPanel({
       </div>
       <label className="block">
         <FieldLabel>Step name</FieldLabel>
-        <Input aria-label="Step name" className={DARK_FIELD} value={step.title} maxLength={FLOW_LIMITS.stepTitle} onChange={(e) => onPatchStep({ title: e.target.value })} />
+        <Input
+          aria-label="Step name"
+          className={`${DARK_FIELD} ${fieldErrors.title ? invalidRing : ''}`}
+          aria-invalid={fieldErrors.title ? true : undefined}
+          aria-describedby={fieldErrors.title ? 'cfb-step-title-error' : undefined}
+          value={step.title}
+          maxLength={FLOW_LIMITS.stepTitle}
+          onChange={(e) => onPatchStep({ title: e.target.value })}
+        />
+        {errorText('cfb-step-title-error', fieldErrors.title)}
       </label>
       <label className="block">
         <FieldLabel>{step.type === 'ai' ? 'AI instructions' : 'Message / question'}</FieldLabel>
         <Textarea
-          className={`${DARK_FIELD} min-h-32`}
+          className={`${DARK_FIELD} min-h-32 ${fieldErrors.prompt ? invalidRing : ''}`}
+          aria-invalid={fieldErrors.prompt ? true : undefined}
+          aria-describedby={fieldErrors.prompt ? 'cfb-step-prompt-error' : undefined}
           value={step.prompt}
           maxLength={step.type === 'ai' ? FLOW_LIMITS.aiInstructions : FLOW_LIMITS.message}
           onChange={(e) => onPatchStep({ prompt: e.target.value })}
         />
+        {errorText('cfb-step-prompt-error', fieldErrors.prompt)}
       </label>
       {isHandoff && (
         <label className="block">
           <FieldLabel>Property</FieldLabel>
           {teams && !teams.length ? (
-            <select aria-label="Property" disabled value="" className={`${DARK_FIELD} w-full border px-3 focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-60`}>
+            <DarkSelect aria-label="Property" disabled value="">
               <option value="">No properties</option>
-            </select>
+            </DarkSelect>
           ) : (
-            <select
+            <DarkSelect
               aria-label="Property"
               required
               aria-invalid={propertyError || undefined}
               value={step.property_id != null && teams?.some((t) => t.property_id === Number(step.property_id)) ? String(step.property_id) : ''}
               onChange={(e) => onPatchStep({ property_id: e.target.value ? Number(e.target.value) : null })}
-              className={`${DARK_FIELD} w-full border px-3 focus-visible:outline-none focus-visible:ring-2`}
             >
               <option value="" disabled>Select a property</option>
               {(teams ?? []).map((t) => <option key={t.property_id} value={String(t.property_id)}>{t.name}</option>)}
-            </select>
+            </DarkSelect>
           )}
           {propertyError && <span role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{PROPERTY_REQUIRED_MESSAGE}</span>}
           <span className="mt-2 block text-xs leading-5 text-slate-300">The conversation and visitor details will be handed to the team for this property.</span>
@@ -126,18 +144,35 @@ export default function StepSettingsPanel({
             {step.type === 'checkbox' ? 'Visitors can select multiple. Routing applies to the whole step.' : 'Each answer can continue to a different step.'}
           </p>
           {step.options.map((o, i) => (
-            <div key={o.id} className="space-y-2 rounded-xl border border-[#3C3C48] p-3">
+            <div key={o.id} className="space-y-2 border-l-2 border-[#3C3C48] pl-3">
               <div className="flex gap-1">
-                <Input aria-label={`Option ${i + 1}`} className={DARK_FIELD} value={o.label} maxLength={FLOW_LIMITS.option} onChange={(e) => setOption(o.id, { label: e.target.value })} />
+                <Input
+                  aria-label={`Option ${i + 1}`}
+                  className={`${DARK_FIELD} ${fieldErrors.option[o.id] ? invalidRing : ''}`}
+                  aria-invalid={fieldErrors.option[o.id] ? true : undefined}
+                  aria-describedby={fieldErrors.option[o.id] ? `cfb-option-error-${o.id}` : undefined}
+                  placeholder="Option name"
+                  value={o.label}
+                  maxLength={FLOW_LIMITS.option}
+                  onChange={(e) => setOption(o.id, { label: e.target.value })}
+                />
                 <DarkGhostButton aria-label={`Remove option ${i + 1}`} className="w-11 p-0" onClick={() => onPatchStep({ options: step.options.filter((x) => x.id !== o.id) })}>
                   <X className={ICON} />
                 </DarkGhostButton>
               </div>
+              {errorText(`cfb-option-error-${o.id}`, fieldErrors.option[o.id])}
               {step.type !== 'checkbox' && (
                 <RouteSelect value={o.next} onChange={(v) => setOption(o.id, { next: v })} label={`After option ${i + 1}`} later={later} />
               )}
+              {/* Chris, 6 Dec 2026: an answer can start its own path (e.g. Used Cars → questions → the Used Cars team). */}
+              {step.type !== 'checkbox' && onBranch && (o.next === 'next' || o.next === 'end') && (
+                <StepTypeMenu onPick={(type) => onBranch(o.id, type)} className="min-h-10 w-full rounded-lg">
+                  <GitBranch className={ICON} />Branch
+                </StepTypeMenu>
+              )}
             </div>
           ))}
+          {errorText('cfb-options-error', fieldErrors.options)}
           <DarkGhostButton
             className="w-full border border-dashed border-[#67616F]"
             disabled={step.options.length >= FLOW_LIMITS.options}

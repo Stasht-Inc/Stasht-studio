@@ -65,6 +65,8 @@ const state = {
   // cached older widget-core.js: the single Mobile Number box then, as before.
   mobileCode: typeof core.detectDialCode === 'function' ? core.detectDialCode(core.browserLocation()) : null,
   calloutDismissed: readDismissed(),
+  calloutShown: false, // the greeting card waits CALLOUT_DELAY_MS after the widget starts (Chris, 6 Dec 2026)
+  calloutPop: false, // true only for the render that first shows it, so the pop-in plays once
   // Live chat
   token: null,
   messages: [], // chatMessageFrom() shapes, oldest first
@@ -411,7 +413,7 @@ function closed() {
     : team.map(face);
   const countText = stack ? core.teaserOnlineText(team, stack.assistant) : onlineCountText(team);
 
-  const callout = !state.calloutDismissed && h('div', { class: 'callout' },
+  const callout = state.calloutShown && !state.calloutDismissed && h('div', { class: state.calloutPop ? 'callout pop' : 'callout' },
     h('button', { class: 'callout-body', type: 'button', onclick: openPanel },
       faces.length > 0 && h('span', { class: 'team' },
         h('span', { class: 'faces', 'aria-hidden': 'true' }, faces),
@@ -1463,6 +1465,20 @@ async function start() {
   render();
   schedulePoll();
   scheduleTeamRefresh();
+  scheduleCallout();
+}
+
+// The greeting card pops up a moment after the page loads (Chris, 6 Dec 2026). A cached older widget-core.js has no
+// delay constant: 3 seconds then too. Nothing to show when the chat is already open or the card was dismissed.
+function scheduleCallout() {
+  const delay = typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 3000;
+  setTimeout(() => {
+    state.calloutShown = true;
+    if (state.open || state.calloutDismissed) return;
+    state.calloutPop = true;
+    render();
+    state.calloutPop = false; // later renders (team refresh, new messages) must not replay the pop-in
+  }, delay);
 }
 
 // Who's online, refreshed while the page is visible (10 Nov 2026: someone who signs out drops off promptly). Through
