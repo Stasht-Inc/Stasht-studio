@@ -269,7 +269,7 @@ try {
     const draft = panel(page).locator('[data-name="AlvinDraft"]').last();
     await draft.waitFor({ state: 'visible', timeout: 8000 });
     const s = state.sends.at(-1);
-    expect(s?.context?.type === 'lead' && s?.context?.id === 31 && s?.context?.name === 'Sam Patel' && s?.cards === 2, `1440: the chip sends the lead context + cards:2 (${JSON.stringify(s)})`);
+    expect(s?.context?.type === 'lead' && s?.context?.id === 31 && s?.context?.name === 'Sam Patel' && s?.cards === 3, `1440: the chip sends the lead context + cards:3 (${JSON.stringify(s)})`);
     expect(/Text/.test(await draft.innerText()) && /yes it is still available/.test(await draft.innerText()), '1440: draft shows channel (Text) + body');
     await draft.screenshot({ path: `${OUT}/1440-draft.png` });
     await draft.getByRole('button', { name: 'Use this reply' }).click();
