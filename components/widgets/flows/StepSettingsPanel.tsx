@@ -4,16 +4,21 @@ import { ArrowDown, ArrowUp, GitBranch, Plus, Sparkles, Trash2, X } from 'lucide
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, isChoiceType, newId, stepFieldErrors, type ContextFlow, type FlowStep, type FlowTeam, type Route, type StepType,
+  FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, branchFor, isChoiceType, laterInSegment, newId, stepFieldErrors, type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
-import { DarkGhostButton, DarkSelect, StepTypeMenu, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
+import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
 
 export const TRIGGER_ID = 'trigger';
 
-const HINTS: Partial<Record<FlowStep['type'], string>> = {
+const CONTEXT_HINT = 'This response becomes conversation context, so the AI can pick up where your script ends.';
+const HINTS: Record<FlowStep['type'], string> = {
   ai: 'The AI receives your instructions and all answers collected in this flow.',
   handoff: 'Your team is notified and AI replies pause at this step.',
-  text: 'This response becomes conversation context, so the AI can pick up where your script ends.',
+  text: CONTEXT_HINT,
+  message: CONTEXT_HINT,
+  radio: CONTEXT_HINT,
+  checkbox: CONTEXT_HINT,
+  buttons: CONTEXT_HINT,
 };
 
 // Shown at the bottom of a Team handoff's settings when flow-targets failed (saving still works; the server checks).
@@ -30,12 +35,16 @@ interface Props {
   onPatchStep(patch: Partial<FlowStep>): void;
   onMove(delta: -1 | 1): void;
   onDelete(): void;
-  /** "+ Branch" on an answer: start that answer's own path with a new step of this type. Undefined at the step limit. */
-  onBranch?(optionId: string, type: StepType): void;
+  /** "Add branch" / "Edit branch" on an answer (Chris's prototype). */
+  onBranch(optionId: string): void;
+  onRenameOption(optionId: string, label: string): void;
+  onRemoveOption(optionId: string): void;
+  /** False at the step limit: no new branch can start. */
+  canAddBranch?: boolean;
 }
 
 export default function StepSettingsPanel({
-  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, onTriggerChange, onPatchStep, onMove, onDelete, onBranch,
+  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, onTriggerChange, onPatchStep, onMove, onDelete, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
 }: Props) {
   if (selectedId === TRIGGER_ID) {
     return (
@@ -68,7 +77,10 @@ export default function StepSettingsPanel({
     );
   }
 
-  const later = flow.steps.slice(index + 1).map((s) => ({ id: s.id, title: s.title }));
+  // Routing stays inside the step's own segment (Chris's prototype): only its later steps are offered.
+  const later = (current?: Route) => laterInSegment(flow, step.id, current);
+  const segmentSteps = flow.steps.filter((s) => s.segment_id === step.segment_id);
+  const segmentPos = segmentSteps.findIndex((s) => s.id === step.id);
   const choice = isChoiceType(step.type);
   const isHandoff = step.type === 'handoff';
   const hint = HINTS[step.type];
@@ -76,16 +88,16 @@ export default function StepSettingsPanel({
   const errorText = (fieldId: string, message?: string) =>
     message ? <span id={fieldId} role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{message}</span> : null;
   const invalidRing = 'border-rose-400 focus-visible:ring-rose-400';
-  const setOption = (id: string, patch: { label?: string; next?: Route }) =>
-    onPatchStep({ options: step.options.map((o) => (o.id === id ? { ...o, ...patch } : o)) });
+  const setOptionNext = (id: string, next: Route) =>
+    onPatchStep({ options: step.options.map((o) => (o.id === id ? { ...o, next } : o)) });
 
   return (
     <>
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold uppercase tracking-wider text-[#C4BEFF]">{STEP_TYPES.find((t) => t.type === step.type)?.label}</span>
         <div className="flex">
-          <DarkGhostButton aria-label="Move step up" disabled={index === 0} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
-          <DarkGhostButton aria-label="Move step down" disabled={index === flow.steps.length - 1} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
+          <DarkGhostButton aria-label="Move step up" disabled={segmentPos <= 0} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
+          <DarkGhostButton aria-label="Move step down" disabled={segmentPos === segmentSteps.length - 1} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
           <DarkGhostButton aria-label="Delete step" onClick={onDelete} className="w-11 p-0 text-rose-300"><Trash2 className={ICON} /></DarkGhostButton>
         </div>
       </div>
@@ -144,7 +156,7 @@ export default function StepSettingsPanel({
             {step.type === 'checkbox' ? 'Visitors can select multiple. Routing applies to the whole step.' : 'Each answer can continue to a different step.'}
           </p>
           {step.options.map((o, i) => (
-            <div key={o.id} className="space-y-2 border-l-2 border-[#3C3C48] pl-3">
+            <div key={o.id} className="space-y-2 rounded-xl border border-[#3C3C48] p-3">
               <div className="flex gap-1">
                 <Input
                   aria-label={`Option ${i + 1}`}
@@ -154,21 +166,25 @@ export default function StepSettingsPanel({
                   placeholder="Option name"
                   value={o.label}
                   maxLength={FLOW_LIMITS.option}
-                  onChange={(e) => setOption(o.id, { label: e.target.value })}
+                  onChange={(e) => onRenameOption(o.id, e.target.value)}
                 />
-                <DarkGhostButton aria-label={`Remove option ${i + 1}`} className="w-11 p-0" onClick={() => onPatchStep({ options: step.options.filter((x) => x.id !== o.id) })}>
+                <DarkGhostButton aria-label={`Remove option ${i + 1}`} className="w-11 p-0" onClick={() => onRemoveOption(o.id)}>
                   <X className={ICON} />
                 </DarkGhostButton>
               </div>
               {errorText(`cfb-option-error-${o.id}`, fieldErrors.option[o.id])}
               {step.type !== 'checkbox' && (
-                <RouteSelect value={o.next} onChange={(v) => setOption(o.id, { next: v })} label={`After option ${i + 1}`} later={later} />
+                <RouteSelect value={o.next} onChange={(v) => setOptionNext(o.id, v)} label={`After option ${i + 1}`} later={later(o.next)} />
               )}
-              {/* Chris, 6 Dec 2026: an answer can start its own path (e.g. Used Cars → questions → the Used Cars team). */}
-              {step.type !== 'checkbox' && onBranch && (o.next === 'next' || o.next === 'end') && (
-                <StepTypeMenu onPick={(type) => onBranch(o.id, type)} className="min-h-10 w-full rounded-lg">
-                  <GitBranch className={ICON} />Branch
-                </StepTypeMenu>
+              {/* Chris's prototype, 6 Dec 2026: "Add branch" starts this answer's own branch; "Edit branch" opens it. */}
+              {step.type !== 'checkbox' && (
+                <DarkGhostButton
+                  className="w-full justify-start border border-dashed border-[#67616F] text-[#C4BEFF]"
+                  disabled={!branchFor(flow, step.id, o.id) && !canAddBranch}
+                  onClick={() => onBranch(o.id)}
+                >
+                  <GitBranch className={ICON} />{branchFor(flow, step.id, o.id) ? 'Edit branch' : 'Add branch'}
+                </DarkGhostButton>
               )}
             </div>
           ))}
@@ -185,7 +201,7 @@ export default function StepSettingsPanel({
       <label className="block">
         <FieldLabel>After this step</FieldLabel>
         {/* The server always ends the flow at a team handoff, so it shows (and saves) End flow, locked. */}
-        <RouteSelect value={isHandoff ? 'end' : step.next} onChange={(v) => onPatchStep({ next: v })} label="After this step" later={later} disabled={isHandoff} />
+        <RouteSelect value={isHandoff ? 'end' : step.next} onChange={(v) => onPatchStep({ next: v })} label="After this step" later={later(step.next)} disabled={isHandoff} />
       </label>
       {hint && (
         <div className="rounded-xl border border-[#3A354F] bg-[#272333] p-4 text-sm leading-6 text-slate-300">

@@ -59,7 +59,8 @@ export default function ContextFlowsSection({ publicId, ensurePublicId }: Contex
 
   // The builder toasts "Flow saved" or the thrown message (the server's 422 text; a 403 plan_required has already
   // opened the upgrade plans in apiRequest). Saving closes the builder, as in the prototype.
-  const save = async (f: ContextFlow): Promise<ContextFlow> => {
+  // keepOpen ("Save segment"): the builder stays open on the saved flow.
+  const save = async (f: ContextFlow, keepOpen = false): Promise<ContextFlow> => {
     const id = widgetIdRef.current;
     if (!id) throw new Error('Save the widget first.');
     const res = f.id ? await widgetsAPI.updateFlow(id, f.id, f) : await widgetsAPI.createFlow(id, f);
@@ -69,7 +70,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId }: Contex
       const current = list ?? [];
       return current.some((x) => x.id === saved.id) ? current.map((x) => (x.id === saved.id ? saved : x)) : [...current, saved];
     });
-    setEditing(null);
+    if (!keepOpen) setEditing(null);
     return saved;
   };
 
