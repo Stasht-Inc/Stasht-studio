@@ -214,6 +214,30 @@
       .camp-go { flex: none; display: flex; color: #9ca3af; }
       .camp-go svg { width: 18px; height: 18px; }
       .camps { display: grid; gap: 8px; } /* one product card each (wdy2xh2kp0) */
+
+      /* ---- Front Desk context flows (Dec 2026): a scripted question's answers under its bubble, in the brand colour ---- */
+      .flow { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 2px 0 0; padding: 0; border: 0; }
+      .fchip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 14px; border: 1.5px solid var(--brand);
+        border-radius: 999px; background: #fff; color: var(--brand); font: inherit; font-size: 15px; font-weight: 600; line-height: 1.3;
+        text-align: left; cursor: pointer; }
+      .fchip:hover:not([disabled]) { background: color-mix(in srgb, var(--brand) 8%, #fff); }
+      .fchip[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); }
+      .fchip[disabled] { cursor: default; }
+      .fchip[disabled][aria-pressed="false"] { opacity: .45; }
+      .fdot { flex: none; display: grid; place-content: center; width: 16px; height: 16px; border: 2px solid currentColor; border-radius: 50%; }
+      .fchip[aria-pressed="true"] .fdot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+      .fcheck { display: grid; gap: 8px; width: 264px; max-width: 100%; padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 14px; background: #fff; }
+      .fbox { display: flex; align-items: center; gap: 10px; font-size: 15px; color: #1f2937; cursor: pointer; }
+      .fbox input { -webkit-appearance: none; appearance: none; display: grid; place-content: center; flex: none; width: 18px; height: 18px;
+        margin: 0; border: 1.5px solid #d1d5db; border-radius: 5px; background: #fff; cursor: pointer; }
+      .fbox input::before { content: ''; width: 10px; height: 6px; margin-top: -2px; border: solid var(--brand-ink); border-width: 0 0 2px 2px;
+        transform: rotate(-45deg) scale(0); }
+      .fbox input:checked { border-color: var(--brand); background: var(--brand); }
+      .fbox input:checked::before { transform: rotate(-45deg) scale(1); }
+      .fbox input[disabled] { cursor: default; }
+      .fcheck.done .fbox { cursor: default; color: #6b7280; }
+      .fcheck.done .fbox input:checked + span { color: #1f2937; font-weight: 500; }
+      .fcontinue { height: 40px; margin-top: 4px; font-size: 15px; }
     </style>
   </head>
   <body>

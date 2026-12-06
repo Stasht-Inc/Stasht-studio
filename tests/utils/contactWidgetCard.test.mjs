@@ -45,7 +45,7 @@ test('no answer yet (or an older API without the field): the usual card; the API
 
 // Review of 5 Nov 2026: a Teams owner can still switch an existing widget off and on, and delete it (the API allows
 // DELETE and PATCH {status: paused | live} on any plan). Business owners do both in the editor, as before.
-import { teamsRowActions } from '../../components/connectors/contactWidget.ts';
+import { teamsRowActions, statusFromShowSwitch } from '../../components/connectors/contactWidget.ts';
 
 test('Teams list rows: Pause a live widget, Resume a paused one, Delete any', () => {
   assert.deepEqual(teamsRowActions('live', true), { toggle: { label: 'Pause', status: 'paused' }, canDelete: true });
@@ -53,6 +53,24 @@ test('Teams list rows: Pause a live widget, Resume a paused one, Delete any', ()
   assert.deepEqual(teamsRowActions('draft', true), { toggle: null, canDelete: true }, 'a draft is set Live from the install guide');
 });
 
-test('Business list rows keep only Edit and Install (pause and delete are in the editor)', () => {
-  assert.deepEqual(teamsRowActions('live', false), { toggle: null, canDelete: false });
+test('Business list rows get Pause / Resume too, but Delete stays in the editor (Chris, 2 Dec 2026)', () => {
+  assert.deepEqual(teamsRowActions('live', false), { toggle: { label: 'Pause', status: 'paused' }, canDelete: false });
+  assert.deepEqual(teamsRowActions('paused', false), { toggle: { label: 'Resume', status: 'live' }, canDelete: false });
+  assert.deepEqual(teamsRowActions('draft', false), { toggle: null, canDelete: false });
+});
+
+test('Show on site switch: on is Live; off is Paused for a saved widget and Draft for a new one', () => {
+  assert.equal(statusFromShowSwitch(true, false), 'live');
+  assert.equal(statusFromShowSwitch(true, true), 'live');
+  assert.equal(statusFromShowSwitch(false, false), 'paused');
+  assert.equal(statusFromShowSwitch(false, true), 'draft');
+});
+
+// Browser test 5 Dec 2026: a Draft turned visible said "Widget is Live again". "again" only after Paused.
+import { liveToast } from '../../components/connectors/contactWidget.ts';
+
+test('status toast: Live, Live again (only from Paused), Paused', () => {
+  assert.equal(liveToast('live', 'draft'), 'Widget is Live');
+  assert.equal(liveToast('live', 'paused'), 'Widget is Live again');
+  assert.equal(liveToast('paused', 'live'), 'Widget paused');
 });

@@ -606,6 +606,9 @@ export function chatMessageFrom(raw) {
   const sentAt = raw.sent_at ? new Date(raw.sent_at) : null;
   const fromTeam = raw.from === 'team';
   const isAi = fromTeam && raw.is_ai === true;
+  // A Front Desk context flow's scripted question (Dec 2026): its choices. The key is only there on such a
+  // question, so every other message is exactly the shape it always was.
+  const flowStep = fromTeam ? flowStepFrom(raw.flow_step) : null;
   return {
     id: raw.id,
     from: raw.from,
@@ -621,6 +624,7 @@ export function chatMessageFrom(raw) {
     products: isAi ? productsFrom(raw.products) : [],
     // 'takeover' | 'handback' | null (wdy2xh2upu): drawn as a line (or nothing), never as a bubble.
     event,
+    ...(flowStep ? { flowStep } : {}),
   };
 }
 
@@ -1046,7 +1050,10 @@ function linkHref(raw, literalHost) {
   if (raw.includes('\\') || !/^https:\/\//i.test(raw)) return null;
   try {
     const url = new URL(raw);
-    if (url.protocol !== 'https:' || url.hostname !== String(literalHost).toLowerCase()) return null;
+    // The host capture can swallow a sentence's full stop ("…at https://site.com."): URL_TRAILING already took it
+    // off raw, so take it off the compared host too (5 Dec 2026: such links stayed plain text).
+    const shown = String(literalHost).toLowerCase().replace(/\.+$/, '');
+    if (url.protocol !== 'https:' || url.hostname !== shown) return null;
     return url.href;
   } catch {
     return null;
@@ -1254,4 +1261,165 @@ export function pathShown(path, patterns) {
 export function widgetShownOn(path, config) {
   if (!pathShown(path, config?.shown_paths)) return false;
   return !pathMatchesAny(path, config?.hide_paths);
+}
+
+// ---- Front Desk context flows (Dec 2026) ---------------------------------------------------------------
+// A widget's scripted conversation: its questions arrive as team messages carrying `flow_step`
+// ({run_id, step_id, type, options[{id, label}], answered}). Radio and button questions show their answers
+// as chips under the bubble, a checkbox question a checklist with "Continue"; tapping posts
+// /widgets/{id}/flow-answer. A text question has no chips: the visitor's next typed message is its answer.
+// Typing instead of tapping a choice ends the flow on the server (D4), so the typing box always works.
+//
+// The embed reaches all of these through `import * as core` (never a named import), guarded: with an older
+// cached widget-core.js, messages have no `flowStep` and the questions read as plain bubbles.
+
+export const FLOW_STEP_TYPES = ['radio', 'buttons', 'checkbox', 'text'];
+export const FLOW_CHOICE_TYPES = ['radio', 'buttons', 'checkbox'];
+export const FLOW_CONTINUE = 'Continue';
+// How the server writes a choice answer into the visitor's bubble: the chosen labels, in the step's order.
+export const FLOW_ANSWER_JOIN = ', ';
+
+/** A scripted question's choices from the API, or null when it isn't one (or is malformed). */
+export function flowStepFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!Number.isInteger(raw.run_id) || raw.run_id <= 0) return null;
+  if (typeof raw.step_id !== 'string' || raw.step_id === '') return null;
+  if (!FLOW_STEP_TYPES.includes(raw.type)) return null;
+  const options = (Array.isArray(raw.options) ? raw.options : [])
+    .filter((o) => o && typeof o.id === 'string' && o.id !== '' && typeof o.label === 'string' && o.label.trim() !== '')
+    .map((o) => ({ id: o.id, label: o.label }));
+  if (FLOW_CHOICE_TYPES.includes(raw.type) && options.length === 0) return null;
+  return { runId: raw.run_id, stepId: raw.step_id, type: raw.type, options, answered: raw.answered === true };
+}
+
+/**
+ * One question of one run: "{runId}:{stepId}". Step ids come from the flow's snapshot, so the same flow run
+ * again (a new chat in the same page view) repeats them; anything the page remembers per question is keyed by this.
+ */
+export function flowStepKey(step) {
+  return `${step.runId}:${step.stepId}`;
+}
+
+/** POST: a tapped answer to a scripted question. Built like messagesUrl. */
+export function flowAnswerUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/flow-answer`;
+}
+
+/** The fetch() options for /flow-answer: the chat headers (token included) plus a JSON body. */
+export function flowAnswerRequest(headers, { runId, stepId, optionIds = undefined, text = undefined }) {
+  const body = { run_id: runId, step_id: stepId };
+  if (Array.isArray(optionIds)) body.option_ids = optionIds;
+  if (typeof text === 'string') body.text = text;
+  return { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+/** The visitor's first message after messages[index], or null. */
+function visitorMessageAfter(messages, index) {
+  for (let i = index + 1; i < messages.length; i += 1) {
+    if (messages[i].from === 'visitor') return messages[i];
+  }
+  return null;
+}
+
+/**
+ * Has the question at messages[index] been answered? The server says so (`answered`), or the visitor has
+ * written since (tapped, or typed: D4 ends the flow), or this page marked it (`done`, flowStepKey()s: a 409 said it's no
+ * longer the current question).
+ */
+export function flowStepAnswered(messages, index, done = null) {
+  const step = messages[index]?.flowStep;
+  if (!step) return false;
+  return step.answered || (done ? done.has(flowStepKey(step)) : false) || visitorMessageAfter(messages, index) !== null;
+}
+
+/**
+ * Which options an answered question's chips show as chosen: matched by label against the visitor's
+ * message that follows it, which the server writes as the chosen labels joined with ", " in the step's
+ * option order. A radio/buttons answer is one whole label; a checklist answer is the subset of labels (in
+ * order) that joins to exactly that text, so labels containing ", " still match. Anything else (the
+ * visitor typed instead) highlights nothing.
+ */
+export function flowChosenIds(messages, index) {
+  const step = messages[index]?.flowStep;
+  if (!step) return [];
+  const answer = visitorMessageAfter(messages, index);
+  if (!answer) return [];
+  const body = answer.body.trim();
+  if (step.type !== 'checkbox') {
+    const hit = step.options.find((o) => o.label.trim() === body);
+    return hit ? [hit.id] : [];
+  }
+  const opts = step.options;
+  const walk = (from, rest) => {
+    for (let i = from; i < opts.length; i += 1) {
+      const label = opts[i].label.trim();
+      if (rest === label) return [opts[i].id];
+      if (rest.startsWith(label + FLOW_ANSWER_JOIN)) {
+        const tail = walk(i + 1, rest.slice(label.length + FLOW_ANSWER_JOIN.length));
+        if (tail) return [opts[i].id, ...tail];
+      }
+    }
+    return null;
+  };
+  return walk(0, body) || [];
+}
+
+/** The newest choice question still waiting for the visitor, or null. Its first chip takes the focus once. */
+export function activeFlowStep(messages, done = null) {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const step = messages[i].flowStep;
+    if (!step) continue;
+    if (!FLOW_CHOICE_TYPES.includes(step.type) || flowStepAnswered(messages, i, done)) return null;
+    return messages[i];
+  }
+  return null;
+}
+
+/**
+ * The chips (or checklist) under a scripted question, built with the embed's own DOM builder `h` (never
+ * innerHTML), or null for a text question. Options:
+ * - answered (or the step's own `answered`): render disabled; `chosen` (option ids) shows pressed / ticked.
+ * - sending: the ids on their way; every chip is disabled and those show pressed.
+ * - onPick(optionIds): a chip tapped, or the checklist's Continue.
+ * - onToggle(optionId, checked): a checklist box ticked or unticked (the embed keeps the ticks across redraws,
+ *   passing them back as `chosen` while the question is open).
+ * The colours are the widget's brand colour (--brand in widget-embed.html).
+ */
+export function flowStepView(h, message, {
+  answered: answeredHere = false, chosen = [], sending = null, onPick = () => {}, onToggle = () => {},
+} = {}) {
+  const step = message?.flowStep;
+  if (!step || !FLOW_CHOICE_TYPES.includes(step.type)) return null;
+  const answered = answeredHere || step.answered;
+  const locked = answered || Array.isArray(sending);
+  const on = new Set(Array.isArray(sending) ? sending : chosen);
+
+  if (step.type === 'checkbox') {
+    const inputs = [];
+    const cont = !answered && h('button', {
+      class: 'send fcontinue', type: 'button', disabled: !on.size || locked,
+      onclick: () => onPick(inputs.filter((i) => i.checked).map((i) => i.value)),
+    }, FLOW_CONTINUE);
+    const rows = step.options.map((o) => {
+      const input = h('input', {
+        type: 'checkbox', value: o.id, checked: on.has(o.id), disabled: locked,
+        onchange: () => {
+          onToggle(o.id, input.checked);
+          if (cont) cont.disabled = !inputs.some((i) => i.checked);
+        },
+      });
+      input.value = o.id;
+      inputs.push(input);
+      return h('label', { class: 'fbox' }, input, h('span', {}, o.label));
+    });
+    return h('fieldset', { class: answered ? 'flow fcheck done' : 'flow fcheck', 'data-flow-step': flowStepKey(step) },
+      h('legend', { class: 'sr' }, message.body), rows, cont);
+  }
+
+  const radio = step.type === 'radio';
+  return h('div', { class: answered ? 'flow done' : 'flow', role: 'group', 'aria-label': message.body, 'data-flow-step': flowStepKey(step) },
+    step.options.map((o) => h('button', {
+      class: radio ? 'fchip radio' : 'fchip', type: 'button', 'aria-pressed': on.has(o.id) ? 'true' : 'false', disabled: locked,
+      onclick: () => onPick([o.id]),
+    }, radio && h('span', { class: 'fdot' }), h('span', {}, o.label))));
 }

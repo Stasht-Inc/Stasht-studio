@@ -782,3 +782,11 @@ input[type="date"] ~ * [aria-selected="true"] {
     color: #364153;
   }
 }
+
+/* Context flow builder (components/widgets/flows): its "Step settings" / "Test flow" tabs are real role="tab"
+   buttons, so keep them as Chris designed them (underline only), not the global purple [aria-selected="true"] box. */
+[data-cfb-root] [role="tab"][aria-selected="true"] {
+  background-color: transparent !important;
+  color: #ffffff !important;
+  border-radius: 0 !important;
+}

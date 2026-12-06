@@ -83,19 +83,35 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /** "https://www.Example.com/contact" -> "example.com" (matches the server's WidgetHostMatcher). Returns '' if nothing usable. */
+// Dev builds only (Task 15): `localhost` or `localhost:<port>` counts as a domain, so the homepage preview can be
+// tried against a site running on this machine. Production builds (import.meta.env.DEV is false) and the node unit
+// tests (no import.meta.env) behave exactly as before.
+const DEV_LOCALHOST = /^localhost(:\d{1,5})?$/;
+function isDevLocalhost(domain: string): boolean {
+  return !!import.meta.env?.DEV && DEV_LOCALHOST.test(domain);
+}
+
 export function normalizeDomain(input: string): string {
-  return input
+  const host = input
     .trim()
     .toLowerCase()
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
-    .replace(/[/?#].*$/, '')
+    .replace(/[/?#].*$/, '');
+  if (isDevLocalhost(host)) return host; // keeps the port
+  return host
     .replace(/:\d+$/, '')
     .replace(/\.$/, '')
     .replace(/^www\./, '');
 }
 
 export function isPlausibleDomain(domain: string): boolean {
-  return /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain);
+  return isDevLocalhost(domain) || /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain);
+}
+
+// The page the homepage preview frames: https://{domain}/ (http:// for the dev-only localhost, which has no TLS).
+export function homepageUrl(domain: string): string {
+  const host = domain.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+  return `${isDevLocalhost(host) ? 'http' : 'https'}://${host}/`;
 }
 
 // --- "Also show on these pages" (mirrors WidgetShownPaths.php; matched by pathShown() in public/widget-core.js) ---
