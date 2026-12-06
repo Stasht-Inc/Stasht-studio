@@ -33,6 +33,8 @@ export const CONNECTORS: ConnectorDef[] = [
     category: 'Website Lead Capture',
     description: 'Capture leads straight from your own website with a chat-style Front Desk.',
     features: ['Customizable color, agent name, and greeting', 'Leads land in your Leads inbox', 'One-line install'],
+    bannerLogo: '/connectors/frontdesk-logo.svg',
+    iconImage: '/connectors/frontdesk-icon.svg',
   },
   {
     id: 'website-catalogue',
@@ -40,6 +42,8 @@ export const CONNECTORS: ConnectorDef[] = [
     category: 'Connect your website',
     description: 'Import the products, vehicles or properties from your own website, keep them in sync every night, and build campaigns from them in a few clicks.',
     features: ['Works with most store and listing websites', 'Your items, synced nightly', 'Build campaigns from your items'],
+    bannerLogo: '/connectors/storefront-logo.svg',
+    iconImage: '/connectors/storefront-icon.svg',
   },
   {
     id: 'shopify',
@@ -47,7 +51,7 @@ export const CONNECTORS: ConnectorDef[] = [
     category: 'E-commerce Platform',
     description: 'Sync your Shopify product images and customer photos directly to Stasht. Organize product photography and create stunning photobooks from your e-commerce content.',
     features: ['Auto-sync product images', 'Organize by collection', 'Create product catalogs'],
-    bannerLogo: 'https://upload.wikimedia.org/wikipedia/commons/0/0e/Shopify_logo_2018.svg',
+    bannerLogo: '/connectors/shopify-logo.svg',
     iconImage: 'https://cdn.simpleicons.org/shopify/ffffff',
   },
   {
