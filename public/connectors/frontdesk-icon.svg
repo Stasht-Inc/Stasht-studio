@@ -1,0 +1,51 @@
+<svg width="44" height="44" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="44" height="44" fill="#E3E3E3"/>
+<g id="Connectors Page">
+<rect width="1728" height="1080" transform="translate(-409 -435)" fill="white"/>
+<rect width="1728" height="1080" transform="translate(-409 -435)" fill="#F9FAFB"/>
+<g id="Background">
+<rect width="1728" height="1000" transform="translate(-409 -355)" fill="white"/>
+<g id="Main">
+<rect width="1384" height="1000" transform="translate(-65 -355)" fill="white"/>
+<g id="Container">
+<g id="Container_2">
+<g id="Background+Border+Shadow" filter="url(#filter0_d_10646_13938)">
+<mask id="path-1-inside-1_10646_13938" fill="white">
+<path d="M-25 -187C-25 -195.837 -17.8366 -203 -9 -203H337.667C346.503 -203 353.667 -195.837 353.667 -187V387C353.667 395.837 346.503 403 337.667 403H-9.00001C-17.8366 403 -25 395.837 -25 387V-187Z"/>
+</mask>
+<path d="M-25 -187C-25 -195.837 -17.8366 -203 -9 -203H337.667C346.503 -203 353.667 -195.837 353.667 -187V387C353.667 395.837 346.503 403 337.667 403H-9.00001C-17.8366 403 -25 395.837 -25 387V-187Z" fill="white"/>
+<path d="M-9 -203V-202H337.667V-203V-204H-9V-203ZM353.667 -187H352.667V387H353.667H354.667V-187H353.667ZM337.667 403V402H-9.00001V403V404H337.667V403ZM-25 387H-24V-187H-25H-26V387H-25ZM-9.00001 403V402C-17.2843 402 -24 395.284 -24 387H-25H-26C-26 396.389 -18.3889 404 -9.00001 404V403ZM353.667 387H352.667C352.667 395.284 345.951 402 337.667 402V403V404C347.056 404 354.667 396.389 354.667 387H353.667ZM337.667 -203V-202C345.951 -202 352.667 -195.284 352.667 -187H353.667H354.667C354.667 -196.389 347.056 -204 337.667 -204V-203ZM-9 -203V-204C-18.3888 -204 -26 -196.389 -26 -187H-25H-24C-24 -195.284 -17.2843 -202 -9 -202V-203Z" fill="#E5E7EB" mask="url(#path-1-inside-1_10646_13938)"/>
+<g id="Container_3">
+<g id="Margin">
+<g id="Container_4">
+<g id="Front Desk">
+<rect id="Rectangle 553" width="44" height="44" rx="16" fill="black"/>
+<path id="Union" d="M35.2373 21.6914L27.1846 26.0674V24.4287H12.8857V18.9551H27.1846V17.3164L35.2373 21.6914Z" fill="url(#paint0_linear_10646_13938)"/>
+<path id="Union_2" d="M30.5693 10V15.5605H22.5801V34H17.1064V10H30.5693Z" fill="white"/>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+<defs>
+<filter id="filter0_d_10646_13938" x="-27" y="-204" width="382.667" height="610" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dy="1"/>
+<feGaussianBlur stdDeviation="1"/>
+<feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.05 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_10646_13938"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_10646_13938" result="shape"/>
+</filter>
+<linearGradient id="paint0_linear_10646_13938" x1="13.495" y1="22.8343" x2="29.6411" y2="22.6757" gradientUnits="userSpaceOnUse">
+<stop stop-color="#D9D9D9"/>
+<stop offset="1" stop-color="#6C60FF"/>
+</linearGradient>
+</defs>
+</svg>
