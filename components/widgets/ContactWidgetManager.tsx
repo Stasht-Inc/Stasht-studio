@@ -739,37 +739,6 @@ function WidgetBuilder({
             Visible
             <span id={id('show-help')} className="sr-only">Off hides the widget from your website and keeps its settings.</span>
           </label>
-          {saved && !confirmingDelete && (
-            <button
-              type="button"
-              onClick={() => setConfirmingDelete(true)}
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
-            >
-              <Trash2 className="w-4 h-4" /> Delete
-            </button>
-          )}
-          {saved && confirmingDelete && (
-            <div className="flex items-center gap-2 rounded-lg bg-red-50 border border-red-200 px-3 py-1.5" role="alert">
-              <span className="text-sm text-red-700">Delete this widget? Its install code will stop working.</span>
-              <button
-                type="button"
-                onClick={remove}
-                disabled={deleting}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60"
-              >
-                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Yes, delete
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmingDelete(false)}
-                disabled={deleting}
-                className="px-3 py-1.5 rounded-md text-sm font-medium text-gray-700 hover:bg-white"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
           <button
             type="button"
             onClick={save}
@@ -1333,6 +1302,47 @@ function WidgetBuilder({
 
           </div>
         </div>
+
+        {/* Delete is the very last thing in the editor, never beside Save changes (Chris, 6 Dec 2026). */}
+        {saved && (
+          <div data-delete-widget className="mx-6 mb-8 mt-2 border-t border-gray-100 pt-6">
+            <h3 className="text-sm font-bold text-gray-900">Delete widget</h3>
+            <p className="mt-1 text-sm text-gray-500">Removes this widget and its install code from your website. Its leads stay in Leads.</p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+            {saved && !confirmingDelete && (
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(true)}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" /> Delete
+              </button>
+            )}
+            {saved && confirmingDelete && (
+              <div className="flex items-center gap-2 rounded-lg bg-red-50 border border-red-200 px-3 py-1.5" role="alert">
+                <span className="text-sm text-red-700">Delete this widget? Its install code will stop working.</span>
+                <button
+                  type="button"
+                  onClick={remove}
+                  disabled={deleting}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60"
+                >
+                  {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Yes, delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  disabled={deleting}
+                  className="px-3 py-1.5 rounded-md text-sm font-medium text-gray-700 hover:bg-white"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
     </>

@@ -12,7 +12,8 @@ import {
 } from '../../ui/alert-dialog';
 import {
   BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
-  moveStep, newStep, normalizeFlow, validateFlow, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
+  appendStep, flowLayout, isBranching, moveStep, normalizeFlow, removeStep, routeTarget, validateFlow,
+  type ContextFlow, type FlowStep, type FlowTeam, type StepAttach, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, STEP_ICONS } from './builderUi';
@@ -53,6 +54,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
   const [teamsFailed, setTeamsFailed] = useState(false);
   const [nameError, setNameError] = useState(false); // a save was refused for the flow name
   const [checkProperty, setCheckProperty] = useState(false); // a save was refused for a missing property
+  const [checkFields, setCheckFields] = useState(false); // a save was refused for a step's empty field: show them under the fields
   const rootRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   // A flow that was never saved (no id) is always unsaved, so Back asks before dropping it.
@@ -97,26 +99,32 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
     requestAnimationFrame(() => rootRef.current?.querySelector(`[data-step-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
   };
 
-  const addStep = (type: StepType) => {
+  // A new step joins a path: the canvas says where ("+ Add step" at the end of a path, or "+ Branch" on an answer).
+  // From the left-hand palette it goes after the selected step when that step ends its path, else at the end of the
+  // main path (Chris, 6 Dec 2026: branches per answer).
+  const addStep = (type: StepType, attach?: StepAttach) => {
     if (full) return;
-    const step = type === 'handoff' ? { ...newStep(type), next: 'end' } : newStep(type);
-    setFlow((f) => ({ ...f, steps: [...f.steps, step] }));
-    select(step.id);
+    let where: StepAttach = attach ?? null;
+    if (attach === undefined) {
+      const at = flow.steps.findIndex((s) => s.id === selectedId);
+      const sel = flow.steps[at];
+      const endsPath = sel && sel.type !== 'handoff' && !isBranching(sel) && routeTarget(flow.steps, at, sel.next) == null;
+      where = endsPath ? { stepId: sel.id } : flowLayout(flow.steps).attach;
+    }
+    const { flow: next, step } = appendStep(flow, type, where);
+    setFlow(next);
+    showStep(step.id);
   };
+  const addBranch = (optionId: string, type: StepType) => addStep(type, { stepId: selectedId, optionId });
 
   const patchStep = (patch: Partial<FlowStep>) =>
     setFlow((f) => ({ ...f, steps: f.steps.map((s) => (s.id === selectedId ? { ...s, ...patch } : s)) }));
 
+  // Whatever led to the deleted step now goes where it went, so a branch's later steps stay on its answer.
   const deleteStep = () => {
-    const steps = flow.steps
-      .filter((s) => s.id !== selectedId)
-      .map((s) => ({
-        ...s,
-        next: s.next === selectedId ? 'next' : s.next,
-        options: s.options.map((o) => ({ ...o, next: o.next === selectedId ? 'next' : o.next })),
-      }));
-    setFlow((f) => ({ ...f, steps }));
-    setSelectedId(steps[0]?.id ?? '');
+    const next = removeStep(flow, selectedId);
+    setFlow(next);
+    setSelectedId(next.steps[0]?.id ?? '');
   };
 
   // Point at what's wrong: the name field, the trigger, or the first bad step (selected and scrolled to).
@@ -132,6 +140,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
   const save = async () => {
     const invalid = validateFlow(flow);
     if (invalid) {
+      setCheckFields(true);
       toast.error(invalid, placed());
       showProblem(flow);
       return;
@@ -256,6 +265,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
                 flow={flow}
                 teams={teams}
                 teamsFailed={teamsFailed}
+                checkFields={checkFields}
                 propertyError={checkProperty && selectedIndex >= 0 && flow.steps[selectedIndex].type === 'handoff'
                   && !!teams?.length && handoffPropertyName(flow.steps[selectedIndex], teams) === null}
                 selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID ? selectedId : ''}
@@ -263,6 +273,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
                 onPatchStep={patchStep}
                 onMove={(d) => setFlow((f) => moveStep(f, selectedIndex, d))}
                 onDelete={deleteStep}
+                onBranch={full ? undefined : addBranch}
               />
             </div>
           )}
