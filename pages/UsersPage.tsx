@@ -1,5 +1,5 @@
 ﻿import React, { useState, useEffect, useRef } from 'react';
-import { Search, Upload, Plus, MoreHorizontal, UserPlus, Download, Trash2, Eye, Edit, Shield, User, Users, Crown, UserX, MapPin, Link, TrendingUp, Filter, Copy, ArrowRightLeft, UserCog, Ban, Home, CreditCard, Share2, QrCode } from 'lucide-react';
+import { Search, Upload, Plus, MoreHorizontal, UserPlus, Download, Trash2, Eye, Edit, Shield, User, Users, Crown, UserX, MapPin, Link, TrendingUp, Filter, Copy, ArrowRightLeft, UserCog, Ban, Home, CreditCard, Share2, QrCode, Send } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { useProperty } from '../contexts/PropertyContext';
 import { Button } from '../components/ui/button';
@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Avatar, AvatarFallback, AvatarImage } from '../components/ui/avatar';
 import { Badge } from '../components/ui/badge';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
-import { dashboardAPI, apiRequest } from '../utils/authUtils';
+import { dashboardAPI, userDisplayUtils } from '../utils/authUtils';
 import { useAuth } from '../contexts/AuthContext';
 import { useMemoryCounts } from '../hooks/useMemoryCounts';
 import InviteToMemoryModal from '../components/InviteToMemoryModal';
@@ -22,11 +22,23 @@ import { Elements } from '@stripe/react-stripe-js';
 const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY);
 import PublishLandingPagesModal from '../components/PublishLandingPagesModal';
 import TransferMemoryDialog from '../components/TransferMemoryDialog';
-import LeadsTab from '../components/LeadsTab';
-import LeadDetailDrawer from '../components/LeadDetailDrawer';
-import GroupDetailDrawer from '../components/GroupDetailDrawer';
-import ConversationDrawer from '../components/ConversationDrawer';
-import { Lead, CommentaryTarget, Conversation, leadsAPI } from '../services/leadsAPI';
+import { switchIntoPropertyAccount } from '../components/AccountChoiceModal';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../components/ui/alert-dialog';
+import { canEditProperty, deletePropertyMessage, deletePropertyToast, propertyRowActions, propertyStatusBadge, propertyTypeLabel, rowsForPropertyTab, type BadgeTone } from '../utils/propertyRows';
+import { propertyImageErrorMessage, propertyRowAvatar } from '../utils/propertyImage';
+import { countLabel } from '../utils/countLabel';
+import { adminSeatLimit, featurePlanKey } from '../utils/effectivePlan';
+import { useMemoryLimit } from '../hooks/useMemoryLimit';
+import { usersTabCounts, USERS_COUNT_EVENT } from '../utils/usersTabCounts.ts';
 import { toast } from 'sonner';
 
 interface User {
@@ -80,6 +92,33 @@ const getDisplayStatus = (status: number): string => {
   }
 };
 
+// Row kinds whose pending invite POST /users/resend-invite can re-send. These are the
+// collaborator_type values GET /user/collaborators-and-non-collaborators returns;
+// 'property_user' is deliberately absent — those people already joined the property.
+const RESENDABLE_INVITE_TYPES = ['user', 'non_user', 'partial_admin', 'pending_property_user'];
+
+const BADGE_TONE_CLASS: Record<BadgeTone, string> = {
+  green: 'bg-green-100 text-green-800',
+  red: 'bg-red-100 text-red-800',
+  orange: 'bg-orange-100 text-orange-800',
+  gray: 'bg-gray-100 text-gray-800',
+};
+
+// A 2xx answer can still carry { success: false, message } — treat that as a refusal too.
+const apiRefusal = (response: any, fallback: string): string | null => {
+  const ok = (response?.success || response?.status === 'success') && response?.data?.success !== false;
+  return ok ? null : (response?.error || response?.message || response?.data?.message || fallback);
+};
+
+const canResendInvite = (user: User): boolean =>
+  getDisplayStatus(user.status) === 'pending' &&
+  !!user.collaborator_id &&
+  RESENDABLE_INVITE_TYPES.includes(user.collaborator_type || '');
+
+// Invited-but-not-joined rows have no name yet: show who was invited instead.
+const getRowDisplayName = (user: User): string =>
+  user.name || user.email || user.phone_number || '';
+
 // Format date for display
 const formatDate = (dateString?: string): string => {
   if (!dateString) return 'Not available';
@@ -106,11 +145,12 @@ const getTimeAgo = (dateString?: string): string => {
 };
 
 interface UsersPageProps {
-  openConversationLeadId?: number | null;
-  onConversationOpened?: () => void;
+  onNavigate?: (page: string) => void;
+  // fromTab: the tab the report was opened from, so its Back returns there (External or Properties).
+  onViewStoreelReport?: (propertyId?: number | string, propertyName?: string, fromTab?: 'external' | 'properties') => void;
 }
 
-export default function UsersPage({ openConversationLeadId, onConversationOpened }: UsersPageProps = {}) {
+export default function UsersPage({ onNavigate, onViewStoreelReport }: UsersPageProps = {}) {
   const { isAuthenticated, user: currentUser } = useAuth();
   const { switchToProperty } = useProperty();
   const [users, setUsers] = useState<User[]>([]);
@@ -125,74 +165,19 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
   const [selectedCollaborator, setSelectedCollaborator] = useState<User | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [userToDelete, setUserToDelete] = useState<User | null>(null);
-
-  // Lead profile panel state
-  const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
-  const [leadsUnreadCount, setLeadsUnreadCount] = useState<number>(0);
-  const [leadsRefreshTrigger, setLeadsRefreshTrigger] = useState(0);
-  const [leadsStatusFilter, setLeadsStatusFilter] = useState('all');
-  const [commentaryTarget, setCommentaryTarget] = useState<CommentaryTarget | null>(null);
-  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
-  const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
+  const [resendingInviteKey, setResendingInviteKey] = useState<string | null>(null);
 
   // Tab state and shared memories data
-  const [activeTab, setActiveTab] = useState<'users' | 'shared-with' | 'properties' | 'leads'>(
-    () => sessionStorage.getItem('users_open_tab') === 'properties' ? 'properties' : 'users'
-  );
-
-  // Close any open lead/group drawer when leaving the Leads tab, so it doesn't
-  // auto-reopen (via the persisted selection) when returning to the tab.
-  useEffect(() => {
-    if (activeTab !== 'leads') {
-      setSelectedLead(null);
-      setSelectedGroupId(null);
-      setSelectedConversation(null);
-    }
-  }, [activeTab]);
-
-  // Fetch the unread leads count for the red badge on the Leads tab (same
-  // source as the Sidebar's Users badge). Refreshes on the shared event so
-  // both stay in sync when leads are read.
-  const fetchLeadsUnreadCount = () => {
-    if (!isAuthenticated) return;
-    apiRequest('/leads/unread-count', { method: 'GET' }).then((data: any) => {
-      const unread = data?.data?.total_unread ?? data?.total_unread ?? 0;
-      setLeadsUnreadCount(typeof unread === 'number' ? unread : 0);
-    }).catch(() => {});
-  };
-
-  useEffect(() => {
-    fetchLeadsUnreadCount();
-  }, [isAuthenticated]);
-
-  useEffect(() => {
-    window.addEventListener('leads-unread-count-refresh', fetchLeadsUnreadCount);
-    return () => window.removeEventListener('leads-unread-count-refresh', fetchLeadsUnreadCount);
-  }, [isAuthenticated]);
-
-  // Deep-link from a lead_message notification: open the Leads tab and the
-  // matching conversation thread, then clear the pending id so it doesn't reopen.
-  useEffect(() => {
-    if (!openConversationLeadId) return;
-    let cancelled = false;
-    (async () => {
-      setActiveTab('leads');
-      setSelectedLead(null);
-      setSelectedGroupId(null);
-      try {
-        const res = await leadsAPI.getMyConversations();
-        if (!cancelled && res.success && res.data) {
-          const match = (res.data.conversations ?? []).find((c) => c.lead_id === openConversationLeadId);
-          if (match) setSelectedConversation(match);
-        }
-      } catch {
-        // ignore — nothing to open
-      } finally {
-        onConversationOpened?.();
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [openConversationLeadId]);
+  // External (Chris, 1 Nov 2026): external accounts (account_type 'external': salespeople and other accounts that
+  // signed up through the account invite) have their own tab; Properties lists internal properties only.
+  const [activeTab, setActiveTab] = useState<'users' | 'shared-with' | 'external' | 'properties'>(() => {
+    const open = sessionStorage.getItem('users_open_tab');
+    return open === 'properties' || open === 'external' ? open : 'users';
+  });
+  // The Properties and External tabs share one list (GET /properties), split by account_type (utils/propertyRows).
+  const isPropertyListTab = activeTab === 'properties' || activeTab === 'external';
+  // Same test as the Properties table's role 2 / 4 check below (role arrives as a number or a string).
+  const hasPropertyTableRole = ['2', '4'].includes(String(currentUser?.role ?? ''));
   const [sharedMemories, setSharedMemories] = useState<any[]>([]);
   const [isRemovingCollaboration, setIsRemovingCollaboration] = useState(false);
   const [isLoadingShared, setIsLoadingShared] = useState(false);
@@ -205,6 +190,9 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
   const [showCreatePropertyModal, setShowCreatePropertyModal] = useState(false);
   const [showPublishLandingPagesModal, setShowPublishLandingPagesModal] = useState(false);
   const [properties, setProperties] = useState<any[]>([]);
+  // The rows of the open tab: External = account_type 'external', Properties = everything else.
+  const tabProperties = rowsForPropertyTab(properties, activeTab === 'external' ? 'external' : 'properties', (p: any) => p.apiRow);
+  const externalCountLabel = countLabel(tabProperties.length, 'external account');
   const [isLoadingProperties, setIsLoadingProperties] = useState(false);
   const [propertiesError, setPropertiesError] = useState<string | null>(null);
   const getUrlButtonRef = React.useRef<HTMLButtonElement>(null);
@@ -212,6 +200,8 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
   const [propertyToDelete, setPropertyToDelete] = useState<any>(null);
   const [showDeletePropertyModal, setShowDeletePropertyModal] = useState(false);
   const [isDeletingProperty, setIsDeletingProperty] = useState(false);
+  // One external-property account switch at a time (View Property clicked twice).
+  const accountSwitchInFlight = useRef(false);
 
   // Property payment state (uses StripePaymentForm — same as billing page)
   const [propertyPaymentState, setPropertyPaymentState] = useState<{
@@ -246,6 +236,17 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
   const { memoryCounts } = useMemoryCounts();
 
   const [planName, setPlanName] = useState<string>('starter');
+  // Whether the External / Properties tab buttons below are shown.
+  // Enterprise / other Admin Portal plans count as Business (featurePlanKey; Deepak, 11 Nov 2026).
+  const planFeatureKey = featurePlanKey(planName);
+  const showExternalTab = planName !== 'starter' && (hasPropertyTableRole || planName === 'intermediate' || planName === 'professional' || planFeatureKey === 'professional' || !!currentUser?.is_internal);
+  const showPropertiesTab = planName !== 'starter' && (hasPropertyTableRole || planName === 'intermediate' || planName === 'professional' || planFeatureKey === 'professional' || !!currentUser?.is_internal);
+
+  // Tab counts (All Users | Shared with | External | Properties), as on the Leads page tabs: which lists have loaded
+  // at least once. Until then that tab shows no number (never a "0" that then jumps); a later reload keeps the last one.
+  const [countsLoaded, setCountsLoaded] = useState({ users: false, sharedWith: false, properties: false });
+  const markCountLoaded = (key: 'users' | 'sharedWith' | 'properties') =>
+    setCountsLoaded((c) => (c[key] ? c : { ...c, [key]: true }));
 
   // Fetch users data from API
   const fetchUsers = async (searchQuery?: string, propertyId?: number) => {
@@ -351,6 +352,12 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
 
         console.log('🎯 SETTING USERS STATE with', allUsers.length, 'users');
         setUsers(allUsers);
+        markCountLoaded('users');
+        // The full list (no search, no property): the sidebar badge shows the same total.
+        if (!searchQuery && !propertyId) {
+          const total = response.data.data?.pagination?.total ?? response.data.pagination?.total;
+          window.dispatchEvent(new CustomEvent(USERS_COUNT_EVENT, { detail: { count: typeof total === 'number' ? total : allUsers.length } }));
+        }
         console.log('✅ Users state has been set');
         
         // Also fetch shared memories count
@@ -409,6 +416,7 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
         const associations = response.data.data?.associations || response.data.associations || [];
         console.log('🤝 Associations loaded:', associations.length);
         setSharedMemories(associations);
+        markCountLoaded('sharedWith');
       } else {
         setSharedError(response.error || 'Failed to load shared campaigns');
       }
@@ -436,6 +444,7 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
       if (response.success || response.status === 'success') {
         const responseData = response.data || response;
         // Updated to match new API structure: data.properties
+        // A salesperson's own external property stays listed (External tab), as before 1 Nov (utils/salespersonLanding).
         const allProperties = responseData.properties || responseData.data?.properties || responseData.data?.all_properties || responseData.all_properties || [];
 
         console.log('🏠 Raw properties:', allProperties);
@@ -524,6 +533,8 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
             isCreator: prop.is_creator,
             canEdit: prop.can_edit,
             status: prop.status,
+            // The row as the API sent it: account_type / is_active / can_manage / user_id (utils/propertyRows).
+            apiRow: prop,
             created: new Date(prop.created_at).toLocaleDateString('en-US', {
               year: 'numeric',
               month: 'short',
@@ -539,6 +550,7 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
           totalUsers: transformedProperties.reduce((sum, p) => sum + p.users.length + p.additionalUsers, 0)
         });
         setProperties(transformedProperties);
+        markCountLoaded('properties');
       } else {
         setPropertiesError(response.error || 'Failed to load properties');
       }
@@ -719,62 +731,59 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
     }
   };
 
-  // Handle updating a property
+  // Handle updating a property. A failure throws (with the API's field errors) so Edit Property keeps what was typed
+  // and the chosen image, and says why (CreatePropertyModal); it used to be emptied after the error toast.
   const handleUpdateProperty = async (propertyData: PropertyFormData) => {
     if (!propertyToEdit) return;
 
     console.log('Updating property:', propertyToEdit.id, propertyData);
 
-    try {
-      // Validate required fields
-      if (!propertyData.propertyName || !propertyData.username) {
-        toast.error('Please fill in all required fields');
-        return;
-      }
+    // Validate required fields
+    if (!propertyData.propertyName || !propertyData.username) {
+      throw new Error('Please fill in all required fields');
+    }
 
-      // Create FormData for API
-      const formData = new FormData();
-      formData.append('name', propertyData.propertyName);
-      if (propertyData.id) {
-        formData.append('unique_id', propertyData.id);
-      }
-      formData.append('username', propertyData.username);
+    // Create FormData for API
+    const formData = new FormData();
+    formData.append('name', propertyData.propertyName);
+    if (propertyData.id) {
+      formData.append('unique_id', propertyData.id);
+    }
+    formData.append('username', propertyData.username);
 
-      // Add optional fields
-      if (propertyData.location) {
-        formData.append('location', propertyData.location);
-      }
+    // Add optional fields
+    if (propertyData.location) {
+      formData.append('location', propertyData.location);
+    }
 
-      // Add labels
-      if (propertyData.labels && propertyData.labels.length > 0) {
-        const labelsString = propertyData.labels.join(', ');
-        formData.append('label', labelsString);
-      }
+    // Add labels
+    if (propertyData.labels && propertyData.labels.length > 0) {
+      const labelsString = propertyData.labels.join(', ');
+      formData.append('label', labelsString);
+    }
 
-      // Handle image update/removal
-      if (propertyData.image) {
-        formData.append('image', propertyData.image);
-      }
+    // Handle image update/removal
+    if (propertyData.image) {
+      formData.append('image', propertyData.image);
+    } else if (propertyData.removeImage) {
+      formData.append('remove_image', '1');
+    }
 
-      // If image was removed (check if there's a way to detect this)
-      // formData.append('remove_image', 'true');
+    // Call API
+    const response = await dashboardAPI.updateProperty(propertyToEdit.id, formData);
 
-      // Call API
-      const response = await dashboardAPI.updateProperty(propertyToEdit.id, formData);
+    if (response.success || response.status === 'success') {
+      toast.success('Property updated successfully');
+      setPropertyToEdit(null);
+      setShowCreatePropertyModal(false);
 
-      if (response.success || response.status === 'success') {
-        toast.success('Property updated successfully');
-        setPropertyToEdit(null);
-        setShowCreatePropertyModal(false);
-
-        // Refresh properties list
-        await fetchProperties();
-      } else {
-        toast.error(response.error || response.message || 'Failed to update property');
-      }
-    } catch (error: any) {
-      console.error('Error updating property:', error);
-      toast.error(error.message || 'An error occurred while updating the property');
+      // Refresh properties list
+      await fetchProperties();
+    } else {
+      // The image's own message first (e.g. its type or size), else the API's message with the HTTP status.
+      const err: any = new Error(propertyImageErrorMessage(response) || 'Failed to update property');
+      err.fieldErrors = response.errors || null;
+      throw err;
     }
   };
 
@@ -825,19 +834,19 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
       console.log('🗑️ Deleting property:', propertyToDelete.id);
 
       const response = await dashboardAPI.deleteProperty(propertyToDelete.id);
+      const refusal = apiRefusal(response, 'Failed to delete property');
 
-      if (response.success || response.status === 'success') {
-        toast.success('Property deleted successfully');
+      if (!refusal) {
+        toast.success(deletePropertyToast(propertyToDelete.name, response));
 
         // Close modal
         setShowDeletePropertyModal(false);
         setPropertyToDelete(null);
-
-        // Refresh properties list
-        await fetchProperties();
       } else {
-        toast.error(response.error || response.message || 'Failed to delete property');
+        toast.error(refusal);
       }
+      // Refresh the list either way: a refusal can mean the row changed meanwhile.
+      await fetchProperties();
     } catch (error: any) {
       console.error('❌ Error deleting property:', error);
       toast.error(error.message || 'An error occurred while deleting property');
@@ -846,22 +855,18 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
     }
   };
 
-  // Handle updating property status (activate/deactivate)
-  const handleUpdatePropertyStatus = async (property: any) => {
+  // Handle deactivating / reactivating a property (nextActive comes from propertyRowActions)
+  const handleUpdatePropertyStatus = async (property: any, nextActive: boolean) => {
     try {
-      const newStatus = !property.status;
-      console.log('🔄 Updating property status:', property.id, 'Current status:', property.status, 'New status:', newStatus);
+      const response = await dashboardAPI.updatePropertyStatus(property.id, nextActive);
+      const refusal = apiRefusal(response, `Could not ${nextActive ? 'reactivate' : 'deactivate'} ${property.name}`);
 
-      const response = await dashboardAPI.updatePropertyStatus(property.id, newStatus);
-
-      if (response.success || response.status === 'success') {
-        toast.success(`Property ${newStatus ? 'activated' : 'deactivated'} successfully`);
-
-        // Refresh properties list
-        await fetchProperties();
+      if (!refusal) {
+        toast.success(`${property.name} ${nextActive ? 'reactivated' : 'deactivated'}`);
       } else {
-        toast.error(response.error || response.message || 'Failed to update property status');
+        toast.error(refusal);
       }
+      await fetchProperties();
     } catch (error: any) {
       console.error('❌ Error updating property status:', error);
       toast.error(error.message || 'An error occurred while updating property status');
@@ -869,8 +874,24 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
   };
 
   // Handle viewing property (switch to property account)
-  const handleViewProperty = (property: any) => {
+  const handleViewProperty = async (property: any) => {
     console.log('👁️ Viewing property:', property.name, property.id);
+
+    // An external property is its own full account: switch into it like an admin account.
+    const view = propertyRowActions(property.apiRow).view;
+    if (view.mode === 'account') {
+      if (view.disabled || accountSwitchInFlight.current) return;
+      accountSwitchInFlight.current = true;
+      const result = await switchIntoPropertyAccount(property.apiRow);
+      if (result.ok) {
+        toast.success(`Switching to ${result.name}...`);
+        window.location.href = '/'; // stays locked: the page is leaving
+      } else {
+        accountSwitchInFlight.current = false;
+        toast.error(result.error);
+      }
+      return;
+    }
 
     // Prepare property data in the format expected by PropertyContext
     const propertyData = {
@@ -879,14 +900,17 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
       username: property.username,
       unique_id: property.code,
       image: property.image,
-      location: property.location
+      location: property.location,
+      user_role: property.userRole,
+      is_creator: property.isCreator,
     };
 
     // Store property data in localStorage for persistence across page navigation
     localStorage.setItem('selected_property', JSON.stringify(propertyData));
 
-    // Set a flag to indicate pending property switch
-    localStorage.setItem('pending_property_switch', 'first');
+    // Set a flag to indicate pending property switch: THIS property ('first' made the next page open the first
+    // property in the list instead of the one clicked).
+    localStorage.setItem('pending_property_switch', String(property.id));
 
     // Switch to the property account
     switchToProperty(propertyData);
@@ -966,7 +990,7 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
 
   // Fetch personal invite link when properties tab is active
   useEffect(() => {
-    if (activeTab === 'properties' && isAuthenticated && !personalInviteLink) {
+    if (isPropertyListTab && isAuthenticated && !personalInviteLink) {
       setIsLoadingPersonalInviteLink(true);
       dashboardAPI.getPersonalInviteLink()
         .then(res => {
@@ -1012,17 +1036,37 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
     if (activeTab === 'shared-with') {
       setSelectedPropertyId(undefined);
       fetchSharedMemories();
-    } else if (activeTab === 'properties') {
+    } else if (isPropertyListTab) {
       setSelectedPropertyId(undefined);
     }
   }, [activeTab, isAuthenticated]);
 
-  // Fetch properties when properties tab is active
+  // Fetch properties when the Properties or External tab is active
   useEffect(() => {
-    if (activeTab === 'properties') {
+    if (isPropertyListTab) {
       fetchProperties();
     }
   }, [activeTab, isAuthenticated]);
+
+  // Tab counts without opening each tab: on page load, fetch once the lists the open tab doesn't already fetch
+  // (the open tab's own effect above loads it). Properties only once the External / Properties tab is shown.
+  const countsPrefetched = useRef({ users: false, sharedWith: false, properties: false });
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const done = countsPrefetched.current;
+    if (!done.users) {
+      done.users = true;
+      if (activeTab !== 'users') fetchUsers(undefined, selectedPropertyId);
+    }
+    if (!done.sharedWith) {
+      done.sharedWith = true;
+      if (activeTab !== 'shared-with') fetchSharedMemories();
+    }
+    if (!done.properties && (showExternalTab || showPropertiesTab)) {
+      done.properties = true;
+      if (!isPropertyListTab) fetchProperties();
+    }
+  }, [isAuthenticated, showExternalTab, showPropertiesTab]);
 
   // Fetch plan name on mount
   useEffect(() => {
@@ -1106,16 +1150,40 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
 
   // Stats calculations
   const totalUsers = users.length;
+  // Each tab's count (utils/usersTabCounts): All Users = totalUsers, Shared with = its campaigns, External / Properties =
+  // the rows those tabs list. null = not loaded yet.
+  const tabCounts = usersTabCounts(
+    {
+      users: countsLoaded.users ? users : null,
+      sharedWith: countsLoaded.sharedWith ? sharedMemories : null,
+      properties: countsLoaded.properties ? properties : null,
+    },
+    (p: any) => p.apiRow,
+  );
+  // As the Leads page tabs: the count as plain grey number text next to the label, no pill; nothing until loaded.
+  const tabCount = (n: number | null) => (n === null ? null : (
+    <span data-tab-count="" className="text-xs sm:text-sm font-medium tabular-nums text-gray-500">{n}</span>
+  ));
   const activeUsers = users.filter(user => user.status === 1).length;
-  const pendingInvites = users.filter(user => user.status === 0).length;
-  const collaborators = users.filter(user => user.is_user_collaborator).length;
+  // Same mapping as the row badge: anything not active (0, 'invited', 'pending') is PENDING.
+  const pendingInvites = users.filter(user => getDisplayStatus(user.status) === 'pending').length;
+  // Collaborations = the campaigns shared with someone who has accepted (Chris 20 Nov 2026: an invited Admin made it 1
+  // while Total Campaigns was 0). Account Admins (all campaigns, no single one) and pending invites don't add any.
+  const collaborations = new Set(
+    users
+      .filter(user => getDisplayStatus(user.status) === 'active')
+      .flatMap(user => [user.memory?.id, ...(user.memories ?? []).map(m => m.memory_id)])
+      .filter((id): id is number => typeof id === 'number' && id > 0),
+  ).size;
   const adminCount = users.filter(user => ['admin', 'partial_admin'].includes(user.collaborator_role || user.role || '')).length;
-  const adminLimit = planName === 'professional' ? 5 : planName === 'intermediate' ? 3 : 1;
+  // The server's seat number (with the account's Admin Portal override) when known; else the plan's, Enterprise as
+  // Business (utils/effectivePlan adminSeatLimit; Deepak, 11 Nov 2026). null = unlimited.
+  const { adminLimitData } = useMemoryLimit();
+  const adminLimit = adminSeatLimit(planName, adminLimitData);
   
   // Use the same memory count source as sidebar + add shared memories count
   // Total memories = sidebar total_memories + shared memories count
   const totalMemories = (memoryCounts?.total_memories || 0) + sharedMemoriesCount;
-  const collaborations = collaborators;
 
   // Filter users based on role and status filters (search is handled by API)
   const filteredUsers = users.filter(user => {
@@ -1259,6 +1327,30 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
     }
   };
 
+  const inviteKey = (user: User) => `${user.collaborator_type}-${user.collaborator_id}`;
+
+  const handleResendInvite = async (user: User) => {
+    if (!user.collaborator_type || !user.collaborator_id) return;
+    const key = inviteKey(user);
+    if (resendingInviteKey === key) return;
+
+    setResendingInviteKey(key);
+    try {
+      const response = await dashboardAPI.resendUserInvite(user.collaborator_type, user.collaborator_id);
+      const serverMessage = response.data?.message || response.message;
+      if (response.success) {
+        toast.success(serverMessage || `Invite sent to ${getRowDisplayName(user)}.`);
+      } else {
+        toast.error(response.message || response.error || "Couldn't send the invite — try again later.");
+      }
+    } catch (error) {
+      console.error('Error resending invite:', error);
+      toast.error("Couldn't send the invite — try again later.");
+    } finally {
+      setResendingInviteKey(null);
+    }
+  };
+
   const handleRemoveUser = (user: User) => {
     // Show custom confirmation modal
     setUserToDelete(user);
@@ -1371,14 +1463,12 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
     }
   };
 
-  const isPanelOpen = activeTab === 'leads' && (!!selectedLead || !!selectedGroupId || !!selectedConversation);
 
 
   return (
     <div className="flex bg-white min-h-screen">
 
-      {/* LEFT: entire page content — shrinks when lead panel open */}
-      <div className={`transition-all duration-300 ${isPanelOpen ? 'hidden sm:block sm:w-[70%]' : 'w-full'}`}>
+      <div className="w-full">
       <div className="py-2 sm:p-3 md:p-4">
       <div className="w-full sm:px-3 bg-white">
         {/* Header */}
@@ -1393,39 +1483,39 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
           {/* Stats Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 sm:gap-3 md:gap-4">
             <div className="bg-white rounded-md sm:rounded-lg p-2.5 sm:p-3 md:p-4 border border-gray-200 shadow-sm">
-              <div className="text-[10px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Total Users</div>
+              <div className="text-[12px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Total Users</div>
               <div className="text-lg sm:text-xl md:text-2xl font-semibold text-gray-900">{totalUsers}</div>
-              <div className="text-[10px] sm:text-xs text-blue-600 mt-0.5 sm:mt-1 md:mt-2">+{activeUsers} active</div>
+              <div className="text-[12px] sm:text-xs text-blue-600 mt-0.5 sm:mt-1 md:mt-2">+{activeUsers} active</div>
             </div>
             <div className="bg-white rounded-md sm:rounded-lg p-2.5 sm:p-3 md:p-4 border border-gray-200 shadow-sm">
-              <div className="text-[10px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Active Users</div>
+              <div className="text-[12px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Active Users</div>
               <div className="text-lg sm:text-xl md:text-2xl font-semibold text-green-600">{activeUsers}</div>
-              <div className="text-[10px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">{totalUsers > 0 ? Math.round((activeUsers / totalUsers) * 100) : 0}% of total</div>
+              <div className="text-[12px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">{totalUsers > 0 ? Math.round((activeUsers / totalUsers) * 100) : 0}% of total</div>
             </div>
             <div className="bg-white rounded-md sm:rounded-lg p-2.5 sm:p-3 md:p-4 border border-gray-200 shadow-sm">
-              <div className="text-[10px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Pending Invites</div>
+              <div className="text-[12px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Pending Invites</div>
               <div className="text-lg sm:text-xl md:text-2xl font-semibold text-orange-600">{pendingInvites}</div>
-              <div className="text-[10px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">Awaiting acceptance</div>
+              <div className="text-[12px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">Awaiting acceptance</div>
             </div>
             <div className="bg-white rounded-md sm:rounded-lg p-2.5 sm:p-3 md:p-4 border border-gray-200 shadow-sm">
-              <div className="text-[10px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Total Campaigns</div>
+              <div className="text-[12px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Total Campaigns</div>
               <div className="text-lg sm:text-xl md:text-2xl font-semibold text-gray-900">{totalMemories}</div>
-              <div className="text-[10px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">Across all users</div>
+              <div className="text-[12px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">Across all users</div>
             </div>
             <div className="bg-white rounded-md sm:rounded-lg p-2.5 sm:p-3 md:p-4 border border-gray-200 shadow-sm">
-              <div className="text-[10px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Collaborations</div>
+              <div className="text-[12px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Collaborations</div>
               <div className="text-lg sm:text-xl md:text-2xl font-semibold text-gray-900">{collaborations}</div>
-              <div className="text-[10px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">Shared campaigns</div>
+              <div className="text-[12px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">Shared campaigns</div>
             </div>
             <div className="bg-white rounded-md sm:rounded-lg p-2.5 sm:p-3 md:p-4 border border-gray-200 shadow-sm">
-              <div className="text-[10px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Shared With</div>
+              <div className="text-[12px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Shared With</div>
               <div className="text-lg sm:text-xl md:text-2xl font-semibold text-purple-600">{sharedMemories.length}</div>
-              <div className="text-[10px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">As collaborator</div>
+              <div className="text-[12px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">As collaborator</div>
             </div>
             <div className="bg-white rounded-md sm:rounded-lg p-2.5 sm:p-3 md:p-4 border border-gray-200 shadow-sm">
-              <div className="text-[10px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Admins</div>
-              <div className={`text-lg sm:text-xl md:text-2xl font-semibold ${adminCount >= adminLimit ? 'text-red-600' : 'text-green-600'}`}>{adminCount}/{adminLimit}</div>
-              <div className="text-[10px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">By plan limit</div>
+              <div className="text-[12px] sm:text-xs text-gray-600 mb-0.5 sm:mb-1">Admins</div>
+              <div className={`text-lg sm:text-xl md:text-2xl font-semibold ${adminLimit !== null && adminCount >= adminLimit ? 'text-red-600' : 'text-green-600'}`}>{adminCount}/{adminLimit ?? '∞'}</div>
+              <div className="text-[12px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 md:mt-2">By plan limit</div>
             </div>
           </div>
         </div>
@@ -1433,7 +1523,7 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
         {/* Tabs */}
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 mb-4 sm:mb-6">
           {/* Mobile-only action buttons row */}
-          {(activeTab === 'users' || (activeTab === 'properties' && (currentUser?.role === 2 || currentUser?.role === '2' || currentUser?.role === 4 || currentUser?.role === '4'))) && (
+          {(activeTab === 'users' || (isPropertyListTab && (currentUser?.role === 2 || currentUser?.role === '2' || currentUser?.role === 4 || currentUser?.role === '4'))) && (
             <div className="flex sm:hidden items-center justify-end gap-2 px-3 py-2 border-b border-gray-100">
               {activeTab === 'users' && (
                 <>
@@ -1454,9 +1544,12 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                   </Button>
                 </>
               )}
+              {activeTab === 'external' && hasPropertyTableRole && (
+                <span className="text-xs text-gray-600 mr-1">{externalCountLabel}</span>
+              )}
               {activeTab === 'properties' && (currentUser?.role === 2 || currentUser?.role === '2' || currentUser?.role === 4 || currentUser?.role === '4') && (
                 <>
-                  <span className="text-xs text-gray-600 mr-1">{properties.length} properties</span>
+                  <span className="text-xs text-gray-600 mr-1">{countLabel(tabProperties.length, 'property', 'properties')}</span>
                   <Button
                     ref={getUrlButtonRef}
                     onClick={() => setShowPublishLandingPagesModal(true)}
@@ -1478,56 +1571,56 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
             </div>
           )}
 
-          {/* Tabs row + desktop buttons */}
+          {/* Tabs row + desktop buttons. Each tab shows its count (tabCount); under 400px the tabs are padded less so
+              all four fit 390px with their counts, and a narrower bar still scrolls sideways (overflow-x-auto). */}
           <div className="flex items-center justify-between border-b border-gray-200">
             <div className="flex overflow-x-auto scrollbar-hide flex-1">
               <button
                 onClick={() => setActiveTab('users')}
-                className={`flex-1 sm:flex-none px-3 sm:px-6 py-3 text-xs sm:text-sm font-medium transition-colors relative whitespace-nowrap text-center ${
+                className={`flex-1 sm:flex-none px-1.5 min-[400px]:px-3 sm:px-6 py-3 text-xs sm:text-sm font-medium transition-colors relative whitespace-nowrap text-center inline-flex items-center justify-center gap-1 sm:gap-1.5 ${
                   activeTab === 'users'
                     ? 'text-[#6C60FF] border-b-2 border-[#6C60FF] -mb-[1px]'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
               >
                 All Users
-              </button>
-              <button
-                onClick={() => setActiveTab('leads')}
-                className={`flex-1 sm:flex-none px-3 sm:px-6 py-3 text-xs sm:text-sm font-medium transition-colors relative whitespace-nowrap text-center ${
-                  activeTab === 'leads'
-                    ? 'text-[#6C60FF] border-b-2 border-[#6C60FF] -mb-[1px]'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  Leads
-                  {leadsUnreadCount > 0 && (
-                    <span className="flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-lg bg-red-500 text-white text-[10px] font-bold leading-none">
-                      {leadsUnreadCount}
-                    </span>
-                  )}
-                </span>
+                {tabCount(tabCounts.users)}
               </button>
               <button
                 onClick={() => setActiveTab('shared-with')}
-                className={`flex-1 sm:flex-none px-3 sm:px-6 py-3 text-xs sm:text-sm font-medium transition-colors relative whitespace-nowrap text-center ${
+                className={`flex-1 sm:flex-none px-1.5 min-[400px]:px-3 sm:px-6 py-3 text-xs sm:text-sm font-medium transition-colors relative whitespace-nowrap text-center inline-flex items-center justify-center gap-1 sm:gap-1.5 ${
                   activeTab === 'shared-with'
                     ? 'text-[#6C60FF] border-b-2 border-[#6C60FF] -mb-[1px]'
                     : 'text-gray-600 hover:text-gray-900'
                 }`}
               >
                 Shared with
+                {tabCount(tabCounts.sharedWith)}
               </button>
-              {planName !== 'starter' && (currentUser?.role === 2 || currentUser?.role === '2' || currentUser?.role === 4 || currentUser?.role === '4' || planName === 'intermediate' || planName === 'professional' || currentUser?.is_internal) && (
+              {showExternalTab && (
+                <button
+                  onClick={() => setActiveTab('external')}
+                  className={`flex-1 sm:flex-none px-1.5 min-[400px]:px-3 sm:px-6 py-3 text-xs sm:text-sm font-medium transition-colors relative whitespace-nowrap text-center inline-flex items-center justify-center gap-1 sm:gap-1.5 ${
+                    activeTab === 'external'
+                      ? 'text-[#6C60FF] border-b-2 border-[#6C60FF] -mb-[1px]'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  External
+                  {tabCount(tabCounts.external)}
+                </button>
+              )}
+              {showPropertiesTab && (
                 <button
                   onClick={() => setActiveTab('properties')}
-                  className={`flex-1 sm:flex-none px-3 sm:px-6 py-3 text-xs sm:text-sm font-medium transition-colors relative whitespace-nowrap text-center ${
+                  className={`flex-1 sm:flex-none px-1.5 min-[400px]:px-3 sm:px-6 py-3 text-xs sm:text-sm font-medium transition-colors relative whitespace-nowrap text-center inline-flex items-center justify-center gap-1 sm:gap-1.5 ${
                     activeTab === 'properties'
                       ? 'text-[#6C60FF] border-b-2 border-[#6C60FF] -mb-[1px]'
                       : 'text-gray-600 hover:text-gray-900'
                   }`}
                 >
                   Properties
+                  {tabCount(tabCounts.properties)}
                 </button>
               )}
             </div>
@@ -1552,9 +1645,12 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                   </Button>
                 </>
               )}
+              {activeTab === 'external' && hasPropertyTableRole && (
+                <span className="text-sm text-gray-600">{externalCountLabel}</span>
+              )}
               {activeTab === 'properties' && (currentUser?.role === 2 || currentUser?.role === '2' || currentUser?.role === 4 || currentUser?.role === '4') && (
                 <>
-                  <span className="text-sm text-gray-600">{properties.length} properties</span>
+                  <span className="text-sm text-gray-600">{countLabel(tabProperties.length, 'property', 'properties')}</span>
                   <Button
                     ref={getUrlButtonRef}
                     onClick={() => setShowPublishLandingPagesModal(true)}
@@ -1577,8 +1673,8 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
           </div>
         </div>
 
-        {/* Personal Account Invite Link Card */}
-        {activeTab === 'properties' && (
+        {/* Personal Account Invite Link Card (it signs up external accounts, so the External tab shows it too) */}
+        {isPropertyListTab && (
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 px-4 py-3 mb-4 sm:mb-6">
             {isLoadingPersonalInviteLink ? (
               <div className="flex items-center gap-2 text-xs text-gray-400 py-1">
@@ -1721,7 +1817,7 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
           <div className="px-3 sm:px-4 md:px-6 py-3 sm:py-4 border-b border-gray-200">
             <div className="flex items-center justify-between">
               <h3 className="text-xs sm:text-sm md:text-base font-medium text-gray-900">All Users</h3>
-              <span className="text-[10px] sm:text-xs md:text-sm text-gray-500">{filteredUsers.length} of {totalUsers} users</span>
+              <span className="text-[12px] sm:text-xs md:text-sm text-gray-500">{filteredUsers.length} of {countLabel(totalUsers, 'user')}</span>
             </div>
           </div>
 
@@ -1780,12 +1876,15 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                             {user.profile_image ? (
                               <AvatarImage src={user.profile_image} alt={user.name} />
                             ) : null}
-                            <AvatarFallback className="text-sm bg-purple-100 text-purple-600">
+                            <AvatarFallback
+                              className="text-sm text-white"
+                              style={{ backgroundColor: userDisplayUtils.getUserDisplayColor(user) }}
+                            >
                               {generateInitials(user.name || user.email || 'User')}
                             </AvatarFallback>
                           </Avatar>
                           <div className="ml-3">
-                            <div className="text-sm font-medium text-gray-900">{user.name}</div>
+                            <div className="text-sm font-medium text-gray-900">{getRowDisplayName(user)}</div>
                             {user.property?.name && (
                               <div className="text-xs text-gray-500 flex items-center gap-1 mt-0.5">
                                 <Home className="h-3 w-3" />
@@ -1821,7 +1920,9 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                         {getTimeAgo(user.last_active_at)}
                       </td>
                       <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {formatDate(user.created_at)}
+                        {displayStatus === 'pending'
+                          ? <span title={`Invited ${formatDate(user.created_at)}`}>—</span>
+                          : formatDate(user.created_at)}
                       </td>
                       <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-right text-sm font-medium bg-white">
                         <DropdownMenu>
@@ -1835,6 +1936,15 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                               <Edit className="w-4 h-4 mr-2" />
                               Edit User
                             </DropdownMenuItem>
+                            {canResendInvite(user) && (
+                              <DropdownMenuItem
+                                onClick={() => handleResendInvite(user)}
+                                disabled={resendingInviteKey === inviteKey(user)}
+                              >
+                                <Send className="w-4 h-4 mr-2" />
+                                {resendingInviteKey === inviteKey(user) ? 'Sending…' : 'Resend invite'}
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               onClick={() => handleDeactivateUser(user)}
                               className="text-orange-600"
@@ -1899,14 +2009,17 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                             {user.profile_image ? (
                               <AvatarImage src={user.profile_image} alt={user.name} />
                             ) : null}
-                            <AvatarFallback className="text-xs bg-purple-100 text-purple-600">
+                            <AvatarFallback
+                              className="text-xs text-white"
+                              style={{ backgroundColor: userDisplayUtils.getUserDisplayColor(user) }}
+                            >
                               {generateInitials(user.name || user.email || 'User')}
                             </AvatarFallback>
                           </Avatar>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1">
-                              <h4 className="text-sm font-medium text-gray-900 truncate">{user.name}</h4>
-                              <Badge className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${getStatusColor(displayStatus)}`}>
+                              <h4 className="text-sm font-medium text-gray-900 truncate">{getRowDisplayName(user)}</h4>
+                              <Badge className={`text-[12px] font-medium px-1.5 py-0.5 rounded ${getStatusColor(displayStatus)}`}>
                                 {displayStatus.toUpperCase()}
                               </Badge>
                             </div>
@@ -1921,23 +2034,23 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                                 Campaign: {user.memory.title}
                               </p>
                             )}
-                            <p className="text-xs text-gray-500 truncate mb-2">{user.email}</p>
+                            <p className="text-xs text-gray-500 truncate mb-2">{user.name ? user.email : null}</p>
                             <div className="flex flex-wrap items-center gap-2">
-                              <Badge className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${getRoleColor(displayRole)} flex items-center gap-1`}>
+                              <Badge className={`text-[12px] font-medium px-1.5 py-0.5 rounded border ${getRoleColor(displayRole)} flex items-center gap-1`}>
                                 {getRoleIcon(displayRole)}
                                 {displayRoleName}
                               </Badge>
-                              <span className="text-[10px] text-gray-500">
+                              <span className="text-[12px] text-gray-500">
                                 {user.memory_count || 0} created • {user.shared_memory_count || 0} shared
                               </span>
                             </div>
                             <div className="flex items-center gap-3 mt-1.5">
-                              <span className="text-[10px] text-gray-500">
+                              <span className="text-[12px] text-gray-500">
                                 Active: {getTimeAgo(user.last_active_at)}
                               </span>
-                              <span className="text-[10px] text-gray-400">•</span>
-                              <span className="text-[10px] text-gray-500">
-                                Joined: {formatDate(user.created_at)}
+                              <span className="text-[12px] text-gray-400">•</span>
+                              <span className="text-[12px] text-gray-500">
+                                {getDisplayStatus(user.status) === 'pending' ? 'Invited' : 'Joined'}: {formatDate(user.created_at)}
                               </span>
                             </div>
                           </div>
@@ -1953,6 +2066,16 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                               <Edit className="w-3.5 h-3.5 mr-2" />
                               Edit User
                             </DropdownMenuItem>
+                            {canResendInvite(user) && (
+                              <DropdownMenuItem
+                                onClick={() => handleResendInvite(user)}
+                                disabled={resendingInviteKey === inviteKey(user)}
+                                className="text-xs"
+                              >
+                                <Send className="w-3.5 h-3.5 mr-2" />
+                                {resendingInviteKey === inviteKey(user) ? 'Sending…' : 'Resend invite'}
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               onClick={() => handleDeactivateUser(user)}
                               className="text-orange-600 text-xs"
@@ -1991,7 +2114,7 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
             <div className="px-3 sm:px-4 md:px-6 py-3 sm:py-4 border-b border-gray-200">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs sm:text-sm md:text-base font-medium text-gray-900">Shared With Me</h3>
-                <span className="text-[10px] sm:text-xs md:text-sm text-gray-500">{sharedMemories.length} campaigns</span>
+                <span className="text-[12px] sm:text-xs md:text-sm text-gray-500">{countLabel(sharedMemories.length, 'campaign')}</span>
               </div>
             </div>
 
@@ -2137,14 +2260,14 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                         <div className="mb-2">
                           <div className="flex items-center gap-2 mb-1">
                             <h4 className="text-sm font-medium text-gray-900">{memory.memory_title || 'Untitled'}</h4>
-                            <Badge className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                            <Badge className={`text-[12px] font-medium px-1.5 py-0.5 rounded ${
                               displayStatus === 'active' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
                             }`}>
                               {displayStatus.toUpperCase()}
                             </Badge>
                           </div>
                           <div className="flex items-center gap-2 mt-2">
-                            <Badge className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${
+                            <Badge className={`text-[12px] font-medium px-1.5 py-0.5 rounded border ${
                               displayRole.toLowerCase() === 'admin'
                                 ? 'bg-red-100 text-red-800 border-red-200'
                                 : displayRole.toLowerCase() === 'contributor'
@@ -2181,8 +2304,8 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
           </div>
         )}
 
-        {/* Properties Table - only visible for users with role 2 or 4 */}
-        {activeTab === 'properties' && (currentUser?.role === 2 || currentUser?.role === '2' || currentUser?.role === 4 || currentUser?.role === '4') && (
+        {/* Properties / External Table - only visible for users with role 2 or 4 */}
+        {isPropertyListTab && (currentUser?.role === 2 || currentUser?.role === '2' || currentUser?.role === 4 || currentUser?.role === '4') && (
           <>
             {/* Search and Filters */}
             <div className="bg-white rounded-lg shadow-sm border border-gray-200 px-3 sm:px-4 md:px-6 py-3 sm:py-4 mb-4 sm:mb-6">
@@ -2259,26 +2382,33 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                      {properties.length === 0 ? (
+                      {tabProperties.length === 0 ? (
                         <tr>
                           <td colSpan={10} className="px-3 sm:px-6 py-12 text-center">
-                            <p className="text-gray-600 mb-4">No properties found</p>
-                            <Button
-                              onClick={() => setShowCreatePropertyModal(true)}
-                              className="bg-[#6C60FF] hover:bg-[#5A4FE5] text-white"
-                            >
-                              Create Your First Property
-                            </Button>
+                            {activeTab === 'external' ? (
+                              <p className="text-gray-600">No external accounts yet</p>
+                            ) : (
+                              <>
+                                <p className="text-gray-600 mb-4">No properties found</p>
+                                <Button
+                                  onClick={() => setShowCreatePropertyModal(true)}
+                                  className="bg-[#6C60FF] hover:bg-[#5A4FE5] text-white"
+                                >
+                                  Create Your First Property
+                                </Button>
+                              </>
+                            )}
                           </td>
                         </tr>
                       ) : (
-                        properties.map((property) => (
+                        tabProperties.map((property) => (
                       <tr key={property.id} className="hover:bg-gray-50">
                         <td className="px-3 sm:px-6 py-4 whitespace-nowrap">
                           <div className="flex items-center">
                             <div className="h-10 w-10 flex-shrink-0 rounded-md overflow-hidden bg-gray-100 flex items-center justify-center">
-                              {property.image ? (
-                                <img src={property.image} alt={property.name} className="h-full w-full object-cover" />
+                              {/* The property's image, else (External rows) the external account's logo, else the shield. */}
+                              {propertyRowAvatar(property.apiRow ?? property) ? (
+                                <img src={propertyRowAvatar(property.apiRow ?? property)!} alt={property.name} className="h-full w-full object-cover" />
                               ) : (
                                 <Shield className="h-5 w-5 text-purple-600" />
                               )}
@@ -2340,15 +2470,15 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                           </div>
                         </td>
                         <td className="px-3 sm:px-6 py-4 whitespace-nowrap">
-                          {property.propertyType ? (
+                          {propertyTypeLabel(property.apiRow) ? (
                             <Badge
-                              className={`text-xs px-2.5 py-1 font-medium border-0 capitalize ${
-                                String(property.propertyType).toLowerCase() === 'internal'
+                              className={`text-xs px-2.5 py-1 font-medium border-0 ${
+                                propertyTypeLabel(property.apiRow) === 'Internal'
                                   ? 'bg-blue-100 text-blue-800'
                                   : 'bg-purple-100 text-purple-800'
                               }`}
                             >
-                              {property.propertyType}
+                              {propertyTypeLabel(property.apiRow)}
                             </Badge>
                           ) : (
                             <span className="text-sm text-gray-400">—</span>
@@ -2383,23 +2513,9 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                         </td>
                         <td className="px-3 sm:px-6 py-4 whitespace-nowrap">
                           <Badge
-                            className={`text-xs px-2.5 py-1 font-medium border-0 ${
-                              String(property.status).toLowerCase() === 'active'
-                                ? 'bg-green-100 text-green-800'
-                                : String(property.status).toLowerCase() === 'inactive'
-                                ? 'bg-red-100 text-red-800'
-                                : String(property.status).toLowerCase() === 'pending_payment'
-                                ? 'bg-orange-100 text-orange-800'
-                                : String(property.status) === '1'
-                                ? 'bg-blue-100 text-blue-800'
-                                : 'bg-gray-100 text-gray-800'
-                            }`}
+                            className={`text-xs px-2.5 py-1 font-medium border-0 ${BADGE_TONE_CLASS[propertyStatusBadge(property.apiRow).tone]}`}
                           >
-                            {String(property.status).toLowerCase() === 'pending_payment'
-                              ? 'Pending Payment'
-                              : String(property.status) === '1'
-                              ? 'Internal'
-                              : property.status}
+                            {propertyStatusBadge(property.apiRow).label}
                           </Badge>
                         </td>
                         <td className="px-3 sm:px-6 py-4 whitespace-nowrap text-sm text-gray-500">
@@ -2422,16 +2538,18 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                                   Complete Payment
                                 </DropdownMenuItem>
                               )}
-                              <DropdownMenuItem
-                                onClick={() => {
-                                  setPropertyToEdit(property);
-                                  setShowCreatePropertyModal(true);
-                                }}
-                                className="cursor-pointer hover:bg-gray-100 rounded px-3 py-2 flex items-center"
-                              >
-                                <Edit className="mr-2 h-4 w-4" />
-                                Edit Property
-                              </DropdownMenuItem>
+                              {canEditProperty(property.apiRow, currentUser) && (
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    setPropertyToEdit(property);
+                                    setShowCreatePropertyModal(true);
+                                  }}
+                                  className="cursor-pointer hover:bg-gray-100 rounded px-3 py-2 flex items-center"
+                                >
+                                  <Edit className="mr-2 h-4 w-4" />
+                                  Edit Property
+                                </DropdownMenuItem>
+                              )}
                               <DropdownMenuItem
                                 onClick={() => {
                                   console.log('Manage Users for property:', property.id);
@@ -2448,29 +2566,44 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                                 Manage Users
                               </DropdownMenuItem>
                               <DropdownMenuItem
+                                onClick={() => onViewStoreelReport?.(property.id, property.name, activeTab === 'external' ? 'external' : 'properties')}
+                                className="cursor-pointer hover:bg-gray-100 rounded px-3 py-2 flex items-center"
+                              >
+                                <TrendingUp className="mr-2 h-4 w-4" />
+                                Leads Report
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                disabled={propertyRowActions(property.apiRow).view.disabled}
                                 onClick={() => handleViewProperty(property)}
                                 className="cursor-pointer hover:bg-gray-100 rounded px-3 py-2 flex items-center"
                               >
                                 <Eye className="mr-2 h-4 w-4" />
                                 View Property
+                                {propertyRowActions(property.apiRow).view.note && (
+                                  <span className="ml-auto pl-3 text-xs text-gray-500">{propertyRowActions(property.apiRow).view.note}</span>
+                                )}
                               </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => handleUpdatePropertyStatus(property)}
-                                className="cursor-pointer hover:bg-red-50 text-red-600 rounded px-3 py-2 flex items-center"
-                              >
-                                <Ban className="mr-2 h-4 w-4" />
-                                {property.status ? 'Deactivate' : 'Activate'}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => {
-                                  setPropertyToDelete(property);
-                                  setShowDeletePropertyModal(true);
-                                }}
-                                className="cursor-pointer hover:bg-red-50 text-red-600 rounded px-3 py-2 flex items-center"
-                              >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                Delete Property
-                              </DropdownMenuItem>
+                              {propertyRowActions(property.apiRow).toggle && (
+                                <DropdownMenuItem
+                                  onClick={() => handleUpdatePropertyStatus(property, propertyRowActions(property.apiRow).toggle!.nextActive)}
+                                  className="cursor-pointer hover:bg-red-50 text-red-600 rounded px-3 py-2 flex items-center"
+                                >
+                                  <Ban className="mr-2 h-4 w-4" />
+                                  {propertyRowActions(property.apiRow).toggle!.label}
+                                </DropdownMenuItem>
+                              )}
+                              {propertyRowActions(property.apiRow).canDelete && (
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    setPropertyToDelete(property);
+                                    setShowDeletePropertyModal(true);
+                                  }}
+                                  className="cursor-pointer hover:bg-red-50 text-red-600 rounded px-3 py-2 flex items-center"
+                                >
+                                  <Trash2 className="mr-2 h-4 w-4" />
+                                  Delete Property
+                                </DropdownMenuItem>
+                              )}
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </td>
@@ -2483,25 +2616,31 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
 
                 {/* Mobile Card View */}
                 <div className="lg:hidden">
-                  {properties.length === 0 ? (
+                  {tabProperties.length === 0 ? (
                     <div className="p-8 text-center">
-                      <p className="text-gray-600 mb-4">No properties found</p>
-                      <Button
-                        onClick={() => setShowCreatePropertyModal(true)}
-                        className="bg-[#6C60FF] hover:bg-[#5A4FE5] text-white"
-                      >
-                        Create Your First Property
-                      </Button>
+                      {activeTab === 'external' ? (
+                        <p className="text-gray-600">No external accounts yet</p>
+                      ) : (
+                        <>
+                          <p className="text-gray-600 mb-4">No properties found</p>
+                          <Button
+                            onClick={() => setShowCreatePropertyModal(true)}
+                            className="bg-[#6C60FF] hover:bg-[#5A4FE5] text-white"
+                          >
+                            Create Your First Property
+                          </Button>
+                        </>
+                      )}
                     </div>
                   ) : (
                     <div className="divide-y divide-gray-200">
-                      {properties.map((property) => (
+                      {tabProperties.map((property) => (
                   <div key={property.id} className="p-3 hover:bg-gray-50">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-2.5 flex-1 min-w-0">
                         <div className="h-12 w-12 flex-shrink-0 rounded-md overflow-hidden bg-gray-100 flex items-center justify-center">
-                          {property.image ? (
-                            <img src={property.image} alt={property.name} className="h-full w-full object-cover" />
+                          {propertyRowAvatar(property.apiRow ?? property) ? (
+                            <img src={propertyRowAvatar(property.apiRow ?? property)!} alt={property.name} className="h-full w-full object-cover" />
                           ) : (
                             <Shield className="h-6 w-6 text-purple-600" />
                           )}
@@ -2511,13 +2650,9 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                             <h4 className="text-sm font-medium text-gray-900">{property.name}</h4>
                             <span className="text-xs text-gray-500">{property.code}</span>
                             <Badge
-                              className={`text-[10px] px-1.5 py-0.5 font-medium border-0 ${
-                                property.status
-                                  ? 'bg-green-100 text-green-800'
-                                  : 'bg-red-100 text-red-800'
-                              }`}
+                              className={`text-[12px] px-1.5 py-0.5 font-medium border-0 ${BADGE_TONE_CLASS[propertyStatusBadge(property.apiRow).tone]}`}
                             >
-                              {property.status ? 'Active' : 'Inactive'}
+                              {propertyStatusBadge(property.apiRow).label}
                             </Badge>
                           </div>
                           <div className="flex items-center text-xs text-gray-600 mb-2">
@@ -2534,7 +2669,7 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                                   {property.users.map((user, idx) => (
                                     <Avatar key={idx} className="h-5 w-5 -ml-1 first:ml-0 border border-white">
                                       {user.image && <AvatarImage src={user.image} alt={user.name} />}
-                                      <AvatarFallback className="text-[10px] bg-purple-100 text-purple-600 font-semibold">
+                                      <AvatarFallback className="text-[12px] bg-purple-100 text-purple-600 font-semibold">
                                         {user.name || 'U'}
                                       </AvatarFallback>
                                     </Avatar>
@@ -2553,7 +2688,7 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                               property.labels.map((label: any, idx: number) => (
                                 <Badge
                                   key={idx}
-                                  className="text-[10px] px-1.5 py-0.5 bg-yellow-100 text-yellow-800 border-0"
+                                  className="text-[12px] px-1.5 py-0.5 bg-yellow-100 text-yellow-800 border-0"
                                 >
                                   {label.name}
                                 </Badge>
@@ -2561,15 +2696,15 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                             ) : (
                               <span className="text-xs text-gray-400">No labels</span>
                             )}
-                            {property.propertyType && (
+                            {propertyTypeLabel(property.apiRow) && (
                               <Badge
-                                className={`text-[10px] px-1.5 py-0.5 font-medium border-0 capitalize ${
-                                  String(property.propertyType).toLowerCase() === 'internal'
+                                className={`text-[12px] px-1.5 py-0.5 font-medium border-0 ${
+                                  propertyTypeLabel(property.apiRow) === 'Internal'
                                     ? 'bg-blue-100 text-blue-800'
                                     : 'bg-purple-100 text-purple-800'
                                 }`}
                               >
-                                {property.propertyType}
+                                {propertyTypeLabel(property.apiRow)}
                               </Badge>
                             )}
                           </div>
@@ -2612,16 +2747,18 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="bg-white border border-gray-200 shadow-lg rounded-md p-1 min-w-[180px]">
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setPropertyToEdit(property);
-                              setShowCreatePropertyModal(true);
-                            }}
-                            className="cursor-pointer hover:bg-gray-100 rounded px-3 py-2 flex items-center"
-                          >
-                            <Edit className="mr-2 h-4 w-4" />
-                            Edit Property
-                          </DropdownMenuItem>
+                          {canEditProperty(property.apiRow, currentUser) && (
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setPropertyToEdit(property);
+                                setShowCreatePropertyModal(true);
+                              }}
+                              className="cursor-pointer hover:bg-gray-100 rounded px-3 py-2 flex items-center"
+                            >
+                              <Edit className="mr-2 h-4 w-4" />
+                              Edit Property
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuItem
                             onClick={() => {
                               console.log('Manage Users for property:', property.id);
@@ -2638,29 +2775,44 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
                             Manage Users
                           </DropdownMenuItem>
                           <DropdownMenuItem
+                            onClick={() => onViewStoreelReport?.(property.id, property.name, activeTab === 'external' ? 'external' : 'properties')}
+                            className="cursor-pointer hover:bg-gray-100 rounded px-3 py-2 flex items-center"
+                          >
+                            <TrendingUp className="mr-2 h-4 w-4" />
+                            Leads Report
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={propertyRowActions(property.apiRow).view.disabled}
                             onClick={() => handleViewProperty(property)}
                             className="cursor-pointer hover:bg-gray-100 rounded px-3 py-2 flex items-center"
                           >
                             <Eye className="mr-2 h-4 w-4" />
                             View Property
+                            {propertyRowActions(property.apiRow).view.note && (
+                              <span className="ml-auto pl-3 text-xs text-gray-500">{propertyRowActions(property.apiRow).view.note}</span>
+                            )}
                           </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => handleUpdatePropertyStatus(property)}
-                            className="cursor-pointer hover:bg-red-50 text-red-600 rounded px-3 py-2 flex items-center"
-                          >
-                            <Ban className="mr-2 h-4 w-4" />
-                            {property.status ? 'Deactivate' : 'Activate'}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setPropertyToDelete(property);
-                              setShowDeletePropertyModal(true);
-                            }}
-                            className="cursor-pointer hover:bg-red-50 text-red-600 rounded px-3 py-2 flex items-center"
-                          >
-                            <Trash2 className="mr-2 h-4 w-4" />
-                            Delete Property
-                          </DropdownMenuItem>
+                          {propertyRowActions(property.apiRow).toggle && (
+                            <DropdownMenuItem
+                              onClick={() => handleUpdatePropertyStatus(property, propertyRowActions(property.apiRow).toggle!.nextActive)}
+                              className="cursor-pointer hover:bg-red-50 text-red-600 rounded px-3 py-2 flex items-center"
+                            >
+                              <Ban className="mr-2 h-4 w-4" />
+                              {propertyRowActions(property.apiRow).toggle!.label}
+                            </DropdownMenuItem>
+                          )}
+                          {propertyRowActions(property.apiRow).canDelete && (
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setPropertyToDelete(property);
+                                setShowDeletePropertyModal(true);
+                              }}
+                              className="cursor-pointer hover:bg-red-50 text-red-600 rounded px-3 py-2 flex items-center"
+                            >
+                              <Trash2 className="mr-2 h-4 w-4" />
+                              Delete Property
+                            </DropdownMenuItem>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                       </div>
@@ -2674,69 +2826,9 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
           </>
         )}
 
-        {/* Leads Tab */}
-        {activeTab === 'leads' && (
-          <LeadsTab
-            selectedLead={selectedLead}
-            onLeadSelect={(lead) => { setSelectedLead(lead); if (lead) { setSelectedGroupId(null); setSelectedConversation(null); } }}
-            selectedGroupId={selectedGroupId}
-            onGroupSelect={(id) => { setSelectedGroupId(id); if (id) { setSelectedLead(null); setSelectedConversation(null); } }}
-            selectedConversationId={selectedConversation?.lead_id ?? null}
-            onConversationSelect={(conv) => { setSelectedConversation(conv); if (conv) { setSelectedLead(null); setSelectedGroupId(null); } }}
-            refreshTrigger={leadsRefreshTrigger}
-            compact={isPanelOpen}
-            onLeadsRefreshed={(leads) => {
-              if (selectedLead) {
-                const updated = leads.find((l) => l.id === selectedLead.id);
-                if (updated) setSelectedLead(updated);
-              }
-            }}
-            onFilterChange={setLeadsStatusFilter}
-            onCommentaryJump={(lead, target) => {
-              setSelectedLead(lead);
-              setCommentaryTarget(target);
-            }}
-          />
-        )}
       </div>{/* closes w-full sm:px-3 */}
       </div>{/* closes py-2 padding */}
-      </div>{/* closes LEFT panel */}
-
-      {/* RIGHT: lead profile panel */}
-      {isPanelOpen && (
-        <div className="fixed inset-0 z-[60] bg-white flex flex-col sm:static sm:inset-auto sm:z-auto sm:w-[30%] sm:border-l sm:border-gray-200 sm:sticky sm:top-0 sm:h-screen sm:overflow-hidden">
-          {selectedLead ? (
-            <LeadDetailDrawer
-              lead={selectedLead}
-              open={true}
-              highlightTarget={commentaryTarget}
-              onTargetHandled={() => setCommentaryTarget(null)}
-              onClose={() => {
-                setSelectedLead(null);
-                setCommentaryTarget(null);
-                setLeadsRefreshTrigger((t) => t + 1);
-                window.dispatchEvent(new CustomEvent('leads-unread-count-refresh'));
-              }}
-              onRefreshLead={async () => {
-                setLeadsRefreshTrigger((t) => t + 1);
-              }}
-              isArchived={leadsStatusFilter === 'archived'}
-            />
-          ) : selectedGroupId ? (
-            <GroupDetailDrawer
-              groupId={selectedGroupId}
-              open={true}
-              onClose={() => setSelectedGroupId(null)}
-            />
-          ) : (
-            <ConversationDrawer
-              conversation={selectedConversation}
-              open={true}
-              onClose={() => setSelectedConversation(null)}
-            />
-          )}
-        </div>
-      )}
+      </div>{/* closes page content */}
 
       {/* Modals — inside flex root so JSX has single root */}
       {/* Invite to Memory Modal */}
@@ -2821,45 +2913,48 @@ export default function UsersPage({ openConversationLeadId, onConversationOpened
       />
 
       {/* Delete Property Confirmation Modal */}
-      {showDeletePropertyModal && propertyToDelete && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full">
-            <div className="flex items-start gap-4">
-              <div className="flex-shrink-0">
-                <div className="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center">
-                  <Trash2 className="w-6 h-6 text-red-600" />
-                </div>
-              </div>
-              <div className="flex-1">
-                <h3 className="text-lg font-semibold text-gray-900 mb-2">Delete Property</h3>
-                <p className="text-sm text-gray-600 mb-4">
-                  Are you sure you want to delete <span className="font-semibold">{propertyToDelete.name}</span>?
-                  This action cannot be undone and will remove all associated data.
-                </p>
-                <div className="flex gap-3 justify-end">
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setShowDeletePropertyModal(false);
-                      setPropertyToDelete(null);
-                    }}
-                    disabled={isDeletingProperty}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    onClick={handleDeleteProperty}
-                    disabled={isDeletingProperty}
-                    className="bg-red-600 hover:bg-red-700 text-white"
-                  >
-                    {isDeletingProperty ? 'Deleting...' : 'Delete'}
-                  </Button>
-                </div>
+      <AlertDialog
+        open={showDeletePropertyModal && !!propertyToDelete}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingProperty) {
+            setShowDeletePropertyModal(false);
+            setPropertyToDelete(null);
+          }
+        }}
+      >
+        <AlertDialogContent className="bg-white max-w-[calc(100%-2rem)] sm:max-w-md">
+          <div className="flex items-start gap-4">
+            <div className="flex-shrink-0">
+              <div className="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center">
+                <Trash2 className="w-6 h-6 text-red-600" />
               </div>
             </div>
+            <div className="flex-1">
+              <AlertDialogHeader className="text-left">
+                <AlertDialogTitle className="text-lg font-semibold text-gray-900">
+                  Delete {propertyToDelete?.name || 'property'}?
+                </AlertDialogTitle>
+                <AlertDialogDescription className="text-sm text-gray-600">
+                  {deletePropertyMessage(propertyToDelete?.apiRow ?? { name: propertyToDelete?.name })}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter className="mt-4 gap-3">
+                <AlertDialogCancel disabled={isDeletingProperty}>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleDeleteProperty();
+                  }}
+                  disabled={isDeletingProperty}
+                  className="bg-red-600 hover:bg-red-700 text-white"
+                >
+                  {isDeletingProperty ? 'Deleting...' : 'Delete'}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </div>
           </div>
-        </div>
-      )}
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Publish Landing Pages Modal */}
       <PublishLandingPagesModal

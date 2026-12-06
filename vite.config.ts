@@ -19,6 +19,9 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const PHP_BACKEND = env.PHP_BACKEND_URL || 'https://restapi-stasht.wd-projects.online';
   const API_BASE    = `${PHP_BACKEND}/api/react`;
+  // One build time per build: stamped into the bundle (__APP_BUILD_TIME__) and written to dist/version.json, so an
+  // open window can tell a newer build has been deployed (components/AppUpdatePrompt.tsx).
+  const BUILD_TIME  = new Date().toISOString();
 
   return {
   plugins: [
@@ -37,6 +40,10 @@ export default defineConfig(({ mode }) => {
         scope: '/',
         start_url: '/',
         id: '/',
+        // Links to Studio (e.g. the lead email's "Open conversation" → /leads?lead=N) open in the installed app
+        // (Chrome/Edge desktop) and reuse its open window without reloading it — utils/appLaunch.ts routes to the lead.
+        launch_handler: { client_mode: ['focus-existing', 'auto'] },
+        handle_links: 'preferred',
         icons: [
           {
             src: 'pwa-icon-192.png',
@@ -69,27 +76,33 @@ export default defineConfig(({ mode }) => {
         globPatterns: ['**/*.{css,html,svg,png,woff2}'],
         maximumFileSizeToCacheInBytes: 1 * 1024 * 1024,
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/api/, /^\/s\//],
+        // /q/<code>: printed QR codes, answered by the server (nginx → the web API's redirect), never by the cached SPA.
+        navigateFallbackDenylist: [/^\/api/, /^\/s\//, /^\/q\//, /^\/widget-embed\.html/],
+        globIgnores: ['**/widget-embed.html'],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/stasht-data\.s3\.us-east-2\.amazonaws\.com\/.*/i,
             handler: 'CacheFirst',
             options: {
-              cacheName: 's3-media-cache-v2',
-              fetchOptions: {
-                mode: 'cors',
-                credentials: 'omit',
-              },
+              cacheName: 's3-media-cache-v3',
               expiration: {
                 maxEntries: 100,
                 maxAgeSeconds: 60 * 60 * 24 * 7
               },
-              cacheableResponse: { statuses: [200] }
+              cacheableResponse: { statuses: [0, 200] }
             }
           }
         ]
       }
     }),
+    {
+      // dist/version.json: { buildTime } — must be served uncached (see components/AppUpdatePrompt.tsx).
+      name: 'stasht-version-json',
+      apply: 'build',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ buildTime: BUILD_TIME }) });
+      },
+    },
     {
       name: 'share-link-og-handler',
       configureServer(server) {
@@ -142,6 +155,11 @@ export default defineConfig(({ mode }) => {
       }
     }
   ],
+  // Stamped into every build so the profile menu can show which build a user is
+  // actually running — no manual bump needed, it's always the real build time.
+  define: {
+    __APP_BUILD_TIME__: JSON.stringify(BUILD_TIME),
+  },
   esbuild: {
     logOverride: { 'this-is-undefined-in-esm': 'silent' },
   },
@@ -153,7 +171,7 @@ export default defineConfig(({ mode }) => {
   build: {
     outDir: 'dist',
     sourcemap: false,
-    minify: false,
+    minify: 'esbuild',
     chunkSizeWarningLimit: 10000,
     rollupOptions: {
       maxParallelFileOps: 1,
@@ -175,6 +193,10 @@ export default defineConfig(({ mode }) => {
           }
           if (id.includes('node_modules/jszip')) {
             return 'vendor-jszip';
+          }
+          // HEIC → JPEG decoder (~3 MB, utils/uploadFiles): its own chunk, loaded only when a HEIC photo is picked.
+          if (id.includes('node_modules/heic-to')) {
+            return 'vendor-heic';
           }
           if (id.includes('node_modules')) {
             return 'vendor-misc';
@@ -204,7 +226,10 @@ export default defineConfig(({ mode }) => {
     strictPort: true
   },
   server: mode === 'development' ? {
-    port: 5173,
+    // 5173 is the port registered with Google OAuth / the admin-portal SSO
+    // handoff; PORT lets a harness/tooling run a second instance elsewhere
+    // (OTP login works on any port).
+    port: Number(process.env.PORT) || 5173,
     strictPort: true,
     proxy: {
       '/api': {

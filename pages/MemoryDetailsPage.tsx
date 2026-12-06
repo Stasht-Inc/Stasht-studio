@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Helmet } from 'react-helmet-async';
-import { ArrowLeft, Calendar, MapPin, Eye, EyeOff, Heart, Edit, Globe, ImageIcon, Clock, MessageSquare, BarChart3, Users, Activity, X, Save, Link, Mail, Copy, Twitter, Facebook, CheckCircle, Shield, UserX, FileText, Plus, Upload, SortAsc, SortDesc, Trash2, Sparkles, UserCircle, Zap, Pointer, Package, QrCode, Download, Lock, Share2, Linkedin, Code, Send, MoreVertical, Camera, ChevronLeft, ChevronRight, Search, FolderOpen, Type, Play, Pause, HardDrive, Video, Tag, Star, TrendingUp, Mic, Phone, BookOpen, ArrowRight, ExternalLink, ShoppingCart, Gift } from "lucide-react";
+import { ArrowLeft, Calendar, MapPin, Eye, EyeOff, Heart, Edit, Globe, ImageIcon, Clock, MessageSquare, BarChart3, Users, Activity, X, Save, Link, Mail, Copy, Twitter, Facebook, CheckCircle, Shield, UserX, FileText, Plus, Upload, SortAsc, SortDesc, ListOrdered, Trash2, Sparkles, UserCircle, Zap, Pointer, Package, QrCode, Download, Lock, Share2, Grid2x2, Grid3x3, Linkedin, Code, Send, MoreVertical, Camera, ChevronLeft, ChevronRight, Search, FolderOpen, Type, Play, Pause, HardDrive, Video, Tag, Star, TrendingUp, Mic, Phone, BookOpen, ArrowRight, ExternalLink, ShoppingCart, Gift } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { useProperty } from "../contexts/PropertyContext";
 import WeeklyEngCard from "../imports/WeeklyEngCard";
@@ -12,18 +12,28 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
 import { ImageWithFallback } from "../components/figma/ImageWithFallback";
+import CampaignCover from "../components/ui/CampaignCover";
+import { campaignCover } from "../utils/campaignCover";
+import { ArrowUpDown, Clapperboard } from "lucide-react"; // Media panel sort button (Chris 20 Nov 2026); Clapperboard: "+" → Video (P5)
+import { formatStoredSize, momentInsertAtStart, readMediaColumns, saveMediaColumns, type MediaColumns, mediaInTimelineOrder, nextMediaSort, planMediaDrop, type MediaSortBy } from "../utils/campaignMoments";
+import { campaignMomentsAPI } from "../services/campaignMomentsAPI";
 import { toast } from "sonner";
 import { mockPosts } from "../data/mockPosts";
 import { getMemoryDetails } from "../data/memoryData";
-import { getCategoryColorHex, getCategoryIcon, formatDate, sanitizeAiCreatorText } from "../utils/memoryUtils";
+import { getCategoryColorHex, getCategoryIcon, formatDate, sanitizeAiCreatorText, isCarCampaign } from "../utils/memoryUtils";
+import { displayWebsite } from "../utils/displayUrl";
+import { pullTouchApplies } from "../utils/pullToRefresh";
+import { carOwnerAuthor, inventoryItemIsReadOnly, inventoryOwnerAuthor, isCarPhotoId, mediaItemIsReadOnly } from "../utils/salespersonLanding";
 import { getCategoryColor } from "../constants/mediaConstants";
+import { categoryTextColor } from "../utils/categoryColorManager";
 import { triggerMemoryCountsRefresh } from '../hooks/useMemoryCounts';
+import { localDateISO } from "../utils/localDate";
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
-import { dashboardAPI, tokenUtils, apiRequest, getApiBaseUrl, userUtils } from "../utils/authUtils";
+import { dashboardAPI, tokenUtils, apiRequest, getApiBaseUrl, userUtils, clearApiCache } from "../utils/authUtils";
 import { EditMediaItemPopover } from "../components/EditMediaItemPopover";
 import mediaAPI from "../services/mediaAPI";
 import { aiCreditsAPI } from "../services/aiCreditsAPI";
-import PostCard from "../components/PostCard";
+import PostCard, { getPostPermissions } from "../components/PostCard";
 import ShopifyProductCard from "../components/ShopifyProductCard";
 import { sanitizeRichText } from "../utils/shopifyProduct";
 import MemoryCard from "../components/MemoryCard";
@@ -57,17 +67,53 @@ import MemorySelectionDialog from "../components/MemorySelectionDialog";
 import MemoryDetailsMediaItem from "../components/MemoryDetailsMediaItem";
 import { ImageViewer } from "../components/ImageViewer";
 import { AddMomentModal } from "../components/AddMomentModal";
+import VideoMomentDialog, { type VideoMomentValue } from "../components/storeel/VideoMomentDialog";
 import { DocuSignSendModal } from "../components/DocuSignSendModal";
 import { DocuSignEnvelopesSection } from "../components/DocuSignEnvelopesSection";
+import { DOCUSIGN_ENABLED } from "../constants/features.ts";
 import { PdfThumbnail } from "../components/PdfThumbnail";
 import { VoiceToTextModal } from "../components/VoiceToTextModal";
+import { AiCreatorWidgetDialog, CtaWidgetDialog, HtmlWidgetDialog, QuoteWidgetDialog, YoutubeWidgetDialog } from "../components/widgets/WidgetEditorDialogs";
+import { CTA_DEFAULT_BORDER_RADIUS, CTA_DEFAULT_BUTTON_COLOR, CTA_DEFAULT_BUTTON_WIDTH, CTA_DEFAULT_FONT_SIZE, CTA_DEFAULT_ICON_SIZE, CTA_DEFAULT_TEXT_COLOR, CTA_ICONS, CTA_REQUEST_MOMENT_ICON, ctaIsValidUrl, ctaNormalizeUrl, type CtaMode } from "../components/widgets/ctaWidget";
 import ShopifyProductPicker, { ShopifyProduct } from "../components/ShopifyProductPicker";
 import { CameraInterface } from "../components/CameraInterface";
 import { PurchaseCreditsModal } from "../components/PurchaseCreditsModal";
 import { InsufficientCreditsModal } from "../components/InsufficientCreditsModal";
+import { guestName } from '../utils/guestAuthor';
 import RequestMomentModal from "../components/RequestMomentModal";
+import CatalogRefreshBanner from "../components/CatalogRefreshBanner";
+import { catalogueAPI, type CatalogueItemDetail } from "../services/catalogueAPI";
+import { shopifyItemsAPI, SHOPIFY_PRODUCT_MARKER } from "../services/shopifyItemsAPI";
+import { clearAlvinContext, clearAlvinPageItem, openAlvin, setAlvinPageItem, useAlvinCreates } from "../components/alvin/useAlvinEnabled";
+import { productsAPI, type ProductDetail } from "../services/productsAPI";
+import { cleanSpecRows, priceLine, productPageCover, productPageDescription, productPageIdOf, productPageLinks, productPageNotes, productPageMedia, productPagePills, productPageSpecs, productPhotoName, productPhotosShown, productSpecSummary } from "../utils/products";
+import { ProductBuyButton, ProductPageActions, ProductPageDetails, useProductPageControls } from "../components/products/ProductPageControls";
 import Cropper from 'react-easy-crop';
 import { mapLimit } from "../utils/requestLimit";
+import CreateMemory from "../components/CreateMemory";
+import { seedFromMemory } from "../components/storeel/lib/storeelFlow";
+import PublishedLinkPanel from "../components/campaign/PublishedLinkPanel";
+import CampaignPublishing from "../components/storeel/CampaignPublishing";
+import { PublishChoiceProvider } from "../components/storeel/PublishChoice";
+import { PRIVATE_SAVED_TOAST, switchNeedsRepublish } from "../components/storeel/lib/publishing";
+import { campaignCanOpenStepper, publishedRole, type StepperOpensAt } from "../components/storeel/lib/publishing";
+import { campaignPageInventory } from "../components/storeel/campaignPageInventory";
+import { campaignModerationOf, moderationTabVisible } from "../components/storeel/lib/moderation";
+import LiveQrPopover from "../components/qr-codes/LiveQrPopover";
+import { LIVE_QR_LABELS, liveQrButtonShown, withCampaignModeration } from "../utils/liveQr";
+import ProductCardButton from "../components/ProductCardButton";
+import { isInCardProductButton, productButtonsByPost } from "../utils/productCardButton";
+import { enquireColorMap, enquirePostMap } from "../utils/productEnquiry";
+import { isProductPost, splitProductCaption } from "../utils/productMoment";
+import { ProductEnquireButton } from "../components/ProductMomentParts";
+import { AddWidgetMenu, ADD_WIDGET_PANEL, addWidgetOptions, type AddWidgetKind } from "../components/widgets/AddWidgetChooser";
+import { previewCardButtons, previewWidgetsFrom, takeWidgetIntent } from "../components/storeel/lib/storeelWidgets";
+import { isPinnedCta, isTimelineCta } from "../utils/timelineWidgets";
+import { addSlotAfter, applyInsertPlace, collaboratorAddWidgetOptions, slotWidgetRanks, type InsertPlace, type SlotWidget } from "../utils/timelineAddSlots";
+import { applyWidgetMove, widgetMoveTarget } from "../utils/widgetMove";
+import { categoryDisplayName } from "../utils/products";
+import { darkenStatusBar } from "../utils/darkStatusBar";
+import { canUseHandlePicker, convertHeicToJpeg, coverVideoTooLongMessage, ensureInMemory, HEIC_CONVERT_FAILED, IMAGE_ACCEPT, isHeicFile, isImageFile, isVideoFile, MEDIA_ACCEPT, PHOTO_READ_FAILED, pickFiles, prepareImageForUpload, readVideoDuration, UploadFileError } from "../utils/uploadFiles";
 const samanthaAvatar = 'https://images.unsplash.com/photo-1494790108755-2616b612b5bc?w=100&h=100&fit=crop';
 
 // Helper: convert S3 URL to proxied path so auth headers work and canvas doesn't get tainted
@@ -250,19 +296,15 @@ interface MemoryDetailsProps {
   setAiProcessing?: (value: any) => void;
   onNavigate?: (page: string) => void;
   onMemorySelect?: (memoryId: string) => void;
+  /** A product page (`product:<id>`, Chris 17 Nov 2026): show another product's page in place of this one (Duplicate's copy). */
+  onOpenProduct?: (productId: number) => void;
   initialProperties?: { id: number; name: string; image?: string | null }[];
 }
 
 // ── Call to Action (CTA) widget helpers ──────────────────────────────────────
 // Shape stored in widget_data: { title, buttonText, buttonLink, buttonColor, textColor, icon, iconSize, mode }
-//
-// `mode` distinguishes the two things a CTA can be:
-//   'link'           — the normal CTA: the button opens buttonLink
-//   'request_moment' — "Share Request a Moment": the button opens the photo/caption
-//                      submission form on the published page. It has no URL, so the
-//                      link field is hidden and its icon is fixed to Upload.
-// Stored as widget_type 'cta' either way, so the API needs no new widget type.
-export type CtaMode = 'link' | 'request_moment';
+// `mode`: see CtaMode (components/widgets/ctaWidget.ts — shared with Create Storeel, Deepak 24 Nov 2026).
+export type { CtaMode };
 
 type CtaWidget = {
   id: string;
@@ -281,54 +323,23 @@ type CtaWidget = {
   // "Share Request a Moment" only: keep this button pinned after the current last
   // post/item in its timeline, instead of the fixed spot it was inserted at.
   pinToBottom?: boolean;
+  // A Website Catalogue product's own "View on website" button: drawn inside the moment card it follows, not as a
+  // card of its own (Chris, 8 Nov 2026; utils/productCardButton). The owner's sidebar entry (Edit / Duplicate / Delete) stays.
+  inCard?: boolean;
+  // Such a button's colours as the web API works them out (Chris 21 Nov 2026, R2-2: the product's / brand colour, not
+  // purple). Drawn with these; the button editor keeps showing what the widget itself holds.
+  cardColor?: string | null;
+  cardTextColor?: string | null;
   widget_order: number;
   createdAt: number;
 };
 
-// Fixed icon set offered for CTA buttons (key must match the imported lucide component)
-const CTA_ICONS: Record<string, React.ComponentType<{ style?: React.CSSProperties; className?: string }>> = {
-  ArrowRight, ExternalLink, Link, ShoppingCart, Phone, Mail, Calendar, Download, Play, Heart, Star, Gift, MapPin, Send, Upload,
-};
-// Upload is registered above but kept out of the picker: it is the fixed icon for
-// "Share Request a Moment", whose icon is not user-selectable.
-const CTA_ICON_KEYS = Object.keys(CTA_ICONS).filter((k) => k !== 'Upload');
-// The icon a "Share Request a Moment" button always uses.
-const CTA_REQUEST_MOMENT_ICON = 'Upload';
-const CTA_DEFAULT_BUTTON_COLOR = '#6C60FF';
-const CTA_DEFAULT_TEXT_COLOR = '#FFFFFF';
-const CTA_DEFAULT_ICON_SIZE = 18;
-const CTA_DEFAULT_FONT_SIZE = 16;
-const CTA_DEFAULT_BUTTON_WIDTH = 0; // 0 = full width (fills card); otherwise fixed width in px
-const CTA_DEFAULT_BORDER_RADIUS = 12; // button corner radius in px (rounded by default)
+// The CTA icons, defaults and URL helpers live in components/widgets/ctaWidget.ts (shared with Create Storeel).
 
 // Nav/sidebar label for a CTA, so a request-moment button is not called
 // "Call to Action" in the timeline.
 function ctaSidebarTitle(widget: { title?: string | null; mode?: CtaMode }): string {
   return widget.title || (widget.mode === 'request_moment' ? 'Share Request a Moment' : 'Call to Action');
-}
-
-// Heading for the CTA modal, which serves both CTA kinds.
-function ctaModalNoun(isRequestMoment: boolean, isEditing: boolean): string {
-  const noun = isRequestMoment ? 'Share Request a Moment' : 'Call to Action';
-  return `${isEditing ? 'Edit' : 'Add'} ${noun}`;
-}
-
-// Ensure the URL has a scheme so the anchor navigates to an absolute address
-function ctaNormalizeUrl(url: string): string {
-  const u = (url || '').trim();
-  if (!u) return '';
-  return /^https?:\/\//i.test(u) ? u : `https://${u}`;
-}
-// Valid only if it parses as an http(s) URL (scheme optional in input; we prepend https://)
-function ctaIsValidUrl(url: string): boolean {
-  const u = (url || '').trim();
-  if (!u) return false;
-  try {
-    const parsed = new URL(ctaNormalizeUrl(u));
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !!parsed.hostname && parsed.hostname.includes('.');
-  } catch {
-    return false;
-  }
 }
 
 // A linked memory that is actually a car listing (lm.is_car) carries make/model/year/price/
@@ -344,14 +355,46 @@ function carLinkedMemoryTags(lm: any): string[] {
   return tags;
 }
 
+// Move up / Move down rows for a widget's ⋮ menu (Deepak 24 Nov 2026, batch b P2): the moments' chevrons and words, in
+// the widget menus' row style; each shows only where the widget can go that way (none on the first / last item).
+function WidgetMoveRows({ onMoveUp, onMoveDown }: { onMoveUp?: () => void; onMoveDown?: () => void }) {
+  const row = 'flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors';
+  return (
+    <>
+      {onMoveUp && (
+        <PopoverClose asChild>
+          <div role="menuitem" data-testid="widget-move-up" className={row} onClick={(e) => { e.stopPropagation(); onMoveUp(); }}>
+            <ChevronLeft className="w-4 h-4 rotate-90 text-[#6C60FF]" strokeWidth={3} /><span className="text-sm text-gray-700">Move up</span>
+          </div>
+        </PopoverClose>
+      )}
+      {onMoveDown && (
+        <PopoverClose asChild>
+          <div role="menuitem" data-testid="widget-move-down" className={row} onClick={(e) => { e.stopPropagation(); onMoveDown(); }}>
+            <ChevronRight className="w-4 h-4 rotate-90 text-[#6C60FF]" strokeWidth={3} /><span className="text-sm text-gray-700">Move down</span>
+          </div>
+        </PopoverClose>
+      )}
+    </>
+  );
+}
+
 // Presentational CTA card used in every content panel (owner / shared / mobile).
 // Pass onEdit/onDelete (e.g. on mobile, where there's no sidebar) to show a three-dot menu.
-function CTAWidgetCard({ widget, cardRef, isActive, onEdit, onDelete, memoryId, onRequestMoment }: {
+function CTAWidgetCard({ widget, cardRef, isActive, onEdit, onDelete, onMoveUp, onMoveDown, onDuplicate, memoryId, onRequestMoment }: {
   widget: CtaWidget;
   cardRef?: (el: HTMLDivElement | null) => void;
+  /** It is the timeline's active item (scrolled into the active band, or its nav entry picked). Marked (data-active)
+   *  only: the card never draws a purple outline (Chris 30 Nov 2026, "again with this purple outline when you add a
+   *  button": a just-added Button lands in the active band; 22 Nov the same ring came off the in-card product button). */
   isActive?: boolean;
   onEdit?: () => void;
   onDelete?: () => void;
+  /** Move up / Move down (Deepak 24 Nov 2026): given only where the widget can go that way. */
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  /** Duplicate, as the desktop list's menu has it (the phone card's menu, Deepak 24 Nov 2026). */
+  onDuplicate?: () => void;
   memoryId?: string | null;
   // Supplied only where the submission form exists (the shared/collaborator view).
   // Where it is absent — the owner view — the button explains itself instead,
@@ -380,9 +423,10 @@ function CTAWidgetCard({ widget, cardRef, isActive, onEdit, onDelete, memoryId, 
     <div
       ref={cardRef}
       data-cta-widget-id={widget.id}
-      className={`relative rounded-2xl bg-white p-6 flex flex-col items-center text-center gap-4 ${isActive ? 'border-2 border-[#6C60FF]' : 'border border-gray-100'}`}
+      data-active={isActive ? 'true' : undefined}
+      className="relative rounded-2xl bg-white p-6 flex flex-col items-center text-center gap-4 border border-gray-100"
     >
-      {(onEdit || onDelete) && (
+      {(onEdit || onDelete || onMoveUp || onMoveDown) && (
         <div className="absolute top-2 right-2 z-10">
           <Popover>
             <PopoverTrigger asChild>
@@ -395,6 +439,14 @@ function CTAWidgetCard({ widget, cardRef, isActive, onEdit, onDelete, memoryId, 
                 <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors" onClick={(e) => { e.stopPropagation(); onEdit(); }}>
                   <Edit className="w-4 h-4 text-[#6C60FF]" /><span className="text-sm text-gray-700">Edit</span>
                 </div>
+              )}
+              <WidgetMoveRows onMoveUp={onMoveUp} onMoveDown={onMoveDown} />
+              {onDuplicate && (
+                <PopoverClose asChild>
+                  <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors" onClick={(e) => { e.stopPropagation(); onDuplicate(); }}>
+                    <Copy className="w-4 h-4 text-[#6C60FF]" /><span className="text-sm text-gray-700">Duplicate</span>
+                  </div>
+                </PopoverClose>
               )}
               {onDelete && (
                 <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors" onClick={(e) => { e.stopPropagation(); onDelete(); }}>
@@ -441,11 +493,14 @@ function CTAWidgetCard({ widget, cardRef, isActive, onEdit, onDelete, memoryId, 
 // Shopify product card (widget_type 'product'). widget_data holds a synced snapshot
 // { product_id, title, price, currency, image, description, handle, shop_domain, product_url }.
 // "Buy Now" routes the viewer to the Shopify product page. onDelete shows a remove control.
-function ProductWidgetCard({ widget, cardRef, isActive, onDelete, memoryId }: {
+function ProductWidgetCard({ widget, cardRef, isActive, onDelete, onMoveUp, onMoveDown, memoryId }: {
   widget: any;
   cardRef?: (el: HTMLDivElement | null) => void;
   isActive?: boolean;
   onDelete?: () => void;
+  /** Move up / Move down (Deepak 24 Nov 2026): with either, the remove button becomes a ⋮ menu holding them and Delete. */
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   memoryId?: string | null;
 }) {
   const productUrl = widget.product_url
@@ -458,7 +513,25 @@ function ProductWidgetCard({ widget, cardRef, isActive, onDelete, memoryId }: {
   };
   return (
     <div ref={cardRef} data-product-widget-id={widget.id} className={`relative rounded-2xl bg-white overflow-hidden ${isActive ? 'border-2 border-[#6C60FF]' : 'border border-gray-100'}`}>
-      {onDelete && (
+      {(onMoveUp || onMoveDown) ? (
+        <div className="absolute top-2 right-2 z-10">
+          <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" aria-label="Product actions" onClick={(e) => e.stopPropagation()} className="w-8 h-8 rounded-full bg-white/90 shadow flex items-center justify-center hover:bg-white">
+                <MoreVertical className="w-5 h-5 text-[#6C60FF]" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent side="bottom" align="end" className="w-44 p-1 rounded-lg shadow-lg border border-gray-200 bg-white" sideOffset={4}>
+              <WidgetMoveRows onMoveUp={onMoveUp} onMoveDown={onMoveDown} />
+              {onDelete && (
+                <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors" onClick={(e) => { e.stopPropagation(); onDelete(); }}>
+                  <Trash2 className="w-4 h-4 text-red-500" /><span className="text-sm text-red-500">Delete</span>
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
+        </div>
+      ) : onDelete && (
         <div className="absolute top-2 right-2 z-10">
           <button onClick={(e) => { e.stopPropagation(); onDelete(); }} className="w-8 h-8 rounded-full bg-white/90 shadow flex items-center justify-center hover:bg-white">
             <Trash2 className="w-4 h-4 text-red-500" />
@@ -586,7 +659,7 @@ function TimelinePostCard({ post, subImages, memoryData, onImageClick }: {
             <MapPin className="w-4 h-4 flex-shrink-0" />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block', minWidth: 0 }}>{post.location || '-'}</span>
           </div>
-          {postDate && (
+          {postDate && !isCarCampaign(memoryData) && (
             <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
               <Calendar className="w-4 h-4 flex-shrink-0" />
               <span className="whitespace-nowrap">{new Date(postDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
@@ -613,8 +686,10 @@ function TimelinePostCard({ post, subImages, memoryData, onImageClick }: {
 }
 
 // SharedPostCard — used by the shared-with view (raw API data format)
-function SharedPostCard({ post, index, memoryData, onImageClick, onCommentClick, onUpdateItem, onDeletePost, onRefresh }: {
+function SharedPostCard({ post, index, memoryData, onImageClick, onCommentClick, onUpdateItem, onDeletePost, onRefresh, cardButton }: {
   post: any; index: number; memoryData: any;
+  /** A product's "View on website" button, inside the card under its details (Chris, 8 Nov 2026). */
+  cardButton?: React.ReactNode;
   onImageClick: (post: any, index: number) => void;
   onCommentClick?: (post: any, index: number) => void;
   onUpdateItem?: (id: string, updates: any) => void;
@@ -734,7 +809,7 @@ function SharedPostCard({ post, index, memoryData, onImageClick, onCommentClick,
                   thumbnail: cur?.src || '',
                   image: cur?.src || '',
                   type: 'image',
-                  size: post.file_size || post.size || '0',
+                  size: formatStoredSize(post.file_size || post.size),
                   date: post.capture_date || post.uploaded_at || '',
                   location: typeof post.location === 'string' ? { displayName: post.location } : post.location,
                   author: { name: post.user?.name || '', avatar: post.user?.profile_image || '', id: post.user?.id?.toString() },
@@ -766,10 +841,11 @@ function SharedPostCard({ post, index, memoryData, onImageClick, onCommentClick,
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2 flex-1">
             <div className="h-[30px] w-[30px] rounded-full overflow-hidden shrink-0 flex items-center justify-center bg-gradient-to-br from-[#6C60FF] to-purple-600 text-white text-sm font-medium relative">
-              {(post.user?.profile_image || memoryData?.user?.profile_image) && <img src={post.user?.profile_image || memoryData?.user?.profile_image} className="absolute inset-0 w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />}
-              <span>{(post.user?.name || memoryData?.user?.name)?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}</span>
+              {/* A visitor's moment (uploaded_name): their name and initials, never the owner's photo (Deepak 25 Nov 2026). */}
+              {!guestName(post) && (post.user?.profile_image || memoryData?.user?.profile_image) && <img src={post.user?.profile_image || memoryData?.user?.profile_image} className="absolute inset-0 w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />}
+              <span>{(guestName(post) || post.user?.name || memoryData?.user?.name)?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}</span>
             </div>
-            <p className="text-base font-medium text-gray-900">{post.user?.name || memoryData?.user?.name}</p>
+            <p className="text-base font-medium text-gray-900">{guestName(post) || post.user?.name || memoryData?.user?.name}</p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             {post.comments_count != null && <button onClick={(e) => { e.stopPropagation(); onCommentClick?.(post, index); }} className="flex items-center gap-1.5 text-base text-gray-600 hover:text-[#6C60FF] transition-colors"><MessageSquare className="w-5 h-5" /><span>{post.comments_count}</span></button>}
@@ -854,7 +930,7 @@ function SharedPostCard({ post, index, memoryData, onImageClick, onCommentClick,
         </div>
         <div className="flex items-center mb-2" style={{ color: '#6A7282', fontSize: '14px', lineHeight: '20px' }}>
           <div className="flex items-center gap-1.5 flex-1 min-w-0 overflow-hidden"><MapPin className="w-4 h-4 flex-shrink-0" /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block', minWidth: 0 }}>{post.location || '-'}</span></div>
-          {(post.uploaded_at || post.capture_date) && <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto"><Calendar className="w-4 h-4 flex-shrink-0" /><span className="whitespace-nowrap">{new Date(post.uploaded_at || post.capture_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></div>}
+          {(post.uploaded_at || post.capture_date) && !isCarCampaign(memoryData) && <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto"><Calendar className="w-4 h-4 flex-shrink-0" /><span className="whitespace-nowrap">{new Date(post.uploaded_at || post.capture_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></div>}
         </div>
         {post.title && <p className="font-medium mb-2" style={{ color: '#364153', fontSize: '16px', lineHeight: '24px' }}>{post.title}</p>}
         {isEditingCaption ? (
@@ -874,12 +950,13 @@ function SharedPostCard({ post, index, memoryData, onImageClick, onCommentClick,
         ) : (
           hasCaption && !isCaptionHidden && <p className="whitespace-pre-line" style={{ color: '#364153', fontSize: '16px', lineHeight: '24px', letterSpacing: '-0.15px' }}>{currentCaption}</p>
         )}
+        {cardButton}
       </div>
     </div>
   );
 }
 
-export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = false, categories = [], onRefresh, onRefreshMedia, shouldOpenAddMoments, setShouldOpenAddMoments, shouldOpenEdit, setShouldOpenEdit, shouldOpenAIResults, setShouldOpenAIResults, shouldOpenComments, setShouldOpenComments, commentId, shouldOpenImageModal, setShouldOpenImageModal, imageId, shouldOpenModerationTab, setShouldOpenModerationTab, shouldOpenCollaboratorsTab, setShouldOpenCollaboratorsTab, aiProcessingData, setAiProcessing, onNavigate, onMemorySelect, initialProperties = [] }: MemoryDetailsProps) {
+export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = false, categories = [], onRefresh, onRefreshMedia, shouldOpenAddMoments, setShouldOpenAddMoments, shouldOpenEdit, setShouldOpenEdit, shouldOpenAIResults, setShouldOpenAIResults, shouldOpenComments, setShouldOpenComments, commentId, shouldOpenImageModal, setShouldOpenImageModal, imageId, shouldOpenModerationTab, setShouldOpenModerationTab, shouldOpenCollaboratorsTab, setShouldOpenCollaboratorsTab, aiProcessingData, setAiProcessing, onNavigate, onMemorySelect, onOpenProduct, initialProperties = [] }: MemoryDetailsProps) {
   console.log('🔔 MemoryDetailsPage props:', {
     memoryId,
     memoryIdType: typeof memoryId,
@@ -957,14 +1034,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     return Array.from(tags);
   }, [apiMemoryData]);
   const postIdFromUrl = urlParams.get('post_id');
-  const [isEditPopoverOpen, setIsEditPopoverOpen] = useState(false);
+  // Edit = the Storeel flow on this campaign (Chris, 4 Nov 2026, points 8-9; v2: 1 Campaign · 2 Send, Done comes back
+  // here). false = closed.
+  // The Storeel stepper on this campaign: 'campaign' = Edit (step 1), 'send' = the Send button (the Send card).
+  const [storeelFlow, setStoreelFlow] = useState<false | StepperOpensAt>(false);
   const [updatedPosts, setUpdatedPosts] = useState<{[key: string]: string}>({});
   const [updatedCommentCounts, setUpdatedCommentCounts] = useState<{[key: string]: number}>({});
   const [deletedPosts, setDeletedPosts] = useState<Set<string>>(new Set());
-  const [apiLabels, setApiLabels] = useState<any[]>([]);
-  // Reveals a free-text input so the user can add a new label even when predefined labels exist
-  const [showCustomLabelInput, setShowCustomLabelInput] = useState(false);
-  const [apiCategories, setApiCategories] = useState<any[]>([]);
   const [localMemoryUpdates, setLocalMemoryUpdates] = useState<any>(null);
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishProgress, setPublishProgress] = useState(0);
@@ -976,11 +1052,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const [isMobileCoverPublishOpen, setIsMobileCoverPublishOpen] = useState(false);
   const [isHeaderShrunk, setIsHeaderShrunk] = useState(false);
   const [mobileHeaderMode, setMobileHeaderMode] = useState<'hidden' | 'expanded' | 'compact'>('hidden');
+  // The campaign's live QR code (Chris, 25 Nov 2026): the top bar's QR Code popover (a bottom sheet on phones).
+  const [liveQrOpen, setLiveQrOpen] = useState(false);
+  // Phone top bar (Back · Edit Cover · ⋯ · Send) pinned once the cover's top has scrolled past the top (Chris, 9 Nov 2026).
+  const [phoneBarPinned, setPhoneBarPinned] = useState(false);
+  const mobileScrollSyncRef = useRef<(() => void) | null>(null);
   const mobileCoverRef = useRef<HTMLDivElement>(null);
   const mobileInfoRef = useRef<HTMLDivElement>(null);
-  const [isSharePopoverOpen, setIsSharePopoverOpen] = useState(false);
-  const [isQRPopoverOpen, setIsQRPopoverOpen] = useState(false);
-  const shareMenuRef = useRef<HTMLDivElement>(null);
+  // The published box's share menu, QR and share message live in components/campaign/PublishedLinkPanel.tsx.
 
   // Timeline scroll-sync state and refs (PublishedMemoryPage pattern)
   const [activeMemoryIndex, setActiveMemoryIndex] = useState(0);
@@ -1041,11 +1120,20 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       if (!res.success) {
         toast.error(res.message || 'Failed to reorder');
         setCombinedTimeline(prevOrder);
+      } else {
+        // A reorder is an edit: the campaign is "recent" on the Dashboard again (Chris, 19 Nov 2026, point 18).
+        dashboardAPI.markMemoryVisited(String(memoryId)).catch(() => {});
       }
     } catch {
       toast.error('Failed to reorder');
       setCombinedTimeline(prevOrder);
     }
+  }, [memoryId]);
+  // Opening the campaign page makes it the most recent in the Dashboard's Latest Campaigns ("Last Visited": now) —
+  // Chris, 19 Nov 2026, point 18. Best effort; the API only moves the owner's own campaign.
+  useEffect(() => {
+    if (!memoryId) return;
+    dashboardAPI.markMemoryVisited(String(memoryId)).catch(() => {});
   }, [memoryId]);
   const [isHeaderImageScrolled, setIsHeaderImageScrolled] = useState(false);
   const memoryCardRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -1088,6 +1176,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     description?: string;
     specs?: Array<{ label: string; value: string }>;
     disableDescriptionEdit?: boolean;
+    positionOverride?: { current: number; total: number };
   }>({
     isOpen: false,
     src: '',
@@ -1106,17 +1195,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     parentImageIsFeatured: false
   });
 
-  const [editData, setEditData] = useState({
-    title: "",
-    category: "",
-    label: "",
-    date: "",
-    endDate: "",
-    location: "",
-    tags: [] as string[]
-  });
-  const [editStoryTagInput, setEditStoryTagInput] = useState("");
-  const [showEndDate, setShowEndDate] = useState(false);
   const [isAddCollaboratorOpen, setIsAddCollaboratorOpen] = useState(false);
   const [isAddPersonToLibraryOpen, setIsAddPersonToLibraryOpen] = useState(false);
   const [isAiScanActive, setIsAiScanActive] = useState(false);
@@ -1170,6 +1248,37 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   // Raw /cars/{id} response — read by handleTimelineImageView to build the description
   // and spec grid shown in the image viewer's sidebar for a car's photos.
   const [carDetailData, setCarDetailData] = useState<any>(null);
+  // The main account's car shown to its salesperson (utils/salespersonLanding): look and share only, so its
+  // photos get no select / edit / delete (those would act on the main account's inventory).
+  const carDetailReadOnly = isCarDetail && inventoryItemIsReadOnly(carDetailData, user);
+
+  // Website Catalogue product: memoryId arrives as `catalog_item:<id>` (MemoriesPage product card,
+  // or an item in the sidebar's Website Catalogue box). Rendered exactly like a car detail —
+  // read-only, each photo its own post, no dates — from catalogueAPI.getItem instead of /cars/{id}.
+  // A Shopify product (`shopify_product:<id>`, ticket wdy2xh1320) is the same page from shopifyItemsAPI.getItem —
+  // same item shape — so it counts as a catalogue item detail and gets every behaviour keyed on it.
+  const CATALOG_ITEM_MARKER = 'catalog_item:';
+  const isShopifyProductDetail = typeof memoryId === 'string' && memoryId.startsWith(SHOPIFY_PRODUCT_MARKER);
+  // A product from the Products page (`product:<id>`, Chris 17 Nov 2026: "replicate [the Serpa car details] UI"): the
+  // same page again, for every source (manual, website, Shopify) and status, read from GET /products/{id}. It counts as
+  // a catalogue item detail, so every catalogue treatment below applies; the owner's Edit / ⋯ and the product's status,
+  // source, tags, links and details are added where this page shows such things (utils/products productPage*).
+  const productPageProductId = productPageIdOf(memoryId);
+  const isProductPage = productPageProductId !== null;
+  const isCatalogItemDetail = isProductPage || isShopifyProductDetail || (typeof memoryId === 'string' && memoryId.startsWith(CATALOG_ITEM_MARKER));
+  const catalogItemId = isProductPage
+    ? productPageProductId
+    : isCatalogItemDetail
+    ? Number(memoryId.slice((isShopifyProductDetail ? SHOPIFY_PRODUCT_MARKER : CATALOG_ITEM_MARKER).length))
+    : null;
+  // The product behind a `product:<id>` page (null on every other page).
+  const [productDetail, setProductDetail] = useState<ProductDetail | null>(null);
+  // "Show photos" off (Chris 17 Nov 2026): no photo area — no timeline, no media column; the details take the width.
+  const productPhotosHidden = isProductPage && productDetail !== null && !productPhotosShown(productDetail);
+  // The item detail — read by handleTimelineImageView for the viewer's description and details grid.
+  const [catalogItemData, setCatalogItemData] = useState<CatalogueItemDetail | null>(null);
+  // Cars and catalogue products share every read-only page treatment below.
+  const isInventoryDetail = isCarDetail || isCatalogItemDetail;
 
   // Compute actual memory ID directly - always use memoryId prop if available, otherwise fallback to API data
   const actualMemoryId = memoryId || apiMemoryData?.id?.toString();
@@ -1493,6 +1602,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const [isCoverPhotoSelectionMode, setIsCoverPhotoSelectionMode] = useState(false);
   const [isAddMomentSelectionMode, setIsAddMomentSelectionMode] = useState(false);
   const [selectedMediaLibraryImagesForMoment, setSelectedMediaLibraryImagesForMoment] = useState<any[]>([]);
+  // The full-screen viewer's own Add a Moment (Chris, 19 Nov 2026, point 17) uses the same library picker; its picks
+  // go only to that modal (the page's closed Add a Moment would otherwise take them too).
+  const [viewerLibraryImages, setViewerLibraryImages] = useState<any[]>([]);
+  const libraryForViewerRef = useRef(false);
 
   // Delete progress state
   const [isDeletingItems, setIsDeletingItems] = useState(false);
@@ -1527,6 +1640,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     || apiMemoryData?.created_by?.toString();
   const currentUserId = (user as any)?.external_user_id?.toString() || user?.id?.toString();
   const isOwner = memoryOwnerId === currentUserId;
+  // Alvin v2: Alvin may create things here (Media panel "Alvin AI" button, + menu item); off → the old AI tools.
+  const alvinCreates = useAlvinCreates();
 
   console.log('=== OWNER CHECK ===');
   console.log('Memory Owner ID:', memoryOwnerId);
@@ -1538,75 +1653,20 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   // - Role 3 or 4: Never show
   // - Role 2: Only show if owner AND moderation_enabled preference is true (AND preference is loaded)
   // - Other roles: Show if owner (don't check moderation_enabled preference)
-  const shouldShowModeration = useMemo(() => {
-    // Use role from localStorage (same as ProfileSettingsPage)
-    const userRole = userRoleFromLocalStorage;
-
-    console.log('=== MODERATION TAB VISIBILITY CALCULATION ===');
-    console.log('Is Owner:', isOwner);
-    console.log('User Role (from localStorage):', userRole, 'Type:', typeof userRole);
-    console.log('Moderation Enabled (from state):', moderationEnabled);
-    console.log('Is Moderation Preference Loaded:', isModerationPreferenceLoaded);
-
-    // Never show for roles 3 or 4
-    if ([3, '3', 4, '4'].includes(userRole)) {
-      console.log('✋ Role is 3 or 4 - HIDE moderation tab');
-      console.log('=== END MODERATION TAB VISIBILITY ===');
-      return false;
-    }
-
-    // For role 2: Check moderation_enabled preference (only show after preference is loaded)
-    if (userRole === 2 || userRole === '2') {
-      console.log('🎯 Role is 2 - Check moderation preference from API');
-      console.log('  - isOwner:', isOwner);
-      console.log('  - moderationEnabled:', moderationEnabled);
-      console.log('  - isModerationPreferenceLoaded:', isModerationPreferenceLoaded);
-
-      // Don't show the tab until we've loaded the preference from API
-      if (!isModerationPreferenceLoaded) {
-        console.log('⏳ Preference not loaded yet - HIDE moderation tab temporarily');
-        console.log('=== END MODERATION TAB VISIBILITY ===');
-        return false;
-      }
-
-      const result = isOwner && moderationEnabled;
-      console.log('  - Result (isOwner && moderationEnabled):', result);
-      console.log(result ? '✅ SHOW moderation tab' : '❌ HIDE moderation tab');
-      console.log('=== END MODERATION TAB VISIBILITY ===');
-      return result;
-    }
-
-    // For other roles (1, etc.): Only check if owner
-    const result = isOwner;
-    console.log('🔹 Role is', userRole, '- Only check owner status');
-    console.log('Result (isOwner):', result);
-    console.log(result ? '✅ SHOW moderation tab' : '❌ HIDE moderation tab');
-    console.log('=== END MODERATION TAB VISIBILITY ===');
-    return result;
-  }, [isOwner, moderationEnabled, userRoleFromLocalStorage, isModerationPreferenceLoaded]);
+  // Chris, 7 Nov 2026 (point 12): role 2 follows the CAMPAIGN's moderation (its own value, else the account's).
+  const campaignModeration = campaignModerationOf(apiMemoryData);
+  // Review M1: items still waiting keep the tab, even with moderation now off.
+  const pendingForTab = [...(Array.isArray(apiMemoryData?.posts) ? apiMemoryData.posts : []), ...(Array.isArray(apiMemoryData?.widgets) ? apiMemoryData.widgets : [])]
+    .filter((x: any) => x && (x.admin_approval === 0 || x.admin_approval === '0')).length;
+  const shouldShowModeration = useMemo(() => moderationTabVisible({
+    role: userRoleFromLocalStorage, isOwner, loaded: isModerationPreferenceLoaded, campaign: campaignModeration, account: moderationEnabled, pending: pendingForTab,
+  }), [isOwner, moderationEnabled, userRoleFromLocalStorage, isModerationPreferenceLoaded, campaignModeration, pendingForTab]);
 
   // Log whenever shouldShowModeration changes
   useEffect(() => {
     console.log('🔔 [COMPUTED VALUE] shouldShowModeration changed to:', shouldShowModeration);
   }, [shouldShowModeration]);
 
-
-  // Close share menu when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (shareMenuRef.current && !shareMenuRef.current.contains(event.target as Node)) {
-        setIsSharePopoverOpen(false);
-      }
-    };
-
-    if (isSharePopoverOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-    }
-
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [isSharePopoverOpen]);
 
   // Close timeline share menu when clicking outside
   useEffect(() => {
@@ -1637,6 +1697,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         const coverEl = mobileCoverRef.current;
         const infoEl = mobileInfoRef.current;
         if (coverEl) {
+          setPhoneBarPinned(coverEl.getBoundingClientRect().top < 0);
           const coverBottom = coverEl.getBoundingClientRect().bottom;
           if (coverBottom > 60) {
             setMobileHeaderMode('hidden');
@@ -1655,11 +1716,24 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     };
 
     window.addEventListener('scroll', handleScroll);
+    // Also on resize / rotation and once mounted (a restored scroll position), not only on the next scroll (review M3).
+    window.addEventListener('resize', handleScroll);
+    window.addEventListener('orientationchange', handleScroll);
+    mobileScrollSyncRef.current = handleScroll;
+    handleScroll();
 
     return () => {
       window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleScroll);
+      window.removeEventListener('orientationchange', handleScroll);
+      mobileScrollSyncRef.current = null;
     };
   }, []);
+  // The cover appears once the campaign has loaded (and again on the Timeline tab): re-read where it is.
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => mobileScrollSyncRef.current?.());
+    return () => window.cancelAnimationFrame(id);
+  }, [apiMemoryData, activeTab]);
 
   // Fetch existing memories when component mounts for "Add to Memory" modal
   useEffect(() => {
@@ -1800,6 +1874,24 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     console.log('❌ User is not a collaborator');
     return null;
   }, [user, apiMemoryData]);
+
+  // Phones (Chris, 26 Nov 2026, point 7: "Why is this not all black on top?"): while this page is open on a phone, black
+  // behind the status bar — theme-color + page background (utils/darkStatusBar.ts) — so the dark cover runs to the very
+  // top like the app; put back on leaving / widening. Not the shared (contributor / viewer) layout: a light search bar
+  // sits above its cover.
+  const darkTopShared = forceSharedView || currentUserRole === 'contributor' || currentUserRole === 'viewer' || currentUserRole === 'edit' || currentUserRole === 'view';
+  useEffect(() => {
+    if (darkTopShared || typeof window === 'undefined' || !window.matchMedia) return;
+    const phone = window.matchMedia('(max-width: 767px)');
+    let restore: (() => void) | null = null;
+    const apply = () => {
+      if (phone.matches && !restore) restore = darkenStatusBar(document);
+      else if (!phone.matches && restore) { restore(); restore = null; }
+    };
+    apply();
+    phone.addEventListener?.('change', apply);
+    return () => { phone.removeEventListener?.('change', apply); restore?.(); };
+  }, [darkTopShared]);
 
   // Log currentUserRole whenever it changes
   useEffect(() => {
@@ -1980,17 +2072,31 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   
   // Media item deletion state
   const [showDeleteItemDialog, setShowDeleteItemDialog] = useState(false);
+  // Timeline sidebar ⋮ menu on moment rows
+  const [sidebarEditCaptionRequest, setSidebarEditCaptionRequest] = useState<{ postId: string; nonce: number } | null>(null);
+  const [sidebarPostToDelete, setSidebarPostToDelete] = useState<string | null>(null);
+  const [isSidebarPostDeleting, setIsSidebarPostDeleting] = useState(false);
+  // Introduction ⋮ → Delete: remove the campaign's own cover (it falls back to the default).
+  const [showRemoveCoverConfirm, setShowRemoveCoverConfirm] = useState(false);
+  const [isRemovingCover, setIsRemovingCover] = useState(false);
   const [isDeletingItem, setIsDeletingItem] = useState(false);
   const [itemToDelete, setItemToDelete] = useState<string | null>(null);
+  const [itemToDeleteIsCar, setItemToDeleteIsCar] = useState<boolean>(false);
   
   // Memory update loading state
-  const [isUpdatingMemory, setIsUpdatingMemory] = useState(false);
   
   // Add Moment modal state
   const [isAddMomentModalOpen, setIsAddMomentModalOpen] = useState(false);
+  // "+" → Video (Deepak 24 Nov 2026, P5): a video moment at that "+" (its place), saved at once like Add a Moment.
+  const [videoMomentAt, setVideoMomentAt] = useState<{ afterPostId: string | null; atStart: boolean } | null>(null);
+  const [videoMomentSaving, setVideoMomentSaving] = useState(false);
   const [insertAfterPostId, setInsertAfterPostId] = useState<string | null>(null);
   // Ref to persist insertAfterPostId across re-renders (state can reset before modal submits)
   const insertAfterPostIdRef = useRef<string | null>(null);
+  // The "+" at the very top of the timeline: the new moment goes first (Chris, 19 Nov 2026, point 10).
+  const insertMomentAtStartRef = useRef(false);
+  // Media panel: 2 or 3 photos across, remembered per viewer (Chris, 19 Nov 2026, point 12).
+  const [mediaColumns, setMediaColumns] = useState<MediaColumns>(() => readMediaColumns());
   // Plus divider mini-modal state (key = "sectionName-index")
   const [activePlusDivider, setActivePlusDivider] = useState<string | null>(null);
   // Voice to Text modal state
@@ -2003,9 +2109,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     if (!pendingScrollPostIdRef.current || !apiMemoryData) return;
     const postId = pendingScrollPostIdRef.current;
     const timer = setTimeout(() => {
-      const el = document.querySelector(`[data-post-id="${postId}"]`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      // The card that is actually drawn (Chris, 19 Nov 2026, 10c): the desktop card, or on the phone the moment's own
+      // "+" just below its card (the hidden desktop copy can't be scrolled to).
+      const shown = (sel: string) => Array.from(document.querySelectorAll(sel)).find((e) => e.getBoundingClientRect().height > 0);
+      const card = shown(`[data-post-id="${postId}"]`);
+      const phonePlus = card ? undefined : shown(`[data-testid="phone-add-plus"][data-after-post-id="${postId}"][data-after-widget-id=""]`);
+      if (card || phonePlus) {
+        (card || phonePlus)!.scrollIntoView({ behavior: 'smooth', block: card ? 'center' : 'end' });
         pendingScrollPostIdRef.current = null;
       }
     }, 400);
@@ -2182,6 +2292,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     try {
       const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === widget.afterPostId);
       const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
+      // The copy goes right after its original (Deepak 24 Nov 2026): the API's after_widget_id; then reload the widgets
+      // so the slot's new order shows. An unsaved original (no numeric id): the end of its slot, as before.
+      const afterWidgetId = /^\d+$/.test(String(widget.id)) ? Number(widget.id) : null;
       const res = await apiRequest(`/memories/${memoryId}/widgets`, {
         method: 'POST',
         body: JSON.stringify({
@@ -2189,19 +2302,66 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           after_post_id: widget.afterPostId,
           widget_order,
           widget_data,
+          ...(afterWidgetId !== null ? { after_widget_id: afterWidgetId } : {}),
         }),
       });
       if (!res.success) { toast.error('Failed to duplicate call to action'); return; }
       const cRaw = res.data?.data || res.data;
+      const newWidgetId = cRaw?.id?.toString() || `cta_${Date.now()}`;
+      pendingScrollWidgetRef.current = { type: 'cta', id: newWidgetId };
       setCtaWidgets(prev => [...prev, {
-        id: cRaw?.id?.toString() || `cta_${Date.now()}`,
+        id: newWidgetId,
         ...widget_data,
         afterPostId: widget.afterPostId,
         widget_order,
         createdAt: Date.now(),
       }]);
+      if (afterWidgetId !== null) void fetchWidgets();
       toast.success('Call to action duplicated');
     } catch { toast.error('Failed to duplicate call to action'); }
+  };
+  // Each product moment's "View on website" button (Chris, 8 Nov 2026): inside its card, never a separate card.
+  // Picked from its sidebar entry: highlighted (the button is small, so the scroll band may never reach it) until the
+  // person scrolls themselves, or the timeline moves on to another item once the jump has settled.
+  const [selectedCardButton, setSelectedCardButton] = useState<{ id: string; at: number } | null>(null);
+  useEffect(() => {
+    if (!selectedCardButton) return;
+    const clear = () => setSelectedCardButton(null);
+    const opts = { passive: true } as AddEventListenerOptions;
+    window.addEventListener('wheel', clear, opts);
+    window.addEventListener('touchmove', clear, opts);
+    window.addEventListener('keydown', clear);
+    return () => { window.removeEventListener('wheel', clear); window.removeEventListener('touchmove', clear); window.removeEventListener('keydown', clear); };
+  }, [selectedCardButton]);
+  const productCardButtons = useMemo(() => productButtonsByPost(ctaWidgets).byPost, [ctaWidgets]);
+  const isCardCta = (w: CtaWidget) => !!w.afterPostId && productCardButtons.get(w.afterPostId)?.id === w.id;
+  // owner: the phone timeline's card offered Edit / Delete; anchor: the desktop sidebar entry scrolls to it.
+  // Product moments whose product shows "Enquire" on the published page (Chris 21 Nov 2026): the owner sees the card as
+  // recipients do; tapping it here only says what it does (an owner can't enquire on their own campaign).
+  const ownerEnquirePosts = useMemo(() => enquirePostMap(apiMemoryData?.enquire_products), [apiMemoryData?.enquire_products]);
+  const ownerEnquireColors = useMemo(() => enquireColorMap(apiMemoryData?.enquire_products), [apiMemoryData?.enquire_products]);
+  const renderProductCardButton = (postId: string | undefined, opts: { owner?: boolean; anchor?: boolean; className?: string } = {}) => {
+    const w = postId ? productCardButtons.get(postId) : undefined;
+    // In the product's / brand colour from the web API (Chris 21 Nov 2026, R2-2), as the recipient sees them.
+    const shown = w ? (w.cardColor ? { ...w, buttonColor: w.cardColor, textColor: w.cardTextColor || '' } : w) : undefined;
+    const enquire = postId !== undefined && ownerEnquirePosts.has(postId)
+      ? <ProductEnquireButton postId={postId} color={ownerEnquireColors.get(postId) ?? w?.cardColor} onClick={() => toast.info('Visitors tap Enquire to ask about this product.')} />
+      : null;
+    if (!w || !shown) return enquire;
+    return (
+      <>
+      <ProductCardButton
+        button={shown}
+        memoryId={memoryId}
+        className={opts.className}
+        isActive={!!opts.anchor && (activeCtaWidgetId === w.id || selectedCardButton?.id === w.id)}
+        anchorRef={opts.anchor ? (el) => { ctaWidgetCardRefs.current[w.id] = el; } : undefined}
+        onEdit={opts.owner ? () => openEditCta(w) : undefined}
+        onDelete={opts.owner ? () => deleteCta(w) : undefined}
+      />
+      {enquire}
+      </>
+    );
   };
   const [addHtmlTitle, setAddHtmlTitle] = useState('');
   const [addHtmlContent, setAddHtmlContent] = useState('');
@@ -2213,6 +2373,32 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const youtubeWidgetCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const aiCreatorWidgetCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const addMomentButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Scroll-to-newly-added-widget: shared by every widget type (HTML/YouTube/Quote/
+  // CTA/AI Creator) so "jump to what I just added" is standard everywhere, not just
+  // for moments/voice-memos. Each widget type already keeps its own per-id ref map
+  // (htmlWidgetCardRefs etc.) for the sidebar's "click to scroll" behavior — this
+  // reuses those same maps rather than introducing a new one per widget type.
+  const widgetCardRefMaps = {
+    html: htmlWidgetCardRefs,
+    youtube: youtubeWidgetCardRefs,
+    quote: quoteWidgetCardRefs,
+    cta: ctaWidgetCardRefs,
+    aiCreator: aiCreatorWidgetCardRefs,
+  } as const;
+  const pendingScrollWidgetRef = useRef<{ type: keyof typeof widgetCardRefMaps; id: string } | null>(null);
+  useEffect(() => {
+    const pending = pendingScrollWidgetRef.current;
+    if (!pending) return;
+    const timer = setTimeout(() => {
+      const el = widgetCardRefMaps[pending.type].current[pending.id];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        pendingScrollWidgetRef.current = null;
+      }
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [htmlWidgets, youtubeWidgets, quoteWidgets, ctaWidgets, aiCreatorWidgets]);
 
   // Shared-with view state (PublishedMemoryPage layout)
   const [sharedSortOrder, setSharedSortOrder] = useState<'asc' | 'desc'>('asc');
@@ -2298,15 +2484,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     }
   }, [shouldOpenAddMoments, setShouldOpenAddMoments]);
 
-  // Open Edit modal if shouldOpenEdit is true
+  // Edit asked for from elsewhere (a campaign card's Edit): the Storeel flow on this campaign.
   useEffect(() => {
     if (shouldOpenEdit) {
-      // Need to fetch categories and labels first, then open edit modal
-      const openEditModal = async () => {
-        await fetchCategoriesAndLabels();
-        setIsEditPopoverOpen(true);
-      };
-      openEditModal();
+      handleEdit();
 
       // Reset the flag after opening
       if (setShouldOpenEdit) {
@@ -2524,8 +2705,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   }, [shouldOpenImageModal, imageId, apiMemoryData, setShouldOpenImageModal]);
 
   // Media section state
-  const [mediaSortBy, setMediaSortBy] = useState("date");
-  const [mediaSortOrder, setMediaSortOrder] = useState<'asc' | 'desc'>('desc');
+  // The Media panel opens in the campaign's own order (Chris, 19 Nov 2026: he organises the campaign by dragging photos
+  // there, so the panel must show — and keep after a reload — the order the timeline has). Date / Name / Size stay.
+  const [mediaSortBy, setMediaSortBy] = useState<string>("order");
+  const [mediaSortOrder, setMediaSortOrder] = useState<'asc' | 'desc'>('asc');
   const [mediaSearchQuery, setMediaSearchQuery] = useState("");
   const [isMediaSelectAll, setIsMediaSelectAll] = useState(false);
   const [selectedSidebarMediaIds, setSelectedSidebarMediaIds] = useState<Set<string>>(new Set());
@@ -2539,10 +2722,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const [isSubmittingAddMoment, setIsSubmittingAddMoment] = useState(false);
   const [showDocuSignSendModal, setShowDocuSignSendModal] = useState(false);
   const [docuSignPostId, setDocuSignPostId] = useState<string | null>(null);
-  // DocuSign is only shown in the widget menu when the integration is connected/activated
+  // DocuSign is only shown in the widget menu when the integration is connected/activated, and only while the DocuSign
+  // feature is on (FEATURES.docusign, constants/features.ts — hidden everywhere since 8 Nov 2026).
   const [docuSignConnected, setDocuSignConnected] = useState(false);
 
   useEffect(() => {
+    if (!DOCUSIGN_ENABLED) return undefined; // hidden: the status endpoint is not called
     let isMounted = true;
     (async () => {
       try {
@@ -2568,27 +2753,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
   // Use API collaborators only (no fallback dummy data)
   const collaborators = apiCollaborators;
-
-  // Fetch categories and labels for edit form
-  const fetchCategoriesAndLabels = async () => {
-    try {
-      const response = await dashboardAPI.getCategoriesLabels();
-      if (response.success && response.data?.data) {
-        // Set categories with IDs
-        if (response.data.data.categories?.items) {
-          setApiCategories(response.data.data.categories.items);
-          console.log('Fetched categories with IDs:', response.data.data.categories.items);
-        }
-        // Set labels with IDs  
-        if (response.data.data.labels?.items) {
-          setApiLabels(response.data.data.labels.items);
-          console.log('Fetched labels with IDs:', response.data.data.labels.items);
-        }
-      }
-    } catch (error) {
-      console.error('Error fetching categories and labels:', error);
-    }
-  };
 
   // Function to fetch existing memories from API for "Add to Memory" modal
   const fetchExistingMemories = async () => {
@@ -2903,7 +3067,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
   // Function to fetch memory activity from API
   const fetchMemoryActivity = async (skipLoadingState = false) => {
-    if (!memoryId) return;
+    // Inventory pages (cars, catalogue products) have no memory behind them.
+    if (!memoryId || isInventoryDetail) return;
 
     if (!skipLoadingState) {
       setIsLoadingActivity(true);
@@ -2956,7 +3121,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
   // Fetch publish history for analytics tab
   const fetchPublishHistory = async () => {
-    if (!memoryId) return;
+    if (!memoryId || isInventoryDetail) return; // no memory behind an inventory page
     setIsLoadingPublishHistory(true);
     try {
       const response = await dashboardAPI.getPublishHistory(memoryId);
@@ -3007,7 +3172,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           .filter((w: any) => isPending(w))
           .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
       );
-      const widgets = allWidgets.filter((w: any) => !isPending(w));
+      // Hidden widgets (is_visible false: e.g. the "View on website" button of an item that is no
+      // longer on the owner's website) stay off the timeline, as on the published page and in the app.
+      const widgets = allWidgets.filter((w: any) => !isPending(w) && w.is_visible !== false && w.is_visible !== 0);
 
       setHtmlWidgets(
         widgets
@@ -3071,6 +3238,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             fontSize: w.widget_data?.fontSize || CTA_DEFAULT_FONT_SIZE,
             borderRadius: w.widget_data?.borderRadius ?? CTA_DEFAULT_BORDER_RADIUS,
             pinToBottom: !!w.widget_data?.pinToBottom,
+            inCard: isInCardProductButton(w),
+            cardColor: typeof w.button_color === 'string' ? w.button_color : null,
+            cardTextColor: typeof w.button_text_color === 'string' ? w.button_text_color : null,
             afterPostId: w.after_post_id ? w.after_post_id.toString() : null,
             widget_order: w.widget_order,
             createdAt: new Date(w.created_at).getTime(),
@@ -3133,18 +3303,47 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           const sortedImages = images
             .slice()
             .sort((a: any, b: any) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
-          // Only the cover image is a top-level post — the rest get parent_id pointing at
-          // it, so they render as sub-images scrollable inside that one card (the app's
-          // existing sub-image mechanism), instead of 26 separate top-level moments.
+          // Every image is its own top-level post (parent_id: null) so each renders as a
+          // separate stacked card on the timeline, instead of being bundled as sub-images
+          // inside one swipeable card. The cover image still determines memory-level
+          // metadata (coverImg below) but no longer gets special treatment in `posts`.
           const mainIndex = Math.max(0, sortedImages.findIndex((img: any) => img.is_main));
           const mainImg = sortedImages[mainIndex];
-          const mainId = mainImg?.id ?? 'car_image_main';
-          const posts = sortedImages.map((img: any, i: number) => ({
-            id: img.id ?? `car_image_${i}`,
-            image_link: toHdImage(img.url),
-            type: 'image',
-            parent_id: i === mainIndex ? null : mainId,
-          }));
+          // Each raw post needs its own `user` (not just the memory-level one below) —
+          // transformApiPosts() builds each post's `author` from post.user (post.author
+          // isn't read at this stage), and a car has no real backend author, so show the
+          // logged-in dealer, same as apiMemoryData.user — or, for someone else's car (read_only: the main
+          // account's, seen by its salesperson), its owner from the API's owner block.
+          // (The page header's avatar reads profile_image, so the owner's photo is passed under both names.)
+          const carOwner = carOwnerAuthor(car);
+          const carAuthor = carOwner
+            ? { ...carOwner, profile_image: carOwner.avatar || undefined }
+            : { name: user?.name, avatar: user?.avatar, profile_color: user?.profile_color };
+          // The timeline's default sort ("latest") orders posts by capture_date descending.
+          // Car images have no real capture_date, and leaving it undefined made every
+          // comparison resolve to NaN — an ill-defined comparator that reshuffled the 26
+          // photos on every render instead of leaving sort_order alone. Synthesizing
+          // strictly-decreasing timestamps (index 0 = newest) makes "latest" sort back into
+          // exactly sort_order, the order the dealer intended.
+          const now = Date.now();
+          const posts = sortedImages.map((img: any, i: number) => {
+            const captureDate = new Date(now - i * 1000).toISOString();
+            return {
+              // Prefixed so a car photo id can never equal a real memory_images id: every
+              // memory-image endpoint (comments, likes, edit, rotate, …) would otherwise act on
+              // an unrelated photo. The media-tab delete strips it again (handleDeleteItemConfirm).
+              id: img.id != null ? `car_image_${img.id}` : `car_photo_${i}`,
+              image_link: toHdImage(img.url),
+              type: 'image',
+              parent_id: null,
+              user: carAuthor,
+              // Dealer address shown on each card's footer (the date beside it is hidden
+              // for cars); car photos have no per-photo location of their own.
+              location: car.location?.formatted || car.city || '',
+              capture_date: captureDate,
+              date: captureDate,
+            };
+          });
           const coverImg = toHdImage(mainImg?.url) || posts[0]?.image_link || null;
           const categoryName = car.category ? String(car.category).replace(/\b\w/g, (c: string) => c.toUpperCase()) : 'Other';
           const priceNum = typeof car.price === 'string' ? parseFloat(car.price) : car.price;
@@ -3156,10 +3355,15 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             title: car.title || 'Untitled car',
             category: { name: categoryName },
             sub_category: { name: priceLabel },
-            // A car has no backend memory row (and so no real author) — show the logged-in
-            // user, same as any campaign they're viewing/creating shows themselves as author.
-            user: { name: user?.name, avatar: user?.avatar, profile_color: user?.profile_color },
+            user: carAuthor,
             posts,
+            // Marks this as a car so date fields are hidden everywhere on the page
+            // (isCarCampaign() keys off it — the category here is the condition, not "Cars").
+            is_car: true,
+            // Dealer address from the backend so the detail header shows a real location.
+            location: car.location?.formatted || car.city || null,
+            // Spec line ("STK# … / … km / … engine") for the detail header.
+            spec_summary: car.spec_summary || null,
             last_update_img: coverImg,
             linked_memories: [],
             new_images: 0,
@@ -3170,6 +3374,119 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       } catch (error) {
         console.error('Error fetching car detail:', error);
         setApiError('Network error while fetching car');
+      } finally {
+        if (!skipLoadingState) setIsLoadingMemory(false);
+      }
+      return;
+    }
+
+    // Website Catalogue product: memoryId is a marker `catalog_item:<id>`. Same mapping as the car
+    // branch above (product = campaign, each photo = its own top-level post), minus the eDealer
+    // HD-image rewrite and the dealer address — products have neither.
+    if (isCatalogItemDetail) {
+      if (!skipLoadingState) setIsLoadingMemory(true);
+      setApiError(null);
+      try {
+        let res: { ok: boolean; data?: CatalogueItemDetail; error?: string } | null;
+        let productTags: string[] | null = null;
+        // A product page's cover: its first media item (photo or video; Edit Cover puts the picked one first).
+        let productCover: string | null | undefined;
+        let productCoverRemoved = false; // I10: Remove cover → the brand, not the first photo
+        if (isProductPage) {
+          // A Products page product: GET /products/{id}, in the catalogue item's shape. Its details grid (productPageSpecs)
+          // goes in as the attributes (the SKU is one of them), its description is the short + full description.
+          const r = await productsAPI.get(catalogItemId!);
+          const d = r.ok ? r.data : undefined;
+          if (d) { setProductDetail(d); productTags = d.tags.length ? d.tags : null; productCover = productPageCover(d); productCoverRemoved = Boolean(d.cover_removed); }
+          res = d ? { ok: true, data: {
+            id: d.id, title: d.title, price: d.price, currency: d.currency,
+            price_label: priceLine(d).main, // "Price on request" / "Price hidden" as the old screen said
+            category: d.categories[0]?.name || d.category || null,
+            url: productPageLinks(d)[0]?.href || null,
+            main_image: productPhotosShown(d) ? d.main_image : null, images_count: d.images_count,
+            spec_summary: productSpecSummary(d), user_id: d.user_id, read_only: d.read_only, ...(d.owner ? { owner: d.owner } : {}),
+            description: productPageDescription(d) || null, sku: null, brand: d.brand, availability: d.availability,
+            attributes: productPageSpecs(d),
+            // Chris 21 Nov 2026 (P11): the product's video too (its intro video when first), so Media lists it.
+            images: productPageMedia(d).map((m, i) => ({ id: m.id as number, url: m.url, sort_order: i, type: m.type })),
+          } } : { ok: false, error: r.error || 'This product could not be opened. Please try again.' };
+        } else {
+          const itemsAPI = isShopifyProductDetail ? shopifyItemsAPI : catalogueAPI;
+          res = Number.isFinite(catalogItemId) ? await itemsAPI.getItem(catalogItemId!) : null;
+        }
+        const item = res?.ok ? res.data : undefined;
+        if (item && item.id != null) {
+          setCatalogItemData(item);
+          const images = Array.isArray(item.images) ? item.images : [];
+          const sortedImages = images.slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+          // A product with no gallery rows still has its main image.
+          const photoUrls = sortedImages.length > 0
+            ? sortedImages.map((img) => ({ id: img.id, url: img.url, type: (img as { type?: string }).type === 'video' ? 'video' : 'image' }))
+            : (item.main_image ? [{ id: undefined, url: item.main_image, type: 'image' }] : []);
+          // Photo names count photos only: a product's video is "Video" (P11), its first photo keeps the title.
+          let photoIndex = 0;
+          // Logged-in user as each post's author, same as carAuthor (a product has no Stasht author) — or, for someone
+          // else's product (read_only: the main account's, seen by its salesperson), its owner from the API's owner block.
+          const itemOwner = inventoryOwnerAuthor(item);
+          const itemAuthor = itemOwner
+            ? { ...itemOwner, profile_image: itemOwner.avatar || undefined }
+            // profile_image too (Chris 20 Nov 2026, point 17): a product with no photo shows the account's brand cover
+            // (campaignCover's brand = this author's profile_image), as a campaign with no cover does.
+            : { name: user?.name, avatar: user?.avatar, profile_image: user?.avatar || undefined, profile_color: user?.profile_color };
+          // Strictly-decreasing synthesized dates so the default "latest" sort keeps sort_order
+          // (see the car branch above); hidden on the page via is_catalog_item / isCarCampaign().
+          const now = Date.now();
+          const posts = photoUrls.map((img, i) => {
+            const captureDate = new Date(now - i * 1000).toISOString();
+            return {
+              // Prefixed so it can never equal a real memory_images id (see the car branch).
+              // Shopify photos and a product's photos (product media rows) get their own prefixes (other tables, overlapping ids).
+              id: isProductPage
+                ? (img.id != null ? `product_image_${img.id}` : `product_photo_${i}`)
+                : isShopifyProductDetail
+                ? (img.id != null ? `shopify_image_${img.id}` : `shopify_photo_${i}`)
+                : (img.id != null ? `catalog_image_${img.id}` : `catalog_photo_${i}`),
+              image_link: img.url,
+              // Point 19 (Chris 20 Nov 2026): a readable name, never "Untitled moment" / the file's UUID — the product's
+              // title for the first photo, "Photo N" for the others (timeline, Media panel, viewer).
+              name: img.type === 'video' ? 'Video' : productPhotoName(item.title, photoIndex++),
+              type: img.type,
+              parent_id: null,
+              user: itemAuthor,
+              location: '',
+              capture_date: captureDate,
+              date: captureDate,
+            };
+          });
+          setApiMemoryData({
+            id: memoryId,
+            title: item.title || 'Untitled product',
+            category: { name: item.category || 'Products' },
+            sub_category: { name: item.price_label || '' },
+            user: itemAuthor,
+            posts,
+            // Marks this as a catalogue product so date fields are hidden everywhere on the page
+            // (isCarCampaign() keys off it, like is_car).
+            is_catalog_item: true,
+            location: null,
+            spec_summary: item.spec_summary || null,
+            // The product's page on the customer's own website ("View on website" in the header).
+            website_url: item.url || null,
+            // A product page: its tags show beside the category and price badges, as a campaign's do.
+            ...(productTags ? { tags: productTags } : {}),
+            last_update_img: productCoverRemoved ? null : (isProductPage ? productCover : undefined) ?? posts[0]?.image_link ?? null,
+            // A product page re-read after Edit Cover / a photo change keeps the product's own photo order (the
+            // timeline otherwise keeps the old order and appends new photos at the end).
+            ...(isProductPage ? { unified_order: posts.map((p) => ({ type: 'post', id: p.id })) } : {}),
+            linked_memories: [],
+            new_images: 0,
+          });
+        } else {
+          setApiError(res?.error || 'Failed to fetch product');
+        }
+      } catch (error) {
+        console.error('Error fetching catalogue item:', error);
+        setApiError('Network error while fetching product');
       } finally {
         if (!skipLoadingState) setIsLoadingMemory(false);
       }
@@ -3278,8 +3595,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             new_images: memoryData?.new_images ?? rawData?.new_images,
             total_size: memoryData?.total_size ?? rawData?.total_size ?? response.data?.total_size,
             docusign_documents: memoryData?.docusign_documents ?? rawData?.docusign_documents ?? rawData?.memory?.docusign_documents,
-            linked_memories: memoryData?.linked_memories ?? rawData?.linked_memories ?? [],
+            // Some memory types (e.g. cars attached via pivot) return linked_memories only
+            // at the response root, while the nested `memory` object carries an empty array
+            // for the same field — `??` doesn't fall through on an empty (non-nullish) array,
+            // so prefer whichever side actually has entries.
+            linked_memories: (memoryData?.linked_memories?.length ? memoryData.linked_memories : rawData?.linked_memories) ?? [],
             unified_order: memoryData?.unified_order ?? rawData?.unified_order ?? null,
+            enquire_products: memoryData?.enquire_products ?? rawData?.enquire_products ?? [], // Chris 21 Nov 2026
           };
           setApiMemoryData(mergedMemoryData);
 
@@ -3353,23 +3675,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           // Extract collaborators from the memory data (collaborator field is in memory object)
           extractCollaboratorsFromMemoryData(memoryData);
 
-          // Initialize edit data with API data
-          if (memoryData) {
-            const startDate = memoryData.min_uploaded_img_date || "";
-            const endDate = memoryData.max_uploaded_img_date || "";
-            const hasEndDate = endDate && endDate !== startDate;
-
-            setEditData({
-              title: memoryData.title || "",
-              category: memoryData.category?.name || "",
-              label: memoryData.sub_category?.name || "",
-              date: startDate,
-              endDate: hasEndDate ? endDate : "",
-              location: memoryData.location || "",
-              tags: Array.isArray(memoryData.tags) ? memoryData.tags : []
-            });
-            setShowEndDate(hasEndDate);
-          }
         } else {
           setApiError(response.error || 'Failed to fetch memory details');
         }
@@ -3388,8 +3693,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   // Collaborators are now extracted from the memory detail response
   useEffect(() => {
     fetchMemoryDetails();
-    // These hit memory-only endpoints; skip for a Shopify collection detail.
-    if (!isShopifyCollection) {
+    // These hit memory-only endpoints; skip for a Shopify collection, car or catalogue-product detail.
+    if (!isShopifyCollection && !isInventoryDetail) {
       fetchMemoryActivity();
       fetchPublishHistory();
     }
@@ -3428,12 +3733,15 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     }
   }, [isGenerateQROpen, selectedRole, memoryId]);
 
-  // Pull-to-refresh handlers
+  // Pull-to-refresh handlers. Only touches on the page's own DOM at the very top count (Chris, 9 Nov 2026, point 7):
+  // the Edit Campaign sheet is a React portal, so its touches bubble here too, and the window scrolls (this root's
+  // own scrollTop is always 0) — both made every downward drag re-render the page mid-gesture.
+  const pullScrollTop = (e: React.TouchEvent) => Math.max((e.currentTarget as HTMLElement).scrollTop, window.scrollY || 0);
+  const pullFromOwnDom = (e: React.TouchEvent) => (e.currentTarget as HTMLElement).contains(e.target as Node);
   const handleTouchStart = (e: React.TouchEvent) => {
     if (isRefreshing) return;
 
-    const scrollTop = (e.currentTarget as HTMLElement).scrollTop;
-    if (scrollTop === 0) {
+    if (pullTouchApplies(pullFromOwnDom(e), pullScrollTop(e))) {
       setTouchStartY(e.touches[0].clientY);
     }
   };
@@ -3441,8 +3749,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const handleTouchMove = (e: React.TouchEvent) => {
     if (isRefreshing || touchStartY === 0) return;
 
-    const scrollTop = (e.currentTarget as HTMLElement).scrollTop;
-    if (scrollTop > 0) {
+    if (!pullTouchApplies(pullFromOwnDom(e), pullScrollTop(e))) {
       setIsPulling(false);
       setPullDistance(0);
       setTouchStartY(0);
@@ -3506,7 +3813,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const handleChooseFromLibrary = () => {
     setShowCameraOptions(false);
     if (isMobile) {
-      triggerMobileFilePicker((e) => handleMediaLibrarySelection(e as any), false);
+      triggerMobileFilePicker((e) => handleMediaLibrarySelection(e as any), true); // photos and videos (25 Nov 2026)
     } else if (mediaLibraryInputRef.current) {
       mediaLibraryInputRef.current.click();
     }
@@ -3954,10 +4261,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         (entries) => {
           entries.forEach((entry) => {
             if (entry.isIntersecting) {
+              setSelectedCardButton(prev => (prev && prev.id !== entry.target.getAttribute('data-product-card-button') && Date.now() - prev.at > 2500 ? null : prev));
               const widgetId = entry.target.getAttribute('data-widget-id');
               const ytWidgetId = entry.target.getAttribute('data-yt-widget-id');
               const quoteWId = entry.target.getAttribute('data-quote-widget-id');
-              const ctaWId = entry.target.getAttribute('data-cta-widget-id');
+              // A product's in-card "View on website" button counts as its CTA (Chris, 8 Nov 2026): its sidebar entry turns purple.
+              const ctaWId = entry.target.getAttribute('data-cta-widget-id') || entry.target.getAttribute('data-product-card-button');
               const lmId = entry.target.getAttribute('data-lm-id');
               const index = Number(entry.target.getAttribute('data-index'));
               if (lmId) {
@@ -4145,6 +4454,61 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     return urls;
   }, [hiddenClusterIds, unhiddenImageUrls, aiScanResults]);
 
+  // A widget picked on the Storeel page before the Storeel existed (Chris, 8 Nov 2026): Save as Draft ran, then this page
+  // opened — open Edit Storeel with that widget's editor, at the same place. Once. (Above the early returns: a hook.)
+  const openAddWidgetRef = useRef<((kind: AddWidgetKind, afterPostId: string | null) => void) | null>(null);
+  // Where the "+" just used inserts (Chris, 12 Nov 2026): first in its slot, or right after a widget. Read once by the
+  // next widget create (postNewWidget); null = the old place (the end of the slot).
+  const insertPlaceRef = useRef<InsertPlace | null>(null);
+  useEffect(() => {
+    if (!memoryId || !apiMemoryData || !isOwner || !openAddWidgetRef.current) return;
+    const intent = takeWidgetIntent(Number(memoryId));
+    if (!intent) return;
+    setStoreelFlow('campaign');
+    openAddWidgetRef.current(intent.kind, intent.afterPostId === null ? null : String(intent.afterPostId));
+  }, [memoryId, apiMemoryData, isOwner, isLoadingMemory]);
+
+  // Alvin added moments / content to this campaign (Alvin v2 alvin-action-done): reload the timeline and activity.
+  const alvinReloadRef = useRef<() => void>(() => {});
+  alvinReloadRef.current = () => {
+    void fetchMemoryDetails(true);
+    void fetchMemoryActivity(true);
+  };
+  useEffect(() => {
+    const onDone = (e: Event) => {
+      const result = (e as CustomEvent<{ result?: { kind?: string; id?: number } | null }>).detail?.result;
+      if (result?.kind === 'campaign' && result.id !== undefined && String(result.id) === String(memoryId)) alvinReloadRef.current();
+    };
+    window.addEventListener('alvin-action-done', onDone);
+    return () => window.removeEventListener('alvin-action-done', onDone);
+  }, [memoryId]);
+  // Leaving this campaign (another campaign, the grid, any page): Alvin stops "Working on" it.
+  useEffect(() => () => {
+    if (memoryId) clearAlvinContext({ type: 'campaign', id: memoryId });
+  }, [memoryId]);
+  // Alvin knows this page shows this campaign, however it was opened: photos dropped in Alvin here offer "Add to this
+  // campaign" (Deepak 1 Dec 2026). Not on a product / catalogue item page.
+  const alvinPageTitle = apiMemoryData?.title ? String(apiMemoryData.title) : '';
+  useEffect(() => {
+    if (!memoryId || isCatalogItemDetail || !/^\d+$/.test(String(memoryId))) return undefined;
+    setAlvinPageItem({ type: 'campaign', id: memoryId, ...(alvinPageTitle ? { name: alvinPageTitle } : {}) });
+    return () => clearAlvinPageItem({ type: 'campaign', id: memoryId });
+  }, [memoryId, isCatalogItemDetail, alvinPageTitle]);
+
+  // A product page's Edit / ⋯ (Edit settings, Duplicate, Archive / Unarchive, Delete) and its editor + delete confirm.
+  // Hooks: before the early returns below. Nothing on any other page (detail null → no actions, no layers).
+  const productControls = useProductPageControls({
+    detail: isProductPage ? productDetail : null,
+    onReload: () => { void fetchMemoryDetails(true); },
+    onBack,
+    onOpenProduct,
+  });
+  // Edit Cover's owner check: a campaign's owner, or the owner of a product whose photos can change (point 16).
+  const coverOwner = isProductPage ? productControls.coverEditable : isOwner;
+  const productLinks = isProductPage && productDetail ? productPageLinks(productDetail) : [];
+  const productNotes = isProductPage && productDetail ? productPageNotes(productDetail) : [];
+  const productPills = isProductPage && productDetail ? productPagePills(productDetail) : [];
+
   // Show loading state
   if (isLoadingMemory) {
     return (
@@ -4203,6 +4567,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     );
   }
 
+  // The campaign row of "Choose a Moment" pickers (Chris, 19 Nov 2026, point 13c): the cover the page shows (not
+  // the letter), and the campaign's dates (not when it was created).
+  const campaignPickerCover = campaignCover({ chosen: apiMemoryData?.last_update_img, brand: (viewType === 'property' ? currentProperty?.image : null) || apiMemoryData?.user?.profile_image, ownerAvatar: apiMemoryData?.user?.profile_image }).src;
+  const campaignPickerDate: string | undefined = apiMemoryData?.min_uploaded_img_date || apiMemoryData?.created_at || undefined;
+  const campaignPickerDateLabel: string | undefined = localMemoryUpdates?.dateRange || apiMemoryData?.dates?.formatted_range || undefined;
+
   // Map API data to UI-expected format with local updates applied
   const uiMemory = apiMemoryData ? {
     id: apiMemoryData.id,
@@ -4224,6 +4594,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
   // Check if memory has "Suggested" category - make it read-only
   const isSuggestedCategory = uiMemory.category === 'Suggested';
+  // The QR Code button (Chris, 25 Nov 2026): the owner, wherever Send / Edit show.
+  const liveQrShown = liveQrButtonShown({ isOwner, memoryId, isSuggested: isSuggestedCategory, isInventory: isInventoryDetail });
+  const onLiveQrModeration = (on: boolean) => setApiMemoryData((prev: any) => withCampaignModeration(prev, on));
+  // Edit Cover → Remove cover (Chris 20 Nov 2026, I10). A product: while one of its photos / its video is the cover (the
+  // photo stays a moment; the brand shows). A campaign: while it has a cover of its own (the same confirm and call as
+  // the timeline's Introduction ⋮ → Delete), so it can be removed from the cover itself, on phones too.
+  const removeCoverShown = isProductPage
+    ? productControls.coverRemovable
+    : Boolean(coverOwner && !isInventoryDetail && !isSuggestedCategory && !isShopifyCollection && apiMemoryData?.last_update_img
+      && !campaignCover({ chosen: apiMemoryData.last_update_img, brand: (viewType === 'property' ? currentProperty?.image : null) || apiMemoryData?.user?.profile_image, ownerAvatar: apiMemoryData?.user?.profile_image }).isBrand);
+
+  // A catalogue product's page on the customer's website — the header's "View on website" link.
+  // http(s) only, so a stored javascript:/data: URL can never become a link.
+  const catalogItemWebsiteUrl = isCatalogItemDetail && !isProductPage && typeof apiMemoryData?.website_url === 'string' && /^https?:\/\//i.test(apiMemoryData.website_url)
+    ? apiMemoryData.website_url
+    : null;
 
   // Check if viewing as collaborator (for pull-to-refresh)
   const isCollaboratorView = currentUserRole === 'contributor' || currentUserRole === 'viewer' || currentUserRole === 'edit' || currentUserRole === 'view';
@@ -4244,7 +4630,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const CategoryIcon = getCategoryIcon(uiMemory.category);
   const categoryColorHex = isSharedMemory
     ? '#EF4444' // Red color for shared memories
-    : getCategoryColor(uiMemory.category, apiCategories.length > 0 ? apiCategories : categories);
+    : getCategoryColor(uiMemory.category, categories);
 
   // Transform API posts to match UI expected format with enhanced filtering support
   const transformApiPosts = (apiPosts: any[]) => {
@@ -4317,14 +4703,77 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       is_claim: post.is_claim || null, // Preserve is_claim field for claim status
       claim_user_id: post.claim_user_id || null, // Preserve claim_user_id field
       is_new: post.is_new ?? null, // Preserve is_new field for new badge
-      after_post_id: post.after_post_id ?? null // Preserve after_post_id for chain ordering
+      after_post_id: post.after_post_id ?? null, // Preserve after_post_id for chain ordering
+      type_id: post.type_id ?? null // A product moment's catalog_… id: its card shows the price badge (Chris 21 Nov 2026)
       };
     });
   };
 
   // Get posts from API data
   const rawApiPosts = apiMemoryData?.posts;
-  
+
+  // Shared by both ImageViewer instances' onGetSubImages: builds the lightbox's
+  // thumbnail filmstrip for a given opened image.
+  //
+  // Car photos have no parent/sub-image relation (each is its own top-level post,
+  // per the timeline-explosion fix above), so the normal parent_id match would
+  // always return empty. Instead, in car-detail mode, this returns EVERY photo
+  // of the car, including whichever one is currently open — a single, truly
+  // continuous list in sort_order, so the currently-open photo shows up
+  // highlighted at its own true position (with real neighbors around it) rather
+  // than being pulled out into a separate "current" slot. ImageViewer hides its
+  // usual parent-thumbnail block for this case (see positionOverride) and
+  // re-locates the live imageId within this list on every render, so next/prev
+  // navigation stays in sync instead of freezing on the photo the viewer opened
+  // on. Each entry carries the car's own description so switching between them
+  // doesn't blank the panel (specs stay populated too, since those come from a
+  // static prop, not per-image data). The "Image N of 26" position label uses
+  // this same list's index — no separate positionOverride math needed here.
+  const getSubImagesForParent = (parentImageId: string) => {
+    const allPosts = rawApiPosts || [];
+
+    // Catalogue products: the same continuous list, with the product's own description.
+    if (isInventoryDetail) {
+      const photoLabel = isCarDetail ? 'Car photo' : 'Product photo';
+      return allPosts
+        .filter((post: any) => post.image_link)
+        .map((post: any) => ({
+          id: post.id?.toString(),
+          src: post.image_link ? post.image_link.replace(/\\\//g, '/') : (post.image || post.image_url || ''),
+          alt: post.name || post.title || photoLabel,
+          title: post.name || post.title,
+          description: isCarDetail ? (carDetailData?.description || '') : (catalogItemData?.description || ''),
+          // Show the dealer address on each car image card's footer (in place of the
+          // now-hidden date); cars have no per-photo location of their own. Products have none.
+          location: isCarDetail ? (carDetailData?.location?.formatted || carDetailData?.city || '') : '',
+          dateTaken: '',
+          filename: post.name || post.title || photoLabel,
+          is_featured: 0,
+        }));
+    }
+
+    return allPosts
+      .filter((post: any) => {
+        const postParentId = post.parent_id?.toString();
+        const searchParentId = parentImageId?.toString();
+        const isSubImage = postParentId === searchParentId;
+        // Only show approved sub-images (admin_approval !== 0)
+        const isApproved = post.admin_approval === 1 || post.admin_approval === '1' || post.admin_approval === undefined || post.admin_approval === null;
+        return isSubImage && isApproved;
+      })
+      .map((post: any) => ({
+        id: post.id?.toString(),
+        src: post.image_link ? post.image_link.replace(/\\\//g, '/') : (post.image || post.image_url || ''),
+        alt: post.name || post.title || 'Sub-image',
+        title: post.name || post.title,
+        description: post.description || '',
+        location: post.location || '',
+        dateTaken: post.capture_date || post.created_at || '',
+        filename: post.name || post.title || 'Sub-image',
+        is_featured: post.is_featured || 0,
+      }));
+  };
+
   console.log('=== POST DATA EXTRACTION ===');
   console.log('API Memory Data Keys:', Object.keys(apiMemoryData || {}));
   console.log('Raw API Posts Found:', rawApiPosts);
@@ -4353,9 +4802,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   // Dynamic tab configuration - all tabs defined here with their conditions
   const tabItems = [
     { key: 'overview', label: 'Timeline', enabled: true, icon: 'clock', badge: 0 },
-    { key: 'analytics', label: 'Analytics', enabled: true, icon: 'chart', badge: 0 },
-    { key: 'moderation', label: 'Moderation', enabled: shouldShowModeration, icon: 'shield', badge: shouldShowModeration ? pendingModerationCount : 0 },
-    { key: 'collaborators', label: 'Users', enabled: true, icon: 'users', badge: 0 },
+    // Inventory pages (cars, catalogue products) are a timeline only — see the desktop tab toggle.
+    { key: 'analytics', label: 'Analytics', enabled: !isInventoryDetail, icon: 'chart', badge: 0 },
+    { key: 'moderation', label: 'Moderation', enabled: shouldShowModeration && !isInventoryDetail, icon: 'shield', badge: shouldShowModeration && !isInventoryDetail ? pendingModerationCount : 0 },
+    { key: 'collaborators', label: 'Users', enabled: !isInventoryDetail, icon: 'users', badge: 0 },
   ];
 
   // Filter out posts with admin_approval = 0 from regular display (media section)
@@ -4553,7 +5003,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   sortedTimelinePostsRef.current = sortedTimelinePosts;
   // "N moments" in the Timeline header should count linked memories (incl. car listings) too,
   // not just this memory's own posts — otherwise a memory made entirely of linked items shows 0.
-  const totalMomentsCount = sortedTimelinePosts.length + (apiMemoryData?.linked_memories?.length || 0);
+  // + the timeline's YouTube videos (visible, approved — the same as a campaign card's count: Chris, 26 Nov 2026).
+  const totalMomentsCount = sortedTimelinePosts.length + (apiMemoryData?.linked_memories?.length || 0) + youtubeWidgets.length;
 
   // Client-side search: find which posts contain the active search query (plain value, no hook)
   const searchMatchIndices: number[] = activeSearchQuery.trim()
@@ -4650,17 +5101,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     return `Text_Post_${post.id}.txt`;
   };
 
-  // Helper function to format file size
-  const formatFileSize = (bytes: number | string): string => {
-    const size = typeof bytes === 'string' ? parseInt(bytes) || 0 : bytes;
-    if (size === 0) return '2.4 MB'; // Default size if not provided
-    
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(size) / Math.log(k));
-    return parseFloat((size / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-  };
-
   // Helper function to extract or estimate image dimensions
   const getImageDimensions = (post: any): string => {
     // Check if dimensions are provided in the API
@@ -4725,7 +5165,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         thumbnail: imageUrl,
         image: imageUrl,
         type: mediaType,
-        size: formatFileSize(post.size || (imageUrl ? 2515456 : 1024)),
+        size: formatStoredSize(post.size), // stored in MB (Chris, 19 Nov 2026: read as bytes, "3 B")
         date: post.capture_date || post.timestamp || post.date || new Date().toISOString(),
         location: post.location ? {
           displayName: post.location,
@@ -4739,7 +5179,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           id: (post.user || post.author)?.id?.toString() || (post.user || post.author)?.user_id?.toString()
         },
         content: post.content,
-        description: post.description || post.content || '',
+        // A product moment: its caption without the "Price: …" line (Chris 21 Nov 2026).
+        description: isProductPost(post) ? splitProductCaption(post.description || post.content, post.title).caption : (post.description || post.content || ''),
         dimensions: getImageDimensions(post),
         labels: Array.isArray(post.tags) ? post.tags.map((t: any) => typeof t === 'string' ? t : t?.name).filter(Boolean) : [],
         rotation_angle: post.rotation_angle || 0,
@@ -4757,9 +5198,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   };
 
   const mediaItems = transformPostsToMediaItems(memoryPosts);
+  // Media items the signed-in account may only look at: every photo of the main account's car shown to its
+  // salesperson (car page), or a photo of a read-only linked car (utils/salespersonLanding). Deletes send is_car=1
+  // only for real car photos (car_image_<id>); a car campaign's own uploads are memory images.
+  const mediaItemLocked = (itemId: unknown): boolean => carDetailReadOnly || mediaItemIsReadOnly(
+    // The post as the API sent it (car_id / read_only aren't carried into the transformed posts).
+    (Array.isArray(rawApiPosts) ? rawApiPosts : []).find((p: any) => String(p?.id) === String(itemId)) as any,
+    apiMemoryData?.linked_memories,
+    user,
+  );
 
   // Sort media items
   const sortMediaItems = (items: any[], sortBy: string, order: 'asc' | 'desc') => {
+    if (sortBy === 'order') {
+      const inOrder = mediaInTimelineOrder(items, combinedTimeline);
+      return order === 'desc' ? inOrder.reverse() : inOrder;
+    }
     return [...items].sort((a, b) => {
       // Featured images always come first
       const aIsFeatured = a.is_featured === 1 || a.is_featured === true;
@@ -4793,6 +5247,114 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
   const filteredAndSortedMediaItems = sortMediaItems(mediaItems, mediaSortBy, mediaSortOrder);
 
+  // Per-campaign AI Campaign Wizard (3 Nov 2026): one button, in the desktop media sidebar (lg+) and the tablet media
+  // section (md..lg). It used to sit only in the tablet section while showing only from lg up, so it never showed;
+  // the Campaigns tab's own wizard button was replaced by QR Codes. Phones: no media section, no button (as before).
+  const openCampaignAIWizard = async () => {
+    // Check if another memory is being processed
+    if (aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId) {
+      toast.info('Please wait for the current AI analysis to complete before starting a new one.');
+      return;
+    }
+
+    // Check if we have enough photos (minimum 3)
+    const photoCount = filteredAndSortedMediaItems.length;
+    if (photoCount < 3) {
+      const remaining = 3 - photoCount;
+      toast.error(`Please upload ${remaining} more photo${remaining > 1 ? 's' : ''} to use AI Campaign Wizard (minimum 3 photos required)`);
+      return;
+    }
+
+    // Check credits before showing modal
+    try {
+      const creditCheck = await aiCreditsAPI.checkSufficientCredits('ai_memory_wizard', 2);
+      console.log('AI Memory Wizard credit check response:', creditCheck);
+
+      if (creditCheck && creditCheck.has_sufficient_credits) {
+        // Show results modal with static options
+        setIsAIResultsModalOpen(true);
+      } else {
+        // Show insufficient credits modal
+        setInsufficientCreditsData(creditCheck);
+        setPurchaseOptions(creditCheck?.purchase_options);
+        setIsPurchaseModalOpen(true);
+      }
+    } catch (error) {
+      console.error('Error checking credits:', error);
+      toast.error('Failed to check credits. Please try again.');
+    }
+  };
+
+  const renderAIWizardButton = (className: string) => (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId}
+      onClick={() => { void openCampaignAIWizard(); }}
+      className={`${className} px-3 relative overflow-hidden items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed`}
+      style={
+        aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId
+          ? {
+              background: '#f3f4f6',
+              border: '1px solid #e5e7eb'
+            }
+          : {
+              background: 'linear-gradient(white, white) padding-box, linear-gradient(to right, #6C60FF, #EC4899) border-box',
+              border: '1px solid transparent'
+            }
+      }
+    >
+      <Sparkles
+        className="w-4 h-4 mr-2 flex-shrink-0"
+        style={{
+          color: aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId ? '#9ca3af' : '#6C60FF'
+        }}
+      />
+      <span style={
+        aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId
+          ? {
+              color: '#9ca3af',
+              display: 'inline-block'
+            }
+          : {
+              background: 'linear-gradient(to right, #6C60FF, #EC4899)',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              backgroundClip: 'text',
+              display: 'inline-block'
+            }
+      }>
+        AI Campaign Wizard
+      </span>
+    </Button>
+  );
+
+  // Alvin v2 (wdy2xh3may): the Media panel's AI button opens Alvin on this campaign ("Group these photos into moments",
+  // "Make campaigns from these photos", …). While Alvin's create actions are off for the account (ALVIN_CREATE_ACTIONS
+  // rollout) or Alvin is off / a partial admin, the AI Campaign Wizard stays so the feature isn't lost.
+  const renderCampaignAIButton = (className: string) =>
+    alvinCreates ? (
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => openAlvin({ context: { type: 'campaign', id: memoryId, ...(apiMemoryData?.title ? { name: String(apiMemoryData.title) } : {}) } })}
+        className={`${className} px-3 items-center justify-center gap-1.5`}
+        style={{ background: 'linear-gradient(#ffffff, #ffffff) padding-box, linear-gradient(173.44deg, #ff60e0 15.959%, #6c60ff 57.472%) border-box', border: '1.5px solid transparent' }}
+        aria-label="Alvin AI"
+        data-name="CampaignAlvinButton"
+      >
+        <img src="/alvin/alvin-logo-button.svg" alt="" width={20} height={17} className="w-5 h-[17px] flex-shrink-0" />
+        <span
+          className="font-semibold"
+          style={{ backgroundImage: 'linear-gradient(171deg, #ff60e0 15.959%, #6c60ff 57.472%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text', display: 'inline-block' }}
+        >
+          Alvin AI
+        </span>
+      </Button>
+    ) : (
+      renderAIWizardButton(className)
+    );
+
   // Reordered media items for grid display (drag-and-drop)
   const displayMediaItems = (() => {
     if (mediaCustomOrder.length === 0) return filteredAndSortedMediaItems;
@@ -4811,7 +5373,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   })();
 
   const handleDownloadCSVTemplate = () => {
-    const csv = '﻿' + '"name","email or phone","role"\n"John Doe","john@example.com","viewer"\n"Jane Smith","1234567890","contributor"';
+    const csv = '﻿' + '"name","email or phone","role"\n"John Doe","name@example.com","viewer"\n"Jane Smith","1235555555","contributor"';
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -4932,7 +5494,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           if (digitsOnly.length > 0) {
             rowErrors.push(`Row ${rowNum}: invalid phone number — must be exactly 10 digits (got ${digitsOnly.length})`);
           } else {
-            rowErrors.push(`Row ${rowNum}: invalid email format — must be like name@domain.com`);
+            rowErrors.push(`Row ${rowNum}: invalid email format — must be like name@example.com`);
           }
           return;
         }
@@ -5059,101 +5621,20 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     }
   };
 
-  const handleEdit = async () => {
-    setShowCustomLabelInput(false);
-    await fetchCategoriesAndLabels();
-    setIsEditPopoverOpen(true);
+  /** Edit: the Storeel flow on this campaign, step 1 prefilled (only a saved campaign: not inventory or collections). */
+  const handleEdit = () => {
+    if (!/^\d+$/.test(String(memoryId))) return;
+    setStoreelFlow('campaign');
   };
 
-  const handleEditSave = async () => {
-    try {
-      setIsUpdatingMemory(true);
-      
-      // Find category ID from API categories
-      const foundCategory = apiCategories.find(cat => cat.name === editData.category);
-      const categoryId = foundCategory?.id || null;
-      console.log('Selected category:', editData.category, 'Found category:', foundCategory, 'Category ID:', categoryId);
-
-      // Format dates for API
-      const formatDateForAPI = (dateStr: string): string => {
-        if (!dateStr) return '';
-        const date = new Date(dateStr);
-        if (!isNaN(date.getTime())) {
-          return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-        }
-        return dateStr;
-      };
-
-      // Build date_range from date and endDate
-      let dateRange = '';
-      if (editData.date) {
-        dateRange = formatDateForAPI(editData.date);
-        if (showEndDate && editData.endDate) {
-          dateRange += ` - ${formatDateForAPI(editData.endDate)}`;
-        }
-      }
-
-      // Prepare data for API call
-      const updateData = {
-        title: editData.title,
-        category_id: categoryId,
-        sub_category_id: apiLabels.length > 0
-          ? (apiLabels.find(label => label.name === editData.label)?.id || editData.label.trim() || null)
-          : (editData.label.trim() || null),
-        date_range: dateRange,
-        location: editData.location,
-        tags: editData.tags
-      };
-
-      console.log('Updating memory with data:', updateData);
-      
-      const response = await dashboardAPI.updateMemory(memoryId, updateData);
-      
-      if (response.success) {
-        toast.success("Campaign updated successfully!");
-        setIsEditPopoverOpen(false);
-        
-        // Trigger memory counts refresh since updating memory may affect counts
-        await triggerMemoryCountsRefresh();
-        
-        // Refresh the full memory details page
-        await fetchMemoryDetails();
-        
-        // Also refresh related data
-        if (onRefresh) {
-          onRefresh();
-        }
-      } else {
-        toast.error(response.error || "Failed to update campaign");
-      }
-    } catch (error) {
-      console.error('Error updating memory:', error);
-      toast.error("Failed to update campaign");
-    } finally {
-      setIsUpdatingMemory(false);
-    }
-  };
-
-  const handleEditCancel = () => {
-    // Reset to original values from API data
-    if (apiMemoryData) {
-      const startDate = apiMemoryData.min_uploaded_img_date || "";
-      const endDate = apiMemoryData.max_uploaded_img_date || "";
-      const hasEndDate = endDate && endDate !== startDate;
-
-      setEditData({
-        title: apiMemoryData.title || "",
-        category: apiMemoryData.category?.name || "",
-        label: apiMemoryData.sub_category?.name || "",
-        date: startDate,
-        endDate: hasEndDate ? endDate : "",
-        location: apiMemoryData.location || "",
-        tags: Array.isArray(apiMemoryData.tags) ? apiMemoryData.tags : []
-      });
-      setEditStoryTagInput("");
-      setShowEndDate(hasEndDate);
-    }
-    setIsEditPopoverOpen(false);
+  /** Send (Chris, 8 Nov 2026 (b), point 2): replaces Publish — the same Storeel stepper, opened at its Send card; the
+   *  publish options are its Publishing card. Only on a saved campaign (else the old Publish control stays). */
+  const sendOpensStepper = campaignCanOpenStepper(memoryId);
+  // The cover's phone pill row (Back · Edit Cover · ⋯ · Send) is on screen — it's the pinned top bar (Chris, 9 Nov 2026).
+  const phonePillBarShown = activeTab === 'overview' && !isSuggestedCategory && !isCoverVideoPlaying;
+  const handleSend = () => {
+    if (!sendOpensStepper) return;
+    setStoreelFlow('send');
   };
 
   const handleDeleteConfirm = async () => {
@@ -5203,14 +5684,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     }
   };
 
-  const handlePublish = async (roleOverride?: number) => {
+  const PUBLISH_PROGRESS_TOAST = 'campaign-publish-progress';
+  // switchRole (Chris 9 Nov 2026; since 29 Nov the stepper's Save Changes applying its Visibility choice): publish with
+  // roleOverride, or switch a published campaign to it — never the old toggle's unpublish. True when it worked.
+  const handlePublish = async (roleOverride?: number, switchRole = false): Promise<boolean> => {
     // Check if memory is published (published can be 1, 2, or 3)
-    const isCurrentlyPublished = apiMemoryData?.published && (apiMemoryData.published === 1 || apiMemoryData.published === 2 || apiMemoryData.published === 3);
+    // One normaliser for the published state (components/storeel/lib/publishing.ts), as the Publishing card and the box use.
+    const isCurrentlyPublished = publishedRole(apiMemoryData?.published) !== 0;
     setIsPublishing(true);
     setPublishProgress(0);
     
     try {
-      if (isCurrentlyPublished) {
+      if (isCurrentlyPublished && !switchRole) {
         // Unpublish the memory
         console.log(`=== UNPUBLISH MEMORY ===`);
         console.log(`Unpublishing memory ID: ${memoryId}`);
@@ -5234,9 +5719,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           
           setIsPublishing(false);
           toast.success("Campaign unpublished successfully!");
+          return true;
         } else {
           setIsPublishing(false);
           toast.error(`Failed to unpublish campaign: ${response.error || 'Unknown error'}`);
+          return false;
         }
       } else {
         // Publish the memory
@@ -5250,7 +5737,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         for (const { step, message } of progressSteps) {
           await new Promise(resolve => setTimeout(resolve, 300));
           setPublishProgress(step);
-          toast.info(message);
+          // One progress toast updated in place (review fix, 8 Nov 2026 (b)): three stacked ones covered the
+          // "Published!" modal on phones.
+          toast.info(message, { id: PUBLISH_PROGRESS_TOAST });
         }
         
         // Make the actual API call
@@ -5274,8 +5763,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
         console.log(`Publishing with role: ${role} (selectedPublishOption: ${selectedPublishOption}, roleOverride: ${roleOverride})`);
 
-        const response = await dashboardAPI.publishMemory(memoryId, role);
+        let response = await dashboardAPI.publishMemory(memoryId, role, switchRole);
         console.log('Publish API Response:', response);
+        // Review I1: an API without switch_role toggled the published campaign OFF — publish it again in the chosen
+        // mode, once (the new API answers the chosen mode, so this never runs there).
+        if (response.success && switchNeedsRepublish({ switchRole, wasPublished: isCurrentlyPublished, role, reply: response.data })) {
+          response = await dashboardAPI.publishMemory(memoryId, role);
+          if (response.success && Number(response.data?.published) !== role) throw new Error('Failed to change the publish mode');
+        }
 
         if (response.success) {
           setPublishProgress(100);
@@ -5314,24 +5809,32 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             console.log('Updated apiMemoryData with published_url:', publishedLink);
           }
 
-          // Refresh memory details to get the latest data
-          await fetchMemoryDetails();
+          // Refresh memory details to get the latest data. From the stepper's Publishing card: quietly (the page's
+          // loading screen would close the stepper and lose its unsaved changes).
+          await fetchMemoryDetails(Boolean(storeelFlow));
 
           // Trigger memory counts refresh since publishing affects published memory count
           await triggerMemoryCountsRefresh();
 
           setIsPublishing(false);
-          setIsPublishModalOpen(true);
-          toast.success("Campaign published successfully!");
+          // The "Published!" modal says it; its duplicate toast (and the progress toast) would sit on top of it.
+          toast.dismiss(PUBLISH_PROGRESS_TOAST);
+          // Private (access-token link): not "Published!" (Chris 29 Nov 2026, point 2b) — a short toast; the page's
+          // green box shows the private link with Copy / Share / QR.
+          if (role === 3) toast.success(PRIVATE_SAVED_TOAST);
+          else setIsPublishModalOpen(true);
+          return true;
         } else {
           throw new Error(response.error || 'Failed to publish campaign');
         }
       }
     } catch (error) {
       console.error('Error publishing/unpublishing memory:', error);
+      toast.dismiss(PUBLISH_PROGRESS_TOAST);
       setIsPublishing(false);
       setPublishProgress(0);
-      toast.error(isCurrentlyPublished ? "Failed to unpublish campaign. Please try again." : "Failed to publish campaign. Please try again.");
+      toast.error(isCurrentlyPublished && !switchRole ? "Failed to unpublish campaign. Please try again." : "Failed to publish campaign. Please try again.");
+      return false;
     }
   };
 
@@ -5385,7 +5888,15 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   // Helper function to check if URL is a video
   const isVideoUrl = (url: string): boolean => {
     if (!url) return false;
-    const videoExtensions = ['.mp4', '.mov', '.avi', '.webm', '.mkv', '.m4v'];
+    // Includes the raw-MIME-subtype extensions (.quicktime, .x-msvideo, etc.) that
+    // some iPhone/.mov uploads still carry from a since-fixed backend naming bug
+    // (ClickUp wdy2xgympv) — without these, those files render as a plain image
+    // with no play button. Keep this list in sync with the mobile app's
+    // _isVideoFile() in stasht-app-2026/lib/new_development/stories/story_detail_cover.dart.
+    const videoExtensions = [
+      '.mp4', '.mov', '.avi', '.mkv', '.flv', '.wmv', '.webm', '.3gp', '.m4v',
+      '.mts', '.m2ts', '.quicktime', '.x-msvideo', '.x-matroska', '.x-ms-wmv', '.3gpp',
+    ];
     const lowerUrl = url.toLowerCase();
     return videoExtensions.some(ext => lowerUrl.includes(ext));
   };
@@ -5436,46 +5947,112 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     }
   };
 
-  // Helper function to get video duration
-  const getVideoDuration = (file: File): Promise<number> => {
-    return new Promise((resolve, reject) => {
-      const video = document.createElement('video');
-      video.preload = 'metadata';
+  // The picked cover, ready to send (Chris 19 Nov 2026): a HEIC/HEIF photo becomes a JPEG; a video's length is checked
+  // when the browser can read it (an iPhone HEVC .mov often can't be read in Chrome — the web API checks it then).
+  // null = refused (the toast says why); nothing about the current cover has changed.
+  const prepareCoverFile = async (pickedFile: File): Promise<{ file: File; isVideo: boolean } | null> => {
+    // Read into memory now: a Mac Photos pick can change after the pick and Chrome then won't send it.
+    let picked: File;
+    try {
+      picked = await ensureInMemory(pickedFile);
+    } catch (error) {
+      coverReadFailed(error);
+      return null;
+    }
+    const isVideo = isVideoFile(picked);
+    if (!isVideo && !isImageFile(picked)) {
+      toast.error('Please select an image or video file');
+      return null;
+    }
+    if (!isVideo) {
+      if (picked.size > 10 * 1024 * 1024) {
+        toast.error('Image size must be less than 10MB');
+        return null;
+      }
+      if (!isHeicFile(picked)) return { file: picked, isVideo: false };
+      const preparing = toast.loading('Preparing photo...');
+      try {
+        return { file: await convertHeicToJpeg(picked), isVideo: false };
+      } catch (error) {
+        toast.error(error instanceof UploadFileError ? error.message : HEIC_CONVERT_FAILED);
+        return null;
+      } finally {
+        toast.dismiss(preparing);
+      }
+    }
+    const tooLong = coverVideoTooLongMessage(await readVideoDuration(picked));
+    if (tooLong) {
+      toast.error(tooLong);
+      return null;
+    }
+    return { file: picked, isVideo: true };
+  };
 
-      video.onloadedmetadata = () => {
-        window.URL.revokeObjectURL(video.src);
-        const duration = video.duration;
-        if (isNaN(duration) || !isFinite(duration)) {
-          reject(new Error('Invalid video duration'));
-        } else {
-          resolve(duration);
-        }
-      };
+  // A photo picked into a form (preview now, upload later): HEIC/HEIF → JPEG so the preview shows and the upload works.
+  const preparePickedImage = async (picked: File | null | undefined): Promise<File | null> => {
+    if (!picked) return null;
+    try {
+      return (await prepareImageForUpload(picked)) as File;
+    } catch (error) {
+      toast.error(error instanceof UploadFileError ? error.message : HEIC_CONVERT_FAILED);
+      return null;
+    }
+  };
 
-      video.onerror = () => {
-        window.URL.revokeObjectURL(video.src);
-        reject(new Error('Failed to load video'));
-      };
+  // What a refused cover upload says: the web API's own message (e.g. "too long"), else by status.
+  const coverUploadFailureMessage = (status: number, body: any, isVideo: boolean): string => {
+    const fromServer = body?.message || body?.error;
+    if (typeof fromServer === 'string' && fromServer.trim()) return fromServer;
+    if (status === 413) return isVideo ? 'This video is too large to upload.' : 'This photo is too large to upload.';
+    return isVideo ? 'Failed to update cover video' : 'Failed to update cover photo';
+  };
 
-      video.src = URL.createObjectURL(file);
+  // A pick that couldn't be read: say so, with "Pick again" opening the plain file window (a new pick, new file).
+  const coverReadFailed = (error: unknown) => {
+    toast.error(error instanceof UploadFileError ? error.message : PHOTO_READ_FAILED, {
+      action: { label: 'Pick again', onClick: () => handleUploadFromDesktop(true) },
     });
   };
 
-  const handleUploadFromDesktop = () => {
+  const handleUploadFromDesktop = (plainPicker = false) => {
     console.log('🖼️ Upload from Desktop clicked');
     setIsCoverPhotoMenuOpen(false);
+
+    // Chrome / Edge in a browser tab on a computer: the file window whose picks can be re-read, each read into memory
+    // at once — a photo picked from Mac Photos is written by macOS at that moment and Chrome refused to send it (Chris
+    // 19 Nov 2026). The installed Studio app and other browsers use the file input below.
+    if (!plainPicker && !isMobile && canUseHandlePicker()) {
+      pickFiles({ kind: 'media' })
+        .then((files) => { if (files[0]) void uploadCoverFile(files[0]); })
+        .catch(coverReadFailed);
+      return;
+    }
 
     // Create a hidden file input element
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
     // Use explicit extensions on mobile to bypass iOS/Android native action sheet
-    fileInput.accept = isMobile ? MOBILE_ALL_EXTENSIONS : 'image/*,video/*';
+    fileInput.accept = isMobile ? MOBILE_ALL_EXTENSIONS : MEDIA_ACCEPT;
     fileInput.style.display = 'none';
 
     fileInput.onchange = async (e: Event) => {
       console.log('📁 File input changed');
       const target = e.target as HTMLInputElement;
-      const file = target.files?.[0];
+      void uploadCoverFile(target.files?.[0]);
+    };
+
+    // Append to body temporarily to ensure it works
+    document.body.appendChild(fileInput);
+    fileInput.click();
+    setTimeout(() => {
+      if (fileInput.parentNode) fileInput.parentNode.removeChild(fileInput);
+    }, 1000);
+  };
+
+  // Edit Cover → Upload from Desktop: check / convert the pick, then send it as the cover.
+  const uploadCoverFile = async (picked: File | undefined) => {
+    {
+      let file = picked;
 
       if (!file) {
         console.log('❌ No file selected');
@@ -5484,42 +6061,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
       console.log('✅ File selected:', file.name, file.size, file.type);
 
-      const isImage = file.type.startsWith('image/');
-      const isVideo = file.type.startsWith('video/');
-
-      // Validate file type
-      if (!isImage && !isVideo) {
-        toast.error('Please select an image or video file');
-        return;
-      }
-
-      // Validate file size based on type
-      if (isImage) {
-        const maxImageSize = 10 * 1024 * 1024; // 10MB for images
-        if (file.size > maxImageSize) {
-          toast.error('Image size must be less than 10MB');
-          return;
-        }
-      } else if (isVideo) {
-        
-
-        // Validate video duration (must be <= 2 minutes)
-        try {
-          const duration = await getVideoDuration(file);
-          console.log('🎬 Video duration:', duration, 'seconds');
-
-          if (duration > 120) {
-            const minutes = Math.floor(duration / 60);
-            const seconds = Math.floor(duration % 60);
-            toast.error(`Video is too long (${minutes}m ${seconds}s). Maximum duration is 2 minutes.`);
-            return;
-          }
-        } catch (error) {
-          console.error('❌ Error checking video duration:', error);
-          toast.error('Unable to validate video duration. Please try again.');
-          return;
-        }
-      }
+      // HEIC → JPEG, .mov length check that never blocks on an unreadable length (Chris 19 Nov 2026).
+      const prepared = await prepareCoverFile(file);
+      if (!prepared) return;
+      const { isVideo } = prepared;
+      file = prepared.file;
+      // A product page (Chris 20 Nov 2026, point 16): the pick becomes the product's first photo / its video, its cover.
+      if (isProductPage) { await productControls.setCoverFile(file); return; }
 
       try {
         console.log('🚀 Starting cover photo upload...');
@@ -5603,7 +6151,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             try {
               resolve({ status: xhr.status, body: JSON.parse(xhr.responseText) });
             } catch {
-              reject(new Error('Invalid JSON response'));
+              resolve({ status: xhr.status, body: null });
             }
           };
 
@@ -5621,11 +6169,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           toast.dismiss();
           toast.success(isVideo ? 'Cover video updated successfully!' : 'Cover photo updated successfully!');
           console.log('🔄 Refreshing memory details...');
+          clearApiCache(); // the upload went by XHR, not apiRequest: drop the cached campaign so the new cover shows now
           await fetchMemoryDetails(true);
           if (onRefresh) await onRefresh();
         } else {
           toast.dismiss();
-          toast.error(data.body?.message || data.body?.error || (isVideo ? 'Failed to update cover video' : 'Failed to update cover photo'));
+          toast.error(coverUploadFailureMessage(data.status, data.body, isVideo));
         }
       } catch (error) {
         console.error('❌ Error uploading cover:', error);
@@ -5635,19 +6184,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         setIsCoverUploading(false);
         setCoverUploadProgress(0);
       }
-    };
-
-    // Append to body temporarily to ensure it works
-    document.body.appendChild(fileInput);
-
-    // Trigger file selection
-    console.log('🖱️ Triggering file input click...');
-    fileInput.click();
-
-    // Remove from body after a short delay
-    setTimeout(() => {
-      document.body.removeChild(fileInput);
-    }, 1000);
+    }
   };
 
   // Mobile-friendly file extensions that bypass iOS "Photo Library / Take Photo / Choose File" action sheet
@@ -5681,35 +6218,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
     console.log('✅ Cover file selected:', file.name, file.size, file.type);
 
-    const isImage = file.type.startsWith('image/');
-    const isVideo = file.type.startsWith('video/');
-
-    if (!isImage && !isVideo) {
-      toast.error('Please select an image or video file');
-      return;
-    }
-
-    if (isImage) {
-      const maxImageSize = 10 * 1024 * 1024;
-      if (file.size > maxImageSize) {
-        toast.error('Image size must be less than 10MB');
-        return;
-      }
-    } else if (isVideo) {
-      try {
-        const duration = await getVideoDuration(file);
-        if (duration > 120) {
-          const minutes = Math.floor(duration / 60);
-          const seconds = Math.floor(duration % 60);
-          toast.error(`Video is too long (${minutes}m ${seconds}s). Maximum duration is 2 minutes.`);
-          return;
-        }
-      } catch (error) {
-        console.error('❌ Error checking video duration:', error);
-        toast.error('Unable to validate video duration. Please try again.');
-        return;
-      }
-    }
+    const prepared = await prepareCoverFile(file);
+    if (!prepared) return;
+    const { isVideo, file: coverFile } = prepared;
+    // A product page (Chris 20 Nov 2026, point 16): the pick becomes the product's first photo / its video, its cover.
+    if (isProductPage) { await productControls.setCoverFile(coverFile); return; }
 
     try {
       setCoverUploadType(isVideo ? 'video' : 'photo');
@@ -5719,7 +6232,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
       const formData = new FormData();
       formData.append('_method', 'PUT');
-      formData.append('last_update_img', file);
+      formData.append('last_update_img', coverFile);
 
       const token = tokenUtils.getToken();
       const getApiBaseUrl = () => {
@@ -5768,7 +6281,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           try {
             resolve({ status: xhr.status, body: JSON.parse(xhr.responseText) });
           } catch {
-            reject(new Error('Invalid JSON response'));
+            resolve({ status: xhr.status, body: null });
           }
         };
         xhr.onerror = () => { clearInterval_(); reject(new Error('Network error')); };
@@ -5781,11 +6294,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       if (data.status >= 200 && data.status < 300 && data.body?.success) {
         toast.dismiss();
         toast.success(isVideo ? 'Cover video updated successfully!' : 'Cover photo updated successfully!');
+        clearApiCache();
         await fetchMemoryDetails(true);
         if (onRefresh) await onRefresh();
       } else {
         toast.dismiss();
-        toast.error(data.body?.message || data.body?.error || (isVideo ? 'Failed to update cover video' : 'Failed to update cover photo'));
+        toast.error(coverUploadFailureMessage(data.status, data.body, isVideo));
       }
     } catch (error) {
       console.error('❌ Error uploading cover:', error);
@@ -5798,6 +6312,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   };
 
   const handleUpdateCoverPhotoFromLibrary = async (imageUrl: string) => {
+    // A product page (Chris 20 Nov 2026, point 16): the Media Library photo is added to the product and put first.
+    if (isProductPage) {
+      setIsMediaLibraryOpen(false);
+      setMediaLibrarySelectedItems([]);
+      setIsCoverPhotoSelectionMode(false);
+      await productControls.setCoverFromUrl(imageUrl, toProxiedUrl(imageUrl));
+      return;
+    }
     try {
       console.log('🖼️ Updating cover photo from media library...');
       console.log('Memory ID:', memoryId);
@@ -5860,6 +6382,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         setIsCoverPhotoSelectionMode(false);
 
         console.log('🔄 Refreshing memory details...');
+        clearApiCache();
         await fetchMemoryDetails(true);
 
         // Refresh memories list on parent page
@@ -5901,6 +6424,96 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       await fetchMemoryDetails();
       await fetchMemoryActivity();
     }, 500);
+  };
+
+  // ── Timeline sidebar ⋮ menu on a moment row ──
+  // Each action reuses what the moment's own card does, for the same post id.
+
+  // "Edit text" → scroll the card into view and open its caption editor
+  // (PostCard's Edit Caption / Add description, via editCaptionRequest).
+  const handleSidebarEditPostText = (postId: string, postIndex: number) => {
+    memoryCardRefs.current[postIndex]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setSidebarEditCaptionRequest(prev => ({ postId, nonce: (prev?.nonce ?? 0) + 1 }));
+  };
+
+  // "Update Image" → pick an image and replace the moment's photo through the same
+  // handleUpdateItem({ newPhoto }) path the card's Add Media button uses.
+  const handleSidebarUpdatePostImage = (postId: string) => {
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = IMAGE_ACCEPT;
+    fileInput.style.display = 'none';
+    fileInput.onchange = async () => {
+      const file = fileInput.files?.[0];
+      fileInput.remove();
+      if (!file) return;
+      if (!isImageFile(file)) {
+        toast.error('Please select an image file');
+        return;
+      }
+      const toastId = toast.loading('Uploading image...');
+      try {
+        await handleUpdateItem(postId, { newPhoto: file });
+      } finally {
+        toast.dismiss(toastId);
+      }
+    };
+    document.body.appendChild(fileInput);
+    fileInput.click();
+  };
+
+  // "Delete" → confirm, then the same API call + parent update as the card's Delete Moment.
+  const handleSidebarDeletePostConfirm = async () => {
+    const postId = sidebarPostToDelete;
+    if (!postId) return;
+    setIsSidebarPostDeleting(true);
+    try {
+      const response = await dashboardAPI.deletePost(postId);
+      if (response.success) {
+        toast.success("Post deleted successfully!");
+        setSidebarPostToDelete(null);
+        handlePostDelete(postId);
+      } else {
+        toast.error(response.error || "Failed to delete post");
+      }
+    } catch (error) {
+      console.error('Error deleting post:', error);
+      toast.error("Failed to delete post");
+    } finally {
+      setIsSidebarPostDeleting(false);
+    }
+  };
+
+  // Introduction ⋮ → Delete: PUT /memories/{id} with an empty cover clears it (web API
+  // 2026-10-16); the header then shows the default cover (first photo / property / profile).
+  const handleRemoveCoverConfirm = async () => {
+    setIsRemovingCover(true);
+    if (isProductPage) {
+      // I10: the product's own route; its photos stay (the page is re-read after).
+      try {
+        if (await productControls.removeCover()) setShowRemoveCoverConfirm(false);
+      } finally {
+        setIsRemovingCover(false);
+      }
+      return;
+    }
+    try {
+      const res = await apiRequest(`/memories/${memoryId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ last_update_img: null }),
+      });
+      if (!res.success) {
+        toast.error(res.error || 'Failed to remove the cover');
+        return;
+      }
+      setApiMemoryData((prev: any) => (prev ? { ...prev, last_update_img: null } : prev));
+      setShowRemoveCoverConfirm(false);
+      toast.success('Cover removed');
+    } catch {
+      toast.error('Failed to remove the cover');
+    } finally {
+      setIsRemovingCover(false);
+    }
   };
 
   const handleDeleteSubImage = async (subImageId: string) => {
@@ -6078,6 +6691,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     const afterPostId = productWidgetAfterPostId;
     const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets, ...productWidgets].filter(w => w.afterPostId === afterPostId);
     let order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
+    // From the "+" after a widget (Chris, 12 Nov 2026): the first product goes right after it, each next one after the last.
+    let place = insertPlaceRef.current;
+    insertPlaceRef.current = null;
     let added = 0, pending = 0;
     for (const p of products) {
       const widget_data = {
@@ -6094,12 +6710,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         vendor: p.vendor || '',
       };
       try {
+        const sent = applyInsertPlace({ widget_type: 'product', after_post_id: afterPostId, widget_order: order++, widget_data }, place, timelineSlotWidgets()).body;
         const res = await apiRequest(`/memories/${memoryId}/widgets`, {
           method: 'POST',
-          body: JSON.stringify({ widget_type: 'product', after_post_id: afterPostId, widget_order: order++, widget_data }),
+          body: JSON.stringify(sent),
         });
         if (res.success) {
           const raw = res.data?.data || res.data;
+          if (place && 'afterWidgetId' in place && raw?.id) place = { afterWidgetId: String(raw.id), afterPostId };
           if (res.pending_approval === true || raw?.admin_approval === 0 || raw?.admin_approval === '0') pending++; else added++;
         }
       } catch { /* skip this product */ }
@@ -6123,15 +6741,17 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
   // Render the product cards anchored after a given post (null = top of timeline).
   // The remove control shows only for the memory owner.
-  const renderProductWidgets = (afterPostId: string | null) =>
-    productWidgets.filter((w: any) => w.afterPostId === afterPostId).map((w: any) => (
+  const renderProductWidgets = (afterPostId: string | null, plus?: (w: any) => React.ReactNode, gap?: string, movable = false) =>
+    productWidgets.filter((w: any) => w.afterPostId === afterPostId).map((w: any) => slotItem(w, (
       <ProductWidgetCard
         key={w.id}
         widget={w}
         memoryId={memoryId}
         onDelete={isOwner ? () => deleteProductWidget(w) : undefined}
+        onMoveUp={movable && isOwner ? widgetMoveFn(w.id, 'up') : undefined}
+        onMoveDown={movable && isOwner ? widgetMoveFn(w.id, 'down') : undefined}
       />
-    ));
+    ), plus?.(w), gap));
 
   const deleteAiCreatorWidget = (w: any) => {
     if (!memoryId || !w?.id) return;
@@ -6142,8 +6762,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
   // Render the AI Creator cards anchored after a given post (null = top of timeline).
   // The remove control shows only for the memory owner.
-  const renderAiCreatorWidgets = (afterPostId: string | null) =>
-    aiCreatorWidgets.filter((w: any) => w.afterPostId === afterPostId).map((w: any) => (
+  // `movable` (the owner's phone timeline, which has no side list): a ⋮ with Move up / Move down (Deepak 24 Nov 2026).
+  const renderAiCreatorWidgets = (afterPostId: string | null, plus?: (w: any) => React.ReactNode, gap?: string, movable = false) =>
+    aiCreatorWidgets.filter((w: any) => w.afterPostId === afterPostId).map((w: any) => slotItem(w, (
       <div
         key={w.id}
         ref={(el) => { aiCreatorWidgetCardRefs.current[w.id] = el; }}
@@ -6151,6 +6772,20 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         className="relative w-full min-h-[160px] rounded-2xl p-6 flex items-center justify-center overflow-hidden bg-cover bg-center"
         style={w.imageUrl ? { backgroundImage: `url(${w.imageUrl})` } : { background: w.background }}
       >
+        {movable && isOwner && (widgetMoveFn(w.id, 'up') || widgetMoveFn(w.id, 'down')) && (
+          <div className="absolute top-2 right-2 z-10">
+            <Popover>
+              <PopoverTrigger asChild>
+                <button type="button" aria-label="AI Creator actions" onClick={(e) => e.stopPropagation()} className="w-8 h-8 rounded-full bg-white/90 shadow flex items-center justify-center hover:bg-white">
+                  <MoreVertical className="w-5 h-5 text-[#6C60FF]" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent side="bottom" align="end" className="w-44 p-1 rounded-lg shadow-lg border border-gray-200 bg-white" sideOffset={4}>
+                {widgetMoveRows(w.id)}
+              </PopoverContent>
+            </Popover>
+          </div>
+        )}
         {w.imageUrl && (
           <div
             className="absolute inset-0"
@@ -6164,7 +6799,75 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           dangerouslySetInnerHTML={{ __html: sanitizeAiCreatorText(w.text) }}
         />
       </div>
-    ));
+    ), plus?.(w), gap));
+
+  // ── A "+" after every timeline item (Chris, 12 Nov 2026) ──
+  // Every widget the timeline draws, for its place inside its slot (widget_order, across types) and for inserts.
+  const timelineSlotWidgets = (): SlotWidget[] => [
+    ...htmlWidgets.map((w) => ({ id: w.id, type: 'html', afterPostId: w.afterPostId, widget_order: w.widget_order })),
+    ...youtubeWidgets.map((w) => ({ id: w.id, type: 'youtube', afterPostId: w.afterPostId, widget_order: w.widget_order })),
+    ...quoteWidgets.map((w) => ({ id: w.id, type: 'quote', afterPostId: w.afterPostId, widget_order: w.widget_order })),
+    ...productWidgets.map((w: any) => ({ id: w.id, type: 'product', afterPostId: w.afterPostId ?? null, widget_order: w.widget_order })),
+    ...aiCreatorWidgets.map((w) => ({ id: w.id, type: 'ai_creator', afterPostId: w.afterPostId, widget_order: w.widget_order })),
+    ...ctaWidgets.filter((w) => !w.pinToBottom).map((w) => ({ id: w.id, type: 'cta', afterPostId: w.afterPostId, widget_order: w.widget_order })),
+  ];
+  const slotRanks = slotWidgetRanks(timelineSlotWidgets());
+  // A widget card and the "+" after it, drawn at the widget's place in its slot (CSS order inside the slot's column).
+  const slotItem = (w: { id: string }, card: React.ReactNode, plus: React.ReactNode, gap = 'gap-6') => (
+    <div key={`slot-${w.id}`} style={{ order: slotRanks.get(String(w.id)) ?? 0 }} className={`flex flex-col ${gap}`} data-slot-widget-id={w.id}>
+      {card}
+      {plus}
+    </div>
+  );
+  // ── Move up / Move down for widgets (Deepak 24 Nov 2026, batch b P2) ──
+  // One timeline with the moments (utils/widgetMove): a widget steps over the widget or moment next to it. Pinned
+  // "Share Request a Moment" buttons and a product's in-card button stay where they are (no move).
+  const movableSlotWidgets = (): SlotWidget[] => {
+    const inCard = new Set(ctaWidgets.filter(isCardCta).map((w) => String(w.id)));
+    return timelineSlotWidgets().filter((w) => !(w.type === 'cta' && inCard.has(String(w.id))));
+  };
+  const timelinePostOrder = (): string[] => (combinedTimeline || []).filter((i) => i.type === 'post').map((i) => String(i.id));
+  const moveWidget = async (id: string, direction: 'up' | 'down') => {
+    if (!memoryId) return;
+    const widgets = movableSlotWidgets();
+    const target = widgetMoveTarget(timelinePostOrder(), widgets, id, direction);
+    if (!target) return;
+    const changes = applyWidgetMove(widgets, id, target);
+    const patch = <T extends { id: string; afterPostId: string | null; widget_order: number }>(list: T[]): T[] =>
+      list.map((w) => { const c = changes.get(String(w.id)); return c ? { ...w, ...c } : w; });
+    setHtmlWidgets(patch); setYoutubeWidgets(patch); setQuoteWidgets(patch); setCtaWidgets(patch); setAiCreatorWidgets(patch);
+    setProductWidgets((prev: any[]) => patch(prev));
+    try {
+      const res = await apiRequest(`/memories/${memoryId}/widgets/${id}/move`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          after_post_id: target.afterPostId === null ? null : Number(target.afterPostId),
+          after_widget_id: target.afterWidgetId === null ? null : Number(target.afterWidgetId),
+        }),
+      });
+      if (!res.success) { toast.error(res.message || 'Failed to move'); void fetchWidgets(); return; }
+      // A move is an edit: the campaign is "recent" on the Dashboard again, as for moments.
+      dashboardAPI.markMemoryVisited(String(memoryId)).catch(() => {});
+    } catch {
+      toast.error('Failed to move');
+      void fetchWidgets();
+    }
+  };
+  /** The handler for that direction, or undefined where the widget can't go that way (the menu then leaves it out). */
+  const widgetMoveFn = (id: string, direction: 'up' | 'down'): (() => void) | undefined =>
+    widgetMoveTarget(timelinePostOrder(), movableSlotWidgets(), String(id), direction) ? () => { void moveWidget(String(id), direction); } : undefined;
+  const widgetMoveRows = (id: string) => <WidgetMoveRows onMoveUp={widgetMoveFn(id, 'up')} onMoveDown={widgetMoveFn(id, 'down')} />;
+
+  // Create a widget at the place of the "+" it came from (after_widget_id / first in the slot), then reload the widgets
+  // so the new one shows where the API put it. Without a place: exactly the old request.
+  const postNewWidget = async (body: { widget_type: string; after_post_id: string | null; widget_order: number; widget_data?: unknown }) => {
+    const place = insertPlaceRef.current;
+    insertPlaceRef.current = null;
+    const { body: sent, placed } = applyInsertPlace(body, place, timelineSlotWidgets());
+    const res = await apiRequest(`/memories/${memoryId}/widgets`, { method: 'POST', body: JSON.stringify(sent) });
+    if (placed && res.success) void fetchWidgets();
+    return res;
+  };
 
   const handleAddCollaborator = async (newCollaborator: Collaborator) => {
     try {
@@ -6451,29 +7154,67 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     setDragOverMediaId(null);
   };
 
-  const handleMediaDrop = (e: React.DragEvent<HTMLDivElement>, targetId: string) => {
-    e.preventDefault();
-    setDragOverMediaId(null);
-    if (!draggedMediaId || draggedMediaId === targetId) return;
-
+  // Dropping a photo (Chris, 19 Nov 2026): a moment's photo moves that MOMENT in the campaign — saved, and the timeline
+  // follows at once (utils/campaignMoments planMediaDrop). A photo inside a moment only shuffles among its moment's photos
+  // on screen (sub-photos have no stored order). Car / catalogue / suggested pages have no campaign order: on screen only.
+  const reorderMediaLocally = (draggedId: string, targetId: string) => {
     const currentOrder = mediaCustomOrder.length > 0
       ? [...mediaCustomOrder]
       : displayMediaItems.map(item => item.id);
 
-    const sourceIdx = currentOrder.indexOf(draggedMediaId);
+    const sourceIdx = currentOrder.indexOf(draggedId);
     const targetIdx = currentOrder.indexOf(targetId);
     if (sourceIdx === -1 || targetIdx === -1) return;
 
     currentOrder.splice(sourceIdx, 1);
-    currentOrder.splice(targetIdx, 0, draggedMediaId);
+    currentOrder.splice(targetIdx, 0, draggedId);
     setMediaCustomOrder(currentOrder);
+    return currentOrder;
+  };
 
-    // Sync timeline/cards order: filter out sub-images (only parent posts appear on timeline)
-    const parentOnlyOrder = currentOrder.filter(id => {
-      const post = memoryPosts.find(p => p.id === id);
-      return post && !post.parent_id;
-    });
-    setCustomPostOrder(parentOnlyOrder);
+  const handleMediaDrop = async (e: React.DragEvent<HTMLDivElement>, targetId: string) => {
+    e.preventDefault();
+    setDragOverMediaId(null);
+    const draggedId = draggedMediaId;
+    if (!draggedId || draggedId === targetId) return;
+
+    const campaignId = apiMemoryData?.id ?? memoryId;
+    const canSave = !!campaignId && !isCarDetail && !isSuggestedCategory && !isInventoryDetail && !isCatalogItemDetail;
+    const plan = canSave
+      ? planMediaDrop(displayMediaItems, combinedTimeline, draggedId, targetId, mediaSortBy === 'order' && mediaSortOrder === 'desc')
+      : { kind: 'local' as const };
+
+    if (plan.kind === 'none') {
+      if (plan.reason === 'other-moment') toast.info('To move a photo to another moment, use Edit → Choose a Moment.');
+      return;
+    }
+    if (plan.kind === 'local') {
+      const currentOrder = reorderMediaLocally(draggedId, targetId);
+      if (!canSave && currentOrder) {
+        // Sync timeline/cards order: filter out sub-images (only parent posts appear on timeline)
+        setCustomPostOrder(currentOrder.filter(id => {
+          const post = memoryPosts.find(p => p.id === id);
+          return post && !post.parent_id;
+        }));
+      }
+      return;
+    }
+
+    // Save it. The timeline and the panel (campaign order) show the new place right away; a date / name / size view
+    // switches to the campaign order so the move is visible.
+    const before = combinedTimeline;
+    setCombinedTimeline(plan.order);
+    setMediaCustomOrder([]);
+    if (mediaSortBy !== 'order') { setMediaSortBy('order'); setMediaSortOrder('asc'); }
+    const ref = (r: { type: 'post' | 'linked'; id: string }) => ({ type: r.type === 'linked' ? 'linked_memory' as const : 'post' as const, id: Number(r.id) });
+    const res = await campaignMomentsAPI.placeMoment(String(campaignId), ref(plan.item), plan.where, ref(plan.anchor));
+    if (!res.ok) {
+      setCombinedTimeline(before);
+      toast.error(res.error || "The new order couldn't be saved. Try again.");
+      return;
+    }
+    // In place (no "Loading campaign…"); the write already cleared the GET cache, so this reads the saved order.
+    fetchMemoryDetails(true);
   };
 
   const handleMediaDragEnd = (e: React.DragEvent<HTMLDivElement>) => {
@@ -6547,7 +7288,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         src: post.image,
         alt: post.name || post.title || 'Image',
         title: post.name || post.title || 'Image',
-        subtitle: `${post.author.name} • ${formatDate(post.date)}`,
+        // Inventory photos (cars, catalogue products): no synthesized date in the subtitle.
+        subtitle: isInventoryDetail ? post.author.name : `${post.author.name} • ${formatDate(post.date)}`,
         id: post.id
       }));
 
@@ -6611,6 +7353,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       { label: 'Drivetrain', value: carDetailData.drivetrain || '' },
       { label: 'Trim', value: carDetailData.trim_details || '' },
     ].filter(spec => spec.value) : [];
+    // A catalogue product's details grid is its own attributes (plus SKU, as the old item modal showed).
+    // Chris 20 Nov 2026 (point 20b): one row per label, no empty / placeholder value, nothing that only repeats the category.
+    const catalogItemSpecs = isCatalogItemDetail && catalogItemData ? cleanSpecRows([
+      ...(Array.isArray(catalogItemData.attributes) ? catalogItemData.attributes : []),
+      { label: 'SKU', value: catalogItemData.sku || '' },
+    ], catalogItemData.category) : [];
 
     // Open the ImageViewer modal with proper timeline metadata
     console.log('🔍 handleTimelineImageView - finalImageId:', finalImageId, 'memoryId:', memoryId);
@@ -6619,9 +7367,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       src: displaySrc,
       alt: displayAlt,
       title: displayTitle,
-      subtitle: `${currentPost?.author?.name || 'Unknown'} • ${getFormattedDate(currentPost?.date)}`,
+      subtitle: isInventoryDetail ? (currentPost?.author?.name || 'Unknown') : `${currentPost?.author?.name || 'Unknown'} • ${getFormattedDate(currentPost?.date)}`,
       filename: extractFilename(displaySrc, currentPost?.title),
-      dateTaken: getFormattedDate(currentPost?.date),
+      // Inventory photos (cars, catalogue products) have only synthesized ordering dates.
+      dateTaken: isInventoryDetail ? '' : getFormattedDate(currentPost?.date),
       location: getLocationDisplay(currentPost?.location),
       images: allImages,
       currentIndex: Math.max(0, currentIndex),
@@ -6629,12 +7378,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       memoryId: memoryId, // CRITICAL FIX: Include memoryId in the viewer state
       rotation_angle: currentPost?.rotation_angle || 0,
       initialSubImageId: subImageId, // Pass the sub-image ID if a sub-image was clicked
+      // Car photos: getSubImagesForParent() always excludes the CURRENTLY open
+      // photo (recomputed per navigation, see that function's comment), which
+      // means slot 0 there can never reflect this photo's true position among
+      // all N — so pass the reliable cross-post index/total straight through
+      // for the "Image X of N" label instead.
+      positionOverride: isInventoryDetail ? { current: Math.max(0, currentIndex) + 1, total: allImages.length } : undefined,
       parentImageIsFeatured: parentIsFeatured, // Pass parent's featured status
       focusComments: focusComments, // Scroll to comments on mobile when true
       tags: Array.isArray(currentPost?.tags) ? currentPost.tags.map((t: any) => typeof t === 'string' ? t : t?.name).filter(Boolean) : [],
-      description: isCarDetail ? (carDetailData?.description || '') : undefined,
-      specs: carSpecs,
-      disableDescriptionEdit: isCarDetail,
+      description: isCarDetail ? (carDetailData?.description || '') : isCatalogItemDetail ? (catalogItemData?.description || '') : undefined,
+      specs: isCatalogItemDetail ? catalogItemSpecs : carSpecs,
+      disableDescriptionEdit: isInventoryDetail,
     };
 
     console.log('🎯 VIEWER DATA BEFORE SET:', JSON.stringify({ imageId: viewerData.imageId, memoryId: viewerData.memoryId }));
@@ -6725,7 +7480,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         src: item.image || item.thumbnail,
         alt: item.name || 'Image',
         title: item.name || 'Image',
-        subtitle: `${item.size || 'Unknown size'} • ${formatDate(item.date)}`,
+        subtitle: isInventoryDetail ? '' : `${item.size || 'Unknown size'} • ${formatDate(item.date)}`,
         id: item.id
       }));
 
@@ -6797,9 +7552,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       src: displaySrc,
       alt: displayAlt,
       title: displayTitle,
-      subtitle: `${currentMediaItem?.size || 'Unknown size'} • ${getFormattedDate(currentMediaItem?.date)}`,
+      subtitle: isInventoryDetail ? '' : `${currentMediaItem?.size || 'Unknown size'} • ${getFormattedDate(currentMediaItem?.date)}`,
       filename: extractFilename(displaySrc, currentMediaItem?.name),
-      dateTaken: getFormattedDate(currentMediaItem?.date),
+      dateTaken: isInventoryDetail ? '' : getFormattedDate(currentMediaItem?.date),
       location: getLocationDisplay(currentMediaItem?.location),
       images: allImages,
       currentIndex: Math.max(0, currentIndex),
@@ -6887,7 +7642,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         filename: extractFilename(nextImage.src, nextImage.alt),
         currentIndex: nextIndex,
         imageId: nextImage.id,
-        rotation_angle: nextMediaItem?.rotation_angle || 0
+        rotation_angle: nextMediaItem?.rotation_angle || 0,
+        positionOverride: isInventoryDetail ? { current: nextIndex + 1, total: prev.images.length } : prev.positionOverride,
       }));
     }
   };
@@ -6919,7 +7675,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         filename: extractFilename(prevImage.src, prevImage.alt),
         currentIndex: prevIndex,
         imageId: prevImage.id,
-        rotation_angle: prevMediaItem?.rotation_angle || 0
+        rotation_angle: prevMediaItem?.rotation_angle || 0,
+        positionOverride: isInventoryDetail ? { current: prevIndex + 1, total: prev.images.length } : prev.positionOverride,
       }));
     }
   };
@@ -7150,9 +7907,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         // Remember this post ID so we scroll back to it after data refreshes
         scrollToPostIdAfterRefresh.current = String(id);
 
-        // Force re-fetch memory details to get updated data
-        setApiMemoryData(null); // Clear current data to force re-render
-        await fetchMemoryDetails(false); // Fetch fresh data with loading state
+        // Re-fetch in place (Chris, 19 Nov 2026): moving a photo into another moment updates the Media count and the
+        // timeline without the full-page "Loading campaign…" that lost the viewer's place.
+        await fetchMemoryDetails(true);
       } else {
         console.error('❌ Failed to update item:', response.error);
         toast.error(response.error || "Failed to update photo");
@@ -7165,9 +7922,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     console.log('=== END UPDATING MEDIA ITEM ===');
   };
 
-  const handleDeleteItem = (id: string) => {
-    console.log('Delete item requested:', id);
+  const handleDeleteItem = (id: string, isCar: boolean = false) => {
+    console.log('Delete item requested:', id, 'isCar:', isCar);
     setItemToDelete(id);
+    setItemToDeleteIsCar(isCar);
     setShowDeleteItemDialog(true);
   };
 
@@ -7178,8 +7936,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     try {
       console.log(`Deleting media item ${itemToDelete}...`);
       
-      // Call the single image delete API
-      const response = await mediaAPI.deleteImage(itemToDelete);
+      // Call the single image delete API. A car-detail photo's post id is `car_image_<car_images.id>`
+      // (see fetchMemoryDetails) — the backend wants the bare car_images id with is_car=1.
+      const carImageId = itemToDeleteIsCar ? /^car_image_(\d+)$/.exec(String(itemToDelete))?.[1] : undefined;
+      const response = await mediaAPI.deleteImage(carImageId ?? itemToDelete, itemToDeleteIsCar);
       
       if (response.success) {
         console.log('Media item deleted successfully');
@@ -7447,76 +8207,104 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     }
   };
 
-  // Plus Divider between post cards (mobile only)
-  // Reusable "+" Add-Widget divider used inside desktop sidebar timeline entries (incl. CTA)
-  const renderSidebarAddWidgetPlus = (afterPostId: string | null) => {
-    const items: Array<{ icon: React.ReactNode; label: string; desc: string }> = [
-      { icon: <Clock className="w-5 h-5 text-[#009689]" />, label: 'Moment', desc: 'Add a special moment' },
-      { icon: <Pointer className="w-5 h-5 text-[#6C60FF]" />, label: 'Call to Action', desc: 'Add a button with a link' },
-      { icon: <Upload className="w-5 h-5 text-[#6C60FF]" />, label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
-      { icon: <Mic className="w-5 h-5 text-[#6C60FF]" />, label: 'Voice to Text', desc: 'Create moment captions' },
-      { icon: <Code className="w-5 h-5 text-[#6C60FF]" />, label: 'HTML', desc: 'Add custom HTML content' },
-      { icon: <Video className="w-5 h-5 text-[#FF4444]" />, label: 'Youtube', desc: 'Embed a YouTube link' },
-      { icon: <MessageSquare className="w-5 h-5 text-[#F59E0B]" />, label: 'Quote', desc: 'Add an inspirational quote' },
-      { icon: <Sparkles className="w-5 h-5 text-[#6C60FF]" />, label: 'AI Creator', desc: 'Generate content with AI' },
-      ...(docuSignConnected ? [{ icon: <FileText className="w-5 h-5 text-[#1464A5]" />, label: 'DocuSign', desc: 'Send for signature' }] : []),
-    ];
-    return (
-      <div className="relative mt-8">
-        <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-          <Popover>
-            <PopoverTrigger asChild>
-              <div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer transition-colors duration-200">
-                <Plus className="w-4 h-4 text-[#6C60FF]" />
-              </div>
-            </PopoverTrigger>
-            <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-              <div className="p-4 pb-2">
-                <h4 className="text-base font-semibold text-gray-900">Add Widget</h4>
-                <p className="text-sm text-gray-500">Choose a widget to add to your timeline</p>
-              </div>
-              <div className="max-h-[320px] overflow-y-auto">
-                {items.map((item) => (
-                  <PopoverClose asChild key={item.label}>
-                    <div
-                      className="flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer transition-colors"
-                      onClick={() => {
-                        if (item.label === 'Moment') { insertAfterPostIdRef.current = afterPostId; setInsertAfterPostId(afterPostId); setIsAddMomentModalOpen(true); }
-                        else if (item.label === 'HTML') { setHtmlWidgetAfterPostId(afterPostId); setEditingHtmlWidgetId(null); setIsAddHtmlModalOpen(true); }
-                        else if (item.label === 'Youtube') { setYoutubeWidgetAfterPostId(afterPostId); setIsAddYoutubeModalOpen(true); }
-                        else if (item.label === 'Quote') { setQuoteWidgetAfterPostId(afterPostId); setIsAddQuoteModalOpen(true); }
-                        else if (item.label === 'AI Creator') { setAiCreatorWidgetAfterPostId(afterPostId); setIsAddAiCreatorModalOpen(true); }
-                        else if (item.label === 'Call to Action') { setCtaWidgetAfterPostId(afterPostId); setEditingCtaWidgetId(null); setIsAddCtaModalOpen(true); }
-                        else if (item.label === 'Share Request a Moment') { openAddRequestMomentCta(afterPostId); }
-                        else if (item.label === 'Voice to Text') { setVoiceToTextAfterPostId(afterPostId); setIsVoiceToTextOpen(true); }
-                        else if (item.label === 'DocuSign') { setDocuSignPostId(afterPostId); setShowDocuSignSendModal(true); }
-                      }}
-                    >
-                      <div className="w-10 h-10 flex-shrink-0 rounded-[8px] bg-gray-50 flex items-center justify-center">{item.icon}</div>
-                      <div>
-                        <p className="text-sm font-medium text-gray-900">{item.label}</p>
-                        <p className="text-xs text-gray-500">{item.desc}</p>
-                      </div>
-                    </div>
-                  </PopoverClose>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
-        </div>
-      </div>
-    );
+  // Alvin AI in the + menu / Add Widget chooser (Alvin v2, wdy2xh3maz): Alvin writes it and adds it as a moment.
+  const openAlvinToAdd = () => openAlvin({
+    ask: 'Write something to add to this campaign',
+    context: { type: 'campaign', id: memoryId, ...(apiMemoryData?.title ? { name: String(apiMemoryData.title) } : {}) },
+  });
+
+  // Open one Add Widget option at a place (after this moment; null = the top). The campaign page's sidebar "+" and the
+  // Storeel page's "+" (Chris, 8 Nov 2026, point 1) both come here, so each option opens its existing editor.
+  const openAddWidget = (kind: AddWidgetKind, afterPostId: string | null, place?: { atStart: true } | { afterWidgetId: string }) => {
+    insertPlaceRef.current = place ? { ...place, afterPostId } : null;
+    if (kind === 'moment') { insertAfterPostIdRef.current = afterPostId; insertMomentAtStartRef.current = momentInsertAtStart(afterPostId, place); setInsertAfterPostId(afterPostId); setIsAddMomentModalOpen(true); }
+    else if (kind === 'video') { setVideoMomentAt({ afterPostId: afterPostId || null, atStart: momentInsertAtStart(afterPostId, place) }); }
+    else if (kind === 'html') { setHtmlWidgetAfterPostId(afterPostId); setEditingHtmlWidgetId(null); setIsAddHtmlModalOpen(true); }
+    else if (kind === 'youtube') { setYoutubeWidgetAfterPostId(afterPostId); setIsAddYoutubeModalOpen(true); }
+    else if (kind === 'quote') { setQuoteWidgetAfterPostId(afterPostId); setIsAddQuoteModalOpen(true); }
+    else if (kind === 'ai_creator') { setAiCreatorWidgetAfterPostId(afterPostId); setIsAddAiCreatorModalOpen(true); }
+    else if (kind === 'alvin') { openAlvinToAdd(); }
+    else if (kind === 'cta') { setCtaWidgetAfterPostId(afterPostId); setEditingCtaWidgetId(null); setIsAddCtaModalOpen(true); }
+    else if (kind === 'request_moment') { openAddRequestMomentCta(afterPostId); }
+    else if (kind === 'voice') { setVoiceToTextAfterPostId(afterPostId); setIsVoiceToTextOpen(true); }
+    else if (kind === 'shopify_product') { setProductWidgetAfterPostId(afterPostId); setIsProductPickerOpen(true); }
+    else if (kind === 'docusign' && DOCUSIGN_ENABLED) { setDocuSignPostId(afterPostId); setShowDocuSignSendModal(true); }
   };
+
+  openAddWidgetRef.current = openAddWidget;
+
+  // "+" → Video saved (P5): the uploaded video (memories/upload-video purpose=moment, its first 30 s) becomes a moment
+  // at that "+", sent exactly as Add a Moment sends an uploaded photo (upload-photos-after-creation, its URL).
+  const saveVideoMoment = async (v: VideoMomentValue): Promise<boolean> => {
+    if (!memoryId || !videoMomentAt) return false;
+    setVideoMomentSaving(true);
+    try {
+      const res: any = await mediaAPI.addMoment({
+        memoryId: String(memoryId),
+        files: [new File([], v.name || 'video.mp4', { type: 'video/mp4' })],
+        s3Urls: { 0: v.fileUrl },
+        sizes: { 0: v.sizeMB },
+        imageDetails: { 0: { title: v.title, description: v.description, date: localDateISO(), location: apiMemoryData?.location || '' } },
+        userRole: currentUserRole,
+        afterPostId: videoMomentAt.afterPostId ?? undefined,
+        insertAtStart: !videoMomentAt.afterPostId && videoMomentAt.atStart,
+        isProperty: viewType === 'property',
+      });
+      if (!(res?.success || res?.status === true)) throw new Error(res?.message || "The video couldn't be added. Please try again.");
+      const newPostId = Array.isArray(res?.data) ? res.data[res.data.length - 1]?.image?.id : undefined;
+      if (newPostId != null) pendingScrollPostIdRef.current = String(newPostId);
+      const needsApproval = res?.data?.[0]?.image?.admin_approval === 0 || res?.data?.[0]?.image?.admin_approval === '0';
+      toast.success(needsApproval ? 'Video added! Waiting for admin approval.' : 'Video added.');
+      setVideoMomentAt(null);
+      await triggerMemoryCountsRefresh();
+      fetchMemoryDetails(true);
+      onRefresh?.();
+      return true;
+    } finally {
+      setVideoMomentSaving(false);
+    }
+  };
+
+  // One of the widget editors is open (over the Storeel page, when it is open).
+  // (AI Creator has no credit purchase of its own: the purchase windows belong to the page's AI Wizard / AI scan,
+  // which can't be opened from the Storeel page — review M8.)
+  const widgetEditorOpen = isAddHtmlModalOpen || isAddYoutubeModalOpen || isAddQuoteModalOpen || isAddAiCreatorModalOpen || isAddCtaModalOpen
+    || isVoiceToTextOpen || isProductPickerOpen || showDocuSignSendModal;
+
+  // Desktop "+" (Add Widget) in the RIGHT-hand timeline of cards — under the "Timeline • N moments" header (null = the
+  // top) and after every moment card. Chris, 9 Nov 2026 (point 5): moved here from the left timeline list, "in the same
+  // spot everywhere"; always visible, drawn like the phone's "+" divider; the same chooser and openAddWidget as before.
+  // No "+" on read-only inventory (cars, catalogue products). `options` = the collaborator view's narrower set.
+  // Shopify Product as in the phone "+" menu (Deepak, 10 Nov 2026), so the three "+" menus match.
+  // Chris, 12 Nov 2026: also after every widget card (`place` afterWidgetId: right after it); under a moment card or the
+  // header, `place` atStart: first in that slot.
+  // Chris, 20 Nov 2026: the circle stays solid on hover (opaque #E6E5F7, was a see-through purple/10 tint), so the
+  // timeline line never shows through it.
+  const renderCardAddWidgetPlus = (afterPostId: string | null, options = addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates }), place?: { atStart: true } | { afterWidgetId: string }) => isInventoryDetail ? null : (
+    <div className="relative flex items-center justify-center h-10" data-testid="timeline-add-plus" data-after-post-id={afterPostId ?? ''} data-after-widget-id={place && 'afterWidgetId' in place ? place.afterWidgetId : ''}>
+      <div className="absolute left-0 right-0 h-px bg-[#6C60FF]" />
+      <Popover>
+        <PopoverTrigger asChild>
+          <button type="button" aria-label="Add Widget" className="relative z-10 w-9 h-9 rounded-full bg-[#F3F4F6] border border-[#6C60FF] hover:bg-[#E6E5F7] flex items-center justify-center transition-colors duration-200">
+            <Plus className="w-4 h-4 text-[#6C60FF]" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent side="bottom" align="center" className={ADD_WIDGET_PANEL} sideOffset={8}>
+          <AddWidgetMenu options={options} onPick={(kind) => openAddWidget(kind, afterPostId, place)} />
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
 
   // Reusable CTA sidebar timeline entry (icon node + title + edit/delete + "+" divider)
   const renderCtaSidebarEntry = (widget: CtaWidget) => {
-    const isActive = activeCtaWidgetId === widget.id;
+    const isActive = activeCtaWidgetId === widget.id || selectedCardButton?.id === widget.id;
     return (
       <div
         key={widget.id}
+        style={{ order: slotRanks.get(String(widget.id)) ?? 0 }}
         className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer"
-        onClick={() => { const el = ctaWidgetCardRefs.current[widget.id]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}
+        onClick={() => { const el = ctaWidgetCardRefs.current[widget.id]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (isCardCta(widget)) setSelectedCardButton({ id: widget.id, at: Date.now() }); }}
       >
         <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
         <div className={`absolute -left-3.5 top-0 w-7 h-7 rounded-full flex items-center justify-center transition-all ${isActive ? 'bg-[#6C60FF] text-white shadow-md' : 'bg-[#6C60FF]/10 text-[#6C60FF]'}`}>
@@ -7528,6 +8316,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               <PopoverTrigger asChild><div className="cursor-pointer" onClick={(e) => e.stopPropagation()}><MoreVertical className="w-5 h-5 text-[#6C60FF]" /></div></PopoverTrigger>
               <PopoverContent side="bottom" align="end" className="w-44 p-1 rounded-lg shadow-lg border border-gray-200 bg-white" sideOffset={4}>
                 <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors" onClick={(e) => { e.stopPropagation(); openEditCta(widget); }}><Edit className="w-4 h-4 text-[#6C60FF]" /><span className="text-sm text-gray-700">Edit</span></div>
+                {widgetMoveRows(widget.id)}
                 <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors" onClick={(e) => { e.stopPropagation(); duplicateCta(widget); }}><Copy className="w-4 h-4 text-[#6C60FF]" /><span className="text-sm text-gray-700">Duplicate</span></div>
                 <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors" onClick={(e) => { e.stopPropagation(); deleteCta(widget); }}><Trash2 className="w-4 h-4 text-red-500" /><span className="text-sm text-red-500">Delete</span></div>
               </PopoverContent>
@@ -7535,14 +8324,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           </div>
           <p className="leading-snug hover:text-[#6C60FF] cursor-pointer text-[#101828] text-base line-clamp-2">{ctaSidebarTitle(widget)}</p>
           <div className="flex items-center gap-1.5 mt-1 text-gray-400 text-sm"><Pointer className="w-4 h-4" /><span className="line-clamp-1">{widget.buttonText || 'Button'}</span></div>
-          {renderSidebarAddWidgetPlus(widget.afterPostId)}
+          <div className="relative mt-8"><div className="border-b border-dashed border-[#6C60FF]/40" /></div>{/* its "+" is in the right-hand timeline now */}
         </div>
       </div>
     );
   };
 
-  const renderPlusDivider = (key: string, afterPostId?: string) => (
-    <div className="relative flex items-center justify-center h-10 md:hidden" style={{ zIndex: 10 }}>
+  // Plus Divider between post cards (mobile only)
+  // No "add between posts" on read-only inventory (cars, catalogue products).
+  // Chris, 12 Nov 2026: `place` as on the desktop "+" (after a widget, or first in the slot); `openBelow` for the "+" at
+  // the top of the timeline, whose menu would open under the cover's header.
+  const renderPlusDivider = (key: string, afterPostId?: string, place?: { atStart: true } | { afterWidgetId: string }, openBelow = false) => isInventoryDetail ? null : (
+    <div className="relative flex items-center justify-center h-10 md:hidden" style={{ zIndex: activePlusDivider === key ? 60 : 10 }} data-testid="phone-add-plus" data-after-post-id={afterPostId ?? ''} data-after-widget-id={place && 'afterWidgetId' in place ? place.afterWidgetId : ''}>
       {/* Purple horizontal line */}
       <div className="absolute left-0 right-0 h-px bg-[#6C60FF]" />
       {/* Circle + button */}
@@ -7550,6 +8343,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         type="button"
         onClick={(e) => {
           e.stopPropagation();
+          insertPlaceRef.current = place ? { ...place, afterPostId: afterPostId ?? null } : null;
           setActivePlusDivider(prev => prev === key ? null : key);
         }}
         className="relative z-10 w-9 h-9 rounded-full bg-[#F3F4F6] border border-[#6C60FF] flex items-center justify-center active:scale-95 transition-transform"
@@ -7565,7 +8359,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           <div className="fixed inset-0 z-40" onClick={() => setActivePlusDivider(null)} />
           {/* Card – frosted glass, large radius, double drop-shadow matching original mobile UI */}
           <div
-            className="absolute py-3 bottom-full mb-3 left-1/2 -translate-x-1/2 z-50 w-[252px] overflow-hidden"
+            className={`absolute py-3 ${openBelow ? 'top-full mt-3' : 'bottom-full mb-3'} left-1/2 -translate-x-1/2 z-50 w-[252px] overflow-hidden`}
             style={{
               background: 'rgba(255,255,255,0.75)',
               backdropFilter: 'blur(16px)',
@@ -7575,11 +8369,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               boxShadow: '0 2px 8px rgba(0,0,0,0.10), 0 4px 12px rgba(0,0,0,0.10)',
             }}
           >
-            {/* Option 1: Moment */}
+            {/* Option 1: Add Media — photos or videos (Chris, 26 Nov 2026, points 5, 8: one option, no separate Video) */}
             <button
               type="button"
+              data-widget-kind="moment"
               className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left"
-              onClick={() => { setActivePlusDivider(null); insertAfterPostIdRef.current = afterPostId || null; setInsertAfterPostId(afterPostId || null); setIsAddMomentModalOpen(true); }}
+              onClick={() => { setActivePlusDivider(null); insertAfterPostIdRef.current = afterPostId || null; insertMomentAtStartRef.current = momentInsertAtStart(afterPostId, place); setInsertAfterPostId(afterPostId || null); setIsAddMomentModalOpen(true); }}
             >
               <div className="w-[32px] h-[32px] flex-shrink-0">
                 <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -7589,8 +8384,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 </svg>
               </div>
               <div className="flex flex-col">
-                <span className="text-[14px] md:text-sm font-medium text-[#101828]">Moment</span>
-                <span className="text-[12px] md:text-xs text-[#6A7282]">Add a special moment</span>
+                <span className="text-[14px] md:text-sm font-medium text-[#101828]">Add Media</span>
+                <span className="text-[12px] md:text-xs text-[#6A7282]">Add photos or videos</span>
               </div>
             </button>
             {/* Option 2: Voice to Text */}
@@ -7681,6 +8476,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 <span className="text-[12px] md:text-xs text-[#6A7282]">Generate content with AI</span>
               </div>
             </button>
+            {/* Option 5c: Alvin AI (Alvin v2) — next to AI Creator, which stays until Chris decides */}
+            {alvinCreates && (
+              <button
+                type="button"
+                className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left"
+                onClick={() => { setActivePlusDivider(null); openAlvinToAdd(); }}
+              >
+                <div className="w-[32px] h-[32px] flex-shrink-0 rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center">
+                  <img src="/alvin/alvin-logo-button.svg" alt="" width={20} height={17} className="w-5 h-[17px]" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-[14px] md:text-sm font-medium text-[#101828]">Alvin AI</span>
+                  <span className="text-[12px] md:text-xs text-[#6A7282]">Ask Alvin to write it</span>
+                </div>
+              </button>
+            )}
             {/* Option 6: Call to Action */}
             <button
               type="button"
@@ -7749,974 +8560,424 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         onSubmitted={() => { fetchWidgets(); }}
       />
       {/* Add/Edit HTML Modal */}
-      <Dialog open={isAddHtmlModalOpen} onOpenChange={(open) => {
-        setIsAddHtmlModalOpen(open);
-        if (!open) {
+      <HtmlWidgetDialog
+        open={isAddHtmlModalOpen}
+        onOpenChange={(open) => {
+          setIsAddHtmlModalOpen(open);
+          if (!open) {
+            setAddHtmlTitle('');
+            setAddHtmlContent('');
+            setEditingHtmlWidgetId(null);
+            setHtmlWidgetAfterPostId(null);
+          }
+        }}
+        editing={!!editingHtmlWidgetId}
+        title={addHtmlTitle}
+        onTitleChange={setAddHtmlTitle}
+        content={addHtmlContent}
+        onContentChange={setAddHtmlContent}
+        onSubmit={async () => {
+          if (editingHtmlWidgetId) {
+            try {
+              await apiRequest(`/memories/${memoryId}/widgets/${editingHtmlWidgetId}`, {
+                method: 'PUT',
+                body: JSON.stringify({ widget_data: { title: addHtmlTitle, content: addHtmlContent } }),
+              });
+              setHtmlWidgets(prev => prev.map(w => w.id === editingHtmlWidgetId ? { ...w, title: addHtmlTitle, content: addHtmlContent, updatedAt: Date.now() } : w));
+              toast.success("HTML block updated");
+            } catch { toast.error("Failed to update HTML block"); return; }
+          } else {
+            try {
+              const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === htmlWidgetAfterPostId);
+              const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
+              const res = await postNewWidget({
+                  widget_type: 'html',
+                  after_post_id: htmlWidgetAfterPostId,
+                  widget_order,
+                  widget_data: { title: addHtmlTitle, content: addHtmlContent },
+                });
+              if (!res.success) { toast.error("Failed to add HTML block"); return; }
+              const htmlRaw = res.data?.data || res.data;
+              // Collaborator adds on a shared memory come back pending admin approval
+              // (admin_approval: 0). Don't show it in the timeline until it's approved.
+              if (res.pending_approval === true || htmlRaw?.admin_approval === 0 || htmlRaw?.admin_approval === '0') {
+                toast.warning('HTML block added! It will appear after admin approval.', {
+                  duration: 5000,
+                  style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
+                });
+              } else {
+                const now = Date.now();
+                const newWidgetId = htmlRaw?.id?.toString() || `html_${now}`;
+                pendingScrollWidgetRef.current = { type: 'html', id: newWidgetId };
+                setHtmlWidgets(prev => [...prev, {
+                  id: newWidgetId,
+                  title: addHtmlTitle,
+                  content: addHtmlContent,
+                  afterPostId: htmlWidgetAfterPostId,
+                  widget_order,
+                  createdAt: now,
+                  updatedAt: now,
+                }]);
+                toast.success("HTML block added");
+              }
+            } catch { toast.error("Failed to add HTML block"); return; }
+          }
+          setIsAddHtmlModalOpen(false);
           setAddHtmlTitle('');
           setAddHtmlContent('');
           setEditingHtmlWidgetId(null);
           setHtmlWidgetAfterPostId(null);
-        }
-      }}>
-        <DialogContent className="max-w-none md:max-w-[800px] w-full h-full md:h-auto md:w-[calc(100%-30px)] md:max-h-[90vh] bg-white p-0 md:p-6 border-0 shadow-xl md:rounded-lg rounded-none top-0 left-0 translate-x-0 translate-y-0 md:top-[50%] md:left-[50%] md:translate-x-[-50%] md:translate-y-[-50%] flex flex-col [&>button[data-slot=dialog-default-close]]:hidden md:[&>button[data-slot=dialog-default-close]]:flex">
-          {/* Mobile Header with title + close */}
-          <div className="flex md:hidden items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-            <h4 className="font-semibold text-[18px] md:text-lg text-gray-900">{editingHtmlWidgetId ? 'Edit HTML' : 'Add HTML'}</h4>
-            <DialogClose asChild>
-              <Button variant="ghost" size="sm" className="h-10 w-10 p-0 hover:bg-gray-100 rounded-full">
-                <X className="!w-[28px] !h-[28px] text-black" />
-              </Button>
-            </DialogClose>
-          </div>
-          {/* Scrollable form body */}
-          <div className="flex-1 overflow-y-auto px-5 pb-4 md:px-0 md:pt-0 md:pb-0">
-            <div className="space-y-5 md:space-y-4">
-              <DialogHeader className="space-y-1 pb-2 text-left hidden md:block">
-                <DialogTitle className="text-xl md:text-lg font-semibold text-gray-900">{editingHtmlWidgetId ? 'Edit HTML' : 'Add HTML'}</DialogTitle>
-              </DialogHeader>
-              <div>
-                <label className="text-[14px] md:text-sm font-medium text-gray-700">Title (Optional)</label>
-                <input
-                  type="text"
-                  value={addHtmlTitle}
-                  onChange={(e) => setAddHtmlTitle(e.target.value)}
-                  placeholder="Enter a title for this HTML block"
-                  className="mt-1.5 w-full h-12 md:h-10 px-4 md:px-3 border border-gray-300 rounded-lg text-[14px] md:text-sm focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
-                />
-              </div>
-              <div>
-                <label className="text-[14px] md:text-sm font-medium text-gray-700">HTML Content</label>
-                <textarea
-                  value={addHtmlContent}
-                  onChange={(e) => setAddHtmlContent(e.target.value)}
-                  placeholder="Paste your HTML code here..."
-                  rows={10}
-                  className="mt-1.5 w-full px-4 md:px-3 py-3 md:py-2.5 border border-gray-300 rounded-lg text-[14px] md:text-sm font-mono resize-y focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
-                />
-                <p className="mt-2 text-sm text-gray-500">You can paste any valid HTML code including divs, images, iframes, and more.</p>
-              </div>
-              {addHtmlContent && (
-                <div>
-                  <label className="text-[14px] md:text-sm font-medium text-gray-700">Preview</label>
-                  <div
-                    className="mt-1.5 w-full px-4 py-3 border border-gray-300 rounded-lg min-h-[80px] bg-white overflow-auto [&_h1]:text-2xl [&_h1]:font-bold [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-semibold [&_h4]:text-base [&_h4]:font-semibold [&_h5]:text-sm [&_h5]:font-semibold [&_h6]:text-xs [&_h6]:font-semibold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold [&_em]:italic [&_blockquote]:border-l-4 [&_blockquote]:border-gray-300 [&_blockquote]:pl-4 [&_blockquote]:italic"
-                    dangerouslySetInnerHTML={{ __html: addHtmlContent }}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-          {/* Footer action buttons - pinned to bottom on mobile */}
-          <div className="flex-shrink-0 flex justify-end md:justify-end gap-3 px-5 py-3 pb-[50px] md:px-0 md:py-0 md:pb-0 md:pt-4 border-t md:border-t-0 border-gray-100">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setIsAddHtmlModalOpen(false);
-                setAddHtmlTitle('');
-                setAddHtmlContent('');
-                setEditingHtmlWidgetId(null);
-                setHtmlWidgetAfterPostId(null);
-              }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm border-gray-300 text-gray-700 hover:bg-gray-50"
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={async () => {
-                if (editingHtmlWidgetId) {
-                  try {
-                    await apiRequest(`/memories/${memoryId}/widgets/${editingHtmlWidgetId}`, {
-                      method: 'PUT',
-                      body: JSON.stringify({ widget_data: { title: addHtmlTitle, content: addHtmlContent } }),
-                    });
-                    setHtmlWidgets(prev => prev.map(w => w.id === editingHtmlWidgetId ? { ...w, title: addHtmlTitle, content: addHtmlContent, updatedAt: Date.now() } : w));
-                    toast.success("HTML block updated");
-                  } catch { toast.error("Failed to update HTML block"); return; }
-                } else {
-                  try {
-                    const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === htmlWidgetAfterPostId);
-                    const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
-                    const res = await apiRequest(`/memories/${memoryId}/widgets`, {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        widget_type: 'html',
-                        after_post_id: htmlWidgetAfterPostId,
-                        widget_order,
-                        widget_data: { title: addHtmlTitle, content: addHtmlContent },
-                      }),
-                    });
-                    if (!res.success) { toast.error("Failed to add HTML block"); return; }
-                    const htmlRaw = res.data?.data || res.data;
-                    // Collaborator adds on a shared memory come back pending admin approval
-                    // (admin_approval: 0). Don't show it in the timeline until it's approved.
-                    if (res.pending_approval === true || htmlRaw?.admin_approval === 0 || htmlRaw?.admin_approval === '0') {
-                      toast.warning('HTML block added! It will appear after admin approval.', {
-                        duration: 5000,
-                        style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
-                      });
-                    } else {
-                      const now = Date.now();
-                      setHtmlWidgets(prev => [...prev, {
-                        id: htmlRaw?.id?.toString() || `html_${now}`,
-                        title: addHtmlTitle,
-                        content: addHtmlContent,
-                        afterPostId: htmlWidgetAfterPostId,
-                        widget_order,
-                        createdAt: now,
-                        updatedAt: now,
-                      }]);
-                      toast.success("HTML block added");
-                    }
-                  } catch { toast.error("Failed to add HTML block"); return; }
-                }
-                setIsAddHtmlModalOpen(false);
-                setAddHtmlTitle('');
-                setAddHtmlContent('');
-                setEditingHtmlWidgetId(null);
-                setHtmlWidgetAfterPostId(null);
-              }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm bg-[#6C60FF] hover:bg-[#5A52E6] text-white"
-            >
-              {editingHtmlWidgetId ? 'Save Changes' : 'Add HTML'}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        }}
+      />
 
       {/* Embed YouTube Video Dialog */}
-      <Dialog open={isAddYoutubeModalOpen} onOpenChange={(open) => {
-        setIsAddYoutubeModalOpen(open);
-        if (!open) { setYoutubeUrl(''); setYoutubeTitle(''); setYoutubeWidgetAfterPostId(null); setEditingYoutubeWidgetId(null); }
-      }}>
-        <DialogContent className="max-w-none md:max-w-[480px] w-full h-full md:h-auto md:max-h-[90vh] bg-white p-0 md:p-6 border-0 shadow-xl md:rounded-lg rounded-none top-0 left-0 translate-x-0 translate-y-0 md:top-[50%] md:left-[50%] md:translate-x-[-50%] md:translate-y-[-50%] flex flex-col [&>button[data-slot=dialog-default-close]]:hidden md:[&>button[data-slot=dialog-default-close]]:flex">
-          {/* Mobile Header with title + close */}
-          <div className="flex md:hidden items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-            <h4 className="font-semibold text-[18px] md:text-lg text-gray-900">{editingYoutubeWidgetId ? 'Edit YouTube Video' : 'Embed YouTube Video'}</h4>
-            <DialogClose asChild>
-              <Button variant="ghost" size="sm" className="h-10 w-10 p-0 hover:bg-gray-100 rounded-full">
-                <X className="!w-[28px] !h-[28px] text-black" />
-              </Button>
-            </DialogClose>
-          </div>
-          {/* Scrollable form body */}
-          <div className="flex-1 overflow-y-auto px-5 pb-4 md:px-0 md:pt-0 md:pb-0">
-            <div className="space-y-5 md:space-y-4">
-              <DialogHeader className="space-y-1 pb-2 text-left hidden md:block">
-                <DialogTitle className="text-xl md:text-lg font-semibold text-gray-900">{editingYoutubeWidgetId ? 'Edit YouTube Video' : 'Embed YouTube Video'}</DialogTitle>
-                <p className="text-sm text-gray-500">Enter a YouTube URL to embed in your timeline</p>
-              </DialogHeader>
-              <label className="text-[14px] md:text-sm font-medium text-gray-700 md:hidden">Enter a YouTube URL to embed in your timeline</label>
-              <input
-                type="text"
-                value={youtubeTitle}
-                onChange={(e) => setYoutubeTitle(e.target.value)}
-                placeholder="Video title (optional)"
-                className="w-full h-12 px-4 border-2 border-gray-300 rounded-lg text-[14px] md:text-sm focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
-              />
-              <input
-                type="text"
-                value={youtubeUrl}
-                onChange={(e) => setYoutubeUrl(e.target.value)}
-                placeholder="https://www.youtube.com/watch?v=..."
-                className="w-full h-12 px-4 border-2 border-gray-300 rounded-lg text-[14px] md:text-sm focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
-              />
-              {(() => {
-                const match = youtubeUrl.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/);
-                const videoId = match ? match[1] : null;
-                return videoId ? (
-                  <div className="w-full rounded-lg overflow-hidden border border-gray-200">
-                    <iframe
-                      width="100%"
-                      height="240"
-                      src={`https://www.youtube.com/embed/${videoId}?autoplay=0`}
-                      allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                      className="block"
-                    />
-                  </div>
-                ) : null;
-              })()}
-            </div>
-          </div>
-          {/* Footer action buttons - pinned to bottom on mobile */}
-          <div className="flex-shrink-0 flex justify-end md:justify-end gap-3 px-5 py-3 pb-[50px] md:px-0 md:py-0 md:pb-0 md:pt-4 border-t md:border-t-0 border-gray-100">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setIsAddYoutubeModalOpen(false);
-                setYoutubeUrl('');
-                setYoutubeTitle('');
-                setYoutubeWidgetAfterPostId(null);
-                setEditingYoutubeWidgetId(null);
-              }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm border-gray-300 text-gray-700 hover:bg-gray-50"
-            >
-              Cancel
-            </Button>
-            <Button
-              disabled={!youtubeUrl.trim()}
-              onClick={async () => {
-                const match = youtubeUrl.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/);
-                const videoId = match ? match[1] : null;
-                if (!videoId) {
-                  toast.error('Please enter a valid YouTube URL');
-                  return;
-                }
-                if (editingYoutubeWidgetId) {
-                  try {
-                    await apiRequest(`/memories/${memoryId}/widgets/${editingYoutubeWidgetId}`, {
-                      method: 'PUT',
-                      body: JSON.stringify({ widget_data: { title: youtubeTitle, url: youtubeUrl, videoId } }),
-                    });
-                    setYoutubeWidgets(prev => prev.map(w => w.id === editingYoutubeWidgetId ? { ...w, title: youtubeTitle, url: youtubeUrl, videoId } : w));
-                    toast.success('YouTube video updated');
-                  } catch { toast.error('Failed to update YouTube video'); return; }
-                } else {
-                  try {
-                    const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === youtubeWidgetAfterPostId);
-                    const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
-                    const res = await apiRequest(`/memories/${memoryId}/widgets`, {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        widget_type: 'youtube',
-                        after_post_id: youtubeWidgetAfterPostId,
-                        widget_order,
-                        widget_data: { title: youtubeTitle, url: youtubeUrl, videoId },
-                      }),
-                    });
-                    if (!res.success) { toast.error('Failed to add YouTube video'); return; }
-                    const ytRaw = res.data?.data || res.data;
-                    if (res.pending_approval === true || ytRaw?.admin_approval === 0 || ytRaw?.admin_approval === '0') {
-                      toast.warning('YouTube video added! It will appear after admin approval.', {
-                        duration: 5000,
-                        style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
-                      });
-                    } else {
-                      setYoutubeWidgets(prev => [...prev, {
-                        id: ytRaw?.id?.toString() || `yt_${Date.now()}`,
-                        title: youtubeTitle,
-                        url: youtubeUrl,
-                        videoId,
-                        afterPostId: youtubeWidgetAfterPostId,
-                        widget_order,
-                        createdAt: Date.now(),
-                      }]);
-                      toast.success('YouTube video added');
-                    }
-                  } catch { toast.error('Failed to add YouTube video'); return; }
-                }
-                setIsAddYoutubeModalOpen(false);
-                setYoutubeUrl('');
-                setYoutubeTitle('');
-                setYoutubeWidgetAfterPostId(null);
-                setEditingYoutubeWidgetId(null);
-              }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm bg-[#6C60FF] hover:bg-[#5A52E6] text-white disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {editingYoutubeWidgetId ? 'Save Changes' : 'Add Video'}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <YoutubeWidgetDialog
+        open={isAddYoutubeModalOpen}
+        onOpenChange={(open) => {
+          setIsAddYoutubeModalOpen(open);
+          if (!open) { setYoutubeUrl(''); setYoutubeTitle(''); setYoutubeWidgetAfterPostId(null); setEditingYoutubeWidgetId(null); }
+        }}
+        editing={!!editingYoutubeWidgetId}
+        title={youtubeTitle}
+        onTitleChange={setYoutubeTitle}
+        url={youtubeUrl}
+        onUrlChange={setYoutubeUrl}
+        onSubmit={async () => {
+          const match = youtubeUrl.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/);
+          const videoId = match ? match[1] : null;
+          if (!videoId) {
+            toast.error('Please enter a valid YouTube URL');
+            return;
+          }
+          if (editingYoutubeWidgetId) {
+            try {
+              await apiRequest(`/memories/${memoryId}/widgets/${editingYoutubeWidgetId}`, {
+                method: 'PUT',
+                body: JSON.stringify({ widget_data: { title: youtubeTitle, url: youtubeUrl, videoId } }),
+              });
+              setYoutubeWidgets(prev => prev.map(w => w.id === editingYoutubeWidgetId ? { ...w, title: youtubeTitle, url: youtubeUrl, videoId } : w));
+              toast.success('YouTube video updated');
+            } catch { toast.error('Failed to update YouTube video'); return; }
+          } else {
+            try {
+              const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === youtubeWidgetAfterPostId);
+              const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
+              const res = await postNewWidget({
+                  widget_type: 'youtube',
+                  after_post_id: youtubeWidgetAfterPostId,
+                  widget_order,
+                  widget_data: { title: youtubeTitle, url: youtubeUrl, videoId },
+                });
+              if (!res.success) { toast.error('Failed to add YouTube video'); return; }
+              const ytRaw = res.data?.data || res.data;
+              if (res.pending_approval === true || ytRaw?.admin_approval === 0 || ytRaw?.admin_approval === '0') {
+                toast.warning('YouTube video added! It will appear after admin approval.', {
+                  duration: 5000,
+                  style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
+                });
+              } else {
+                const newWidgetId = ytRaw?.id?.toString() || `yt_${Date.now()}`;
+                pendingScrollWidgetRef.current = { type: 'youtube', id: newWidgetId };
+                setYoutubeWidgets(prev => [...prev, {
+                  id: newWidgetId,
+                  title: youtubeTitle,
+                  url: youtubeUrl,
+                  videoId,
+                  afterPostId: youtubeWidgetAfterPostId,
+                  widget_order,
+                  createdAt: Date.now(),
+                }]);
+                toast.success('YouTube video added');
+              }
+            } catch { toast.error('Failed to add YouTube video'); return; }
+          }
+          setIsAddYoutubeModalOpen(false);
+          setYoutubeUrl('');
+          setYoutubeTitle('');
+          setYoutubeWidgetAfterPostId(null);
+          setEditingYoutubeWidgetId(null);
+        }}
+      />
 
       {/* Add Quote Dialog */}
-      <Dialog open={isAddQuoteModalOpen} onOpenChange={(open) => {
-        setIsAddQuoteModalOpen(open);
-        if (!open) { setQuoteText(''); setQuoteAuthor(''); setQuoteWidgetAfterPostId(null); setEditingQuoteWidgetId(null); }
-      }}>
-        <DialogContent className="max-w-none md:max-w-[480px] w-full h-full md:h-auto md:max-h-[90vh] bg-white p-0 md:p-6 border-0 shadow-xl md:rounded-lg rounded-none top-0 left-0 translate-x-0 translate-y-0 md:top-[50%] md:left-[50%] md:translate-x-[-50%] md:translate-y-[-50%] flex flex-col [&>button[data-slot=dialog-default-close]]:hidden md:[&>button[data-slot=dialog-default-close]]:flex">
-          {/* Mobile Header with title + close */}
-          <div className="flex md:hidden items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-            <h4 className="font-semibold text-[18px] md:text-lg text-gray-900">{editingQuoteWidgetId ? 'Edit Quote' : 'Add Quote'}</h4>
-            <DialogClose asChild>
-              <Button variant="ghost" size="sm" className="h-10 w-10 p-0 hover:bg-gray-100 rounded-full">
-                <X className="!w-[28px] !h-[28px] text-black" />
-              </Button>
-            </DialogClose>
-          </div>
-          {/* Scrollable form body */}
-          <div className="flex-1 overflow-y-auto px-5 pb-4 md:px-0 md:pt-0 md:pb-0">
-            <div className="space-y-5 md:space-y-4">
-              <DialogHeader className="space-y-1 pb-2 text-left hidden md:block">
-                <DialogTitle className="text-xl md:text-lg font-semibold text-gray-900">{editingQuoteWidgetId ? 'Edit Quote' : 'Add Quote'}</DialogTitle>
-                <p className="text-sm text-gray-500">Enter a quote and author to add to your timeline</p>
-              </DialogHeader>
-              <label className="text-[14px] md:text-sm font-medium text-gray-700 md:hidden">Enter a quote and author to add to your timeline</label>
-              <textarea
-                value={quoteText}
-                onChange={(e) => setQuoteText(e.target.value)}
-                placeholder="Enter your quote here..."
-                rows={4}
-                className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg text-[14px] md:text-sm resize-y focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
-              />
-              <input
-                type="text"
-                value={quoteAuthor}
-                onChange={(e) => setQuoteAuthor(e.target.value)}
-                placeholder="Enter author name here..."
-                className="w-full h-12 px-4 border border-gray-300 rounded-lg text-[14px] md:text-sm focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
-              />
-            </div>
-          </div>
-          {/* Footer action buttons - pinned to bottom on mobile */}
-          <div className="flex-shrink-0 flex justify-end md:justify-end gap-3 px-5 py-3 pb-[50px] md:px-0 md:py-0 md:pb-0 md:pt-4 border-t md:border-t-0 border-gray-100">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setIsAddQuoteModalOpen(false);
-                setQuoteText('');
-                setQuoteAuthor('');
-                setQuoteWidgetAfterPostId(null);
-                setEditingQuoteWidgetId(null);
-              }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm border-gray-300 text-gray-700 hover:bg-gray-50"
-            >
-              Cancel
-            </Button>
-            <Button
-              disabled={!quoteText.trim()}
-              onClick={async () => {
-                if (editingQuoteWidgetId) {
-                  try {
-                    await apiRequest(`/memories/${memoryId}/widgets/${editingQuoteWidgetId}`, {
-                      method: 'PUT',
-                      body: JSON.stringify({ widget_data: { text: quoteText, author: quoteAuthor } }),
-                    });
-                    setQuoteWidgets(prev => prev.map(w => w.id === editingQuoteWidgetId ? { ...w, text: quoteText, author: quoteAuthor } : w));
-                    toast.success('Quote updated');
-                  } catch { toast.error('Failed to update quote'); return; }
-                } else {
-                  try {
-                    const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === quoteWidgetAfterPostId);
-                    const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
-                    const res = await apiRequest(`/memories/${memoryId}/widgets`, {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        widget_type: 'quote',
-                        after_post_id: quoteWidgetAfterPostId,
-                        widget_order,
-                        widget_data: { text: quoteText, author: quoteAuthor },
-                      }),
-                    });
-                    if (!res.success) { toast.error('Failed to add quote'); return; }
-                    const qRaw = res.data?.data || res.data;
-                    if (res.pending_approval === true || qRaw?.admin_approval === 0 || qRaw?.admin_approval === '0') {
-                      toast.warning('Quote added! It will appear after admin approval.', {
-                        duration: 5000,
-                        style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
-                      });
-                    } else {
-                      setQuoteWidgets(prev => [...prev, {
-                        id: qRaw?.id?.toString() || `q_${Date.now()}`,
-                        text: quoteText,
-                        author: quoteAuthor,
-                        afterPostId: quoteWidgetAfterPostId,
-                        widget_order,
-                        createdAt: Date.now(),
-                      }]);
-                      toast.success('Quote added');
-                    }
-                  } catch { toast.error('Failed to add quote'); return; }
-                }
-                setIsAddQuoteModalOpen(false);
-                setQuoteText('');
-                setQuoteAuthor('');
-                setQuoteWidgetAfterPostId(null);
-                setEditingQuoteWidgetId(null);
-              }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm bg-[#6C60FF] hover:bg-[#5A52E6] text-white disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {editingQuoteWidgetId ? 'Save Changes' : 'Add Quote'}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <QuoteWidgetDialog
+        open={isAddQuoteModalOpen}
+        onOpenChange={(open) => {
+          setIsAddQuoteModalOpen(open);
+          if (!open) { setQuoteText(''); setQuoteAuthor(''); setQuoteWidgetAfterPostId(null); setEditingQuoteWidgetId(null); }
+        }}
+        editing={!!editingQuoteWidgetId}
+        text={quoteText}
+        onTextChange={setQuoteText}
+        author={quoteAuthor}
+        onAuthorChange={setQuoteAuthor}
+        onSubmit={async () => {
+          if (editingQuoteWidgetId) {
+            try {
+              await apiRequest(`/memories/${memoryId}/widgets/${editingQuoteWidgetId}`, {
+                method: 'PUT',
+                body: JSON.stringify({ widget_data: { text: quoteText, author: quoteAuthor } }),
+              });
+              setQuoteWidgets(prev => prev.map(w => w.id === editingQuoteWidgetId ? { ...w, text: quoteText, author: quoteAuthor } : w));
+              toast.success('Quote updated');
+            } catch { toast.error('Failed to update quote'); return; }
+          } else {
+            try {
+              const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === quoteWidgetAfterPostId);
+              const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
+              const res = await postNewWidget({
+                  widget_type: 'quote',
+                  after_post_id: quoteWidgetAfterPostId,
+                  widget_order,
+                  widget_data: { text: quoteText, author: quoteAuthor },
+                });
+              if (!res.success) { toast.error('Failed to add quote'); return; }
+              const qRaw = res.data?.data || res.data;
+              if (res.pending_approval === true || qRaw?.admin_approval === 0 || qRaw?.admin_approval === '0') {
+                toast.warning('Quote added! It will appear after admin approval.', {
+                  duration: 5000,
+                  style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
+                });
+              } else {
+                const newWidgetId = qRaw?.id?.toString() || `q_${Date.now()}`;
+                pendingScrollWidgetRef.current = { type: 'quote', id: newWidgetId };
+                setQuoteWidgets(prev => [...prev, {
+                  id: newWidgetId,
+                  text: quoteText,
+                  author: quoteAuthor,
+                  afterPostId: quoteWidgetAfterPostId,
+                  widget_order,
+                  createdAt: Date.now(),
+                }]);
+                toast.success('Quote added');
+              }
+            } catch { toast.error('Failed to add quote'); return; }
+          }
+          setIsAddQuoteModalOpen(false);
+          setQuoteText('');
+          setQuoteAuthor('');
+          setQuoteWidgetAfterPostId(null);
+          setEditingQuoteWidgetId(null);
+        }}
+      />
 
       {/* Add AI Creator Dialog — generates content from a prompt and inserts the
           result into the timeline as a plain content item (like Quote/HTML). */}
-      <Dialog open={isAddAiCreatorModalOpen} onOpenChange={(open) => {
-        setIsAddAiCreatorModalOpen(open);
-        if (!open) resetAiCreatorForm();
-      }}>
-        <DialogContent className="max-w-none md:max-w-[820px] w-full h-full md:h-auto md:max-h-[90vh] bg-white p-0 md:p-6 border-0 shadow-xl md:rounded-lg rounded-none top-0 left-0 translate-x-0 translate-y-0 md:top-[50%] md:left-[50%] md:translate-x-[-50%] md:translate-y-[-50%] flex flex-col [&>button[data-slot=dialog-default-close]]:hidden md:[&>button[data-slot=dialog-default-close]]:flex">
-          {/* Mobile Header with title + close */}
-          <div className="flex md:hidden items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-            <h4 className="font-semibold text-[18px] md:text-lg text-gray-900">AI Creator</h4>
-            <DialogClose asChild>
-              <Button variant="ghost" size="sm" className="h-10 w-10 p-0 hover:bg-gray-100 rounded-full">
-                <X className="!w-[28px] !h-[28px] text-black" />
-              </Button>
-            </DialogClose>
-          </div>
-          {/* Scrollable form body */}
-          <div className="flex-1 overflow-y-auto px-5 pb-4 md:px-0 md:pt-0 md:pb-0">
-            <DialogHeader className="space-y-1 pb-4 text-left hidden md:flex md:flex-row md:items-center md:gap-3 md:space-y-0">
-              <div className="w-10 h-10 rounded-lg bg-[#6C60FF]/10 flex items-center justify-center flex-shrink-0">
-                <Sparkles className="w-5 h-5 text-[#6C60FF]" />
-              </div>
-              <div>
-                <DialogTitle className="text-lg font-semibold text-gray-900">AI Creator</DialogTitle>
-                <p className="text-sm text-gray-500">Generate custom content with AI</p>
-              </div>
-            </DialogHeader>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Left column: Prompt + options */}
-              <div className="space-y-4">
-                <div>
-                  <label className="text-xs font-semibold tracking-wide text-gray-500 uppercase">Prompt</label>
-                  <textarea
-                    value={aiCreatorPrompt}
-                    onChange={(e) => setAiCreatorPrompt(e.target.value)}
-                    placeholder={"Describe the content you want to create...\n\ne.g. A heartfelt thank you message with a soft purple background"}
-                    rows={5}
-                    className="mt-1.5 w-full px-4 py-3 border border-gray-300 rounded-lg text-[14px] md:text-sm resize-y focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
-                  />
-                  <p className="mt-1 text-xs text-gray-400">Be specific for better results</p>
-                </div>
-
-                {/* Pin to bottom */}
-                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-gray-50 border border-gray-200">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-lg bg-[#6C60FF]/10 flex items-center justify-center flex-shrink-0">
-                      <Download className="w-4 h-4 text-[#6C60FF]" />
-                    </div>
-                    <div>
-                      <p className="text-[14px] md:text-sm font-medium text-gray-900">Pin to bottom</p>
-                      <p className="text-xs text-gray-500">Fixed at end of campaign</p>
-                    </div>
-                  </div>
-                  <Switch checked={aiCreatorPinToBottom} onCheckedChange={setAiCreatorPinToBottom} />
-                </div>
-
-                {/* Reference image (optional) */}
-                <div>
-                  <label className="text-xs font-semibold tracking-wide text-gray-500 uppercase">Reference Image <span className="normal-case font-normal text-gray-400">(optional)</span></label>
-                  <label className="mt-1.5 flex flex-col items-center justify-center gap-2 border-2 border-dashed border-gray-200 rounded-lg p-4 text-center hover:border-[#6C60FF]/50 hover:bg-[#6C60FF]/5 transition-colors cursor-pointer">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const url = URL.createObjectURL(file);
-                        setAiCreatorReferenceImage(file);
-                        setAiCreatorReferenceImagePreview(url);
-                        setAiCreatorImageIsDark(null);
-                        analyzeAiCreatorImageBrightness(url);
-                      }}
-                    />
-                    {aiCreatorReferenceImagePreview ? (
-                      <div className="relative">
-                        <img src={aiCreatorReferenceImagePreview} alt="Reference" className="h-20 w-20 object-cover rounded-lg" />
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setAiCreatorReferenceImage(null);
-                            setAiCreatorReferenceImagePreview(null);
-                            setAiCreatorImageIsDark(null);
-                          }}
-                          className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-white border border-gray-300 flex items-center justify-center hover:bg-gray-50"
-                        >
-                          <X className="w-3 h-3 text-gray-600" />
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <ImageIcon className="w-5 h-5 text-gray-400" />
-                        <span className="text-xs text-gray-500">Tap to add image or drag & drop</span>
-                      </>
-                    )}
-                  </label>
-                  <p className="mt-1 text-xs text-gray-400">Used as the background of the generated content — text color adapts to it</p>
-                </div>
-
-                {/* Generate button */}
-                <button
-                  type="button"
-                  disabled={!aiCreatorPrompt.trim() || aiCreatorIsGenerating}
-                  onClick={async () => {
-                    const isRegenerate = aiCreatorGeneratedPreview !== null;
-                    setAiCreatorIsGenerating(true);
-                    setAiCreatorGeneratedPreview(null);
-                    try {
-                      let referenceImageBase64: string | null = null;
-                      let referenceImageMime: string | null = null;
-                      if (aiCreatorReferenceImage) {
-                        referenceImageBase64 = await new Promise<string>((resolve, reject) => {
-                          const reader = new FileReader();
-                          reader.onload = () => resolve(reader.result as string);
-                          reader.onerror = reject;
-                          reader.readAsDataURL(aiCreatorReferenceImage);
-                        });
-                        referenceImageMime = aiCreatorReferenceImage.type;
-                      }
-                      const res = await apiRequest(`/memories/${memoryId}/ai-creator/generate`, {
-                        method: 'POST',
-                        body: JSON.stringify({
-                          prompt: aiCreatorPrompt.trim(),
-                          reference_image_base64: referenceImageBase64,
-                          reference_image_mime: referenceImageMime,
-                          after_post_id: aiCreatorWidgetAfterPostId,
-                          ai_credit: isRegenerate ? 0 : 1,
-                        }),
-                      });
-                      if (!res.success) {
-                        toast.error('Failed to generate content');
-                        return;
-                      }
-                      const data = res.data?.data || res.data;
-                      setAiCreatorGeneratedPreview({
-                        text: data.text,
-                        background: data.background,
-                        imageUrl: aiCreatorReferenceImagePreview,
-                        isDark: typeof data.is_dark === 'boolean' ? data.is_dark : aiCreatorImageIsDark,
-                      });
-                    } catch (error) {
-                      console.error('AI Creator generate error:', error);
-                      toast.error('Failed to generate content');
-                    } finally {
-                      setAiCreatorIsGenerating(false);
-                    }
-                  }}
-                  className="w-full h-11 rounded-lg p-[1.5px] border-0 bg-gradient-to-r from-[#6C60FF] to-[#F6339A] transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <div className="h-full rounded-[7px] bg-white flex items-center justify-center gap-2 text-sm font-medium">
-                    <Sparkles className={`w-4 h-4 text-[#6C60FF] ${aiCreatorIsGenerating ? 'animate-pulse' : ''}`} />
-                    <span
-                      style={{
-                        background: 'linear-gradient(90deg, #6C60FF 0%, #F6339A 100%)',
-                        backgroundClip: 'text',
-                        WebkitBackgroundClip: 'text',
-                        WebkitTextFillColor: 'transparent',
-                      }}
-                    >
-                      {aiCreatorIsGenerating ? 'Generating...' : aiCreatorGeneratedPreview ? 'Regenerate' : 'Generate • 1 credit'}
-                    </span>
-                  </div>
-                </button>
-              </div>
-
-              {/* Right column: Preview */}
-              <div>
-                <label className="text-xs font-semibold tracking-wide text-gray-500 uppercase">Preview</label>
-                <div className="mt-1.5 min-h-[280px] rounded-xl border border-gray-200 bg-gray-50 p-5 flex flex-col items-center justify-center text-center gap-2">
-                  {aiCreatorIsGenerating ? (
-                    <>
-                      <Sparkles className="w-8 h-8 text-[#6C60FF] animate-pulse" />
-                      <p className="text-sm font-medium text-gray-700">Generating...</p>
-                    </>
-                  ) : aiCreatorGeneratedPreview ? (
-                    <div
-                      className="relative w-full min-h-[220px] rounded-xl p-6 flex items-center justify-center overflow-hidden bg-cover bg-center"
-                      style={
-                        aiCreatorGeneratedPreview.imageUrl
-                          ? { backgroundImage: `url(${aiCreatorGeneratedPreview.imageUrl})` }
-                          : { background: aiCreatorGeneratedPreview.background }
-                      }
-                    >
-                      {/* Subtle scrim for legibility — darkens light images, lightens dark ones */}
-                      {aiCreatorGeneratedPreview.imageUrl && (
-                        <div
-                          className="absolute inset-0"
-                          style={{ background: aiCreatorGeneratedPreview.isDark === false ? 'rgba(255,255,255,0.25)' : 'rgba(0,0,0,0.25)' }}
-                        />
-                      )}
-                      <p
-                        className={`relative font-semibold text-center break-words ${
-                          aiCreatorGeneratedPreview.imageUrl && aiCreatorGeneratedPreview.isDark === false
-                            ? 'text-gray-900'
-                            : 'text-white'
-                        }`}
-                        dangerouslySetInnerHTML={{ __html: sanitizeAiCreatorText(aiCreatorGeneratedPreview.text) }}
-                      />
-                    </div>
-                  ) : (
-                    <>
-                      <div className="w-14 h-14 rounded-full bg-[#6C60FF]/10 flex items-center justify-center">
-                        <Sparkles className="w-6 h-6 text-[#6C60FF]" />
-                      </div>
-                      <p className="text-sm font-medium text-gray-700">Your content will appear here</p>
-                      <p className="text-xs text-gray-400">Write a prompt and hit Generate</p>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-          {/* Footer action buttons - pinned to bottom on mobile */}
-          <div className="flex-shrink-0 flex justify-end md:justify-end gap-3 px-5 py-3 pb-[50px] md:px-0 md:py-0 md:pb-0 md:pt-4 border-t md:border-t-0 border-gray-100">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setIsAddAiCreatorModalOpen(false);
-                resetAiCreatorForm();
-              }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm border-gray-300 text-gray-700 hover:bg-gray-50"
-            >
-              Cancel
-            </Button>
-            <Button
-              disabled={!aiCreatorGeneratedPreview || aiCreatorIsSaving}
-              onClick={async () => {
-                if (!aiCreatorGeneratedPreview || !memoryId) return;
-                setAiCreatorIsSaving(true);
-                try {
-                  const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets, ...aiCreatorWidgets].filter(w => w.afterPostId === aiCreatorWidgetAfterPostId);
-                  const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
-                  const widget_data = {
-                    prompt: aiCreatorPrompt.trim(),
-                    text: aiCreatorGeneratedPreview.text,
-                    background: aiCreatorGeneratedPreview.background,
-                    image_url: null,
-                    is_dark: aiCreatorGeneratedPreview.isDark,
-                    pin_to_bottom: aiCreatorPinToBottom,
-                  };
-                  const res = await apiRequest(`/memories/${memoryId}/widgets`, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                      widget_type: 'ai_creator',
-                      after_post_id: aiCreatorWidgetAfterPostId,
-                      widget_order,
-                      widget_data,
-                    }),
-                  });
-                  if (!res.success) { toast.error('Failed to add AI Creator content'); return; }
-                  const raw = res.data?.data || res.data;
-                  setAiCreatorWidgets(prev => [...prev, {
-                    id: raw?.id?.toString() || `ai_${Date.now()}`,
-                    text: aiCreatorGeneratedPreview.text,
-                    background: aiCreatorGeneratedPreview.background,
-                    imageUrl: aiCreatorGeneratedPreview.imageUrl,
-                    isDark: aiCreatorGeneratedPreview.isDark,
-                    afterPostId: aiCreatorWidgetAfterPostId,
-                    widget_order,
-                    createdAt: Date.now(),
-                  }]);
-                  if (res.pending_approval === true || raw?.admin_approval === 0 || raw?.admin_approval === '0') {
-                    toast.warning('AI Creator content added! It will appear after admin approval.', {
-                      duration: 5000,
-                      style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
-                    });
-                  } else {
-                    toast.success('AI Creator content added');
-                  }
-                } catch (error) {
-                  console.error('AI Creator save error:', error);
-                  toast.error('Failed to add AI Creator content');
-                  return;
-                } finally {
-                  setAiCreatorIsSaving(false);
-                }
-                setIsAddAiCreatorModalOpen(false);
-                resetAiCreatorForm();
-              }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm bg-[#6C60FF] hover:bg-[#5A52E6] text-white disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {aiCreatorIsSaving ? 'Adding...' : 'Add to Timeline'}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <AiCreatorWidgetDialog
+        open={isAddAiCreatorModalOpen}
+        onOpenChange={(open) => {
+          setIsAddAiCreatorModalOpen(open);
+          if (!open) resetAiCreatorForm();
+        }}
+        prompt={aiCreatorPrompt}
+        onPromptChange={setAiCreatorPrompt}
+        pinToBottom={aiCreatorPinToBottom}
+        onPinToBottomChange={setAiCreatorPinToBottom}
+        referenceImagePreview={aiCreatorReferenceImagePreview}
+        onPickImage={async (picked) => {
+          const file = await preparePickedImage(picked);
+          if (!file) return;
+          const url = URL.createObjectURL(file);
+          setAiCreatorReferenceImage(file);
+          setAiCreatorReferenceImagePreview(url);
+          setAiCreatorImageIsDark(null);
+          analyzeAiCreatorImageBrightness(url);
+        }}
+        onClearImage={() => {
+          setAiCreatorReferenceImage(null);
+          setAiCreatorReferenceImagePreview(null);
+          setAiCreatorImageIsDark(null);
+        }}
+        isGenerating={aiCreatorIsGenerating}
+        generatedPreview={aiCreatorGeneratedPreview}
+        onGenerate={async () => {
+          const isRegenerate = aiCreatorGeneratedPreview !== null;
+          setAiCreatorIsGenerating(true);
+          setAiCreatorGeneratedPreview(null);
+          try {
+            let referenceImageBase64: string | null = null;
+            let referenceImageMime: string | null = null;
+            if (aiCreatorReferenceImage) {
+              referenceImageBase64 = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result as string);
+                reader.onerror = reject;
+                reader.readAsDataURL(aiCreatorReferenceImage);
+              });
+              referenceImageMime = aiCreatorReferenceImage.type;
+            }
+            const res = await apiRequest(`/memories/${memoryId}/ai-creator/generate`, {
+              method: 'POST',
+              body: JSON.stringify({
+                prompt: aiCreatorPrompt.trim(),
+                reference_image_base64: referenceImageBase64,
+                reference_image_mime: referenceImageMime,
+                after_post_id: aiCreatorWidgetAfterPostId,
+                ai_credit: isRegenerate ? 0 : 1,
+              }),
+            });
+            if (!res.success) {
+              toast.error('Failed to generate content');
+              return;
+            }
+            const data = res.data?.data || res.data;
+            setAiCreatorGeneratedPreview({
+              text: data.text,
+              background: data.background,
+              imageUrl: aiCreatorReferenceImagePreview,
+              isDark: typeof data.is_dark === 'boolean' ? data.is_dark : aiCreatorImageIsDark,
+            });
+          } catch (error) {
+            console.error('AI Creator generate error:', error);
+            toast.error('Failed to generate content');
+          } finally {
+            setAiCreatorIsGenerating(false);
+          }
+        }}
+        isSaving={aiCreatorIsSaving}
+        onSubmit={async () => {
+          if (!aiCreatorGeneratedPreview || !memoryId) return;
+          setAiCreatorIsSaving(true);
+          try {
+            const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets, ...aiCreatorWidgets].filter(w => w.afterPostId === aiCreatorWidgetAfterPostId);
+            const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
+            const widget_data = {
+              prompt: aiCreatorPrompt.trim(),
+              text: aiCreatorGeneratedPreview.text,
+              background: aiCreatorGeneratedPreview.background,
+              image_url: null,
+              is_dark: aiCreatorGeneratedPreview.isDark,
+              pin_to_bottom: aiCreatorPinToBottom,
+            };
+            const res = await postNewWidget({
+                widget_type: 'ai_creator',
+                after_post_id: aiCreatorWidgetAfterPostId,
+                widget_order,
+                widget_data,
+            });
+            if (!res.success) { toast.error('Failed to add AI Creator content'); return; }
+            const raw = res.data?.data || res.data;
+            const newWidgetId = raw?.id?.toString() || `ai_${Date.now()}`;
+            pendingScrollWidgetRef.current = { type: 'aiCreator', id: newWidgetId };
+            setAiCreatorWidgets(prev => [...prev, {
+              id: newWidgetId,
+              text: aiCreatorGeneratedPreview.text,
+              background: aiCreatorGeneratedPreview.background,
+              imageUrl: aiCreatorGeneratedPreview.imageUrl,
+              isDark: aiCreatorGeneratedPreview.isDark,
+              afterPostId: aiCreatorWidgetAfterPostId,
+              widget_order,
+              createdAt: Date.now(),
+            }]);
+            if (res.pending_approval === true || raw?.admin_approval === 0 || raw?.admin_approval === '0') {
+              toast.warning('AI Creator content added! It will appear after admin approval.', {
+                duration: 5000,
+                style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
+              });
+            } else {
+              toast.success('AI Creator content added');
+            }
+          } catch (error) {
+            console.error('AI Creator save error:', error);
+            toast.error('Failed to add AI Creator content');
+            return;
+          } finally {
+            setAiCreatorIsSaving(false);
+          }
+          setIsAddAiCreatorModalOpen(false);
+          resetAiCreatorForm();
+        }}
+      />
 
       {/* Add / Edit Call to Action Dialog */}
-      <Dialog open={isAddCtaModalOpen} onOpenChange={(open) => {
-        setIsAddCtaModalOpen(open);
-        if (!open) resetCtaForm();
-      }}>
-        <DialogContent className="max-w-none md:max-w-[480px] w-full h-full md:h-auto md:max-h-[90vh] bg-white p-0 md:p-6 border-0 shadow-xl md:rounded-lg rounded-none top-0 left-0 translate-x-0 translate-y-0 md:top-[50%] md:left-[50%] md:translate-x-[-50%] md:translate-y-[-50%] flex flex-col [&>button[data-slot=dialog-default-close]]:hidden md:[&>button[data-slot=dialog-default-close]]:flex">
-          {/* Mobile Header */}
-          <div className="flex md:hidden items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-            <h4 className="font-semibold text-[18px] text-gray-900">{ctaModalNoun(isRequestMomentCta, !!editingCtaWidgetId)}</h4>
-            <DialogClose asChild>
-              <Button variant="ghost" size="sm" className="h-10 w-10 p-0 hover:bg-gray-100 rounded-full">
-                <X className="!w-[28px] !h-[28px] text-black" />
-              </Button>
-            </DialogClose>
-          </div>
-          {/* Scrollable form body */}
-          <div className="flex-1 overflow-y-auto px-5 pb-4 md:px-0 md:pt-0 md:pb-0">
-            <div className="space-y-5 md:space-y-4">
-              <DialogHeader className="space-y-1 pb-2 text-left hidden md:block">
-                <DialogTitle className="text-xl md:text-lg font-semibold text-gray-900">{ctaModalNoun(isRequestMomentCta, !!editingCtaWidgetId)}</DialogTitle>
-                <p className="text-sm text-gray-500">{isRequestMomentCta ? 'Visitors tap this button to submit a photo and caption' : 'Add a title and a button that links somewhere'}</p>
-              </DialogHeader>
-
-              {/* Title */}
-              <div className="space-y-1.5">
-                <label className="text-[14px] md:text-sm font-medium text-gray-700">Title</label>
-                <input
-                  type="text"
-                  value={ctaTitle}
-                  onChange={(e) => setCtaTitle(e.target.value)}
-                  placeholder="e.g. Ready to book your stay?"
-                  className="w-full h-12 px-4 border border-gray-300 rounded-lg text-[14px] md:text-sm focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
-                />
-              </div>
-
-              {/* Button text */}
-              <div className="space-y-1.5">
-                <label className="text-[14px] md:text-sm font-medium text-gray-700">Button text</label>
-                <input
-                  type="text"
-                  value={ctaButtonText}
-                  onChange={(e) => setCtaButtonText(e.target.value)}
-                  placeholder="e.g. Book Now"
-                  className="w-full h-12 px-4 border border-gray-300 rounded-lg text-[14px] md:text-sm focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
-                />
-              </div>
-
-              {/* Button link — hidden for Share Request a Moment, which opens a form
-                  rather than navigating anywhere. */}
-              {!isRequestMomentCta && (
-                <div className="space-y-1.5">
-                  <label className="text-[14px] md:text-sm font-medium text-gray-700">Button link (URL)</label>
-                  <input
-                    type="text"
-                    value={ctaButtonLink}
-                    onChange={(e) => setCtaButtonLink(e.target.value)}
-                    placeholder="https://example.com"
-                    className={`w-full h-12 px-4 border rounded-lg text-[14px] md:text-sm focus:outline-none focus:ring-2 ${
-                      ctaButtonLink.trim() && !ctaIsValidUrl(ctaButtonLink)
-                        ? 'border-red-400 focus:ring-red-200 focus:border-red-400'
-                        : 'border-gray-300 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]'
-                    }`}
-                  />
-                  {ctaButtonLink.trim() && !ctaIsValidUrl(ctaButtonLink) && (
-                    <p className="text-xs text-red-500">Please enter a valid URL (e.g. https://example.com)</p>
-                  )}
-                </div>
-              )}
-
-              {/* Colors */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-[14px] md:text-sm font-medium text-gray-700">Button color</label>
-                  <div className="flex items-center gap-2">
-                    <input type="color" value={ctaButtonColor} onChange={(e) => setCtaButtonColor(e.target.value)} className="h-10 w-12 rounded border border-gray-300 cursor-pointer bg-white p-0.5" />
-                    <input type="text" value={ctaButtonColor} onChange={(e) => setCtaButtonColor(e.target.value)} className="flex-1 h-10 px-2 border border-gray-300 rounded-lg text-[13px] uppercase focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]" />
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-[14px] md:text-sm font-medium text-gray-700">Text color</label>
-                  <div className="flex items-center gap-2">
-                    <input type="color" value={ctaTextColor} onChange={(e) => setCtaTextColor(e.target.value)} className="h-10 w-12 rounded border border-gray-300 cursor-pointer bg-white p-0.5" />
-                    <input type="text" value={ctaTextColor} onChange={(e) => setCtaTextColor(e.target.value)} className="flex-1 h-10 px-2 border border-gray-300 rounded-lg text-[13px] uppercase focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]" />
-                  </div>
-                </div>
-              </div>
-
-              {/* Icon picker — hidden for Share Request a Moment, whose icon is
-                  fixed to Upload. */}
-              {!isRequestMomentCta && (
-              <div className="space-y-1.5">
-                <label className="text-[14px] md:text-sm font-medium text-gray-700">Icon</label>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCtaIcon('')}
-                    className={`h-10 w-10 rounded-lg border flex items-center justify-center text-[11px] text-gray-500 ${ctaIcon === '' ? 'border-[#6C60FF] bg-[#6C60FF]/10' : 'border-gray-300 hover:bg-gray-50'}`}
-                    title="No icon"
-                  >
-                    None
-                  </button>
-                  {CTA_ICON_KEYS.map((key) => {
-                    const Icon = CTA_ICONS[key];
-                    return (
-                      <button
-                        type="button"
-                        key={key}
-                        onClick={() => setCtaIcon(key)}
-                        className={`h-10 w-10 rounded-lg border flex items-center justify-center ${ctaIcon === key ? 'border-[#6C60FF] bg-[#6C60FF]/10 text-[#6C60FF]' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}
-                        title={key}
-                      >
-                        <Icon className="w-5 h-5" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              )}
-
-              {/* Icon size */}
-              {ctaIcon && (
-                <div className="space-y-1.5">
-                  <label className="text-[14px] md:text-sm font-medium text-gray-700">Icon size: {ctaIconSize}px</label>
-                  <input
-                    type="range"
-                    min={12}
-                    max={48}
-                    value={ctaIconSize}
-                    onChange={(e) => setCtaIconSize(Number(e.target.value))}
-                    className="w-full accent-[#6C60FF]"
-                  />
-                </div>
-              )}
-
-              {/* Button text size */}
-              <div className="space-y-1.5">
-                <label className="text-[14px] md:text-sm font-medium text-gray-700">Button text size: {ctaFontSize}px</label>
-                <input
-                  type="range"
-                  min={12}
-                  max={32}
-                  value={ctaFontSize}
-                  onChange={(e) => setCtaFontSize(Number(e.target.value))}
-                  className="w-full accent-[#6C60FF]"
-                />
-              </div>
-
-              {/* Button width */}
-              <div className="space-y-1.5">
-                <label className="text-[14px] md:text-sm font-medium text-gray-700">Button width: {ctaButtonWidth ? `${ctaButtonWidth}px` : 'Full width'}</label>
-                <input
-                  type="range"
-                  min={0}
-                  max={480}
-                  step={10}
-                  value={ctaButtonWidth}
-                  onChange={(e) => setCtaButtonWidth(Number(e.target.value))}
-                  className="w-full accent-[#6C60FF]"
-                />
-              </div>
-
-              {/* Round corners */}
-              <div className="space-y-1.5">
-                <label className="text-[14px] md:text-sm font-medium text-gray-700">Round corners: {ctaBorderRadius}px</label>
-                <input
-                  type="range"
-                  min={0}
-                  max={40}
-                  step={2}
-                  value={ctaBorderRadius}
-                  onChange={(e) => setCtaBorderRadius(Number(e.target.value))}
-                  className="w-full accent-[#6C60FF]"
-                />
-              </div>
-
-              {/* Pin to bottom — Share Request a Moment only. Keeps the button pinned
-                  after the current last item in the timeline, instead of the fixed
-                  spot it was inserted at. */}
-              {isRequestMomentCta && (
-                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-gray-50 border border-gray-200">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-lg bg-[#6C60FF]/10 flex items-center justify-center flex-shrink-0">
-                      <Download className="w-4 h-4 text-[#6C60FF]" />
-                    </div>
-                    <div>
-                      <p className="text-[14px] md:text-sm font-medium text-gray-900">Pin to bottom</p>
-                      <p className="text-xs text-gray-500">Fixed at end of campaign</p>
-                    </div>
-                  </div>
-                  <Switch checked={ctaPinToBottom} onCheckedChange={setCtaPinToBottom} />
-                </div>
-              )}
-
-              {/* Live preview */}
-              <div className="space-y-1.5">
-                <label className="text-[14px] md:text-sm font-medium text-gray-700">Preview</label>
-                <div className="rounded-xl border border-gray-200 bg-gray-50 p-5 flex flex-col items-center text-center gap-3">
-                  {ctaTitle && <p className="text-lg font-bold text-gray-900 break-words">{ctaTitle}</p>}
-                  <span
-                    className="inline-flex items-center justify-center gap-2 px-6 py-3 font-semibold"
-                    style={{
-                      backgroundColor: ctaButtonColor || CTA_DEFAULT_BUTTON_COLOR,
-                      color: ctaTextColor || CTA_DEFAULT_TEXT_COLOR,
-                      fontSize: ctaFontSize,
-                      borderRadius: `${ctaBorderRadius}px`,
-                      width: ctaButtonWidth ? `${ctaButtonWidth}px` : '100%',
-                      maxWidth: '100%',
-                    }}
-                  >
-                    {ctaIcon && CTA_ICONS[ctaIcon] && (() => { const Ic = CTA_ICONS[ctaIcon]; return <Ic style={{ width: ctaIconSize, height: ctaIconSize }} />; })()}
-                    <span>{ctaButtonText || (isRequestMomentCta ? 'Share a Moment' : 'Learn More')}</span>
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-          {/* Footer */}
-          <div className="flex-shrink-0 flex justify-end gap-3 px-5 py-3 pb-[50px] md:px-0 md:py-0 md:pb-0 md:pt-4 border-t md:border-t-0 border-gray-100">
-            <Button
-              variant="outline"
-              onClick={() => { setIsAddCtaModalOpen(false); resetCtaForm(); }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm border-gray-300 text-gray-700 hover:bg-gray-50"
-            >
-              Cancel
-            </Button>
-            <Button
-              disabled={!ctaButtonText.trim() || (!isRequestMomentCta && !ctaIsValidUrl(ctaButtonLink))}
-              onClick={async () => {
-                const widget_data = {
-                  title: ctaTitle,
-                  buttonText: ctaButtonText,
-                  // A request-moment button has no destination.
-                  buttonLink: isRequestMomentCta ? '' : ctaNormalizeUrl(ctaButtonLink),
-                  mode: ctaMode,
-                  buttonColor: ctaButtonColor,
-                  textColor: ctaTextColor,
-                  icon: ctaIcon,
-                  iconSize: ctaIconSize,
-                  buttonWidth: ctaButtonWidth,
-                  fontSize: ctaFontSize,
-                  borderRadius: ctaBorderRadius,
-                  // Only meaningful for the request-moment mode, but harmless to include either way.
-                  pinToBottom: ctaPinToBottom,
-                };
-                if (editingCtaWidgetId) {
-                  try {
-                    await apiRequest(`/memories/${memoryId}/widgets/${editingCtaWidgetId}`, {
-                      method: 'PUT',
-                      body: JSON.stringify({ widget_data }),
-                    });
-                    setCtaWidgets(prev => prev.map(w => w.id === editingCtaWidgetId ? { ...w, ...widget_data } : w));
-                    toast.success('Call to action updated');
-                  } catch { toast.error('Failed to update call to action'); return; }
-                } else {
-                  try {
-                    const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === ctaWidgetAfterPostId);
-                    const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
-                    const res = await apiRequest(`/memories/${memoryId}/widgets`, {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        widget_type: 'cta',
-                        after_post_id: ctaWidgetAfterPostId,
-                        widget_order,
-                        widget_data,
-                      }),
-                    });
-                    if (!res.success) { toast.error('Failed to add call to action'); return; }
-                    const cRaw = res.data?.data || res.data;
-                    if (res.pending_approval === true || cRaw?.admin_approval === 0 || cRaw?.admin_approval === '0') {
-                      toast.warning('Call to action added! It will appear after admin approval.', {
-                        duration: 5000,
-                        style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
-                      });
-                    } else {
-                      setCtaWidgets(prev => [...prev, {
-                        id: cRaw?.id?.toString() || `cta_${Date.now()}`,
-                        ...widget_data,
-                        afterPostId: ctaWidgetAfterPostId,
-                        widget_order,
-                        createdAt: Date.now(),
-                      }]);
-                      toast.success('Call to action added');
-                    }
-                  } catch { toast.error('Failed to add call to action'); return; }
-                }
-                setIsAddCtaModalOpen(false);
-                resetCtaForm();
-              }}
-              className="h-12 md:h-10 px-6 text-[14px] md:text-sm bg-[#6C60FF] hover:bg-[#5A52E6] text-white disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {editingCtaWidgetId ? 'Save Changes' : (isRequestMomentCta ? 'Save' : 'Add Call to Action')}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <CtaWidgetDialog
+        open={isAddCtaModalOpen}
+        onOpenChange={(open) => {
+          setIsAddCtaModalOpen(open);
+          if (!open) resetCtaForm();
+        }}
+        editing={!!editingCtaWidgetId}
+        isRequestMoment={isRequestMomentCta}
+        form={{
+          title: ctaTitle, buttonText: ctaButtonText, buttonLink: ctaButtonLink, buttonColor: ctaButtonColor, textColor: ctaTextColor,
+          icon: ctaIcon, iconSize: ctaIconSize, fontSize: ctaFontSize, buttonWidth: ctaButtonWidth, borderRadius: ctaBorderRadius, pinToBottom: ctaPinToBottom,
+        }}
+        onChange={(patch) => {
+          if (patch.title !== undefined) setCtaTitle(patch.title);
+          if (patch.buttonText !== undefined) setCtaButtonText(patch.buttonText);
+          if (patch.buttonLink !== undefined) setCtaButtonLink(patch.buttonLink);
+          if (patch.buttonColor !== undefined) setCtaButtonColor(patch.buttonColor);
+          if (patch.textColor !== undefined) setCtaTextColor(patch.textColor);
+          if (patch.icon !== undefined) setCtaIcon(patch.icon);
+          if (patch.iconSize !== undefined) setCtaIconSize(patch.iconSize);
+          if (patch.fontSize !== undefined) setCtaFontSize(patch.fontSize);
+          if (patch.buttonWidth !== undefined) setCtaButtonWidth(patch.buttonWidth);
+          if (patch.borderRadius !== undefined) setCtaBorderRadius(patch.borderRadius);
+          if (patch.pinToBottom !== undefined) setCtaPinToBottom(patch.pinToBottom);
+        }}
+        onSubmit={async () => {
+          const widget_data = {
+            title: ctaTitle,
+            buttonText: ctaButtonText,
+            // A request-moment button has no destination.
+            buttonLink: isRequestMomentCta ? '' : ctaNormalizeUrl(ctaButtonLink),
+            mode: ctaMode,
+            buttonColor: ctaButtonColor,
+            textColor: ctaTextColor,
+            icon: ctaIcon,
+            iconSize: ctaIconSize,
+            buttonWidth: ctaButtonWidth,
+            fontSize: ctaFontSize,
+            borderRadius: ctaBorderRadius,
+            // Only meaningful for the request-moment mode, but harmless to include either way.
+            pinToBottom: ctaPinToBottom,
+          };
+          if (editingCtaWidgetId) {
+            // A product's in-card button keeps its placement, so it stays in its card after the edit (Chris, 8 Nov 2026).
+            const keepInCard = ctaMode !== 'request_moment' && !!ctaWidgets.find(w => w.id === editingCtaWidgetId)?.inCard;
+            try {
+              await apiRequest(`/memories/${memoryId}/widgets/${editingCtaWidgetId}`, {
+                method: 'PUT',
+                body: JSON.stringify({ widget_data: keepInCard ? { ...widget_data, placement: 'in_card' } : widget_data }),
+              });
+              setCtaWidgets(prev => prev.map(w => w.id === editingCtaWidgetId ? { ...w, ...widget_data } : w));
+              toast.success('Call to action updated');
+            } catch { toast.error('Failed to update call to action'); return; }
+          } else {
+            try {
+              const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === ctaWidgetAfterPostId);
+              const widget_order = sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
+              const res = await postNewWidget({
+                  widget_type: 'cta',
+                  after_post_id: ctaWidgetAfterPostId,
+                  widget_order,
+                  widget_data,
+                });
+              if (!res.success) { toast.error('Failed to add call to action'); return; }
+              const cRaw = res.data?.data || res.data;
+              if (res.pending_approval === true || cRaw?.admin_approval === 0 || cRaw?.admin_approval === '0') {
+                toast.warning('Call to action added! It will appear after admin approval.', {
+                  duration: 5000,
+                  style: { background: '#FFFBEB', color: '#92400E', border: '1px solid #FDE68A' },
+                });
+              } else {
+                const newWidgetId = cRaw?.id?.toString() || `cta_${Date.now()}`;
+                pendingScrollWidgetRef.current = { type: 'cta', id: newWidgetId };
+                setCtaWidgets(prev => [...prev, {
+                  id: newWidgetId,
+                  ...widget_data,
+                  afterPostId: ctaWidgetAfterPostId,
+                  widget_order,
+                  createdAt: Date.now(),
+                }]);
+                toast.success('Call to action added');
+              }
+            } catch { toast.error('Failed to add call to action'); return; }
+          }
+          setIsAddCtaModalOpen(false);
+          resetCtaForm();
+        }}
+      />
     </>
   );
 
@@ -8724,7 +8985,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   // Admin role shows the full page with more controls
   // Also show collaborator view when forceSharedView=true (e.g. viewing from published author card)
   if (forceSharedView || currentUserRole === 'contributor' || currentUserRole === 'viewer' || currentUserRole === 'edit' || currentUserRole === 'view') {
+    // Timeline "+" only for people who can add — the same rule as this view's "+ Add a Moment" / camera button
+    // (contributor / edit). View-only people (viewer / view, or a published author card) get none. Deepak, 10 Nov 2026.
+    const sharedCanAdd = currentUserRole === 'contributor' || currentUserRole === 'edit';
     const sharedAllPosts = (rawApiPosts || []).filter((p: any) => !p.parent_id && p.parent_id !== 0);
+    // Cover: the campaign's own, else the brand — the owner's avatar — never the first moment photo ("Brand everywhere", 4 Nov 2026).
+    const sharedCover = campaignCover({ chosen: apiMemoryData?.last_update_img, brand: apiMemoryData?.user?.profile_image, ownerAvatar: apiMemoryData?.user?.profile_image });
     const sharedSubMap: Record<string, any[]> = {};
     (rawApiPosts || []).forEach((p: any) => {
       if (p.parent_id && p.parent_id !== 0) { const pid = String(p.parent_id); if (!sharedSubMap[pid]) sharedSubMap[pid] = []; sharedSubMap[pid].push(p); }
@@ -8733,7 +8999,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     const sharedSortedPosts = sharedSortOrder === 'desc' ? [...sharedPostsWithSubs].reverse() : sharedPostsWithSubs;
     const sharedFilteredPosts = sharedSearchQuery ? sharedSortedPosts.filter((p: any) => { const q = sharedSearchQuery.toLowerCase(); return (p.description||'').toLowerCase().includes(q)||(p.title||'').toLowerCase().includes(q)||(p.location||'').toLowerCase().includes(q); }) : sharedSortedPosts;
     // Same reasoning as the owner view's totalMomentsCount — count linked memories too.
-    const sharedTotalMomentsCount = sharedFilteredPosts.length + (apiMemoryData?.linked_memories?.length || 0);
+    const sharedTotalMomentsCount = sharedFilteredPosts.length + (apiMemoryData?.linked_memories?.length || 0) + youtubeWidgets.length;
 
     // Linked memories — shared-with view must render these too (interleaved with posts per unified_order).
     const sharedLinkedMemories = (apiMemoryData?.linked_memories || []);
@@ -8796,6 +9062,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     const sharedMinDate = apiMemoryData?.min_uploaded_img_date ? new Date(apiMemoryData.min_uploaded_img_date) : null;
     const sharedMaxDate = apiMemoryData?.max_uploaded_img_date ? new Date(apiMemoryData.max_uploaded_img_date) : null;
     const sharedFormatDateRange = () => {
+      if (isCarCampaign(apiMemoryData)) return ''; // dates are meaningless for car campaigns
       if (!sharedMinDate || !sharedMaxDate) return '';
       if (sharedMinDate.getTime() === sharedMaxDate.getTime()) return sharedMinDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
       if (sharedMinDate.getMonth() === sharedMaxDate.getMonth() && sharedMinDate.getFullYear() === sharedMaxDate.getFullYear())
@@ -8840,7 +9107,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   <div>
                     <p className="font-bold text-gray-900 text-base leading-tight">{apiMemoryData?.title}</p>
                     <div className="flex items-center gap-1.5 text-sm text-gray-500">
-                      <Avatar className="h-4 w-4"><AvatarImage src={apiMemoryData?.user?.profile_image} /><AvatarFallback className="bg-[#6C60FF] text-white text-[8px]">{apiMemoryData?.user?.name?.split(' ').map((n: string) => n[0]).join('') || 'U'}</AvatarFallback></Avatar>
+                      <Avatar className="h-4 w-4"><AvatarImage src={apiMemoryData?.user?.profile_image} /><AvatarFallback className="bg-[#6C60FF] text-white text-[12px]">{apiMemoryData?.user?.name?.split(' ').map((n: string) => n[0]).join('') || 'U'}</AvatarFallback></Avatar>
                       <span>Author: <span className="font-medium">{apiMemoryData?.user?.name}</span></span>
                     </div>
                   </div>
@@ -8851,13 +9118,44 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           </div>
           <div ref={sharedMobileHeaderImgRef} className="relative w-full" style={{ height: 'calc(75vh - 64px)' }}>
             {(() => {
-              const coverSrc = apiMemoryData?.last_update_img || sharedAllPosts[0]?.master_image_link;
+              const coverSrc = sharedCover.src;
               if (!coverSrc) return <div className="absolute inset-0 bg-[#6C60FF] flex items-center justify-center"><span className="text-white font-bold text-6xl uppercase">{apiMemoryData?.title?.charAt(0) || 'M'}</span></div>;
               if (isYoutubeUrl(coverSrc)) return <iframe src={getYoutubeEmbedUrl(coverSrc) || ''} className="absolute inset-0 w-full h-full" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen style={{ border: 'none' }} />;
-              if (isVideoUrl(coverSrc)) return <video src={`${coverSrc}#t=0.1`} className="absolute inset-0 w-full h-full object-cover" controls playsInline preload="metadata" />;
-              return <ImageWithFallback src={coverSrc} alt={apiMemoryData?.title || 'Memory'} className="absolute inset-0 w-full h-full object-cover" />;
+              if (isVideoUrl(coverSrc)) return (
+                <video
+                  ref={coverVideoMobileRef}
+                  src={`${coverSrc}#t=0.1`}
+                  className="absolute inset-0 w-full h-full object-cover"
+                  preload="metadata"
+                  playsInline
+                  onLoadedMetadata={(e) => {
+                    const vid = e.currentTarget;
+                    if (vid.currentTime === 0) vid.currentTime = 0.1;
+                  }}
+                  onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
+                />
+              );
+              // centerY: this phone header carries its title in the middle, so the brand sits higher.
+              return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={apiMemoryData?.user?.profile_color} className="absolute inset-0 w-full h-full" centerY={0.2} />;
             })()}
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent pointer-events-none" />
+            {/* Cover video play/pause — shared-view cover previously relied on bare native
+                <video controls>, which Chrome doesn't reliably surface a visible play
+                affordance for; use the same custom button already proven on the owner view. */}
+            {isVideoUrl(sharedCover.src) && (
+              <button
+                type="button"
+                onClick={handleToggleCoverVideo}
+                className="absolute inset-0 w-full h-full flex items-center justify-center bg-transparent border-0 p-0 z-10"
+              >
+                <div className="w-14 h-14 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
+                  {isCoverVideoPlaying
+                    ? <Pause className="w-6 h-6 text-white" />
+                    : <Play className="w-6 h-6 text-white ml-0.5" />
+                  }
+                </div>
+              </button>
+            )}
             {/* Back button — absolute on cover image, scrolls away with it */}
             <div className="absolute top-[42px] left-3 z-20">
               <button onClick={onBack} className="flex items-center gap-1.5 bg-black/50 backdrop-blur-sm text-white text-sm font-medium px-3 py-1.5 rounded-full">
@@ -8866,7 +9164,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             </div>
             <div className="absolute bottom-[18rem] left-0 right-0 px-4 z-10">
               <div className="flex items-center justify-between mb-3">
-                <Badge className={`${isSharedMemory ? 'bg-red-500' : 'bg-[#6C60FF]'} text-white border-0 px-3 py-1.5 text-sm`}>{isSharedMemory ? 'Shared with' : (apiMemoryData?.category?.name || 'Personal')}</Badge>
+                <Badge className={`${isSharedMemory ? 'bg-red-500' : 'bg-[#6C60FF]'} text-white border-0 px-3 py-1.5 text-sm`}>{isSharedMemory ? 'Shared with' : categoryDisplayName(apiMemoryData?.category?.name || 'Personal')}</Badge>
                 <div className="flex items-center gap-4 text-white text-base">
                   <div className="flex items-center gap-1.5"><Heart className="w-5 h-5" /><span>{apiMemoryData?.likes_count || 0}</span></div>
                   <div className="flex items-center gap-1.5"><MessageSquare className="w-5 h-5" /><span>{apiMemoryData?.comments_count || 0}</span></div>
@@ -8901,35 +9199,34 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           )}
           <div className="relative px-4 pb-4 -mt-[18rem] space-y-4 z-30">
             <div className="flex items-center justify-between">
-              <div className="text-white text-lg"><span className="font-semibold">Timeline</span><span className="mx-2 text-white/70">•</span><span className="text-white/80">{sharedTotalMomentsCount} moments</span></div>
+              <div className="text-white text-lg"><span className="font-semibold">Timeline</span><span className="mx-2 text-white/70">•</span><span className="text-white/80">{sharedTotalMomentsCount}</span></div>
               <button className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg shadow-sm flex-shrink-0" onClick={() => { const el = sharedMobileCardRefs.current[0]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Continue</button>
             </div>
-            {htmlWidgets.filter(w => w.afterPostId === null).map(widget => (
+            {sharedCanAdd && renderPlusDivider('shared-mobile-top', undefined, { atStart: true }, true)}{/* Chris, 12 Nov 2026: a "+" after every item */}
+            <div className="flex flex-col gap-4 empty:hidden" data-testid="timeline-slot">
+            {htmlWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
               <React.Fragment key={widget.id}>
                 <div className="rounded-2xl bg-white p-4 border border-gray-100"><div className="[&_h1]:text-2xl [&_h1]:font-bold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold" dangerouslySetInnerHTML={{ __html: widget.content }} /></div>
-                {renderPlusDivider(`shared-mobile-html-top-div-${widget.id}`)}
               </React.Fragment>
-            ))}
-            {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => (
+            ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+            {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
               <React.Fragment key={widget.id}>
                 <div className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="200" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
-                {renderPlusDivider(`shared-mobile-yt-top-div-${widget.id}`)}
               </React.Fragment>
-            ))}
-            {quoteWidgets.filter(w => w.afterPostId === null).map(widget => (
+            ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+            {quoteWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
               <React.Fragment key={widget.id}>
                 <div className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-lg font-bold text-gray-800 text-center leading-relaxed break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-2">— {widget.author}</p>}</div>
-                {renderPlusDivider(`shared-mobile-quote-top-div-${widget.id}`)}
               </React.Fragment>
-            ))}
-            {renderProductWidgets(null)}
-            {renderAiCreatorWidgets(null)}
-            {ctaWidgets.filter(w => w.afterPostId === null && !w.pinToBottom).map(widget => (
+            ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+            {renderProductWidgets(null, (w) => sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${w.id}`, w.afterPostId ?? undefined, { afterWidgetId: w.id }), 'gap-4')}
+            {renderAiCreatorWidgets(null, (w) => sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${w.id}`, w.afterPostId ?? undefined, { afterWidgetId: w.id }), 'gap-4')}
+            {ctaWidgets.filter(w => w.afterPostId === null && isTimelineCta(w)).map(widget => slotItem(widget, (
               <React.Fragment key={widget.id}>
                 <CTAWidgetCard onRequestMoment={openSharedRequestMoment} widget={widget} memoryId={memoryId} />
-                {renderPlusDivider(`shared-mobile-cta-top-div-${widget.id}`)}
               </React.Fragment>
-            ))}
+            ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+            </div>
             {sharedUnifiedItems.length > 0 ? sharedUnifiedItems.map((uItem: any) => {
               if (uItem.type === 'linked') return renderSharedLinkedCard(uItem.data, 'shared-mobile');
               const post = uItem.data;
@@ -8937,28 +9234,29 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               return (
               <React.Fragment key={post.id}>
                 <div ref={(el) => { sharedMobileCardRefs.current[index] = el; }} data-mobile-index={index} className={`bg-white rounded-2xl shadow-sm overflow-hidden transition-all duration-200 ${sharedMobileActiveIdx === index && sharedIsHeaderScrolled ? 'border-2 border-[#6C60FF]' : 'border border-gray-100'}`}>
-                  <SharedPostCard post={post} index={index} memoryData={apiMemoryData} onImageClick={sharedHandleImageClick} onCommentClick={sharedHandleImageClick} onUpdateItem={handleUpdateItem} onDeletePost={handlePostDelete} onRefresh={() => fetchMemoryDetails()} />
+                  <SharedPostCard post={post} index={index} memoryData={apiMemoryData} onImageClick={sharedHandleImageClick} onCommentClick={sharedHandleImageClick} onUpdateItem={handleUpdateItem} onDeletePost={handlePostDelete} onRefresh={() => fetchMemoryDetails()} cardButton={renderProductCardButton(post.id?.toString(), { anchor: false, className: 'mt-3' })} />
                 </div>
-                {htmlWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                {sharedCanAdd && renderPlusDivider(`shared-mobile-after-${post.id}`, post.id?.toString(), { atStart: true })}
+                <div className="flex flex-col gap-4 empty:hidden" data-testid="timeline-slot">
+                {htmlWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                   <div key={widget.id} className="rounded-2xl bg-white p-4 border border-gray-100"><div className="[&_h1]:text-2xl [&_h1]:font-bold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold" dangerouslySetInnerHTML={{ __html: widget.content }} /></div>
-                ))}
-                {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+                {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                   <div key={widget.id} className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="200" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
-                ))}
-                {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+                {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                   <div key={widget.id} className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-lg font-bold text-gray-800 text-center leading-relaxed break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-2">— {widget.author}</p>}</div>
-                ))}
-                {renderProductWidgets(post.id?.toString())}
-                {renderAiCreatorWidgets(post.id?.toString())}
-                {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom).map(widget => (
+                ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+                {renderProductWidgets(post.id?.toString(), (w) => sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${w.id}`, w.afterPostId ?? undefined, { afterWidgetId: w.id }), 'gap-4')}
+                {renderAiCreatorWidgets(post.id?.toString(), (w) => sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${w.id}`, w.afterPostId ?? undefined, { afterWidgetId: w.id }), 'gap-4')}
+                {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom && !isCardCta(w)).map(widget => slotItem(widget, (
                   <CTAWidgetCard onRequestMoment={openSharedRequestMoment} key={widget.id} widget={widget} memoryId={memoryId} />
-                ))}
-                {/* Plus divider between posts — same as personal memories */}
-                {index < sharedFilteredPosts.length - 1 && renderPlusDivider(`shared-mobile-${index}`, post.id?.toString())}
+                ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+                </div>
               </React.Fragment>
             ); }) : <div className="text-center py-12 text-gray-500 bg-white rounded-xl"><p>No moments to display</p></div>}
             {/* Pinned "Share Request a Moment" buttons — always after the last item, however long the list grows */}
-            {ctaWidgets.filter(w => w.pinToBottom).map(widget => (
+            {ctaWidgets.filter(isPinnedCta).map(widget => (
               <CTAWidgetCard onRequestMoment={openSharedRequestMoment} key={widget.id} widget={widget} memoryId={memoryId} />
             ))}
 
@@ -8975,7 +9273,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     {apiMemoryData?.user?.email && <a href={`mailto:${apiMemoryData.user.email}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Mail className="w-3 h-3" />{apiMemoryData.user.email}</a>}
                     {apiMemoryData?.user?.phone_number && <a href={`tel:${apiMemoryData.user.phone_number}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Phone className="w-3 h-3" />{apiMemoryData.user.phone_number}</a>}
                   </div>
-                  {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-xs text-[#6C60FF] hover:underline mb-3">{apiMemoryData.user.website}</a>}
+                  {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-sm text-[#6C60FF] hover:underline mb-3">{displayWebsite(apiMemoryData.user.website)}</a>}
                   <div className="flex items-center gap-3 mt-2 mb-3">
                     {[
                       { url: apiMemoryData?.user?.instagram_url, src: '/social-instagram.png', alt: 'Instagram' },
@@ -9019,13 +9317,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     </button>
                     {(currentUserRole === 'contributor' || currentUserRole === 'edit') && (
                       <Button size="sm" className="bg-[#6C60FF] hover:bg-[#5B52FF] text-white px-5 py-2.5 text-sm font-medium rounded-lg" onClick={() => setIsAddMomentModalOpen(true)}>
-                        <span className="flex items-center gap-1"><Plus className="w-4 h-4" />Add a Moment</span>
+                        <span className="flex items-center gap-1"><Plus className="w-4 h-4" />Add Media</span>
                       </Button>
                     )}
                   </div>
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-4">
-                      <Badge className={`${isSharedMemory ? 'bg-red-500' : 'bg-[#6C60FF]'} text-white border-0 px-3 py-1.5 text-sm rounded-2xl`}>{isSharedMemory ? 'Shared with' : (apiMemoryData?.category?.name || 'Personal')}</Badge>
+                      <Badge className={`${isSharedMemory ? 'bg-red-500' : 'bg-[#6C60FF]'} text-white border-0 px-3 py-1.5 text-sm rounded-2xl`}>{isSharedMemory ? 'Shared with' : categoryDisplayName(apiMemoryData?.category?.name || 'Personal')}</Badge>
                       {apiMemoryData?.sub_category?.name && <Badge className="bg-[#FEC53D] text-[#364153] border-0 px-3 py-1.5 text-sm rounded-2xl">{apiMemoryData.sub_category.name}</Badge>}
                     </div>
                     <div className="flex items-center gap-3 text-gray-500 text-base">
@@ -9068,7 +9366,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   </div>
                   <div className="bg-transparent rounded-xl border border-gray-100 flex-1 flex flex-col overflow-hidden">
                     <div className="flex items-center justify-between pb-4 mb-4 border-b" style={{ borderColor: '#BFBFBF' }}>
-                      <div><h3 className="font-semibold text-gray-900 text-lg">Timeline</h3><p className="text-base text-gray-500">{sharedTotalMomentsCount} moments</p></div>
+                      <div><h3 className="font-semibold text-gray-900 text-lg">Timeline <span className="font-normal text-gray-500">&#8226; {sharedTotalMomentsCount}</span></h3></div>
                       <div className="flex items-center gap-2">
                         <button className="flex items-center justify-center w-9 h-9 bg-white border border-gray-200 rounded-lg hover:bg-gray-50" onClick={() => setSharedSortOrder(sharedSortOrder === 'desc' ? 'asc' : 'desc')}>
                           <svg width="16" height="16" viewBox="0 0 14 14" fill="none" className={`transition-transform duration-200 ${sharedSortOrder === 'asc' ? 'rotate-180' : ''}`}><path d="M1.75 9.33337L4.08333 11.6667L6.41667 9.33337" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/><path d="M4.08331 11.6667V2.33337" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/><path d="M6.41669 2.33337H12.25" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/><path d="M6.41669 4.66663H10.5" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/><path d="M6.41669 7H8.75002" stroke="currentColor" strokeWidth="1.16667" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -9097,14 +9395,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           <div className="flex items-center gap-1.5 mt-1 text-gray-400 text-sm"><span>Now</span></div>
                           <div className="relative mt-8">
                             <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                              <Popover><PopoverTrigger asChild><div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer"><Plus className="w-4 h-4 text-[#6C60FF]" /></div></PopoverTrigger>
-                                <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                  <div className="p-4 pb-2"><h4 className="text-base font-semibold text-gray-900">Add Widget</h4><p className="text-sm text-gray-500">Choose a widget to add to your timeline</p></div>
-                                  <div className="max-h-[320px] overflow-y-auto">{[{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label:'Moment',desc:'Add a moment'},{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label:'HTML',desc:'Add custom HTML'},{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label:'Youtube',desc:'Embed YouTube'},{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label:'Quote',desc:'Add a quote'},{ icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label:'Call to Action',desc:'Add a button with a link'},{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label:'Voice to Text',desc:'Create captions'},...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label:'DocuSign',desc:'Send for signature'}] : [])].map(item=>(<PopoverClose asChild key={item.label}><div className="flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer" onClick={()=>{if(item.label==='Moment'){insertAfterPostIdRef.current=null;setInsertAfterPostId(null);setIsAddMomentModalOpen(true);}else if(item.label==='HTML'){setHtmlWidgetAfterPostId(null);setEditingHtmlWidgetId(null);setIsAddHtmlModalOpen(true);}else if(item.label==='Youtube'){setYoutubeWidgetAfterPostId(null);setIsAddYoutubeModalOpen(true);}else if(item.label==='Quote'){setQuoteWidgetAfterPostId(null);setIsAddQuoteModalOpen(true);}else if(item.label==='Call to Action'){setCtaWidgetAfterPostId(null);setEditingCtaWidgetId(null);setIsAddCtaModalOpen(true);}else if(item.label==='Voice to Text'){setVoiceToTextAfterPostId(null);setIsVoiceToTextOpen(true);}else if(item.label==='DocuSign'){setDocuSignPostId(null);setShowDocuSignSendModal(true);}}}><div className="w-10 h-10 flex-shrink-0">{item.icon}</div><div><p className="text-sm font-medium text-gray-900">{item.label}</p><p className="text-xs text-gray-500">{item.desc}</p></div></div></PopoverClose>))}</div>
-                                </PopoverContent>
-                              </Popover>
-                            </div>
                           </div>
                         </div>
                       </div>
@@ -9146,7 +9436,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           </div>
                         </div>
                       ))}
-                      {ctaWidgets.filter(w => w.afterPostId === null && !w.pinToBottom).map(widget => (
+                      {ctaWidgets.filter(w => w.afterPostId === null && isTimelineCta(w)).map(widget => (
                         <div key={widget.id} className="relative pl-10 pb-4 cursor-pointer" onClick={() => { const el = ctaWidgetCardRefs.current[widget.id]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>
                           <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
                           <div className="absolute -left-3.5 top-0 w-7 h-7 rounded-full flex items-center justify-center bg-[#6C60FF]/10 text-[#6C60FF]"><Pointer className="w-3.5 h-3.5" /></div>
@@ -9172,20 +9462,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               <div className="group/border relative pr-6">
                                 <p className={`leading-snug hover:text-[#6C60FF] cursor-pointer text-[#101828] ${isActive ? 'text-lg font-semibold' : 'text-base line-clamp-2 font-medium'}`}>{description}</p>
                                 <div className="flex items-center gap-1.5 mt-1 text-gray-400 text-sm">
-                                  <Calendar className="w-4 h-4" /><span>{postDate ? new Date(postDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '-'}</span>
+                                  {!isCarCampaign(apiMemoryData) && (<><Calendar className="w-4 h-4" /><span>{postDate ? new Date(postDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '-'}</span></>)}
                                   <MapPin className="w-4 h-4 ml-2" /><span>{(post.location || '-').length > 12 ? (post.location || '-').substring(0, 12) + '...' : (post.location || '-')}</span>
                                   <MessageSquare className="w-4 h-4 ml-2" /><span>{post.comments_count ?? 0}</span>
                                 </div>
                                 <div className="relative mt-8">
                                   <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                                  <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                                    <Popover><PopoverTrigger asChild><div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer"><Plus className="w-4 h-4 text-[#6C60FF]" /></div></PopoverTrigger>
-                                      <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                        <div className="p-4 pb-2"><h4 className="text-base font-semibold text-gray-900">Add Widget</h4><p className="text-sm text-gray-500">Choose a widget to add to your timeline</p></div>
-                                        <div className="max-h-[320px] overflow-y-auto">{[{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label:'Moment',desc:'Add a moment'},{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label:'HTML',desc:'Add custom HTML'},{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label:'Youtube',desc:'Embed YouTube'},{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label:'Quote',desc:'Add a quote'},{ icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label:'Call to Action',desc:'Add a button with a link'},{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label:'Voice to Text',desc:'Create captions'},...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label:'DocuSign',desc:'Send for signature'}] : [])].map(item=>(<PopoverClose asChild key={item.label}><div className="flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer" onClick={()=>{if(item.label==='Moment'){insertAfterPostIdRef.current=post.id?.toString()||null;setInsertAfterPostId(post.id?.toString()||null);setIsAddMomentModalOpen(true);}else if(item.label==='HTML'){setHtmlWidgetAfterPostId(post.id?.toString());setEditingHtmlWidgetId(null);setIsAddHtmlModalOpen(true);}else if(item.label==='Youtube'){setYoutubeWidgetAfterPostId(post.id?.toString());setIsAddYoutubeModalOpen(true);}else if(item.label==='Quote'){setQuoteWidgetAfterPostId(post.id?.toString());setIsAddQuoteModalOpen(true);}else if(item.label==='Call to Action'){setCtaWidgetAfterPostId(post.id?.toString());setEditingCtaWidgetId(null);setIsAddCtaModalOpen(true);}else if(item.label==='Voice to Text'){setVoiceToTextAfterPostId(post.id?.toString()||null);setIsVoiceToTextOpen(true);}else if(item.label==='DocuSign'){setDocuSignPostId(post.id?.toString()||null);setShowDocuSignSendModal(true);}}}><div className="w-10 h-10 flex-shrink-0">{item.icon}</div><div><p className="text-sm font-medium text-gray-900">{item.label}</p><p className="text-xs text-gray-500">{item.desc}</p></div></div></PopoverClose>))}</div>
-                                      </PopoverContent>
-                                    </Popover>
-                                  </div>
                                 </div>
                               </div>
                             </div>
@@ -9238,7 +9520,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         );
                       })}
                       {/* Pinned "Share Request a Moment" buttons — always after the last item */}
-                      {ctaWidgets.filter(w => w.pinToBottom).map(widget => (
+                      {ctaWidgets.filter(isPinnedCta).map(widget => (
                         <div key={widget.id} className="relative pl-10 pb-4 cursor-pointer" onClick={() => { const el = ctaWidgetCardRefs.current[widget.id]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>
                           <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
                           <div className="absolute -left-3.5 top-0 w-7 h-7 rounded-full flex items-center justify-center bg-[#6C60FF]/10 text-[#6C60FF]"><Pointer className="w-3.5 h-3.5" /></div>
@@ -9262,7 +9544,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               {apiMemoryData?.user?.email && <a href={`mailto:${apiMemoryData.user.email}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Mail className="w-3 h-3" />{apiMemoryData.user.email}</a>}
                               {apiMemoryData?.user?.phone_number && <a href={`tel:${apiMemoryData.user.phone_number}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Phone className="w-3 h-3" />{apiMemoryData.user.phone_number}</a>}
                             </div>
-                            {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-xs text-[#6C60FF] hover:underline mb-3">{apiMemoryData.user.website}</a>}
+                            {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-sm text-[#6C60FF] hover:underline mb-3">{displayWebsite(apiMemoryData.user.website)}</a>}
                             <div className="flex items-center gap-3 mt-2 mb-3">
                               {[
                                 { url: apiMemoryData?.user?.instagram_url, src: '/social-instagram.png', alt: 'Instagram' },
@@ -9288,33 +9570,67 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   <div className="relative">
                     <div ref={sharedHeaderImgRef} className="relative rounded-3xl overflow-hidden mx-2" style={{ height: 'min(800px, calc(100vh - 80px))' }}>
                       {(() => {
-                        const coverSrc = apiMemoryData?.last_update_img || sharedAllPosts[0]?.master_image_link;
+                        const coverSrc = sharedCover.src;
                         if (!coverSrc) return <div className="w-full h-full bg-[#6C60FF] flex items-center justify-center"><span className="text-white font-bold text-8xl uppercase">{apiMemoryData?.title?.charAt(0) || 'M'}</span></div>;
                         if (isYoutubeUrl(coverSrc)) return <iframe src={getYoutubeEmbedUrl(coverSrc) || ''} className="w-full h-full" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen style={{ border: 'none' }} />;
-                        if (isVideoUrl(coverSrc)) return <video src={`${coverSrc}#t=0.1`} className="w-full h-full object-cover" controls playsInline preload="metadata" />;
-                        return <ImageWithFallback src={coverSrc} alt={apiMemoryData?.title || 'Memory'} className="w-full h-full object-cover" />;
+                        if (isVideoUrl(coverSrc)) return (
+                          <video
+                            ref={coverVideoDesktopRef}
+                            src={`${coverSrc}#t=0.1`}
+                            className="w-full h-full object-cover"
+                            preload="metadata"
+                            playsInline
+                            onLoadedMetadata={(e) => {
+                              const vid = e.currentTarget;
+                              if (vid.currentTime === 0) vid.currentTime = 0.1;
+                            }}
+                            onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
+                          />
+                        );
+                        return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={apiMemoryData?.user?.profile_color} className="w-full h-full" />;
                       })()}
                       <div className="absolute inset-0 pointer-events-none" style={{ background: 'linear-gradient(0deg,rgba(0,0,0,0.80) 11.54%,rgba(0,0,0,0.30) 55.77%,rgba(0,0,0,0.00) 100%)' }} />
+                      {/* Cover video play/pause — shared-view cover previously relied on bare native
+                          <video controls>, which Chrome doesn't reliably surface a visible play
+                          affordance for; use the same custom button already proven on the owner view. */}
+                      {isVideoUrl(sharedCover.src) && (
+                        <button
+                          type="button"
+                          onClick={handleToggleCoverVideo}
+                          className="absolute inset-0 flex items-center justify-center group"
+                        >
+                          <div className="w-16 h-16 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center transition-all duration-200 group-hover:bg-black/60 group-hover:scale-110">
+                            {isCoverVideoPlaying
+                              ? <Pause className="w-7 h-7 text-white" />
+                              : <Play className="w-7 h-7 text-white ml-0.5" />
+                            }
+                          </div>
+                        </button>
+                      )}
                     </div>
                     <div className="relative z-10 space-y-6 -mt-48 px-4 mx-2">
                       <div className="flex items-center justify-between rounded-2xl">
-                        <div className="text-white text-lg"><span className="font-semibold">Timeline</span><span className="mx-2 text-white">•</span><span className="text-white">{sharedTotalMomentsCount} moments</span></div>
+                        <div className="text-white text-lg"><span className="font-semibold">Timeline</span><span className="mx-2 text-white">•</span><span className="text-white">{sharedTotalMomentsCount}</span></div>
                         <button className="px-4 py-2 bg-gray-100 text-gray-800 text-base font-medium rounded-lg hover:bg-gray-200" onClick={() => { const el = sharedDesktopCardRefs.current[0]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Continue</button>
                       </div>
-                      {htmlWidgets.filter(w => w.afterPostId === null).map(widget => (
+                      {/* "+" at the top and after every moment (Chris, 9 Nov 2026, point 5 — moved here from the left list) */}
+                      {sharedCanAdd && renderCardAddWidgetPlus(null, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { atStart: true })}
+                      <div className="flex flex-col gap-6 empty:hidden" data-testid="timeline-slot">
+                      {htmlWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <div key={widget.id} ref={(el) => { htmlWidgetCardRefs.current[widget.id] = el; }} data-widget-id={widget.id} className="rounded-2xl bg-white p-4 border border-gray-100"><div className="[&_h1]:text-2xl [&_h1]:font-bold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold" dangerouslySetInnerHTML={{ __html: widget.content }} /></div>
-                      ))}
-                      {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => (
+                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                      {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <div key={widget.id} ref={(el) => { youtubeWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="240" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
-                      ))}
-                      {quoteWidgets.filter(w => w.afterPostId === null).map(widget => (
+                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                      {quoteWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <div key={widget.id} ref={(el) => { quoteWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-[#F0EEFF] p-6 relative border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-xl font-bold text-gray-800 text-center leading-relaxed mt-4 break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-3">— {widget.author}</p>}</div>
-                      ))}
-                      {renderProductWidgets(null)}
-                      {renderAiCreatorWidgets(null)}
-                      {ctaWidgets.filter(w => w.afterPostId === null && !w.pinToBottom).map(widget => (
+                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                      {renderProductWidgets(null, (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: w.id }))}
+                      {renderAiCreatorWidgets(null, (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: w.id }))}
+                      {ctaWidgets.filter(w => w.afterPostId === null && isTimelineCta(w)).map(widget => slotItem(widget, (
                         <CTAWidgetCard onRequestMoment={openSharedRequestMoment} key={widget.id} widget={widget} memoryId={memoryId} cardRef={(el) => { ctaWidgetCardRefs.current[widget.id] = el; }} isActive={activeCtaWidgetId === widget.id} />
-                      ))}
+                      ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                      </div>
                       {sharedUnifiedItems.length > 0 ? sharedUnifiedItems.map((uItem: any) => {
                         if (uItem.type === 'linked') return renderSharedLinkedCard(uItem.data, 'shared-desktop');
                         const post = uItem.data;
@@ -9322,27 +9638,30 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         return (
                         <React.Fragment key={post.id}>
                           <div ref={(el) => { sharedDesktopCardRefs.current[index] = el; }} data-index={index} className={`bg-white rounded-2xl shadow-sm overflow-hidden transition-all duration-200 ${activeMemoryIndex === index && sharedIsHeaderScrolled ? 'border-2 border-[#6C60FF]' : 'border border-gray-100'}`}>
-                            <SharedPostCard post={post} index={index} memoryData={apiMemoryData} onImageClick={sharedHandleImageClick} onCommentClick={sharedHandleImageClick} onUpdateItem={handleUpdateItem} onDeletePost={handlePostDelete} onRefresh={() => fetchMemoryDetails()} />
+                            <SharedPostCard post={post} index={index} memoryData={apiMemoryData} onImageClick={sharedHandleImageClick} onCommentClick={sharedHandleImageClick} onUpdateItem={handleUpdateItem} onDeletePost={handlePostDelete} onRefresh={() => fetchMemoryDetails()} cardButton={renderProductCardButton(post.id?.toString(), { anchor: true, className: 'mt-3' })} />
                           </div>
-                          {htmlWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                          {sharedCanAdd && renderCardAddWidgetPlus(String(post.id), collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { atStart: true })}
+                          <div className="flex flex-col gap-6 empty:hidden" data-testid="timeline-slot">
+                          {htmlWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                             <div key={widget.id} ref={(el) => { htmlWidgetCardRefs.current[widget.id] = el; }} data-widget-id={widget.id} className="rounded-2xl bg-white p-4 border border-gray-100"><div className="[&_h1]:text-2xl [&_h1]:font-bold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold" dangerouslySetInnerHTML={{ __html: widget.content }} /></div>
-                          ))}
-                          {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                          {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                             <div key={widget.id} ref={(el) => { youtubeWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="240" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
-                          ))}
-                          {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                          {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                             <div key={widget.id} ref={(el) => { quoteWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-[#F0EEFF] p-6 relative border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-xl font-bold text-gray-800 text-center leading-relaxed mt-4 break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-3">— {widget.author}</p>}</div>
-                          ))}
-                          {renderProductWidgets(post.id?.toString())}
-                          {renderAiCreatorWidgets(post.id?.toString())}
-                          {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom).map(widget => (
+                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                          {renderProductWidgets(post.id?.toString(), (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: w.id }))}
+                          {renderAiCreatorWidgets(post.id?.toString(), (w) => sharedCanAdd && renderCardAddWidgetPlus(w.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: w.id }))}
+                          {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom && !isCardCta(w)).map(widget => slotItem(widget, (
                             <CTAWidgetCard onRequestMoment={openSharedRequestMoment} key={widget.id} widget={widget} memoryId={memoryId} cardRef={(el) => { ctaWidgetCardRefs.current[widget.id] = el; }} isActive={activeCtaWidgetId === widget.id} />
-                          ))}
+                          ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                          </div>
                         </React.Fragment>
                         );
                       }) : <div className="text-center py-12 text-gray-500 bg-white rounded-xl"><p>No moments to display</p></div>}
                       {/* Pinned "Share Request a Moment" buttons — always after the last item */}
-                      {ctaWidgets.filter(w => w.pinToBottom).map(widget => (
+                      {ctaWidgets.filter(isPinnedCta).map(widget => (
                         <CTAWidgetCard onRequestMoment={openSharedRequestMoment} key={widget.id} widget={widget} memoryId={memoryId} cardRef={(el) => { ctaWidgetCardRefs.current[widget.id] = el; }} isActive={activeCtaWidgetId === widget.id} />
                       ))}
                       <div className="mt-8 py-6 text-center"><p className="text-base text-gray-500">Powered by <span className="font-semibold text-[#6C60FF]">Stasht</span></p></div>
@@ -9361,22 +9680,31 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           onAdd={handleAddProductWidgets}
         />
 
+        {/* "+" → Video (P5, 24 Nov 2026): a video moment at that "+" */}
+        <VideoMomentDialog
+          open={videoMomentAt !== null && !isInventoryDetail}
+          onOpenChange={(o) => { if (!o) setVideoMomentAt(null); }}
+          memoryId={memoryId}
+          saving={videoMomentSaving}
+          onSave={saveVideoMoment}
+        />
+
         {/* Add Moment Modal */}
         <AddMomentModal
-          isOpen={isAddMomentModalOpen}
+          isOpen={isAddMomentModalOpen && !isInventoryDetail} // never on read-only inventory (cars, catalogue products)
           onClose={() => {
             setIsAddMomentModalOpen(false);
-            insertAfterPostIdRef.current = null; setInsertAfterPostId(null);
+            insertAfterPostIdRef.current = null; insertMomentAtStartRef.current = false; setInsertAfterPostId(null);
             setSelectedMediaLibraryImagesForMoment([]);
             setParentImageIdForSubImage(undefined); // Clear parent image ID
             setCapturedFiles(null); // Clear captured files
-            // Refresh memory data
-            fetchMemoryDetails();
+            // Refresh memory data in place (Chris, 19 Nov 2026: no "Loading campaign…", the page keeps its place)
+            fetchMemoryDetails(true);
           }}
           memoryId={memoryId}
           memoryTitle={apiMemoryData?.title || 'Memory'}
-          memoryThumbnail={apiMemoryData?.last_update_img || apiMemoryData?.thumbnail}
-          memoryCreatedDate={apiMemoryData?.created_at}
+          memoryThumbnail={campaignPickerCover || undefined}
+          memoryCreatedDate={campaignPickerDate}
           userRole={currentUserRole}
           parentImageId={parentImageIdForSubImage}
           capturedFiles={capturedFiles}
@@ -9387,6 +9715,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             console.log('🔍 Current userRole:', currentUserRole);
             console.log('🔍 Setting isAddMomentSelectionMode: true');
             console.log('🔍 Setting isMediaLibraryOpen: true');
+            libraryForViewerRef.current = false;
             setIsAddMomentSelectionMode(true);
             setIsMediaLibraryOpen(true);
             console.log('🔍 States updated');
@@ -9394,14 +9723,20 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           selectedMediaLibraryImages={selectedMediaLibraryImagesForMoment}
           insertAfterPostId={insertAfterPostId}
           getInsertAfterPostId={() => insertAfterPostIdRef.current}
+          getInsertAtStart={() => insertMomentAtStartRef.current}
           onAddMoment={(momentData) => {
             console.log('Moment added:', momentData);
-            // Close modal and refresh
+            // Scroll the Timeline to the newly added moment once the refreshed
+            // data renders — reuses the same pendingScrollPostIdRef mechanism
+            // the Voice-to-Text modal's onMomentsCreated already relies on.
+            const newPostId = Array.isArray(momentData) ? momentData[momentData.length - 1]?.image?.id : undefined;
+            if (newPostId != null) pendingScrollPostIdRef.current = String(newPostId);
+            // Close modal and refresh in place (no full-page "Loading campaign…")
             setIsAddMomentModalOpen(false);
-            insertAfterPostIdRef.current = null; setInsertAfterPostId(null);
+            insertAfterPostIdRef.current = null; insertMomentAtStartRef.current = false; setInsertAfterPostId(null);
             setSelectedMediaLibraryImagesForMoment([]);
             setCapturedFiles(null); // Clear captured files
-            fetchMemoryDetails();
+            fetchMemoryDetails(true);
 
             // Refresh memories list on parent page
             if (onRefresh) {
@@ -9410,16 +9745,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           }}
         />
 
-        {/* DocuSign Send for Signature Modal */}
+        {/* DocuSign Send for Signature Modal (hidden while FEATURES.docusign is off) */}
+        {DOCUSIGN_ENABLED && (
         <DocuSignSendModal
           isOpen={showDocuSignSendModal}
           onClose={() => { setShowDocuSignSendModal(false); setDocuSignPostId(null); }}
           memoryId={memoryId}
           postId={docuSignPostId}
         />
+        )}
 
-        {/* DocuSign Envelopes Status Panel */}
-        {memoryId && <DocuSignEnvelopesSection memoryId={memoryId} />}
+        {/* DocuSign Envelopes Status Panel (hidden while FEATURES.docusign is off: no envelopes call) */}
+        {DOCUSIGN_ENABLED && memoryId && <DocuSignEnvelopesSection memoryId={memoryId} />}
 
         {/* Voice to Text Modal */}
         <VoiceToTextModal
@@ -9435,7 +9772,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         <input
           ref={cameraInputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,video/*"
           capture="environment"
           className="hidden"
           onChange={handleCameraCapture}
@@ -9445,7 +9782,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         <input
           ref={mediaLibraryInputRef}
           type="file"
-          accept={isMobile ? MOBILE_IMAGE_EXTENSIONS : 'image/*'}
+          accept={isMobile ? MOBILE_ALL_EXTENSIONS : MEDIA_ACCEPT}
           className="hidden"
           onChange={handleMediaLibrarySelection}
         />
@@ -9531,8 +9868,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   </svg>
                 </div>
                 <div className="flex flex-col">
-                  <span className="text-[14px] font-semibold text-[#101828]">Add a Moment</span>
-                  <span className="text-[12px] text-[#6A7282]">Add a special moment</span>
+                  <span className="text-[14px] font-semibold text-[#101828]">Add Media</span>
+                  <span className="text-[12px] text-[#6A7282]">Add photos or videos</span>
                 </div>
               </button>
 
@@ -9540,7 +9877,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               <button
                 type="button"
                 onClick={() => setShowMoreCameraOptions(prev => !prev)}
-                className="w-full flex items-center justify-center px-4 py-2 text-[13px] font-medium text-[#6C60FF] active:bg-black/5 transition-colors"
+                className="w-full flex items-center justify-center px-4 py-2 text-[14px] font-medium text-[#6C60FF] active:bg-black/5 transition-colors"
               >
                 {showMoreCameraOptions ? 'Show less' : 'Show more'}
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`ml-1 transition-transform ${showMoreCameraOptions ? 'rotate-180' : ''}`}>
@@ -9652,6 +9989,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           description={imageViewer.description}
           specs={imageViewer.specs}
           disableDescriptionEdit={imageViewer.disableDescriptionEdit}
+          positionOverride={imageViewer.positionOverride}
           images={imageViewer.images}
           largeSize={true}
           coverContentOnly={false}
@@ -9667,7 +10005,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           memoryThumbnail={apiMemoryData?.last_update_img || apiMemoryData?.thumbnail}
           memoryCreatedDate={apiMemoryData?.created_at}
           memoryImages={memoryImagesWithSubImages}
-          userRole={currentUserRole}
+          // Inventory photos (cars, catalogue products) aren't memory images: read-only viewer
+          // (no comments, add, rotate, crop, tags, featured or sub-image delete).
+          userRole={isInventoryDetail ? 'viewer' : currentUserRole}
+          readOnly={isInventoryDetail}
           parentImageIsFeatured={imageViewer.parentImageIsFeatured}
           initialTags={imageViewer.tags || []}
           storyTags={allStoryTags}
@@ -9676,27 +10017,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             await fetchMemoryActivity();
           }}
           onGetSubImages={(parentImageId) => {
-            const allPosts = rawApiPosts || [];
-            const subImages = allPosts
-              .filter((post: any) => {
-                const postParentId = post.parent_id?.toString();
-                const searchParentId = parentImageId?.toString();
-                const isSubImage = postParentId === searchParentId;
-                // Only show approved sub-images (admin_approval !== 0)
-                const isApproved = post.admin_approval === 1 || post.admin_approval === '1' || post.admin_approval === undefined || post.admin_approval === null;
-                return isSubImage && isApproved;
-              })
-              .map((post: any) => ({
-                id: post.id?.toString(),
-                src: post.image_link ? post.image_link.replace(/\\\//g, '/') : (post.image || post.image_url || ''),
-                alt: post.name || post.title || 'Sub-image',
-                title: post.name || post.title,
-                description: post.description || '',
-                location: post.location || '',
-                dateTaken: post.capture_date || post.created_at || '',
-                filename: post.name || post.title || 'Sub-image'
-              }));
-            return subImages;
+            return getSubImagesForParent(parentImageId);
           }}
           initialSubImageId={(imageViewer as any).initialSubImageId}
           initialRotation={imageViewer.rotation_angle}
@@ -9725,7 +10046,20 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           }}
           onCommentCountChange={handleCommentCountChange}
           activeCollaborators={apiCollaborators.filter(c => c.status === 'active')}
-          onDeleteSubImage={handleDeleteSubImage}
+          onDeleteSubImage={isInventoryDetail ? undefined : handleDeleteSubImage}
+          onOpenMediaLibrary={() => {
+            libraryForViewerRef.current = true;
+            setIsAddMomentSelectionMode(true);
+            setIsMediaLibraryOpen(true);
+          }}
+          selectedMediaLibraryImages={viewerLibraryImages}
+          onClearMediaLibraryImages={() => setViewerLibraryImages([])}
+          mediaLibraryOpen={isMediaLibraryOpen}
+          onCloseMediaLibrary={() => {
+            setIsMediaLibraryOpen(false);
+            setIsAddMomentSelectionMode(false);
+            setMediaLibrarySelectedItems([]);
+          }}
         />
 
         {/* Media Library Modal */}
@@ -9958,7 +10292,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       );
                       console.log('Passing moments to AddMomentModal:', selectedImages);
 
-                      setSelectedMediaLibraryImagesForMoment(selectedImages);
+                      if (libraryForViewerRef.current) setViewerLibraryImages(selectedImages);
+                      else setSelectedMediaLibraryImagesForMoment(selectedImages);
 
                       setIsMediaLibraryOpen(false);
                       setMediaLibrarySelectedItems([]);
@@ -10029,9 +10364,78 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     postDescription = postDescription + ' Capture, organize, and share your most precious memories with friends and family on Stasht.';
   }
 
+  // The scrolled phone header's info and controls (author, Add a Moment, title + location/date, Search). Shared by the
+  // old white header and the pinned top bar's info row (Chris, 9 Nov 2026 — nothing on it may disappear).
+  // The Search icon had no action on development either; kept exactly as it was (flagged to Chris).
+  const mobileHeaderAuthor = (
+    <div className="flex items-center gap-2">
+      <Avatar className="w-8 h-8 border border-gray-200">
+        <AvatarImage src={apiMemoryData?.user?.profile_image} />
+        <AvatarFallback className="bg-[#6C60FF] text-white text-xs">
+          {apiMemoryData?.user?.name?.charAt(0) || 'U'}
+        </AvatarFallback>
+      </Avatar>
+      <span className="text-sm font-semibold text-gray-900">{apiMemoryData?.user?.name || 'Unknown'}</span>
+    </div>
+  );
+  const mobileHeaderAddMoment = (
+    !isSuggestedCategory && currentUserRole !== 'viewer' && !isInventoryDetail && (
+      <Button
+        onClick={() => setIsAddMomentModalOpen(true)}
+        size="sm"
+        className="bg-[#6C60FF] hover:bg-[#5B4FE8] text-white rounded-lg px-4"
+      >
+        <Plus className="w-4 h-4 mr-1" />
+        Add Media
+      </Button>
+    )
+  );
+  const mobileHeaderTitle = (
+    <div className="min-w-0 flex-1">
+      <h2 className="text-xl font-bold text-gray-900 truncate leading-tight">{apiMemoryData?.title || 'Memory Title'}</h2>
+      <div className="flex items-center gap-3 text-sm text-gray-500 mt-1">
+        {uiMemory.location?.primary && (
+          <div className="flex items-center gap-1">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5 flex-shrink-0">
+              <g clipPath="url(#clip0_loc_sticky)">
+                <path d="M11.6619 5.83095C11.6619 8.7423 8.43219 11.7744 7.34765 12.7108C7.24661 12.7868 7.12362 12.8278 6.99721 12.8278C6.8708 12.8278 6.74781 12.7868 6.64678 12.7108C5.56224 11.7744 2.33252 8.7423 2.33252 5.83095C2.33252 4.5938 2.82398 3.40732 3.69878 2.53252C4.57358 1.65772 5.76006 1.16626 6.99721 1.16626C8.23437 1.16626 9.42085 1.65772 10.2956 2.53252C11.1704 3.40732 11.6619 4.5938 11.6619 5.83095Z" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M6.99682 7.58006C7.96291 7.58006 8.74608 6.79689 8.74608 5.8308C8.74608 4.86471 7.96291 4.08154 6.99682 4.08154C6.03073 4.08154 5.24756 4.86471 5.24756 5.8308C5.24756 6.79689 6.03073 7.58006 6.99682 7.58006Z" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round" strokeLinejoin="round"/>
+              </g>
+              <defs>
+                <clipPath id="clip0_loc_sticky">
+                  <rect width="13.9941" height="13.9941" fill="white"/>
+                </clipPath>
+              </defs>
+            </svg>
+            <span className="truncate max-w-[100px]">{uiMemory.location.primary}</span>
+          </div>
+        )}
+        {uiMemory.dateRange && !isCarCampaign(apiMemoryData) && !isInventoryDetail && (
+          <div className="flex items-center gap-1">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5 flex-shrink-0">
+              <rect x="1.75" y="2.91675" width="10.5" height="9.33333" rx="1.16667" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round" strokeLinejoin="round"/>
+              <line x1="1.75" y1="5.83325" x2="12.25" y2="5.83325" stroke="#4A5565" strokeWidth="1.16617"/>
+              <line x1="4.66675" y1="1.16675" x2="4.66675" y2="3.50008" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round"/>
+              <line x1="9.33325" y1="1.16675" x2="9.33325" y2="3.50008" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round"/>
+            </svg>
+            <span className="whitespace-nowrap">{uiMemory.dateRange}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+  const mobileHeaderSearch = (
+    <Button variant="ghost" size="sm" className="w-9 h-9 p-0 hover:bg-gray-100 rounded-full">
+      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ width: '25px', height: '25px' }}>
+        <path d="M19.6 21L13.3 14.7C12.8 15.1 12.225 15.4167 11.575 15.65C10.925 15.8833 10.2333 16 9.5 16C7.68333 16 6.14583 15.3708 4.8875 14.1125C3.62917 12.8542 3 11.3167 3 9.5C3 7.68333 3.62917 6.14583 4.8875 4.8875C6.14583 3.62917 7.68333 3 9.5 3C11.3167 3 12.8542 3.62917 14.1125 4.8875C15.3708 6.14583 16 7.68333 16 9.5C16 10.2333 15.8833 10.925 15.65 11.575C15.4167 12.225 15.1 12.8 14.7 13.3L21 19.6L19.6 21ZM9.5 14C10.75 14 11.8125 13.5625 12.6875 12.6875C13.5625 11.8125 14 10.75 14 9.5C14 8.25 13.5625 7.1875 12.6875 6.3125C11.8125 5.4375 10.75 5 9.5 5C8.25 5 7.1875 5.4375 6.3125 6.3125C5.4375 7.1875 5 8.25 5 9.5C5 10.75 5.4375 11.8125 6.3125 12.6875C7.1875 13.5625 8.25 14 9.5 14Z" fill="#1F1F1F"/>
+      </svg>
+    </Button>
+  );
+
   return (
     <div
       className="relative h-full pb-20 lg:pb-0"
+      data-testid={isProductPage ? 'product-page' : undefined}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
@@ -10133,7 +10537,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         onAddCollaborator={handleAddCollaborator}
         existingCollaborators={collaborators}
         memoryId={memoryId}
-        categories={apiCategories}
+        categories={categories}
         hasProperty={!!(apiMemoryData?.property_id || (apiMemoryData?.property_users?.length > 0))}
         propertyId={apiMemoryData?.property_id}
         memoryProperties={(() => {
@@ -10207,10 +10611,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 )}
                 <input
                   type="file"
-                  accept={isMobile ? MOBILE_IMAGE_EXTENSIONS : 'image/*'}
+                  accept={isMobile ? MOBILE_IMAGE_EXTENSIONS : IMAGE_ACCEPT}
                   className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
+                  onChange={async (e) => {
+                    const file = await preparePickedImage(e.target.files?.[0]);
                     if (file) {
                       setAddPersonPhoto(file);
                       setAddPersonPhotoPreview(URL.createObjectURL(file));
@@ -10538,15 +10942,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         </div>
       )}
 
-      {/* Memory Update Loading Overlay */}
-      {isUpdatingMemory && (
-        <div className="absolute inset-0 bg-white bg-opacity-80 flex items-center justify-center z-40">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-8 h-8 rounded-full border-2 border-[#7B68EE] border-t-transparent animate-spin"></div>
-            <span className="text-[14px] md:text-sm font-medium text-gray-700">Updating campaign...</span>
-          </div>
-        </div>
-      )}
 
       {/* Publish Success Modal */}
       <Dialog open={isPublishModalOpen} onOpenChange={setIsPublishModalOpen}>
@@ -10670,11 +11065,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       </Dialog>
 
       {/* Main Content */}
-      <div className="space-y-4 md:space-y-8 lg:pr-[28rem] bg-white lg:bg-transparent pb-24 md:pb-0" style={{ paddingTop: isPublishing ? '120px' : '0' }}>
+      <div className={`space-y-4 md:space-y-8 ${productPhotosHidden ? '' : 'lg:pr-80 2xl:pr-[28rem]'} bg-white lg:bg-transparent pb-24 md:pb-0`} style={{ paddingTop: isPublishing ? '120px' : '0' }}>
         {/* Header */}
         <div className="sticky top-20 relative bg-gray-50 z-10">
-          {/* Tab Toggle - Desktop only */}
-          <div className="bg-gray-50/50 px-1 py-1 hidden lg:block">
+          {/* Tab Toggle - Desktop only. Inventory pages (cars, catalogue products) are a timeline only:
+              their Analytics / Users / Moderation have no campaign behind them. */}
+          <div className={`bg-gray-50/50 px-1 py-1 hidden ${isInventoryDetail ? '' : 'lg:block'}`}>
             <div className={`grid w-full ${shouldShowModeration ? 'grid-cols-4' : 'grid-cols-3'} bg-transparent p-0 h-auto gap-1 pt-4 px-4`} style={{ gridAutoColumns: '1fr' }}>
               <button
                 onClick={() => setActiveTab("overview")}
@@ -10761,9 +11157,69 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           </Button>
           {activeTab === 'overview' && (
           <div className="flex items-center gap-2 lg:mr-5">
-            {/* Hide Publish button for Suggested category */}
-            {!isSuggestedCategory && (
-              (apiMemoryData?.published === 1 || apiMemoryData?.published === 2 || apiMemoryData?.published === 3) ? (
+            {/* Order (Deepak 25 Nov 2026, N4): + Add a Moment (purple outline) · Edit · QR Code · Send (purple). */}
+            {/* Hide Add a Moment button for Suggested category, for viewers and on read-only inventory */}
+            {!isSuggestedCategory && currentUserRole !== 'viewer' && !isInventoryDetail && (
+              <Button
+                ref={addMomentButtonRef}
+                onClick={() => setIsAddMomentModalOpen(true)}
+                size="sm"
+                variant="outline"
+                className="bg-white hover:bg-[#6C60FF]/5 border-[#6C60FF] text-[#6C60FF] hover:text-[#6C60FF] disabled:opacity-50 disabled:cursor-not-allowed hidden md:flex gap-1"
+                disabled={isAddMomentModalOpen}
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Media</span>
+              </Button>
+            )}
+            {/* Hide Edit button for Suggested category memories and read-only inventory */}
+            {!isSuggestedCategory && !isInventoryDetail && (
+              <>
+              {/* Edit opens the Storeel flow on this campaign (Chris, 4 Nov 2026, points 8-9): Set up prefilled, saved
+                  with PUT /memories/{id}, then Moments and Send again. Delete is in its Set up step. */}
+              <Button variant="ghost" size="sm" onClick={() => handleEdit()} disabled={!isOwner} className="bg-white hover:bg-gray-50 border border-gray-200 shadow-sm outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 disabled:opacity-50 disabled:cursor-not-allowed">
+                <Edit className="w-6 h-6 md:w-4 md:h-4 mr-2" />
+                Edit
+              </Button>
+              </>
+            )}
+
+            {/* QR Code (Chris, 25 Nov 2026): this campaign's live QR code, published or not — the old QR Code button's
+                look (removed 8 Nov); the popover is the account QR's (components/qr-codes/LiveQrPopover). Phones: the
+                cover bar's ⋯ menu (beside Edit Campaign) and the compact ⋮ menu open it as a bottom sheet. */}
+            {liveQrShown && !isMobile && (
+              <LiveQrPopover memoryId={Number(memoryId)} title={uiMemory?.title ?? ''} open={liveQrOpen} onOpenChange={setLiveQrOpen} onModerationChange={onLiveQrModeration}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid="live-qr-button"
+                  className="flex-shrink-0 px-3 bg-white hover:bg-green-50 border-green-200 text-green-700"
+                >
+                  <QrCode className="w-4 h-4 mr-1" />
+                  {LIVE_QR_LABELS.button}
+                </Button>
+              </LiveQrPopover>
+            )}
+
+            {/* A product page: the product's Edit and ⋯ (Edit settings, Duplicate, Archive, Delete), as the old product screen had */}
+            {isProductPage && <ProductPageActions controls={productControls} variant="desktop" />}
+
+            {/* Hide Publish button for Suggested category and read-only inventory (cars, catalogue products) */}
+            {/* Send replaces Publish (Chris, 8 Nov 2026 (b), point 2): the Storeel stepper at its Send card; Publish /
+                Unpublish and every publish option are its Publishing card. The old control stays where it can't open. */}
+            {!isSuggestedCategory && !isInventoryDetail && (
+              sendOpensStepper ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleSend}
+                  disabled={!isOwner}
+                  className="flex bg-[#6C60FF] hover:bg-[#5B4FE8] text-white hover:text-white border-[#6C60FF] disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Send className="w-4 h-4 mr-2" />
+                  Send
+                </Button>
+              ) : (apiMemoryData?.published === 1 || apiMemoryData?.published === 2 || apiMemoryData?.published === 3) ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -10866,1096 +11322,24 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               )
             )}
 
-            {/* Hide Edit button for Suggested category memories */}
-            {!isSuggestedCategory && (
-              <>
-              <Popover open={isEditPopoverOpen && !isMobile} onOpenChange={(open) => { if (!isMobile) setIsEditPopoverOpen(open); }}>
-                <PopoverTrigger asChild>
-                  <Button variant="ghost" size="sm" onClick={handleEdit} disabled={!isOwner} className="bg-white hover:bg-gray-50 border border-gray-200 shadow-sm outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 disabled:opacity-50 disabled:cursor-not-allowed">
-                    <Edit className="w-6 h-6 md:w-4 md:h-4 mr-2" />
-                    Edit
-                  </Button>
-                </PopoverTrigger>
-              <PopoverContent className="w-96 bg-white border-0 shadow-lg rounded-lg flex flex-col p-0 overflow-hidden" align="end" collisionPadding={16} style={{maxHeight: 'var(--radix-popover-content-available-height, 80vh)'}}>
-                {/* Sticky Header */}
-                <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-                  <h4 className="font-semibold text-[18px] md:text-lg text-gray-900">Edit Campaign</h4>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleEditCancel}
-                    className="h-10 w-10 p-0 hover:bg-gray-100 rounded-full"
-                  >
-                    <X className="!w-[28px] !h-[28px] text-black" />
-                  </Button>
-                </div>
-
-                {/* Scrollable Form Body */}
-                <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
-                  <div className="space-y-3">
-                  {/* Edit Form */}
-                  <div className="space-y-3">
-                    {/* Title */}
-                    <div>
-                      <label className="text-[14px] md:text-[14px] md:text-sm font-medium text-gray-700 block mb-2">
-                        Title
-                      </label>
-                      <Input
-                        value={editData.title}
-                        onChange={(e) => setEditData(prev => ({ ...prev, title: e.target.value }))}
-                        placeholder="Enter campaign title..."
-                        className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                      />
-                    </div>
-
-                    {/* Category */}
-                    <div>
-                      <label className="text-[14px] md:text-[14px] md:text-sm font-medium text-gray-700 block mb-2">
-                        Category
-                      </label>
-                      <Select value={editData.category} onValueChange={(value) => setEditData(prev => ({ ...prev, category: value }))}>
-                        <SelectTrigger className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200">
-                          <SelectValue placeholder="Select category..." />
-                        </SelectTrigger>
-                        <SelectContent className="bg-white border border-gray-200 shadow-lg">
-                          {(apiCategories.length > 0 ? apiCategories : categories)
-                            .filter((category) => category.name !== "Shared With" && category.name !== "Published")
-                            .map((category) => (
-                              <SelectItem
-                                key={category.name}
-                                value={category.name}
-                                className="hover:bg-[#6C60FF]/10 focus:bg-[#6C60FF]/10 data-[highlighted]:bg-[#6C60FF]/10 cursor-pointer"
-                              >
-                                {category.name}
-                              </SelectItem>
-                            ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    {/* Label */}
-                    <div>
-                      <label className="text-[14px] md:text-[14px] md:text-sm font-medium text-gray-700 block mb-2">
-                        Label
-                      </label>
-                      {apiLabels.length > 0 ? (
-                        <>
-                          <div className="flex flex-wrap gap-2">
-                            {apiLabels.map((label) => (
-                              <button
-                                key={label.name}
-                                type="button"
-                                onClick={() => setEditData(prev => ({ ...prev, label: prev.label === label.name ? "" : label.name }))}
-                                className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all duration-200 ${
-                                  editData.label === label.name
-                                    ? 'bg-[#ffd460] text-[#393131] border border-[#ffd460]'
-                                    : 'bg-gray-100 text-gray-700 border border-gray-200 hover:bg-[#6C60FF]/10 hover:border-[#6C60FF]/30 hover:text-[#6C60FF]'
-                                }`}
-                              >
-                                {label.name}
-                              </button>
-                            ))}
-                            <button
-                              type="button"
-                              onClick={() => setShowCustomLabelInput(true)}
-                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-medium border border-dashed border-gray-300 text-gray-600 hover:border-[#6C60FF] hover:text-[#6C60FF] transition-all duration-200"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              Add
-                            </button>
-                          </div>
-                          {showCustomLabelInput && (
-                            <Input
-                              value={editData.label}
-                              onChange={(e) => setEditData(prev => ({ ...prev, label: e.target.value }))}
-                              placeholder="Add a label..."
-                              autoFocus
-                              className="w-full mt-2 bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                            />
-                          )}
-                        </>
-                      ) : (
-                        <Input
-                          value={editData.label}
-                          onChange={(e) => setEditData(prev => ({ ...prev, label: e.target.value }))}
-                          placeholder="Add a label..."
-                          className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                        />
-                      )}
-                    </div>
-
-                    {/* Date */}
-                    <div>
-                      <label className="flex items-center gap-2 text-[14px] md:text-sm font-medium text-gray-700 mb-2">
-                        <Calendar className="w-4 h-4 text-black" />
-                        Start Date
-                      </label>
-                      <Input
-                        type="date"
-                        value={editData.date}
-                        onChange={(e) => setEditData(prev => ({ ...prev, date: e.target.value }))}
-                        className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                      />
-                      <div className="flex items-center gap-2 mt-2">
-                        <input
-                          type="checkbox"
-                          id="editEndDateCheckbox"
-                          checked={showEndDate}
-                          onChange={(e) => {
-                            setShowEndDate(e.target.checked);
-                            if (!e.target.checked) {
-                              setEditData(prev => ({ ...prev, endDate: '' }));
-                            }
-                          }}
-                          className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 focus:ring-2"
-                        />
-                        <label htmlFor="editEndDateCheckbox" className="text-xs text-gray-600 cursor-pointer">
-                          Add end date
-                        </label>
-                      </div>
-
-                      {/* End Date Field */}
-                      {showEndDate && (
-                        <div className="mt-3">
-                          <label className="block text-[14px] md:text-sm font-medium text-gray-700 mb-1">
-                            End Date
-                          </label>
-                          <Input
-                            type="date"
-                            value={editData.endDate}
-                            onChange={(e) => setEditData(prev => ({ ...prev, endDate: e.target.value }))}
-                            className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                            min={editData.date || undefined}
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Location */}
-                    <div>
-                      <label className="text-[14px] md:text-[14px] md:text-sm font-medium text-gray-700 block mb-2">
-                        Location
-                      </label>
-                      <GooglePlacesInput
-                        value={editData.location}
-                        onChange={(value) => setEditData(prev => ({ ...prev, location: value }))}
-                        placeholder="Enter location..."
-                        className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                        onPlaceSelect={(place) => {
-                          console.log('Selected place:', place);
-                        }}
-                      />
-                    </div>
-
-                    {/* Tags */}
-                    <div>
-                      <label className="text-[14px] md:text-sm font-medium text-gray-700 block mb-2">
-                        Tags <span className="text-gray-400 font-normal">(optional)</span>
-                      </label>
-                      {editData.tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 mb-2">
-                          {editData.tags.map((tag, i) => (
-                            <span key={i} className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 bg-gray-200 text-gray-900 text-[13px] font-normal rounded-full border border-gray-300">
-                              <span className="leading-none">{tag}</span>
-                              <button
-                                type="button"
-                                onClick={() => setEditData(prev => ({ ...prev, tags: prev.tags.filter((_, idx) => idx !== i) }))}
-                                className="hover:text-red-500 flex-shrink-0 inline-flex items-center justify-center rounded-full w-4 h-4 leading-none"
-                              >
-                                <X className="w-3 h-3" strokeWidth={2.5} />
-                              </button>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      <div className="flex gap-2">
-                        <div className="relative flex-1">
-                          <Input
-                            value={editStoryTagInput}
-                            onChange={e => setEditStoryTagInput(e.target.value)}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter' && editStoryTagInput.trim()) {
-                                e.preventDefault();
-                                const newTags = editStoryTagInput.split(',').map(t => t.trim()).filter(t => t && !editData.tags.includes(t));
-                                if (newTags.length > 0) setEditData(prev => ({ ...prev, tags: [...prev.tags, ...newTags] }));
-                                setEditStoryTagInput('');
-                              }
-                            }}
-                            placeholder="Add tags separated by commas (e.g. beach, summer, 2024)"
-                            className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                          />
-                          {editStoryTagInput.trim() && (() => {
-                            const matches = allStoryTags.filter(t => t.toLowerCase().includes(editStoryTagInput.trim().toLowerCase()) && !editData.tags.includes(t));
-                            return matches.length > 0 ? (
-                              <div className="absolute top-full left-0 right-0 z-50 bg-white border border-gray-200 rounded-lg shadow-md mt-1 overflow-hidden">
-                                {matches.slice(0, 5).map(tag => (
-                                  <button key={tag} type="button" onMouseDown={(e) => { e.preventDefault(); const newTags = tag.split(',').map(t => t.trim()).filter(t => t && !editData.tags.includes(t)); if (newTags.length > 0) setEditData(prev => ({ ...prev, tags: [...prev.tags, ...newTags] })); setEditStoryTagInput(''); }} className="w-full text-left px-3 py-2 text-sm text-gray-900 hover:bg-gray-50 flex items-center gap-2">
-                                    <Tag className="w-3 h-3 text-gray-400 flex-shrink-0" />{tag}
-                                  </button>
-                                ))}
-                              </div>
-                            ) : null;
-                          })()}
-                        </div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={!editStoryTagInput.trim()}
-                          onClick={() => {
-                            if (editStoryTagInput.trim()) {
-                              const newTags = editStoryTagInput.split(',').map(t => t.trim()).filter(t => t && !editData.tags.includes(t));
-                              if (newTags.length > 0) setEditData(prev => ({ ...prev, tags: [...prev.tags, ...newTags] }));
-                              setEditStoryTagInput('');
-                            }
-                          }}
-                          className={`disabled:opacity-40 disabled:cursor-not-allowed ${editStoryTagInput.trim() ? 'bg-[#6C60FF] text-white border-[#6C60FF] hover:bg-[#5A52E6] hover:text-white' : 'border-gray-200 text-gray-700 hover:border-[#6C60FF] hover:text-[#6C60FF]'}`}
-                        >
-                          Add
-                        </Button>
-                      </div>
-                      {/* Suggested tags */}
-                      {(() => {
-                        const suggestions = allStoryTags.filter(t => !editData.tags.includes(t)).slice(0, 4);
-                        return suggestions.length > 0 ? (
-                          <div className="mt-2">
-                            <p className="text-xs text-gray-400 mb-1.5">Suggested</p>
-                            <div className="flex flex-wrap gap-1.5">
-                              {suggestions.map(tag => (
-                                <button key={tag} type="button" onClick={() => { if (!editData.tags.includes(tag)) setEditData(prev => ({ ...prev, tags: [...prev.tags, tag] })); }} className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] bg-gray-100 text-gray-700 rounded-full border border-gray-200 hover:bg-gray-200 transition-colors">
-                                  {tag}
-                                  <span className="text-gray-400 font-medium">+</span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        ) : null;
-                      })()}
-                    </div>
-                  </div>
-
-                  </div>
-                </div>
-
-                {/* Sticky Footer Buttons */}
-                <div className="flex items-center justify-between px-4 py-3 border-t border-gray-100 flex-shrink-0 bg-white">
-                  <Button
-                    variant="ghost"
-                    onClick={() => setShowDeleteDialog(true)}
-                    disabled={!isOwner}
-                    className="text-red-600 hover:text-red-700 hover:bg-red-50 flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                    size="sm"
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Delete
-                  </Button>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <Button
-                      variant="ghost"
-                      onClick={handleEditCancel}
-                      className="text-gray-500 hover:text-gray-700"
-                      size="sm"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      onClick={handleEditSave}
-                      className="bg-[#6C60FF] hover:bg-[#6C60FF]/90 text-white"
-                      size="sm"
-                    >
-                      <Save className="h-4 w-4 mr-2" />
-                      Save
-                    </Button>
-                  </div>
-                </div>
-              </PopoverContent>
-            </Popover>
-
-            {/* Mobile fullscreen Edit Campaign modal - NOTE: dead code, moved outside hidden container below */}
-            {false && isEditPopoverOpen && (
-              <div className="fixed inset-0 z-[9999] bg-white flex flex-col" style={{ marginTop: 0 }}>
-                {/* Header */}
-                <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-                  <h4 className="font-semibold text-[18px] md:text-lg text-gray-900">Edit Campaign</h4>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleEditCancel}
-                    className="h-10 w-10 p-0 hover:bg-gray-100 rounded-full"
-                  >
-                    <X className="!w-[28px] !h-[28px] text-black" />
-                  </Button>
-                </div>
-
-                {/* Scrollable form body */}
-                <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-                  {/* Title */}
-                  <div>
-                    <label className="text-[14px] md:text-[14px] md:text-sm font-medium text-gray-700 block mb-2">Title</label>
-                    <Input
-                      value={editData.title}
-                      onChange={(e) => setEditData(prev => ({ ...prev, title: e.target.value }))}
-                      placeholder="Enter campaign title..."
-                      className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                    />
-                  </div>
-
-                  {/* Category */}
-                  <div>
-                    <label className="text-[14px] md:text-[14px] md:text-sm font-medium text-gray-700 block mb-2">Category</label>
-                    <Select value={editData.category} onValueChange={(value) => setEditData(prev => ({ ...prev, category: value }))}>
-                      <SelectTrigger className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200">
-                        <SelectValue placeholder="Select category..." />
-                      </SelectTrigger>
-                      <SelectContent className="bg-white border border-gray-200 shadow-lg">
-                        {(apiCategories.length > 0 ? apiCategories : categories)
-                          .filter((category) => category.name !== "Shared With" && category.name !== "Published")
-                          .map((category) => (
-                            <SelectItem
-                              key={category.name}
-                              value={category.name}
-                              className="hover:bg-[#6C60FF]/10 focus:bg-[#6C60FF]/10 data-[highlighted]:bg-[#6C60FF]/10 cursor-pointer"
-                            >
-                              {category.name}
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {/* Label */}
-                  {apiLabels.length > 0 && (
-                    <div>
-                      <label className="text-[14px] md:text-[14px] md:text-sm font-medium text-gray-700 block mb-2">Label</label>
-                      <div className="flex flex-wrap gap-2">
-                        {apiLabels.map((label) => (
-                          <button
-                            key={label.name}
-                            type="button"
-                            onClick={() => setEditData(prev => ({ ...prev, label: prev.label === label.name ? "" : label.name }))}
-                            className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all duration-200 ${
-                              editData.label === label.name
-                                ? 'bg-[#ffd460] text-[#393131] border border-[#ffd460]'
-                                : 'bg-gray-100 text-gray-700 border border-gray-200 hover:bg-[#6C60FF]/10 hover:border-[#6C60FF]/30 hover:text-[#6C60FF]'
-                            }`}
-                          >
-                            {label.name}
-                          </button>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() => setShowCustomLabelInput(true)}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-medium border border-dashed border-gray-300 text-gray-600 hover:border-[#6C60FF] hover:text-[#6C60FF] transition-all duration-200"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Add
-                        </button>
-                      </div>
-                      {showCustomLabelInput && (
-                        <Input
-                          value={editData.label}
-                          onChange={(e) => setEditData(prev => ({ ...prev, label: e.target.value }))}
-                          placeholder="Add a label..."
-                          autoFocus
-                          className="w-full mt-2 bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                        />
-                      )}
-                    </div>
-                  )}
-
-                  {/* Start Date */}
-                  <div>
-                    <label className="flex items-center gap-2 text-[14px] md:text-sm font-medium text-gray-700 mb-2">
-                      <Calendar className="w-4 h-4 text-black" />
-                      Start Date
-                    </label>
-                    <Input
-                      type="date"
-                      value={editData.date}
-                      onChange={(e) => setEditData(prev => ({ ...prev, date: e.target.value }))}
-                      className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                    />
-                    <div className="flex items-center gap-2 mt-2">
-                      <input
-                        type="checkbox"
-                        id="editEndDateCheckboxMobile"
-                        checked={showEndDate}
-                        onChange={(e) => {
-                          setShowEndDate(e.target.checked);
-                          if (!e.target.checked) {
-                            setEditData(prev => ({ ...prev, endDate: '' }));
-                          }
-                        }}
-                        className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 focus:ring-2"
-                      />
-                      <label htmlFor="editEndDateCheckboxMobile" className="text-xs text-gray-600 cursor-pointer">
-                        Add end date
-                      </label>
-                    </div>
-                    {showEndDate && (
-                      <div className="mt-3">
-                        <label className="block text-[14px] md:text-sm font-medium text-gray-700 mb-1">End Date</label>
-                        <Input
-                          type="date"
-                          value={editData.endDate}
-                          onChange={(e) => setEditData(prev => ({ ...prev, endDate: e.target.value }))}
-                          className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                          min={editData.date || undefined}
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Location */}
-                  <div>
-                    <label className="text-[14px] md:text-[14px] md:text-sm font-medium text-gray-700 block mb-2">Location</label>
-                    <GooglePlacesInput
-                      value={editData.location}
-                      onChange={(value) => setEditData(prev => ({ ...prev, location: value }))}
-                      placeholder="Enter location..."
-                      className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200"
-                      onPlaceSelect={(place) => { console.log('Selected place:', place); }}
-                    />
-                  </div>
-                </div>
-
-                {/* Footer action buttons */}
-                <div className="flex items-center justify-between px-4 py-3 pb-[50px] md:pb-3 border-t border-gray-100 flex-shrink-0">
-                  <Button
-                    variant="ghost"
-                    onClick={() => setShowDeleteDialog(true)}
-                    disabled={!isOwner}
-                    className="h-12 md:h-10 px-6 text-[14px] md:text-sm text-red-600 hover:text-red-700 hover:bg-red-50 flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Delete
-                  </Button>
-                  <div className="flex items-center gap-3 flex-shrink-0">
-                    <Button
-                      variant="ghost"
-                      onClick={handleEditCancel}
-                      className="h-12 md:h-10 px-6 text-[14px] md:text-sm text-gray-500 hover:text-gray-700"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      onClick={handleEditSave}
-                      className="h-12 md:h-10 px-6 text-[14px] md:text-sm bg-[#6C60FF] hover:bg-[#6C60FF]/90 text-white"
-                    >
-                      <Save className="h-4 w-4 mr-2" />
-                      Save
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-              </>
-            )}
-
-            {/* Hide Add a Moment button for Suggested category and for viewers */}
-            {!isSuggestedCategory && currentUserRole !== 'viewer' && (
-              <Button
-                ref={addMomentButtonRef}
-                onClick={() => setIsAddMomentModalOpen(true)}
-                size="sm"
-                className="bg-[#6C60FF] hover:bg-[#5B4FE8] text-white disabled:opacity-50 disabled:cursor-not-allowed hidden md:flex gap-1"
-                disabled={isAddMomentModalOpen}
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add a Moment</span>
-              </Button>
-            )}
-
           </div>
           )}
           </div>
         </div>
 
-        {/* Mobile fullscreen Edit Campaign modal */}
-        {isMobile && isEditPopoverOpen && (
-          <div className="fixed inset-0 z-[9999] bg-white flex flex-col" style={{ marginTop: 0 }}>
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-              <h4 className="font-semibold text-[18px] md:text-lg text-gray-900">Edit Campaign</h4>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleEditCancel}
-                className="h-10 w-10 p-0 hover:bg-gray-100 rounded-full"
-              >
-                <X className="!w-[28px] !h-[28px] text-black" />
-              </Button>
-            </div>
 
-            {/* Scrollable form body */}
-            <div className="flex-1 overflow-y-auto px-4 pt-4 pb-4 space-y-4">
-              {/* Title */}
-              <div>
-                <label className="text-[14px] md:text-sm font-medium text-gray-700 block mb-2">Title</label>
-                <Input
-                  value={editData.title}
-                  onChange={(e) => setEditData(prev => ({ ...prev, title: e.target.value }))}
-                  placeholder="Enter campaign title..."
-                  className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200 text-[14px] md:text-sm !h-[38px]"
-                />
-              </div>
+        {/* Published Link Display (components/campaign/PublishedLinkPanel.tsx — the stepper's Publishing card shows it too) */}
+        <PublishedLinkPanel
+          apiMemoryData={apiMemoryData}
+          uiMemory={uiMemory}
+          isOwner={isOwner}
+          currentUserRole={currentUserRole}
+          setApiMemoryData={setApiMemoryData}
+        />
 
-              {/* Category */}
-              <div>
-                <label className="text-[14px] md:text-sm font-medium text-gray-700 block mb-2">Category</label>
-                <Select value={editData.category} onValueChange={(value) => setEditData(prev => ({ ...prev, category: value }))}>
-                  <SelectTrigger className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200 text-[14px] md:text-sm !h-[38px]">
-                    <SelectValue placeholder="Select category..." />
-                  </SelectTrigger>
-                  <SelectContent className="bg-white border border-gray-200 shadow-lg">
-                    {(apiCategories.length > 0 ? apiCategories : categories)
-                      .filter((category) => category.name !== "Shared With" && category.name !== "Published")
-                      .map((category) => (
-                        <SelectItem
-                          key={category.name}
-                          value={category.name}
-                          className="hover:bg-[#6C60FF]/10 focus:bg-[#6C60FF]/10 data-[highlighted]:bg-[#6C60FF]/10 cursor-pointer text-[14px] md:text-sm"
-                        >
-                          {category.name}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Label */}
-              <div>
-                <label className="text-[14px] md:text-sm font-medium text-gray-700 block mb-2">Label</label>
-                {apiLabels.length > 0 ? (
-                  <>
-                    <div className="flex flex-wrap gap-2">
-                      {apiLabels.map((label) => (
-                        <button
-                          key={label.name}
-                          type="button"
-                          onClick={() => setEditData(prev => ({ ...prev, label: prev.label === label.name ? "" : label.name }))}
-                          className={`px-3 py-1.5 rounded-lg text-[14px] md:text-sm font-medium transition-all duration-200 ${
-                            editData.label === label.name
-                              ? 'bg-[#ffd460] text-[#393131] border border-[#ffd460]'
-                              : 'bg-gray-100 text-gray-700 border border-gray-200 hover:bg-[#6C60FF]/10 hover:border-[#6C60FF]/30 hover:text-[#6C60FF]'
-                          }`}
-                        >
-                          {label.name}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => setShowCustomLabelInput(true)}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[14px] md:text-sm font-medium border border-dashed border-gray-300 text-gray-600 hover:border-[#6C60FF] hover:text-[#6C60FF] transition-all duration-200"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Add
-                      </button>
-                    </div>
-                    {showCustomLabelInput && (
-                      <Input
-                        value={editData.label}
-                        onChange={(e) => setEditData(prev => ({ ...prev, label: e.target.value }))}
-                        placeholder="Add a label..."
-                        autoFocus
-                        className="w-full mt-2 bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200 text-[14px] md:text-sm !h-[38px]"
-                      />
-                    )}
-                  </>
-                ) : (
-                  <Input
-                    value={editData.label}
-                    onChange={(e) => setEditData(prev => ({ ...prev, label: e.target.value }))}
-                    placeholder="Add a label..."
-                    className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200 text-[14px] md:text-sm !h-[38px]"
-                  />
-                )}
-              </div>
-
-              {/* Start Date */}
-              <div>
-                <label className="flex items-center gap-2 text-[14px] md:text-sm font-medium text-gray-700 mb-2">
-                  <Calendar className="w-4 h-4 text-black" />
-                  Start Date
-                </label>
-                <Input
-                  type="date"
-                  value={editData.date}
-                  onChange={(e) => setEditData(prev => ({ ...prev, date: e.target.value }))}
-                  className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200 text-[14px] md:text-sm !h-[38px]"
-                />
-                <div className="flex items-center gap-2 mt-2">
-                  <input
-                    type="checkbox"
-                    id="editEndDateCheckboxMobile2"
-                    checked={showEndDate}
-                    onChange={(e) => {
-                      setShowEndDate(e.target.checked);
-                      if (!e.target.checked) {
-                        setEditData(prev => ({ ...prev, endDate: '' }));
-                      }
-                    }}
-                    className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 focus:ring-2"
-                  />
-                  <label htmlFor="editEndDateCheckboxMobile2" className="text-[14px] md:text-xs text-gray-600 cursor-pointer">
-                    Add end date
-                  </label>
-                </div>
-                {showEndDate && (
-                  <div className="mt-3">
-                    <label className="block text-[14px] md:text-sm font-medium text-gray-700 mb-1">End Date</label>
-                    <Input
-                      type="date"
-                      value={editData.endDate}
-                      onChange={(e) => setEditData(prev => ({ ...prev, endDate: e.target.value }))}
-                      className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200 text-[14px] md:text-sm !h-[38px]"
-                      min={editData.date || undefined}
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* Location */}
-              <div>
-                <label className="text-[14px] md:text-sm font-medium text-gray-700 block mb-2">Location</label>
-                <GooglePlacesInput
-                  value={editData.location}
-                  onChange={(value) => setEditData(prev => ({ ...prev, location: value }))}
-                  placeholder="Enter location..."
-                  className="w-full bg-white border border-gray-200 hover:border-[#6C60FF] focus:border-[#6C60FF] focus:ring-0 transition-all duration-200 text-[14px] md:text-sm !h-[38px]"
-                  onPlaceSelect={(place) => { console.log('Selected place:', place); }}
-                />
-              </div>
-            </div>
-
-            {/* Footer action buttons */}
-            <div className="flex items-center justify-between px-4 py-3 pb-[50px] md:pb-3 border-t border-gray-100 flex-shrink-0">
-              <Button
-                variant="ghost"
-                onClick={() => { setIsEditPopoverOpen(false); setShowDeleteDialog(true); }}
-                disabled={!isOwner}
-                className="h-12 md:h-10 px-6 text-[14px] md:text-sm text-red-600 hover:text-red-700 hover:bg-red-50 flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Trash2 className="h-4 w-4 mr-2" />
-                Delete
-              </Button>
-              <div className="flex items-center gap-3 flex-shrink-0">
-                <Button
-                  variant="ghost"
-                  onClick={handleEditCancel}
-                  className="h-12 md:h-10 px-6 text-[14px] md:text-sm text-gray-500 hover:text-gray-700"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={handleEditSave}
-                  className="h-12 md:h-10 px-6 text-[14px] md:text-sm bg-[#6C60FF] hover:bg-[#6C60FF]/90 text-white"
-                >
-                  <Save className="h-4 w-4 mr-2" />
-                  Save
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Published Link Display */}
-        {(apiMemoryData?.published === 1 || apiMemoryData?.published === 2 || apiMemoryData?.published === 3) && apiMemoryData?.published_url && (
-          <div className="bg-gradient-to-r from-green-50 to-emerald-50 border border-green-200 rounded-lg p-4 shadow-sm" style={{ margin: '1rem 0' }}>
-            <div className="flex items-center gap-3">
-              <div className="flex-shrink-0">
-                <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center">
-                  <Globe className="w-5 h-5 text-green-600" />
-                </div>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                  <h4 className="text-sm font-semibold text-green-800">Published Campaign</h4>
-                  <Badge variant="secondary" className="bg-green-100 text-green-700 border-green-200 text-xs">
-                    Live
-                  </Badge>
-                  {/* Privacy Badge */}
-                  {apiMemoryData?.published === 1 && (
-                    <Badge variant="secondary" className="bg-blue-100 text-blue-700 border-blue-200 text-xs">
-                      Public
-                    </Badge>
-                  )}
-                  {apiMemoryData?.published === 2 && (
-                    <Badge variant="secondary" className="bg-yellow-100 text-yellow-700 border-yellow-200 text-xs">
-                      View Only
-                    </Badge>
-                  )}
-                  {apiMemoryData?.published === 3 && (
-                    <Badge variant="secondary" className="bg-red-100 text-red-700 border-red-200 text-xs">
-                      Private
-                    </Badge>
-                  )}
-                  {/* Shared with badge - only show for collaborators */}
-                  {(currentUserRole === 'contributor' || currentUserRole === 'viewer') && (
-                    <Badge variant="secondary" className="bg-red-500 text-white text-xs">
-                      Shared with
-                    </Badge>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={apiMemoryData.published_url}
-                    readOnly
-                    className="flex-1 text-sm bg-white border-green-200 text-gray-700 h-9"
-                  />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(apiMemoryData.published_url);
-                        toast.success("Link copied to clipboard");
-                      } catch (error) {
-                        toast.error("Failed to copy link");
-                      }
-                    }}
-                    className="flex-shrink-0 h-9 px-3 bg-white hover:bg-green-50 border-green-200 text-green-700"
-                  >
-                    <Copy className="w-4 h-4 md:mr-1" />
-                    <span className="hidden md:inline">Copy</span>
-                  </Button>
-
-                  {/* Share Button with Dropdown Menu */}
-                  <div className="relative" ref={shareMenuRef}>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!isOwner}
-                      className="flex-shrink-0 h-9 px-3 bg-white hover:bg-green-50 border-green-200 text-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                      onClick={() => setIsSharePopoverOpen(!isSharePopoverOpen)}
-                    >
-                      <Share2 className="w-4 h-4 md:mr-1" />
-                      <span className="hidden md:inline">Share</span>
-                    </Button>
-
-                    {/* Share Menu Dropdown */}
-                    {isSharePopoverOpen && (
-                      <div className="absolute top-full right-0 mt-2 w-64 bg-white rounded-lg shadow-2xl border border-gray-200 py-2 z-50">
-                        <button
-                          onClick={() => {
-                            navigator.clipboard.writeText(apiMemoryData.published_url).then(() => {
-                              toast.success("Link copied to clipboard!");
-                              setIsSharePopoverOpen(false);
-                            }).catch(() => {
-                              toast.error("Failed to copy link");
-                            });
-                          }}
-                          className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-50 transition-colors text-left"
-                        >
-                          <Link className="w-5 h-5 text-gray-700" />
-                          <span className="text-gray-900 font-medium">Copy Link</span>
-                        </button>
-
-                        <button
-                          onClick={() => {
-                            // Validate required data before sharing
-                            if (!apiMemoryData?.published_url) {
-                              toast.error("Published URL not available. Please try again.");
-                              console.error('Facebook share failed: No published URL');
-                              return;
-                            }
-
-                            console.log('Sharing to Facebook:', {
-                              url: apiMemoryData.published_url,
-                              title: uiMemory.title,
-                              description: uiMemory.description,
-                              image: uiMemory.thumbnail
-                            });
-
-                            // Check if this is a localhost URL
-                            const isLocalhost = apiMemoryData.published_url.includes('localhost') ||
-                                              apiMemoryData.published_url.includes('127.0.0.1') ||
-                                              apiMemoryData.published_url.includes('192.168.');
-
-                            if (isLocalhost) {
-                              // For localhost, copy to clipboard and show instructions
-                              navigator.clipboard.writeText(apiMemoryData.published_url).then(() => {
-                                toast.warning("Local development URL detected! Link copied to clipboard.", {
-                                  description: "Facebook can't preview localhost URLs. Please paste the link directly into Facebook, or deploy your app to test social sharing.",
-                                  duration: 6000
-                                });
-                                setIsSharePopoverOpen(false);
-                              }).catch(() => {
-                                toast.error("Unable to share localhost URL. Please deploy to production to test social sharing.");
-                                setIsSharePopoverOpen(false);
-                              });
-                              return;
-                            }
-
-                            // For production URLs, use Facebook with pre-filled text
-                            const authorName = apiMemoryData?.user?.name || 'Unknown';
-                            const postText = `${uiMemory.title}\n\nShared by ${authorName}${uiMemory.description ? `\n\n${uiMemory.description.substring(0, 150)}` : ''}\n\n${apiMemoryData.published_url}`;
-
-                            // Copy post text to clipboard for user to paste
-                            navigator.clipboard.writeText(postText).then(() => {
-                              // Show alert so user knows content is copied before Facebook opens
-                              alert("Campaign details copied to clipboard!\n\nPress Ctrl+V (or Cmd+V) to paste in your Facebook post.");
-                              // Open Facebook after user dismisses alert
-                              window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(apiMemoryData.published_url)}`, 'facebook-share-dialog', 'width=800,height=600');
-                            }).catch(() => {
-                              // Still open Facebook even if clipboard fails
-                              window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(apiMemoryData.published_url)}`, 'facebook-share-dialog', 'width=800,height=600');
-                            });
-
-                            setIsSharePopoverOpen(false);
-
-                            // Show a helpful message
-                            setTimeout(() => {
-                              toast.info("Sharing to Facebook", {
-                                description: "If the preview doesn't appear immediately, Facebook may still be fetching the page data. This can take a few moments for newly published pages.",
-                                duration: 5000
-                              });
-                            }, 500);
-                          }}
-                          className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-50 transition-colors text-left"
-                        >
-                          <Facebook className="w-5 h-5 text-gray-700" />
-                          <span className="text-gray-900 font-medium">Share on Facebook</span>
-                        </button>
-
-                        <button
-                          onClick={() => {
-                            // Validate required data before sharing
-                            if (!apiMemoryData?.published_url) {
-                              toast.error("Published URL not available. Please try again.");
-                              console.error('Twitter/X share failed: No published URL');
-                              return;
-                            }
-
-                            const title = uiMemory.title || 'Check out this memory';
-                            const authorName = apiMemoryData?.user?.name || 'Unknown';
-                            const description = uiMemory.description ? `\n\n${uiMemory.description.substring(0, 100)}${uiMemory.description.length > 100 ? '...' : ''}` : '';
-
-                            // Build post text with title, author, description
-                            const postText = `${title}\n\nShared by ${authorName}${description}`;
-
-                            console.log('Sharing to Twitter/X:', {
-                              url: apiMemoryData.published_url,
-                              title: title,
-                              text: postText
-                            });
-
-                            // Check if this is a localhost URL
-                            const isLocalhost = apiMemoryData.published_url.includes('localhost') ||
-                                              apiMemoryData.published_url.includes('127.0.0.1') ||
-                                              apiMemoryData.published_url.includes('192.168.');
-
-                            if (isLocalhost) {
-                              // For localhost, copy to clipboard and show instructions
-                              navigator.clipboard.writeText(apiMemoryData.published_url).then(() => {
-                                toast.warning("Local development URL detected! Link copied to clipboard.", {
-                                  description: "Twitter/X can't preview localhost URLs. Deploy your app to production to test social sharing.",
-                                  duration: 6000
-                                });
-                                setIsSharePopoverOpen(false);
-                              }).catch(() => {
-                                toast.error("Unable to share localhost URL.");
-                                setIsSharePopoverOpen(false);
-                              });
-                              return;
-                            }
-
-                            // Twitter/X - pre-fill post with memory details and URL
-                            window.open(`https://twitter.com/intent/tweet?text=${encodeURIComponent(postText)}&url=${encodeURIComponent(apiMemoryData.published_url)}`, 'twitter-share-dialog', 'width=800,height=600');
-                            setIsSharePopoverOpen(false);
-
-                            // Show helpful message for production URLs
-                            setTimeout(() => {
-                              toast.info("Sharing to X/Twitter", {
-                                description: "Card preview may take a moment to appear as X fetches your page data.",
-                                duration: 4000
-                              });
-                            }, 500);
-                          }}
-                          className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-50 transition-colors text-left"
-                        >
-                          <svg className="w-5 h-5 text-gray-700" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
-                          </svg>
-                          <span className="text-gray-900 font-medium">Share on X</span>
-                        </button>
-
-                        <button
-                          onClick={() => {
-                            // Validate required data before sharing
-                            if (!apiMemoryData?.published_url) {
-                              toast.error("Published URL not available. Please try again.");
-                              console.error('LinkedIn share failed: No published URL');
-                              return;
-                            }
-
-                            console.log('Sharing to LinkedIn:', {
-                              url: apiMemoryData.published_url,
-                              title: uiMemory.title,
-                              description: uiMemory.description
-                            });
-
-                            // Check if this is a localhost URL
-                            const isLocalhost = apiMemoryData.published_url.includes('localhost') ||
-                                              apiMemoryData.published_url.includes('127.0.0.1') ||
-                                              apiMemoryData.published_url.includes('192.168.');
-
-                            if (isLocalhost) {
-                              // For localhost, copy to clipboard and show instructions
-                              navigator.clipboard.writeText(apiMemoryData.published_url).then(() => {
-                                toast.warning("Local development URL detected! Link copied to clipboard.", {
-                                  description: "LinkedIn can't preview localhost URLs. Deploy your app to production to test social sharing.",
-                                  duration: 6000
-                                });
-                                setIsSharePopoverOpen(false);
-                              }).catch(() => {
-                                toast.error("Unable to share localhost URL.");
-                                setIsSharePopoverOpen(false);
-                              });
-                              return;
-                            }
-
-                            // LinkedIn share - pre-fill post text with memory details in a professional format
-                            const authorName = apiMemoryData?.user?.name || 'Unknown';
-
-                            // Format the post text for LinkedIn with proper structure
-                            let postText = `✨ ${uiMemory.title}\n\n`;
-
-                            if (uiMemory.description) {
-                              // Limit description to 200 characters for better readability
-                              const description = uiMemory.description.length > 200
-                                ? uiMemory.description.substring(0, 200) + '...'
-                                : uiMemory.description;
-                              postText += `${description}\n\n`;
-                            }
-
-                            postText += `👤 Shared by: ${authorName}\n\n`;
-                            postText += `🔗 View the full memory:\n${apiMemoryData.published_url}`;
-
-                            // Use LinkedIn feed share with text parameter
-                            const linkedInUrl = `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(postText)}`;
-                            window.open(linkedInUrl, 'linkedin-share-dialog', 'width=800,height=600');
-                            setIsSharePopoverOpen(false);
-
-                            // Show helpful message for production URLs
-                            setTimeout(() => {
-                              toast.info("Sharing to LinkedIn", {
-                                description: "Preview may take a moment to load as LinkedIn fetches your page data.",
-                                duration: 4000
-                              });
-                            }, 500);
-                          }}
-                          className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-50 transition-colors text-left"
-                        >
-                          <Linkedin className="w-5 h-5 text-gray-700" />
-                          <span className="text-gray-900 font-medium">Share on LinkedIn</span>
-                        </button>
-
-                        {/* Separator */}
-                        <div className="border-t border-gray-200 my-1"></div>
-
-                        <button
-                          onClick={() => {
-                            const embedCode = `<iframe src="${apiMemoryData.published_url}" width="600" height="800" frameborder="0"></iframe>`;
-                            navigator.clipboard.writeText(embedCode).then(() => {
-                              toast.success("Embed code copied to clipboard!");
-                              setIsSharePopoverOpen(false);
-                            }).catch(() => {
-                              toast.error("Failed to copy embed code");
-                            });
-                          }}
-                          className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-50 transition-colors text-left"
-                        >
-                          <Code className="w-5 h-5 text-gray-700" />
-                          <span className="text-gray-900 font-medium">Embed Code</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* QR Code Button with Popover */}
-                  <Popover open={isQRPopoverOpen} onOpenChange={setIsQRPopoverOpen}>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="flex-shrink-0 h-9 px-3 bg-white hover:bg-green-50 border-green-200 text-green-700"
-                      >
-                        <QrCode className="w-4 h-4 md:mr-1" />
-                        <span className="hidden md:inline">QR Code</span>
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-64 p-4 bg-white border border-gray-200 shadow-lg" align="end">
-                      <div className="space-y-3">
-                        <h4 className="font-semibold text-sm text-gray-900 text-center">Scan to View</h4>
-                        <div className="flex justify-center p-3 bg-gray-50 rounded-lg border border-gray-200">
-                          <div className="bg-white p-2 rounded-lg shadow-sm" id="qr-code-container">
-                            <QRCodeSVG
-                              value={apiMemoryData.published_url}
-                              size={140}
-                              level="M"
-                              includeMargin={true}
-                            />
-                          </div>
-                        </div>
-                        <p className="text-xs text-center text-gray-500">
-                          Scan with your phone to open the campaign
-                        </p>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            const container = document.getElementById('qr-code-container');
-                            const svg = container?.querySelector('svg');
-                            if (svg) {
-                              const svgData = new XMLSerializer().serializeToString(svg);
-                              const canvas = document.createElement('canvas');
-                              const ctx = canvas.getContext('2d');
-                              const img = new Image();
-
-                              img.onload = () => {
-                                canvas.width = svg.width.baseVal.value;
-                                canvas.height = svg.height.baseVal.value;
-
-                                if (ctx) {
-                                  // Fill white background
-                                  ctx.fillStyle = 'white';
-                                  ctx.fillRect(0, 0, canvas.width, canvas.height);
-                                  // Draw QR code
-                                  ctx.drawImage(img, 0, 0);
-
-                                  // Convert to PNG and download
-                                  canvas.toBlob((blob) => {
-                                    if (blob) {
-                                      const url = URL.createObjectURL(blob);
-                                      const downloadLink = document.createElement('a');
-                                      downloadLink.download = `memory-qr-code-${Date.now()}.png`;
-                                      downloadLink.href = url;
-                                      downloadLink.click();
-                                      URL.revokeObjectURL(url);
-                                      toast.success("QR Code downloaded");
-                                    }
-                                  }, 'image/png');
-                                }
-                              };
-
-                              img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgData)));
-                            } else {
-                              toast.error("Failed to download QR Code");
-                            }
-                          }}
-                          className="w-full flex items-center gap-2 justify-center h-8 bg-white hover:bg-gray-50"
-                        >
-                          <Download className="w-4 h-4" />
-                          Download QR Code
-                        </Button>
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-                </div>
-              </div>
-            </div>
-          </div>
+        {/* Website Catalogue: "N items changed on your website" + Refresh (renders nothing otherwise) */}
+        {activeTab === 'overview' && isOwner && /^\d+$/.test(String(memoryId)) && (
+          <CatalogRefreshBanner memoryId={String(memoryId)} onRefreshed={() => fetchMemoryDetails(true)} />
         )}
 
         {/* Clean Toggle Section */}
@@ -11980,7 +11364,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <TabsContent value="overview" className="flex-1 outline-none m-0 p-0 -mx-[14px] md:mx-0">
               {/* MOBILE: Cover Image - visible on mobile/tablet only */}
-              <div className="lg:hidden" ref={mobileCoverRef}>
+              {/* Phones: full-bleed, edge to edge whatever the page's side margins (Chris, 26 Nov 2026, point 7: "why is there
+                  a white border?") — 50% of the column − half the screen pulls it back to the screen's left edge. */}
+              <div className="lg:hidden max-md:w-screen max-md:max-w-none max-md:ml-[calc(50%-50vw)]" ref={mobileCoverRef} data-campaign-cover-phone>
                 {/* Memory Wallpaper */}
                 <div>
                   <div className="relative md:rounded-2xl overflow-hidden md:shadow-lg bg-white">
@@ -11991,7 +11377,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           ? (rawColor.startsWith('#') ? rawColor : `#${rawColor}`)
                           : '#6C60FF';
                         const userInitial = apiMemoryData?.user?.name?.charAt(0) || apiMemoryData?.user?.username?.charAt(0) || (user as any)?.name?.charAt(0) || 'U';
-                        const coverImageSrc = apiMemoryData?.last_update_img || (viewType === 'property' ? currentProperty?.image : null) || apiMemoryData?.user?.profile_image;
+                        // No chosen cover → the brand (property image in the property view, else the owner's avatar). utils/campaignCover.ts
+                        const ownerCover = campaignCover({ chosen: apiMemoryData?.last_update_img, brand: (viewType === 'property' ? currentProperty?.image : null) || apiMemoryData?.user?.profile_image, ownerAvatar: apiMemoryData?.user?.profile_image });
+                        const coverImageSrc = ownerCover.src;
                         return isYoutubeUrl(coverImageSrc) ? (
                           <div className="relative w-full h-full">
                             <iframe
@@ -12036,10 +11424,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               </button>
                             </div>
                           ) : (
-                            <ImageWithFallback
+                            <CampaignCover
                               src={coverImageSrc}
                               alt={uiMemory.title}
-                              className="w-full h-full object-cover"
+                              isFallback={ownerCover.isBrand}
+                              color={profileColor}
+                              className="w-full h-full"
                               fallback={
                                 <div
                                   className="w-full h-full flex items-center justify-center"
@@ -12103,8 +11493,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       )}
 
                       {/* Add Cover Photo Button - Hide for Suggested category */}
+                      {/* Phones (Chris, 9 Nov 2026): this row is THE pinned top bar — it sits on the cover, then stays at the top
+                          (fixed) once the cover scrolls up, turning white once the cover has gone by; the white header
+                          below stays off while it shows, so there's one bar. Tablet/desktop: unchanged (on the cover). */}
                       {!isSuggestedCategory && (
-                        <div className="absolute top-0 left-0 right-0 p-4 lg:p-8 z-10 pointer-events-none">
+                        <div
+                          data-campaign-phone-bar
+                          className={`${phonePillBarShown && phoneBarPinned ? 'fixed md:absolute md:z-10' : 'absolute md:z-10'} ${showEditCoverModal ? 'z-[60]' : phonePillBarShown && phoneBarPinned ? 'z-50' : 'z-10'} top-0 left-0 right-0 p-4 pt-[calc(1rem+env(safe-area-inset-top))] md:pt-4 lg:p-8 pointer-events-none transition-colors duration-200 ${phonePillBarShown && mobileHeaderMode !== 'hidden' ? 'bg-white border-b border-gray-100 shadow-sm md:bg-transparent md:border-0 md:shadow-none max-md:[&>div:first-child_.rounded-full]:bg-gray-900/85' : ''}`}
+                        >
                           <div className="flex items-start justify-between md:justify-end">
                             {/* Mobile - back button + edit cover (top-left), hidden when cover video is playing */}
                             {!isCoverVideoPlaying && (
@@ -12118,11 +11514,17 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-1"><path d="M15 18l-6-6 6-6"/></svg>
                                 Back
                               </Button>
+                              {/* A product page: Back · Edit · ⋯, in these pills (a campaign's Back · Edit Cover · ⋯) */}
+                              {isProductPage && <ProductPageActions controls={productControls} variant="phone" />}
+                              {/* Edit Cover: none on read-only inventory (cars, catalogue products); a product page's owner has it
+                                  when the product's photos can change (Chris 20 Nov 2026, point 16) */}
+                              {(!isInventoryDetail || productControls.coverEditable) && (
                               <div className="flex items-center gap-1">
                                 {/* Edit Cover - directly opens file picker on mobile (no intermediate modal) */}
                                 <label
-                                  htmlFor={isOwner ? "cover-upload-input" : undefined}
-                                  className={`inline-flex items-center bg-black/50 backdrop-blur-sm border-transparent text-white hover:bg-black/70 hover:text-white shadow-lg text-[14px] !h-auto py-1.5 px-4 rounded-full ${isOwner ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed pointer-events-none'}`}
+                                  htmlFor={coverOwner ? "cover-upload-input" : undefined}
+                                  data-testid="phone-edit-cover"
+                                  className={`inline-flex items-center bg-black/50 backdrop-blur-sm border-transparent text-white hover:bg-black/70 hover:text-white shadow-lg text-[14px] !h-auto py-1.5 px-4 rounded-full ${coverOwner ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed pointer-events-none'}`}
                                 >
                                   <Edit className="w-3 h-3 mr-1" />
                                   Edit Cover
@@ -12131,7 +11533,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 <Button
                                   variant="outline"
                                   size="sm"
-                                  disabled={!isOwner}
+                                  disabled={!coverOwner}
+                                  aria-label="More cover options"
                                   className="bg-black/50 backdrop-blur-sm border-transparent text-white hover:bg-black/70 hover:text-white shadow-lg text-[14px] !h-auto !py-1.5 !px-2 rounded-full disabled:opacity-50 disabled:cursor-not-allowed"
                                   onClick={() => setShowEditCoverModal(prev => !prev)}
                                 >
@@ -12153,8 +11556,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                         boxShadow: '0 2px 8px rgba(0,0,0,0.10), 0 4px 12px rgba(0,0,0,0.10)',
                                       }}
                                     >
-                                      {/* Option 1: Record a Video (mobile only) */}
-                                      <button
+                                      {/* Option 1: Record a Video (mobile only; not for a product: its cover is one of its own photos / its video) */}
+                                      {!isProductPage && <button
                                         type="button"
                                         className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left md:hidden"
                                         onClick={() => { setShowEditCoverModal(false); handleStartRecording(); }}
@@ -12171,7 +11574,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                           <span className="text-[14px] font-medium text-[#101828]">Record a Video</span>
                                           <span className="text-[12px] text-[#6A7282]">Record up to 1 minute</span>
                                         </div>
-                                      </button>
+                                      </button>}
                                       {/* Option 3: Add from Media Library */}
                                       <button
                                         type="button"
@@ -12192,8 +11595,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                           </div>
                                           
                                       </button>
-                                      {/* Option 4: YouTube Video */}
-                                      <button
+                                      {/* Option 4: YouTube Video (not for a product: its media are its own files) */}
+                                      {!isProductPage && <button
                                         type="button"
                                         className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left"
                                         onClick={() => { setShowEditCoverModal(false); setYoutubeUrlInput(''); setIsYoutubeInputOpen(true); }}
@@ -12209,17 +11612,74 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                           <span className="text-[14px] font-medium text-[#101828]">YouTube Video</span>
                                           <span className="text-[12px] text-[#6A7282]">Paste a YouTube video URL</span>
                                         </div>
-                                      </button>
+                                      </button>}
+                                      {/* Edit Campaign: was in the white scrolled header's ⋯, which the pinned bar replaces (Chris, 9 Nov 2026) */}
+                                      {!isProductPage && <button
+                                        type="button"
+                                        className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left md:hidden"
+                                        onClick={() => { setShowEditCoverModal(false); setTimeout(() => handleEdit(), 100); }}
+                                      >
+                                        <div className="w-[32px] h-[32px] flex-shrink-0 rounded-[8.75px] bg-[#6C60FF]/10 flex items-center justify-center">
+                                          <Edit className="w-4 h-4 text-[#6C60FF]" />
+                                        </div>
+                                        <div className="flex flex-col">
+                                          <span className="text-[14px] font-medium text-[#101828]">Edit Campaign</span>
+                                          <span className="text-[12px] text-[#6A7282]">Title, moments and sending</span>
+                                        </div>
+                                      </button>}
+                                      {/* QR Code (Chris, 25 Nov 2026): the campaign's live QR code, as a bottom sheet — here beside
+                                          Edit Campaign, as the bar has no room for another pill at 360–390 px */}
+                                      {liveQrShown && <button
+                                        type="button"
+                                        data-testid="phone-live-qr"
+                                        className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left md:hidden"
+                                        onClick={() => { setShowEditCoverModal(false); setLiveQrOpen(true); }}
+                                      >
+                                        <div className="w-[32px] h-[32px] flex-shrink-0 rounded-[8.75px] bg-[#6C60FF]/10 flex items-center justify-center">
+                                          <QrCode className="w-4 h-4 text-[#6C60FF]" />
+                                        </div>
+                                        <div className="flex flex-col">
+                                          <span className="text-[14px] font-medium text-[#101828]">{LIVE_QR_LABELS.button}</span>
+                                        </div>
+                                      </button>}
+                                      {/* Remove cover (Chris 20 Nov 2026, I10): the brand shows; a product keeps the photo */}
+                                      {removeCoverShown && <button
+                                        type="button"
+                                        data-testid="phone-remove-cover"
+                                        className="w-full flex items-center gap-3 px-4 py-[5px] active:bg-black/5 transition-colors text-left"
+                                        onClick={() => { setShowEditCoverModal(false); setShowRemoveCoverConfirm(true); }}
+                                      >
+                                        <div className="w-[32px] h-[32px] flex-shrink-0 rounded-[8.75px] bg-red-50 flex items-center justify-center">
+                                          <Trash2 className="w-4 h-4 text-red-500" />
+                                        </div>
+                                        <div className="flex flex-col">
+                                          <span className="text-[14px] font-medium text-red-600">Remove cover</span>
+                                          <span className="text-[12px] text-[#6A7282]">{isProductPage ? 'Show your logo; keep the photo' : 'Show the default cover'}</span>
+                                        </div>
+                                      </button>}
                                     </div>
                                   </>
                                 )}
                               </div>
+                              )}
                             </div>
                             )}
-                            {/* Mobile - Publish button (top-right), hidden when cover video is playing */}
-                            {!isCoverVideoPlaying && !isSuggestedCategory && (
+                            {/* Mobile - Publish button (top-right), hidden when cover video is playing and on read-only inventory */}
+                            {!isCoverVideoPlaying && !isSuggestedCategory && !isInventoryDetail && (
                               <div className="md:hidden pointer-events-auto">
-                                {(apiMemoryData?.published === 1 || apiMemoryData?.published === 2 || apiMemoryData?.published === 3) ? (
+                                {/* Send replaces Publish (Chris, 8 Nov 2026 (b), point 2); the publish options are in the stepper. */}
+                                {sendOpensStepper ? (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={handleSend}
+                                    disabled={!isOwner}
+                                    className="bg-black/50 backdrop-blur-sm border-transparent text-white hover:bg-black/70 hover:text-white shadow-lg text-[14px] !h-auto !py-1.5 !px-4 rounded-full disabled:opacity-50"
+                                  >
+                                    <Send className="w-3.5 h-3.5 mr-1" />
+                                    Send
+                                  </Button>
+                                ) : (apiMemoryData?.published === 1 || apiMemoryData?.published === 2 || apiMemoryData?.published === 3) ? (
                                   <Button
                                     variant="outline"
                                     size="sm"
@@ -12281,7 +11741,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 )}
                               </div>
                             )}
-                            {/* Desktop - popover with options */}
+                            {/* Desktop - popover with options (no cover edits on read-only inventory; a product's owner: point 16) */}
+                            {(!isInventoryDetail || productControls.coverEditable) && (
                             <Popover open={isCoverPhotoMenuOpen} onOpenChange={setIsCoverPhotoMenuOpen}>
                               <PopoverTrigger asChild>
                                 <Button
@@ -12298,7 +11759,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 {/* Desktop Menu Options */}
                                 <div className="flex flex-col gap-1">
                                   <button
-                                    onClick={handleUploadFromDesktop}
+                                    onClick={() => handleUploadFromDesktop()}
                                     className="flex items-start gap-3 px-3 py-3 hover:bg-gray-100 rounded-lg text-left transition-colors"
                                   >
                                     <div className="flex-shrink-0 mt-0.5">
@@ -12325,7 +11786,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                       <div className="text-xs text-gray-500 mt-0.5">Choose from uploaded media</div>
                                     </div>
                                   </button>
-                                  <button
+                                  {!isProductPage && <button
                                     onClick={() => {
                                       setIsCoverPhotoMenuOpen(false);
                                       setYoutubeUrlInput('');
@@ -12340,11 +11801,43 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                       <div className="text-sm font-medium text-gray-900 text-left">YouTube Video</div>
                                       <div className="text-xs text-gray-500 mt-0.5">Paste a YouTube video URL</div>
                                     </div>
-                                  </button>
+                                  </button>}
+                                  {/* Remove cover (Chris 20 Nov 2026, I10) */}
+                                  {removeCoverShown && <button
+                                    data-testid="tablet-remove-cover"
+                                    onClick={() => { setIsCoverPhotoMenuOpen(false); setShowRemoveCoverConfirm(true); }}
+                                    className="flex items-start gap-3 px-3 py-3 hover:bg-red-50 rounded-lg text-left transition-colors"
+                                  >
+                                    <div className="flex-shrink-0 mt-0.5">
+                                      <Trash2 className="w-5 h-5 text-red-500" />
+                                    </div>
+                                    <div className="flex-1">
+                                      <div className="text-sm font-medium text-red-600 text-left">Remove cover</div>
+                                      <div className="text-xs text-gray-500 mt-0.5">{isProductPage ? 'Show your logo; keep the photo' : 'Show the default cover'}</div>
+                                    </div>
+                                  </button>}
                                 </div>
                               </PopoverContent>
                             </Popover>
+                            )}
                           </div>
+                          {/* Once white (cover gone by): the old white header's info under the pills, same markup — author +
+                              Add a Moment just past the cover, then title + location/date + Search (Chris, 9 Nov 2026 review) */}
+                          {phonePillBarShown && mobileHeaderMode !== 'hidden' && (
+                            <div className="md:hidden pointer-events-auto mt-3 flex items-start justify-between gap-2">
+                              {mobileHeaderMode === 'expanded' ? (
+                                <>
+                                  {mobileHeaderAuthor}
+                                  {mobileHeaderAddMoment}
+                                </>
+                              ) : (
+                                <>
+                                  {mobileHeaderTitle}
+                                  <div className="flex items-center gap-1 flex-shrink-0">{mobileHeaderSearch}</div>
+                                </>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -12357,7 +11850,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               {/* Category Badge */}
                               <div
                                 className="text-white hover:opacity-90 flex items-center justify-center w-[77px] h-[35px] md:w-auto md:h-auto md:px-3 md:py-1.5 lg:px-4 lg:py-2 rounded-[4px] md:rounded-md lg:rounded-lg shadow-lg transition-opacity duration-200 backdrop-blur-sm"
-                                style={{ backgroundColor: categoryColorHex }}
+                                style={{ backgroundColor: categoryColorHex, color: categoryTextColor(categoryColorHex) }}
                               >
                                 <span className="text-sm md:text-xs lg:text-sm font-semibold md:font-medium">
                                   {isSharedMemory ? 'Shared with' : uiMemory.category}
@@ -12384,6 +11877,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 </div>
                               )}
 
+                              {/* A product page: its status and source, in the same pills */}
+                              {productPills.map((pill) => (
+                                <div key={pill.label} className={`flex items-center justify-center px-4 py-1.5 md:px-3 md:py-1.5 lg:px-4 lg:py-2 rounded-full md:rounded-md lg:rounded-lg shadow-lg backdrop-blur-sm ${pill.className || 'text-white'}`} style={pill.color ? { backgroundColor: pill.color } : undefined}>
+                                  <span className="text-sm md:text-xs lg:text-sm font-semibold md:font-medium">{pill.label}</span>
+                                </div>
+                              ))}
+
                               {/* Tags */}
                               {Array.isArray(apiMemoryData?.tags) && (() => {
                                 const allTags: string[] = apiMemoryData.tags;
@@ -12394,20 +11894,20 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                   <>
                                     {visible.map((tag: string) => (
                                       <div key={tag} className="bg-gray-200/90 text-gray-900 flex items-center justify-center px-4 py-1.5 md:px-3 md:py-1.5 lg:px-4 lg:py-2 rounded-full md:rounded-md lg:rounded-lg shadow-lg backdrop-blur-sm">
-                                        <span className="text-[13px] font-semibold">{tag}</span>
+                                        <span className="text-[14px] font-semibold">{tag}</span>
                                       </div>
                                     ))}
                                     {hidden.length > 0 && (
                                       <Popover>
                                         <PopoverTrigger>
-                                          <span className="inline-flex items-center bg-gray-200/90 text-gray-900 px-4 py-1.5 md:px-3 md:py-1.5 lg:px-4 lg:py-2 rounded-full md:rounded-md lg:rounded-lg shadow-lg backdrop-blur-sm cursor-pointer text-[13px] font-semibold">
+                                          <span className="inline-flex items-center bg-gray-200/90 text-gray-900 px-4 py-1.5 md:px-3 md:py-1.5 lg:px-4 lg:py-2 rounded-full md:rounded-md lg:rounded-lg shadow-lg backdrop-blur-sm cursor-pointer text-[14px] font-semibold">
                                             +{hidden.length}
                                           </span>
                                         </PopoverTrigger>
                                         <PopoverContent className="w-auto p-2 border-0 shadow-md" align="start">
                                           <div className="flex flex-wrap gap-1.5">
                                             {hidden.map((tag: string) => (
-                                              <span key={tag} className="bg-gray-200 text-gray-900 text-[13px] font-semibold px-2.5 py-1 rounded-full">
+                                              <span key={tag} className="bg-gray-200 text-gray-900 text-[14px] font-semibold px-2.5 py-1 rounded-full">
                                                 {tag}
                                               </span>
                                             ))}
@@ -12471,11 +11971,44 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                   </span>
                                 </div>
                               )}
+                              {apiMemoryData?.spec_summary && (
+                                <div className="flex items-center gap-1.5 md:gap-1.5 lg:gap-2">
+                                  <span className="whitespace-nowrap">{apiMemoryData.spec_summary}</span>
+                                </div>
+                              )}
+                              {!isCarCampaign(apiMemoryData) && !isInventoryDetail && (
                               <div className="flex items-center gap-1.5 md:gap-1.5 lg:gap-2">
                                 <Calendar className="w-4 h-4 md:w-4 md:h-4 lg:w-5 lg:h-5" />
                                 <span className="whitespace-nowrap">{uiMemory.dateRange || `Created ${formatDate(uiMemory.createdDate)}`}</span>
                               </div>
+                              )}
                             </div>
+                            {/* Catalogue product: small text link to its page on the customer's website.
+                                Light grey here, since this header sits on the cover photo. */}
+                            {catalogItemWebsiteUrl && (
+                              <a
+                                href={catalogItemWebsiteUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-sm text-gray-200 underline-offset-2 hover:underline"
+                              >
+                                View on website
+                                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                              </a>
+                            )}
+                            {/* A product page: its links and notes, light here on the cover */}
+                            {productLinks.length > 0 && (
+                              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                                {productLinks.map((l) => (
+                                  <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm text-gray-200 underline-offset-2 hover:underline">
+                                    {l.label}
+                                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                            {productNotes.map((note) => <p key={note} className="text-sm text-gray-200">{note}</p>)}
+                            {/* A product's Buy link sits under its Description card, not here (Chris 21 Nov 2026, P2) */}
                             {/* Author - mobile only (on cover) */}
                             <div className="flex items-center gap-2.5 md:hidden pt-1">
                               <Avatar className="w-8 h-8">
@@ -12490,21 +12023,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           {/* Timeline + Continue - mobile only (on cover) */}
                           <div className="flex items-center justify-between md:hidden pt-4">
                             <div className="text-lg">
+                              {productPhotosHidden ? <span className="font-bold text-white">Details</span> : <>
                               <span className="font-bold text-white">Timeline</span>
                               <span className="mx-2 text-white/70">&#8226;</span>
-                              <span className="text-white/90">{totalMomentsCount} moments</span>
+                              <span className="text-white/90">{totalMomentsCount}</span>
+                              </>}
                             </div>
                             <div className="flex items-center gap-2">
-                              {!isSuggestedCategory && (
+                              {/* A product page has its Edit in the pills at the top (Back · Edit · ⋯) */}
+                              {!isSuggestedCategory && !isProductPage && (
                                 <Button
                                   variant="outline"
                                   size="sm"
                                   disabled={!isOwner}
                                   className="bg-black/50 text-white border-black/50 hover:bg-black/70 hover:text-white rounded-[4px] w-[35px] h-[35px] px-0 py-0 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                                  onClick={() => {
-                                    handleEdit();
-                                    setIsEditPopoverOpen(true);
-                                  }}
+                                  aria-label="Edit Campaign"
+                                  onClick={() => handleEdit()}
                                 >
                                   <Edit className="w-4 h-4" />
                                 </Button>
@@ -12532,8 +12066,17 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               {/* MOBILE: ref for scroll detection */}
               <div className="md:hidden" ref={mobileInfoRef} />
 
-              {/* MOBILE: Sticky Header - appears after scrolling past cover */}
-              {mobileHeaderMode !== 'hidden' && (
+              {/* Tablet: a product's details under its cover (Chris 20 Nov 2026, points 13, 14) */}
+              {isProductPage && productDetail && !productPhotosHidden && (
+                <div className="hidden md:block lg:hidden mt-6">
+                  <ProductPageDetails detail={productDetail} />
+                  {/* Buy link under the Description card, before the Timeline (Chris 21 Nov 2026, P2) */}
+                  <ProductBuyButton detail={productDetail} className="mt-4" />
+                </div>
+              )}
+
+              {/* MOBILE: Sticky Header - appears after scrolling past cover; not while the pinned phone bar is shown (one bar) */}
+              {mobileHeaderMode !== 'hidden' && !phonePillBarShown && (
                 <div className="md:hidden fixed top-0 left-0 right-0 z-50 bg-white border-b border-gray-100 shadow-sm transition-all duration-200">
                   {mobileHeaderMode === 'expanded' ? (
                     /* Expanded header: X + Author + Add a Moment */
@@ -12547,26 +12090,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         >
                           <X className="w-5 h-5 text-gray-700" />
                         </Button>
-                        <div className="flex items-center gap-2">
-                          <Avatar className="w-8 h-8 border border-gray-200">
-                            <AvatarImage src={apiMemoryData?.user?.profile_image} />
-                            <AvatarFallback className="bg-[#6C60FF] text-white text-xs">
-                              {apiMemoryData?.user?.name?.charAt(0) || 'U'}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className="text-sm font-semibold text-gray-900">{apiMemoryData?.user?.name || 'Unknown'}</span>
-                        </div>
+                        {mobileHeaderAuthor}
                       </div>
-                      {!isSuggestedCategory && currentUserRole !== 'viewer' && (
-                        <Button
-                          onClick={() => setIsAddMomentModalOpen(true)}
-                          size="sm"
-                          className="bg-[#6C60FF] hover:bg-[#5B4FE8] text-white rounded-lg px-4"
-                        >
-                          <Plus className="w-4 h-4 mr-1" />
-                          Add a Moment
-                        </Button>
-                      )}
+                      {mobileHeaderAddMoment}
                     </div>
                   ) : (
                     /* Compact header: X + Title/location + Search + Three-dot */
@@ -12585,45 +12111,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               <path d="M5 5L15 15" stroke="currentColor" strokeWidth="1.33287" strokeLinecap="round" strokeLinejoin="round"/>
                             </svg>
                           </Button>
-                          <div className="min-w-0 flex-1">
-                            <h2 className="text-xl font-bold text-gray-900 truncate leading-tight">{apiMemoryData?.title || 'Memory Title'}</h2>
-                            <div className="flex items-center gap-3 text-sm text-gray-500 mt-1">
-                              {uiMemory.location?.primary && (
-                                <div className="flex items-center gap-1">
-                                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5 flex-shrink-0">
-                                    <g clipPath="url(#clip0_loc_sticky)">
-                                      <path d="M11.6619 5.83095C11.6619 8.7423 8.43219 11.7744 7.34765 12.7108C7.24661 12.7868 7.12362 12.8278 6.99721 12.8278C6.8708 12.8278 6.74781 12.7868 6.64678 12.7108C5.56224 11.7744 2.33252 8.7423 2.33252 5.83095C2.33252 4.5938 2.82398 3.40732 3.69878 2.53252C4.57358 1.65772 5.76006 1.16626 6.99721 1.16626C8.23437 1.16626 9.42085 1.65772 10.2956 2.53252C11.1704 3.40732 11.6619 4.5938 11.6619 5.83095Z" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round" strokeLinejoin="round"/>
-                                      <path d="M6.99682 7.58006C7.96291 7.58006 8.74608 6.79689 8.74608 5.8308C8.74608 4.86471 7.96291 4.08154 6.99682 4.08154C6.03073 4.08154 5.24756 4.86471 5.24756 5.8308C5.24756 6.79689 6.03073 7.58006 6.99682 7.58006Z" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round" strokeLinejoin="round"/>
-                                    </g>
-                                    <defs>
-                                      <clipPath id="clip0_loc_sticky">
-                                        <rect width="13.9941" height="13.9941" fill="white"/>
-                                      </clipPath>
-                                    </defs>
-                                  </svg>
-                                  <span className="truncate max-w-[100px]">{uiMemory.location.primary}</span>
-                                </div>
-                              )}
-                              {uiMemory.dateRange && (
-                                <div className="flex items-center gap-1">
-                                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5 flex-shrink-0">
-                                    <rect x="1.75" y="2.91675" width="10.5" height="9.33333" rx="1.16667" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round" strokeLinejoin="round"/>
-                                    <line x1="1.75" y1="5.83325" x2="12.25" y2="5.83325" stroke="#4A5565" strokeWidth="1.16617"/>
-                                    <line x1="4.66675" y1="1.16675" x2="4.66675" y2="3.50008" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round"/>
-                                    <line x1="9.33325" y1="1.16675" x2="9.33325" y2="3.50008" stroke="#4A5565" strokeWidth="1.16617" strokeLinecap="round"/>
-                                  </svg>
-                                  <span className="whitespace-nowrap">{uiMemory.dateRange}</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
+                          {mobileHeaderTitle}
                         </div>
                         <div className="flex items-center gap-1 flex-shrink-0" style={{ marginTop: '4px' }}>
-                          <Button variant="ghost" size="sm" className="w-9 h-9 p-0 hover:bg-gray-100 rounded-full">
-                            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ width: '25px', height: '25px' }}>
-                              <path d="M19.6 21L13.3 14.7C12.8 15.1 12.225 15.4167 11.575 15.65C10.925 15.8833 10.2333 16 9.5 16C7.68333 16 6.14583 15.3708 4.8875 14.1125C3.62917 12.8542 3 11.3167 3 9.5C3 7.68333 3.62917 6.14583 4.8875 4.8875C6.14583 3.62917 7.68333 3 9.5 3C11.3167 3 12.8542 3.62917 14.1125 4.8875C15.3708 6.14583 16 7.68333 16 9.5C16 10.2333 15.8833 10.925 15.65 11.575C15.4167 12.225 15.1 12.8 14.7 13.3L21 19.6L19.6 21ZM9.5 14C10.75 14 11.8125 13.5625 12.6875 12.6875C13.5625 11.8125 14 10.75 14 9.5C14 8.25 13.5625 7.1875 12.6875 6.3125C11.8125 5.4375 10.75 5 9.5 5C8.25 5 7.1875 5.4375 6.3125 6.3125C5.4375 7.1875 5 8.25 5 9.5C5 10.75 5.4375 11.8125 6.3125 12.6875C7.1875 13.5625 8.25 14 9.5 14Z" fill="#1F1F1F"/>
-                            </svg>
-                          </Button>
+                          {mobileHeaderSearch}
+                        {/* Edit / Publish menu — none on read-only inventory (cars, catalogue products) */}
+                        {!isInventoryDetail && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="sm" className="w-9 h-9 !p-0 hover:bg-transparent rounded-full">
@@ -12642,10 +12135,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                   disabled={!isOwner}
                                   className="flex items-center gap-3 px-4 py-3 text-sm text-[#0A0A0A] hover:bg-gray-50 cursor-pointer rounded-2xl"
                                   onSelect={() => {
-                                    setTimeout(() => {
-                                      handleEdit();
-                                      setIsEditPopoverOpen(true);
-                                    }, 100);
+                                    setTimeout(() => handleEdit(), 100);
                                   }}
                                 >
                                   <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" className="size-[14px] flex-shrink-0">
@@ -12662,7 +12152,17 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                   Edit Campaign
                                 </DropdownMenuItem>
                                 <div className="mx-1 my-0.5 border-t border-[#E5E7EB]" />
-                                {isMobile && (apiMemoryData?.published === 1 || apiMemoryData?.published === 2 || apiMemoryData?.published === 3) ? (
+                                {/* Send replaces the publish items (Chris, 8 Nov 2026 (b), point 2): the stepper's Publishing card has them. */}
+                                {sendOpensStepper ? (
+                                  <DropdownMenuItem
+                                    disabled={!isOwner}
+                                    className="flex items-center gap-3 px-4 py-3 text-sm text-[#0A0A0A] hover:bg-gray-50 cursor-pointer rounded-2xl"
+                                    onSelect={() => { setTimeout(() => handleSend(), 100); }}
+                                  >
+                                    <Send className="size-[14px] flex-shrink-0" />
+                                    Send
+                                  </DropdownMenuItem>
+                                ) : isMobile && (apiMemoryData?.published === 1 || apiMemoryData?.published === 2 || apiMemoryData?.published === 3) ? (
                                   /* Mobile + already published → show Unpublish only */
                                   <DropdownMenuItem
                                     disabled={!isOwner}
@@ -12733,10 +12233,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                     </DropdownMenuItem>
                                   </>
                                 )}
+                                {/* QR Code (Chris, 25 Nov 2026): the campaign's live QR code */}
+                                {liveQrShown && (
+                                  <DropdownMenuItem
+                                    data-testid="compact-live-qr"
+                                    className="flex items-center gap-3 px-4 py-3 text-sm text-[#0A0A0A] hover:bg-gray-50 cursor-pointer rounded-2xl"
+                                    onSelect={() => { setTimeout(() => setLiveQrOpen(true), 100); }}
+                                  >
+                                    <QrCode className="size-[14px] flex-shrink-0" />
+                                    {LIVE_QR_LABELS.button}
+                                  </DropdownMenuItem>
+                                )}
                               </>
                             )}
                           </DropdownMenuContent>
                         </DropdownMenu>
+                        )}
                       </div>
                     </div>
                     </div>
@@ -12747,10 +12259,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               {/* DESKTOP: Two-column layout - Left metadata+timeline, Center scrollable memory cards */}
               <div className="hidden lg:flex gap-2 h-[73vh] justify-start" data-timeline-list>
                 {/* LEFT PANEL - Metadata + Timeline List */}
-                <div className="w-[400px] flex-shrink-0 flex flex-col h-full overflow-hidden p-4">
+                <div className={`${productPhotosHidden ? 'flex-1 max-w-4xl' : 'flex-[0_1_400px]'} min-w-[240px] flex flex-col h-full ${isProductPage && !productPhotosHidden ? 'overflow-y-auto' : 'overflow-hidden'} p-4`} data-testid={isProductPage ? 'product-page-left' : undefined}>
                   {/* Tags Row */}
                   <div className="flex items-center gap-2 flex-wrap mb-2">
-                    <Badge className="text-white border-0 px-3 py-1.5 text-sm rounded-2xl" style={{ backgroundColor: categoryColorHex || '#6C60FF' }}>
+                    <Badge className="border-0 px-3 py-1.5 text-sm rounded-2xl" style={{ backgroundColor: categoryColorHex || '#6C60FF', color: categoryTextColor(categoryColorHex || '#6C60FF') }}>
                       {uiMemory.category}
                     </Badge>
                     { apiMemoryData?.sub_category?.name && (
@@ -12758,6 +12270,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         {apiMemoryData?.sub_category?.name}
                       </Badge>
                     )}
+                    {/* A product page: its status and source, in the same badges */}
+                    {productPills.map((pill) => (
+                      <Badge key={pill.label} className={`border-0 px-3 py-1.5 text-sm rounded-2xl ${pill.className || 'text-white'}`} style={pill.color ? { backgroundColor: pill.color } : undefined}>
+                        {pill.label}
+                      </Badge>
+                    ))}
                     {Array.isArray(apiMemoryData?.tags) && (() => {
                       const allTags: string[] = apiMemoryData.tags;
                       const maxVisible = 2;
@@ -12766,21 +12284,21 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       return (
                         <>
                           {visible.map((tag: string) => (
-                            <Badge key={tag} className="bg-gray-200 text-gray-900 border-0 px-3 py-1.5 text-[13px] font-semibold rounded-2xl">
+                            <Badge key={tag} className="bg-gray-200 text-gray-900 border-0 px-3 py-1.5 text-[14px] font-semibold rounded-2xl">
                               {tag}
                             </Badge>
                           ))}
                           {hidden.length > 0 && (
                             <Popover>
                               <PopoverTrigger>
-                                <span className="inline-flex items-center bg-gray-200 text-gray-900 border-0 px-3 py-1.5 text-[13px] font-semibold rounded-2xl cursor-pointer hover:bg-gray-300">
+                                <span className="inline-flex items-center bg-gray-200 text-gray-900 border-0 px-3 py-1.5 text-[14px] font-semibold rounded-2xl cursor-pointer hover:bg-gray-300">
                                   +{hidden.length}
                                 </span>
                               </PopoverTrigger>
                               <PopoverContent className="w-auto p-2 border-0 shadow-md" align="start">
                                 <div className="flex flex-wrap gap-1.5">
                                   {hidden.map((tag: string) => (
-                                    <span key={tag} className="bg-gray-200 text-gray-900 text-[13px] font-semibold px-2.5 py-1 rounded-full">
+                                    <span key={tag} className="bg-gray-200 text-gray-900 text-[14px] font-semibold px-2.5 py-1 rounded-full">
                                       {tag}
                                     </span>
                                   ))}
@@ -12810,19 +12328,48 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
                   {/* Location and Date */}
                   <div className="flex items-center gap-4 text-gray-500 text-sm mb-2">
-                    {(uiMemory.location?.primary || uiMemory.location) && (
+                    {(uiMemory.location?.primary || uiMemory.location) && !isCatalogItemDetail && (
                       <div className="flex items-center gap-1.5">
                         <MapPin className="w-4 h-4" />
                         <span>{typeof uiMemory.location === 'string' ? uiMemory.location : uiMemory.location?.primary || ''}</span>
                       </div>
                     )}
-                    {uiMemory.dateRange && (
+                    {apiMemoryData?.spec_summary && (
+                      <div className="flex items-center gap-1.5">
+                        <span>{apiMemoryData.spec_summary}</span>
+                      </div>
+                    )}
+                    {uiMemory.dateRange && !isCarCampaign(apiMemoryData) && !isInventoryDetail && (
                       <div className="flex items-center gap-1.5">
                         <Calendar className="w-4 h-4" />
                         <span>{uiMemory.dateRange}</span>
                       </div>
                     )}
                   </div>
+                  {/* Catalogue product: small grey text link to its page on the customer's website */}
+                  {catalogItemWebsiteUrl && (
+                    <a
+                      href={catalogItemWebsiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="self-start inline-flex items-center gap-1 mb-2 text-sm text-gray-500 underline-offset-2 hover:underline"
+                    >
+                      View on website
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                    </a>
+                  )}
+                  {/* A product page: View on website / View in your store and Buy link, the same small grey links */}
+                  {productLinks.length > 0 && (
+                    <div className="flex flex-wrap gap-x-4 mb-2">
+                      {productLinks.map((l) => (
+                        <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm text-gray-500 underline-offset-2 hover:underline">
+                          {l.label}
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                  {productNotes.map((note) => <p key={note} className="mb-2 text-sm text-gray-500">{note}</p>)}
 
                   {/* Author Info */}
                   <div className="flex items-center justify-between gap-3 mb-3">
@@ -12898,11 +12445,27 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     )}
                   </div>
 
+                  {/* A product's details on the page itself, above its photos' timeline (Chris 20 Nov 2026, points 13, 14);
+                      the panel then scrolls as one (product-page-left), the timeline at its natural height. */}
+                  {isProductPage && productDetail && !productPhotosHidden && (
+                    <>
+                      <ProductPageDetails detail={productDetail} className="mb-4 flex-shrink-0" />
+                      {/* A product's Buy link (Chris 20 Nov 2026, point 15), under its Description card and above the
+                          Timeline (Chris 21 Nov 2026, P2) */}
+                      <ProductBuyButton detail={productDetail} className="mb-6 flex-shrink-0" />
+                    </>
+                  )}
+
+                  {/* A product with its photos hidden: its details in place of the (empty) timeline */}
+                  {productPhotosHidden && productDetail && (
+                    <div className="flex-1 overflow-y-auto pr-2"><ProductPageDetails detail={productDetail} /><ProductBuyButton detail={productDetail} className="mt-4" /></div>
+                  )}
+
                   {/* Timeline Header */}
-                  <div className="flex items-center justify-between pb-4 mb-4 border-b" style={{ borderColor: '#BFBFBF' }}>
+                  <div className={`${productPhotosHidden ? 'hidden' : 'flex'} items-center justify-between pb-4 mb-4 border-b`} style={{ borderColor: '#BFBFBF' }}>
                     <div className="flex items-center gap-2">
                       <h3 className="font-semibold text-gray-900 text-lg">Timeline</h3>
-                      <span className="text-base text-gray-500">{totalMomentsCount} moments</span>
+                      <span className="text-base text-gray-500">&#8226; {totalMomentsCount}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       {/* Share Button */}
@@ -12978,7 +12541,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   </div>
 
                   {/* Timeline Items - Scrollable */}
-                  <div ref={timelineScrollRef} className="space-y-0 flex-1 overflow-y-auto overflow-x-visible pr-2 pl-4">
+                  <div ref={timelineScrollRef} className={`space-y-0 ${isProductPage ? 'flex-none' : 'flex-1 overflow-y-auto'} overflow-x-visible pr-2 pl-4 ${productPhotosHidden ? 'hidden' : ''}`}>
                     {/* Introduction Item */}
                     <div
                       className="relative pl-10 pb-4 transition-all duration-200"
@@ -12998,27 +12561,61 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         </svg>
                       </div>
                       <div className={`group/border relative pr-6 transition-all duration-200 ${!isHeaderImageScrolled ? 'opacity-100' : 'opacity-70'}`}>
-                        {!isHeaderImageScrolled && (
-                          <div className="absolute top-0 -right-1 z-10">
+                        {/* Introduction ⋮ menu — same cover actions as the cover's own "Edit Cover"
+                            button (hidden in the same cases). "Delete" removes the campaign's own cover
+                            and is shown only when one is set (otherwise the default cover is showing). */}
+                        {!isHeaderImageScrolled && !isSuggestedCategory && !isShopifyCollection && !isInventoryDetail && (
+                          <div className="absolute top-0 -right-1 z-10" onClick={(e) => e.stopPropagation()}>
                             <Popover>
                               <PopoverTrigger asChild>
-                                <div className="cursor-pointer">
+                                <div className="cursor-pointer" data-testid="timeline-intro-menu">
                                   <MoreVertical className="w-5 h-5 text-[#6C60FF]" />
                                 </div>
                               </PopoverTrigger>
-                              <PopoverContent side="bottom" align="end" className="w-48 p-1 rounded-lg shadow-lg border border-gray-200 bg-white" sideOffset={4}>
-                                <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors">
-                                  <Edit className="w-4 h-4 text-[#6C60FF]" />
-                                  <span className="text-sm text-gray-700">Edit Cover</span>
-                                </div>
-                                <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors">
-                                  <ImageIcon className="w-4 h-4 text-[#6C60FF]" />
-                                  <span className="text-sm text-gray-700">Update Image</span>
-                                </div>
-                                <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors">
-                                  <Trash2 className="w-4 h-4 text-red-500" />
-                                  <span className="text-sm text-red-500">Delete</span>
-                                </div>
+                              <PopoverContent
+                                side="bottom"
+                                align="end"
+                                className="w-48 p-1 rounded-lg shadow-lg border border-gray-200 bg-white"
+                                sideOffset={4}
+                                // Don't hand focus back to the ⋮ trigger on close — that focus move
+                                // would immediately dismiss the cover popover "Edit Cover" opens.
+                                onCloseAutoFocus={(e) => e.preventDefault()}
+                              >
+                                <PopoverClose asChild>
+                                  <div
+                                    className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors"
+                                    onClick={() => {
+                                      headerImageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                      // Open the cover's own Edit Cover menu (Upload / Media Library / YouTube)
+                                      // once this menu has closed.
+                                      setTimeout(() => setIsCenterCoverPhotoMenuOpen(true), 150);
+                                    }}
+                                  >
+                                    <Edit className="w-4 h-4 text-[#6C60FF]" />
+                                    <span className="text-sm text-gray-700">Edit Cover</span>
+                                  </div>
+                                </PopoverClose>
+                                <PopoverClose asChild>
+                                  <div
+                                    className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors"
+                                    onClick={() => handleUploadFromDesktop()}
+                                  >
+                                    <ImageIcon className="w-4 h-4 text-[#6C60FF]" />
+                                    <span className="text-sm text-gray-700">Update Image</span>
+                                  </div>
+                                </PopoverClose>
+                                {apiMemoryData?.last_update_img && (
+                                  <PopoverClose asChild>
+                                    <div
+                                      className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
+                                      onClick={() => setShowRemoveCoverConfirm(true)}
+                                      data-testid="timeline-intro-delete"
+                                    >
+                                      <Trash2 className="w-4 h-4 text-red-500" />
+                                      <span className="text-sm text-red-500">Delete</span>
+                                    </div>
+                                  </PopoverClose>
+                                )}
                               </PopoverContent>
                             </Popover>
                           </div>
@@ -13031,84 +12628,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         </div>
                         <div className="relative mt-8">
                           <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                            <Popover>
-                              <PopoverTrigger asChild>
-                                <div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer transition-colors duration-200">
-                                  <Plus className="w-4 h-4 text-[#6C60FF]" />
-                                </div>
-                              </PopoverTrigger>
-                              <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                <div className="p-4 pb-2">
-                                  <h4 className="text-lg font-semibold text-gray-900">Add Widget</h4>
-                                  <p className="text-sm text-gray-500">Choose a widget to add to your timeline</p>
-                                </div>
-                                <div className="max-h-[320px] overflow-y-auto">
-                                  {[
-                                    { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Moment', desc: 'Add a special moment' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Call to Action', desc: 'Add a button with a link' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Upload className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
-                                    { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label: 'Voice to Text', desc: 'Create moment captions' },
-                                    { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'HTML', desc: 'Add custom HTML content' },
-                                    { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label: 'Youtube', desc: 'Embed a YouTube link' },
-                                    { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Quote', desc: 'Add an inspirational quote' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Sparkles className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'AI Creator', desc: 'Generate content with AI' }, ...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label: 'DocuSign', desc: 'Send for signature' }] : []),
-                                  ].map((item) => (
-                                    <PopoverClose asChild key={item.label}>
-                                    <div
-                                      className="group/item flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer transition-colors"
-                                      onClick={() => {
-                                        if (item.label === 'Moment') {
-                                          insertAfterPostIdRef.current = null; setInsertAfterPostId(null);
-                                          setIsAddMomentModalOpen(true);
-                                        } else if (item.label === 'HTML') {
-                                          setHtmlWidgetAfterPostId(null);
-                                          setEditingHtmlWidgetId(null);
-                                          setIsAddHtmlModalOpen(true);
-                                        } else if (item.label === 'Youtube') {
-                                          setYoutubeWidgetAfterPostId(null);
-                                          setIsAddYoutubeModalOpen(true);
-                                        } else if (item.label === 'Quote') {
-                                          setQuoteWidgetAfterPostId(null);
-                                          setIsAddQuoteModalOpen(true);
-                                        } else if (item.label === 'AI Creator') {
-                                          setAiCreatorWidgetAfterPostId(null);
-                                          setIsAddAiCreatorModalOpen(true);
-                                        } else if (item.label === 'Call to Action') {
-                                          setCtaWidgetAfterPostId(null);
-                                          setEditingCtaWidgetId(null);
-                                          setIsAddCtaModalOpen(true);
-                                        } else if (item.label === 'Share Request a Moment') {
-                                          openAddRequestMomentCta(null);
-                                        } else if (item.label === 'Voice to Text') {
-                                          setVoiceToTextAfterPostId(null);
-                                          setIsVoiceToTextOpen(true);
-                                        } else {
-                                          if (item.label === 'DocuSign') { setDocuSignPostId(null); setShowDocuSignSendModal(true); } else { toast.info(`${item.label} widget coming soon!`); }
-                                        }
-                                      }}
-                                    >
-                                      <div className="w-10 h-10 flex-shrink-0">
-                                        {item.icon}
-                                      </div>
-                                      <div>
-                                        <p className="text-base font-medium text-gray-900">{item.label}</p>
-                                        <p className="text-sm text-gray-500">{item.desc}</p>
-                                      </div>
-                                    </div>
-                                    </PopoverClose>
-                                  ))}
-                                </div>
-                              </PopoverContent>
-                            </Popover>
-                          </div>
                         </div>
                       </div>
                     </div>
 
+                    {/* The top slot's entries in widget_order, as the cards (Deepak 24 Nov 2026: Move up / Move down) */}
+                    <div className="flex flex-col" data-testid="sidebar-slot">
                     {/* HTML widget titles added from intro + button */}
                     {htmlWidgets.filter(w => w.afterPostId === null).map(widget => {
                       const isWidgetActive = activeHtmlWidgetId === widget.id;
                       const widgetTime = new Date(widget.updatedAt || widget.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
                       return (
-                        <div key={widget.id} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer" onClick={() => {
+                        <div key={widget.id} style={{ order: slotRanks.get(String(widget.id)) ?? 0 }} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer" onClick={() => {
                           const el = htmlWidgetCardRefs.current[widget.id];
                           if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                         }}>
@@ -13140,6 +12671,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                       <Type className="w-4 h-4 text-[#6C60FF]" />
                                       <span className="text-sm text-gray-700">Edit HTML</span>
                                     </div>
+                                    {widgetMoveRows(widget.id)}
                                     <div
                                       className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                       onClick={(e) => {
@@ -13163,74 +12695,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             </div>
                             <div className="relative mt-8">
                               <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                                <Popover>
-                                  <PopoverTrigger asChild>
-                                    <div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer transition-colors duration-200">
-                                      <Plus className="w-4 h-4 text-[#6C60FF]" />
-                                    </div>
-                                  </PopoverTrigger>
-                                  <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                    <div className="p-4 pb-2">
-                                      <h4 className="text-base font-semibold text-gray-900">Add Widget</h4>
-                                      <p className="text-sm text-gray-500">Choose a widget to add to your timeline</p>
-                                    </div>
-                                    <div className="max-h-[320px] overflow-y-auto">
-                                      {[
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Moment', desc: 'Add a special moment' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Call to Action', desc: 'Add a button with a link' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Upload className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label: 'Voice to Text', desc: 'Create moment captions' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'HTML', desc: 'Add custom HTML content' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label: 'Youtube', desc: 'Embed a YouTube link' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Quote', desc: 'Add an inspirational quote' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Sparkles className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'AI Creator', desc: 'Generate content with AI' }, ...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label: 'DocuSign', desc: 'Send for signature' }] : []),
-                                      ].map((item) => (
-                                        <PopoverClose asChild key={item.label}>
-                                        <div
-                                          className="group/item flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer transition-colors"
-                                          onClick={() => {
-                                            if (item.label === 'Moment') {
-                                              insertAfterPostIdRef.current = null; setInsertAfterPostId(null);
-                                              setIsAddMomentModalOpen(true);
-                                            } else if (item.label === 'HTML') {
-                                              setHtmlWidgetAfterPostId(null);
-                                              setEditingHtmlWidgetId(null);
-                                              setIsAddHtmlModalOpen(true);
-                                            } else if (item.label === 'Youtube') {
-                                              setYoutubeWidgetAfterPostId(null);
-                                              setIsAddYoutubeModalOpen(true);
-                                            } else if (item.label === 'Quote') {
-                                              setQuoteWidgetAfterPostId(null);
-                                              setIsAddQuoteModalOpen(true);
-                                            } else if (item.label === 'AI Creator') {
-                                              setAiCreatorWidgetAfterPostId(null);
-                                              setIsAddAiCreatorModalOpen(true);
-                                            } else if (item.label === 'Call to Action') {
-                                              setCtaWidgetAfterPostId(null);
-                                              setEditingCtaWidgetId(null);
-                                              setIsAddCtaModalOpen(true);
-                                            } else if (item.label === 'Share Request a Moment') {
-                                              openAddRequestMomentCta(null);
-                                            } else if (item.label === 'Voice to Text') {
-                                              setVoiceToTextAfterPostId(null);
-                                              setIsVoiceToTextOpen(true);
-                                            } else {
-                                              if (item.label === 'DocuSign') { setDocuSignPostId(null); setShowDocuSignSendModal(true); } else { toast.info(`${item.label} widget coming soon!`); }
-                                            }
-                                          }}
-                                        >
-                                          <div className="w-10 h-10 flex-shrink-0">
-                                            {item.icon}
-                                          </div>
-                                          <div>
-                                            <p className="text-sm font-medium text-gray-900">{item.label}</p>
-                                            <p className="text-xs text-gray-500">{item.desc}</p>
-                                          </div>
-                                        </div>
-                                        </PopoverClose>
-                                      ))}
-                                    </div>
-                                  </PopoverContent>
-                                </Popover>
-                              </div>
                             </div>
                           </div>
                         </div>
@@ -13239,7 +12703,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
                     {/* AI Creator widget titles added from intro + button */}
                     {aiCreatorWidgets.filter(w => w.afterPostId === null).map(widget => (
-                      <div key={widget.id} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer" onClick={() => {
+                      <div key={widget.id} style={{ order: slotRanks.get(String(widget.id)) ?? 0 }} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer" onClick={() => {
                         const el = aiCreatorWidgetCardRefs.current[widget.id];
                         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                       }}>
@@ -13256,6 +12720,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 </div>
                               </PopoverTrigger>
                               <PopoverContent side="bottom" align="end" className="w-44 p-1 rounded-lg shadow-lg border border-gray-200 bg-white" sideOffset={4}>
+                                {widgetMoveRows(widget.id)}
                                 <div
                                   className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                   onClick={(e) => { e.stopPropagation(); deleteAiCreatorWidget(widget); }}
@@ -13283,7 +12748,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       const isYtActive = activeYoutubeWidgetId === widget.id;
                       const widgetTime = new Date(widget.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
                       return (
-                        <div key={widget.id} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer">
+                        <div key={widget.id} style={{ order: slotRanks.get(String(widget.id)) ?? 0 }} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer">
                           <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
                           <div className="absolute -left-3.5 top-0 w-7 h-7 rounded-full flex items-center justify-center transition-all bg-[#6C60FF]/10 text-[#6C60FF]">
                             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10.6665 8.66664L14.1485 10.988C14.1987 11.0214 14.257 11.0405 14.3172 11.0434C14.3775 11.0463 14.4373 11.0328 14.4905 11.0043C14.5437 10.9759 14.5881 10.9335 14.6191 10.8818C14.6501 10.8301 14.6665 10.7709 14.6665 10.7106V5.24664C14.6665 5.18799 14.6511 5.13037 14.6217 5.07961C14.5923 5.02884 14.5501 4.98672 14.4992 4.95751C14.4484 4.92829 14.3907 4.91301 14.332 4.91321C14.2734 4.91341 14.2158 4.92908 14.1652 4.95864L10.6665 6.99997" stroke="currentColor" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round"/><path d="M9.3335 4H2.66683C1.93045 4 1.3335 4.59695 1.3335 5.33333V10.6667C1.3335 11.403 1.93045 12 2.66683 12H9.3335C10.0699 12 10.6668 11.403 10.6668 10.6667V5.33333C10.6668 4.59695 10.0699 4 9.3335 4Z" stroke="currentColor" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -13309,6 +12774,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                       <Edit className="w-4 h-4 text-[#6C60FF]" />
                                       <span className="text-sm text-gray-700">Edit Video</span>
                                     </div>
+                                    {widgetMoveRows(widget.id)}
                                     <div
                                       className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                       onClick={(e) => {
@@ -13333,75 +12799,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             </div>
                             <div className="relative mt-8">
                               <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                                <Popover>
-                                  <PopoverTrigger asChild>
-                                    <div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer transition-colors duration-200">
-                                      <Plus className="w-4 h-4 text-[#6C60FF]" />
-                                    </div>
-                                  </PopoverTrigger>
-                                  <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                    <div className="p-4 pb-2">
-                                      <h4 className="text-base font-semibold text-gray-900">Add Widget</h4>
-                                      <p className="text-sm text-gray-500">Choose a widget to add to your timeline</p>
-                                    </div>
-                                    <div className="max-h-[320px] overflow-y-auto">
-                                      {[
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Moment', desc: 'Add a special moment' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Call to Action', desc: 'Add a button with a link' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Upload className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label: 'Voice to Text', desc: 'Create moment captions' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'HTML', desc: 'Add custom HTML content' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label: 'Youtube', desc: 'Embed a YouTube link' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Quote', desc: 'Add an inspirational quote' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Sparkles className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'AI Creator', desc: 'Generate content with AI' }, ...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label: 'DocuSign', desc: 'Send for signature' }] : []),
-                                      ].map((item) => (
-                                        <PopoverClose asChild key={item.label}>
-                                        <div
-                                          className="group/item flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer transition-colors"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (item.label === 'Moment') {
-                                              insertAfterPostIdRef.current = widget.afterPostId || null; setInsertAfterPostId(widget.afterPostId || null);
-                                              setIsAddMomentModalOpen(true);
-                                            } else if (item.label === 'HTML') {
-                                              setHtmlWidgetAfterPostId(widget.afterPostId);
-                                              setEditingHtmlWidgetId(null);
-                                              setIsAddHtmlModalOpen(true);
-                                            } else if (item.label === 'Youtube') {
-                                              setYoutubeWidgetAfterPostId(widget.afterPostId);
-                                              setIsAddYoutubeModalOpen(true);
-                                            } else if (item.label === 'Quote') {
-                                              setQuoteWidgetAfterPostId(widget.afterPostId);
-                                              setIsAddQuoteModalOpen(true);
-                                            } else if (item.label === 'AI Creator') {
-                                              setAiCreatorWidgetAfterPostId(widget.afterPostId);
-                                              setIsAddAiCreatorModalOpen(true);
-                                            } else if (item.label === 'Call to Action') {
-                                              setCtaWidgetAfterPostId(widget.afterPostId);
-                                              setEditingCtaWidgetId(null);
-                                              setIsAddCtaModalOpen(true);
-                                            } else if (item.label === 'Share Request a Moment') {
-                                              openAddRequestMomentCta(widget.afterPostId);
-                                            } else if (item.label === 'Voice to Text') {
-                                              setVoiceToTextAfterPostId(widget.afterPostId || null);
-                                              setIsVoiceToTextOpen(true);
-                                            } else {
-                                              if (item.label === 'DocuSign') { setDocuSignPostId(widget.afterPostId || null); setShowDocuSignSendModal(true); } else { toast.info(`${item.label} widget coming soon!`); }
-                                            }
-                                          }}
-                                        >
-                                          <div className="w-10 h-10 flex-shrink-0">
-                                            {item.icon}
-                                          </div>
-                                          <div>
-                                            <p className="text-sm font-medium text-gray-900">{item.label}</p>
-                                            <p className="text-xs text-gray-500">{item.desc}</p>
-                                          </div>
-                                        </div>
-                                        </PopoverClose>
-                                      ))}
-                                    </div>
-                                  </PopoverContent>
-                                </Popover>
-                              </div>
                             </div>
                           </div>
                         </div>
@@ -13413,7 +12810,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       const isQActive = activeQuoteWidgetId === widget.id;
                       const widgetTime = new Date(widget.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
                       return (
-                        <div key={widget.id} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer">
+                        <div key={widget.id} style={{ order: slotRanks.get(String(widget.id)) ?? 0 }} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer">
                           <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
                           <div className="absolute -left-3.5 top-0 w-7 h-7 rounded-full flex items-center justify-center transition-all bg-[#6C60FF]/10 text-[#6C60FF]">
                             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10.6668 2C10.3132 2 9.97407 2.14048 9.72402 2.39052C9.47397 2.64057 9.3335 2.97971 9.3335 3.33333V7.33333C9.3335 7.68696 9.47397 8.02609 9.72402 8.27614C9.97407 8.52619 10.3132 8.66667 10.6668 8.66667C10.8436 8.66667 11.0132 8.7369 11.1382 8.86193C11.2633 8.98695 11.3335 9.15652 11.3335 9.33333V10C11.3335 10.3536 11.193 10.6928 10.943 10.9428C10.6929 11.1929 10.3538 11.3333 10.0002 11.3333C9.82335 11.3333 9.65378 11.4036 9.52876 11.5286C9.40373 11.6536 9.3335 11.8232 9.3335 12V13.3333C9.3335 13.5101 9.40373 13.6797 9.52876 13.8047C9.65378 13.9298 9.82335 14 10.0002 14C11.061 14 12.0784 13.5786 12.8286 12.8284C13.5787 12.0783 14.0002 11.0609 14.0002 10V3.33333C14.0002 2.97971 13.8597 2.64057 13.6096 2.39052C13.3596 2.14048 13.0205 2 12.6668 2H10.6668Z" stroke="currentColor" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round"/><path d="M3.33333 2C2.97971 2 2.64057 2.14048 2.39052 2.39052C2.14048 2.64057 2 2.97971 2 3.33333V7.33333C2 7.68696 2.14048 8.02609 2.39052 8.27614C2.64057 8.52619 2.97971 8.66667 3.33333 8.66667C3.51014 8.66667 3.67971 8.7369 3.80474 8.86193C3.92976 8.98695 4 9.15652 4 9.33333V10C4 10.3536 3.85952 10.6928 3.60948 10.9428C3.35943 11.1929 3.02029 11.3333 2.66667 11.3333C2.48986 11.3333 2.32029 11.4036 2.19526 11.5286C2.07024 11.6536 2 11.8232 2 12V13.3333C2 13.5101 2.07024 13.6797 2.19526 13.8047C2.32029 13.9298 2.48986 14 2.66667 14C3.72753 14 4.74495 13.5786 5.49509 12.8284C6.24524 12.0783 6.66667 11.0609 6.66667 10V3.33333C6.66667 2.97971 6.52619 2.64057 6.27614 2.39052C6.02609 2.14048 5.68696 2 5.33333 2H3.33333Z" stroke="currentColor" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -13440,6 +12837,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                     <Edit className="w-4 h-4 text-[#6C60FF]" />
                                     <span className="text-sm text-gray-700">Edit Quote</span>
                                   </div>
+                                  {widgetMoveRows(widget.id)}
                                   <div
                                     className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                     onClick={(e) => {
@@ -13466,80 +12864,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             </div>
                             <div className="relative mt-8">
                               <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                                <Popover>
-                                  <PopoverTrigger asChild>
-                                    <div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer transition-colors duration-200">
-                                      <Plus className="w-4 h-4 text-[#6C60FF]" />
-                                    </div>
-                                  </PopoverTrigger>
-                                  <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                    <div className="p-4 pb-2">
-                                      <h4 className="text-base font-semibold text-gray-900">Add Widget</h4>
-                                      <p className="text-sm text-gray-500">Choose a widget to add to your timeline</p>
-                                    </div>
-                                    <div className="max-h-[320px] overflow-y-auto">
-                                      {[
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Moment', desc: 'Add a special moment' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Call to Action', desc: 'Add a button with a link' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Upload className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label: 'Voice to Text', desc: 'Create moment captions' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'HTML', desc: 'Add custom HTML content' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label: 'Youtube', desc: 'Embed a YouTube link' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Quote', desc: 'Add an inspirational quote' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Sparkles className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'AI Creator', desc: 'Generate content with AI' }, ...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label: 'DocuSign', desc: 'Send for signature' }] : []),
-                                      ].map((item) => (
-                                        <PopoverClose asChild key={item.label}>
-                                        <div
-                                          className="group/item flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer transition-colors"
-                                          onClick={() => {
-                                            if (item.label === 'Moment') {
-                                              insertAfterPostIdRef.current = null; setInsertAfterPostId(null);
-                                              setIsAddMomentModalOpen(true);
-                                            } else if (item.label === 'HTML') {
-                                              setHtmlWidgetAfterPostId(null);
-                                              setEditingHtmlWidgetId(null);
-                                              setIsAddHtmlModalOpen(true);
-                                            } else if (item.label === 'Youtube') {
-                                              setYoutubeWidgetAfterPostId(null);
-                                              setIsAddYoutubeModalOpen(true);
-                                            } else if (item.label === 'Quote') {
-                                              setQuoteWidgetAfterPostId(null);
-                                              setIsAddQuoteModalOpen(true);
-                                            } else if (item.label === 'AI Creator') {
-                                              setAiCreatorWidgetAfterPostId(null);
-                                              setIsAddAiCreatorModalOpen(true);
-                                            } else if (item.label === 'Call to Action') {
-                                              setCtaWidgetAfterPostId(null);
-                                              setEditingCtaWidgetId(null);
-                                              setIsAddCtaModalOpen(true);
-                                            } else if (item.label === 'Share Request a Moment') {
-                                              openAddRequestMomentCta(null);
-                                            } else if (item.label === 'Voice to Text') {
-                                              setVoiceToTextAfterPostId(null);
-                                              setIsVoiceToTextOpen(true);
-                                            } else {
-                                              if (item.label === 'DocuSign') { setDocuSignPostId(null); setShowDocuSignSendModal(true); } else { toast.info(`${item.label} widget coming soon!`); }
-                                            }
-                                          }}
-                                        >
-                                          <div className="w-10 h-10 flex-shrink-0">
-                                            {item.icon}
-                                          </div>
-                                          <div>
-                                            <p className="text-sm font-medium text-gray-900">{item.label}</p>
-                                            <p className="text-xs text-gray-500">{item.desc}</p>
-                                          </div>
-                                        </div>
-                                        </PopoverClose>
-                                      ))}
-                                    </div>
-                                  </PopoverContent>
-                                </Popover>
-                              </div>
                             </div>
                           </div>
                         </div>
                       );
                     })}
-                    {ctaWidgets.filter(w => w.afterPostId === null && !w.pinToBottom).map(widget => renderCtaSidebarEntry(widget))}
+                    {ctaWidgets.filter(w => w.afterPostId === null && isTimelineCta(w)).map(widget => renderCtaSidebarEntry(widget))}
+                    </div>
 
                     {(combinedTimeline || [
                       ...(apiMemoryData?.linked_memories || []).map((lm: any) => ({ type: 'linked' as const, id: String(lm.id) })),
@@ -13600,9 +12931,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         const isActive = activeMemoryIndex === postIndex && isHeaderImageScrolled;
                       const postDate = post.capture_date || post.date;
                       const isCaptionHidden = post.hide_caption === 1 || post.hide_caption === true;
-                      const description = isCaptionHidden
-                        ? (post.title || 'Untitled moment')
-                        : (post.description || post.title || 'Untitled moment');
+                      // A product's photo has no caption: its name (the product's title / "Photo N"), never "Untitled moment".
+                      const untitled = (isCatalogItemDetail && post.name) || 'Untitled moment';
+                      const description = isCaptionHidden || isProductPost(post) // a product moment: its title, never "Price: …"
+                        ? (post.title || untitled)
+                        : (post.description || post.title || untitled);
                       const widgetsAfterThisPost = htmlWidgets.filter(w => w.afterPostId === post.id?.toString());
 
                       return (
@@ -13629,31 +12962,63 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             </svg>
                           </div>
                           <div className="group/border relative pr-6 transition-all duration-200 opacity-100">
-                            {isActive && (
-                              <div className="absolute top-0 -right-1 z-10">
+                            {isActive && (() => {
+                              // Same actions (and permission rules) as this moment's card menu.
+                              // Shopify products, car-detail and catalogue-product photos aren't memory
+                              // images, so their cards have no edit/delete either.
+                              if (Array.isArray(post.variants) || isShopifyCollection || isInventoryDetail) return null;
+                              const perms = getPostPermissions(post, memoryOwnerId, apiCollaborators.filter(c => c.status === 'active'));
+                              const canEditText = perms.canEdit || perms.canAddDescription;
+                              const isVideoPost = post.type === 'video' || isVideoUrl(post.image || '');
+                              const canUpdateImage = perms.canEdit && !isVideoPost;
+                              if (!canEditText && !canUpdateImage && !perms.canDelete) return null;
+                              return (
+                              <div className="absolute top-0 -right-1 z-10" onClick={(e) => e.stopPropagation()}>
                                 <Popover>
                                   <PopoverTrigger asChild>
-                                    <div className="cursor-pointer">
+                                    <div className="cursor-pointer" data-testid={`timeline-post-menu-${post.id}`}>
                                       <MoreVertical className="w-5 h-5 text-[#6C60FF]" />
                                     </div>
                                   </PopoverTrigger>
                                   <PopoverContent side="bottom" align="end" className="w-48 p-1 rounded-lg shadow-lg border border-gray-200 bg-white" sideOffset={4}>
-                                    <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors">
-                                      <Edit className="w-4 h-4 text-[#6C60FF]" />
-                                      <span className="text-sm text-gray-700">Edit text</span>
-                                    </div>
-                                    <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors">
-                                      <ImageIcon className="w-4 h-4 text-[#6C60FF]" />
-                                      <span className="text-sm text-gray-700">Update Image</span>
-                                    </div>
-                                    <div className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors">
-                                      <Trash2 className="w-4 h-4 text-red-500" />
-                                      <span className="text-sm text-red-500">Delete</span>
-                                    </div>
+                                    {canEditText && (
+                                      <PopoverClose asChild>
+                                        <div
+                                          className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors"
+                                          onClick={() => handleSidebarEditPostText(String(post.id), postIndex)}
+                                        >
+                                          <Edit className="w-4 h-4 text-[#6C60FF]" />
+                                          <span className="text-sm text-gray-700">Edit text</span>
+                                        </div>
+                                      </PopoverClose>
+                                    )}
+                                    {canUpdateImage && (
+                                      <PopoverClose asChild>
+                                        <div
+                                          className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 cursor-pointer rounded-md transition-colors"
+                                          onClick={() => handleSidebarUpdatePostImage(String(post.id))}
+                                        >
+                                          <ImageIcon className="w-4 h-4 text-[#6C60FF]" />
+                                          <span className="text-sm text-gray-700">Update Image</span>
+                                        </div>
+                                      </PopoverClose>
+                                    )}
+                                    {perms.canDelete && (
+                                      <PopoverClose asChild>
+                                        <div
+                                          className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
+                                          onClick={() => setSidebarPostToDelete(String(post.id))}
+                                        >
+                                          <Trash2 className="w-4 h-4 text-red-500" />
+                                          <span className="text-sm text-red-500">Delete</span>
+                                        </div>
+                                      </PopoverClose>
+                                    )}
                                   </PopoverContent>
                                 </Popover>
                               </div>
-                            )}
+                              );
+                            })()}
                             {Array.isArray(post.variants) && !activeSearchQuery ? (
                               <p
                                 className={`leading-snug transition-all duration-200 hover:text-[#6C60FF] cursor-pointer text-[#101828] ${isActive ? 'text-lg font-semibold' : 'text-base line-clamp-2 font-medium'}`}
@@ -13665,8 +13030,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               }`}>{activeSearchQuery ? highlightText(description, activeSearchQuery) : description}</p>
                             )}
                             <div className="flex items-center gap-1.5 mt-1 text-gray-400 text-sm">
-                              <Calendar className="w-4 h-4" />
-                              <span>{postDate ? new Date(postDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '-'}</span>
+                              {!isCarCampaign(apiMemoryData) && (<><Calendar className="w-4 h-4" />
+                              <span>{postDate ? new Date(postDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '-'}</span></>)}
                               <MapPin className="w-4 h-4 ml-2" />
                               <span>{(post.location || '-').length > 12 ? (post.location || '-').substring(0, 12) + '...' : (post.location || '-')}</span>
                               <MessageSquare className="w-4 h-4 ml-2" />
@@ -13674,78 +13039,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             </div>
                             <div className="relative mt-8">
                               <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                                <Popover>
-                                  <PopoverTrigger asChild>
-                                    <div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer transition-colors duration-200">
-                                      <Plus className="w-4 h-4 text-[#6C60FF]" />
-                                    </div>
-                                  </PopoverTrigger>
-                                  <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                    <div className="p-4 pb-2">
-                                      <h4 className="text-base font-semibold text-gray-900">Add Widget</h4>
-                                      <p className="text-sm text-gray-500">Choose a widget to add to your timeline</p>
-                                    </div>
-                                    <div className="max-h-[320px] overflow-y-auto">
-                                      {[
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Moment', desc: 'Add a special moment' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Call to Action', desc: 'Add a button with a link' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Upload className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label: 'Voice to Text', desc: 'Create moment captions' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'HTML', desc: 'Add custom HTML content' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label: 'Youtube', desc: 'Embed a YouTube link' },
-                                        { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Quote', desc: 'Add an inspirational quote' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Sparkles className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'AI Creator', desc: 'Generate content with AI' }, ...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label: 'DocuSign', desc: 'Send for signature' }] : []),
-                                      ].map((item) => (
-                                        <PopoverClose asChild key={item.label}>
-                                        <div
-                                          className="group/item flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer transition-colors"
-                                          onClick={() => {
-                                            if (item.label === 'Moment') {
-                                              const _afterId = post.id?.toString() || null;
-                                              insertAfterPostIdRef.current = _afterId; setInsertAfterPostId(_afterId);
-                                              setIsAddMomentModalOpen(true);
-                                            } else if (item.label === 'HTML') {
-                                              setHtmlWidgetAfterPostId(post.id?.toString());
-                                              setEditingHtmlWidgetId(null);
-                                              setIsAddHtmlModalOpen(true);
-                                            } else if (item.label === 'Youtube') {
-                                              setYoutubeWidgetAfterPostId(post.id?.toString());
-                                              setIsAddYoutubeModalOpen(true);
-                                            } else if (item.label === 'Quote') {
-                                              setQuoteWidgetAfterPostId(post.id?.toString());
-                                              setIsAddQuoteModalOpen(true);
-                                            } else if (item.label === 'AI Creator') {
-                                              setAiCreatorWidgetAfterPostId(post.id?.toString());
-                                              setIsAddAiCreatorModalOpen(true);
-                                            } else if (item.label === 'Call to Action') {
-                                              setCtaWidgetAfterPostId(post.id?.toString());
-                                              setEditingCtaWidgetId(null);
-                                              setIsAddCtaModalOpen(true);
-                                            } else if (item.label === 'Share Request a Moment') {
-                                              openAddRequestMomentCta(post.id?.toString());
-                                            } else if (item.label === 'Voice to Text') {
-                                              setVoiceToTextAfterPostId(post.id?.toString() || null);
-                                              setIsVoiceToTextOpen(true);
-                                            } else {
-                                              if (item.label === 'DocuSign') { setDocuSignPostId(post.id?.toString() || null); setShowDocuSignSendModal(true); } else { toast.info(`${item.label} widget coming soon!`); }
-                                            }
-                                          }}
-                                        >
-                                          <div className="w-10 h-10 flex-shrink-0">
-                                            {item.icon}
-                                          </div>
-                                          <div>
-                                            <p className="text-sm font-medium text-gray-900">{item.label}</p>
-                                            <p className="text-xs text-gray-500">{item.desc}</p>
-                                          </div>
-                                        </div>
-                                        </PopoverClose>
-                                      ))}
-                                    </div>
-                                  </PopoverContent>
-                                </Popover>
-                              </div>
                             </div>
                           </div>
                         </div>
+                        <div className="flex flex-col" data-testid="sidebar-slot">{/* this moment's entries in widget_order (Deepak 24 Nov 2026) */}
                         {/* HTML widget titles after this post */}
                         {widgetsAfterThisPost.map(widget => {
                           const isWidgetActive = activeHtmlWidgetId === widget.id;
@@ -13753,6 +13050,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           return (
                             <div
                               key={widget.id}
+                              style={{ order: slotRanks.get(String(widget.id)) ?? 0 }}
                               className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer"
                               onClick={() => {
                                 const el = htmlWidgetCardRefs.current[widget.id];
@@ -13787,6 +13085,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                           <Type className="w-4 h-4 text-[#6C60FF]" />
                                           <span className="text-sm text-gray-700">Edit HTML</span>
                                         </div>
+                                        {widgetMoveRows(widget.id)}
                                         <div
                                           className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                           onClick={(e) => {
@@ -13810,75 +13109,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 </div>
                                 <div className="relative mt-8">
                                   <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                                  <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                                    <Popover>
-                                      <PopoverTrigger asChild>
-                                        <div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer transition-colors duration-200">
-                                          <Plus className="w-4 h-4 text-[#6C60FF]" />
-                                        </div>
-                                      </PopoverTrigger>
-                                      <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                        <div className="p-4 pb-2">
-                                          <h4 className="text-base font-semibold text-gray-900">Add Widget</h4>
-                                          <p className="text-sm text-gray-500">Choose a widget to add to your timeline</p>
-                                        </div>
-                                        <div className="max-h-[320px] overflow-y-auto">
-                                          {[
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Moment', desc: 'Add a special moment' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Call to Action', desc: 'Add a button with a link' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Upload className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label: 'Voice to Text', desc: 'Create moment captions' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'HTML', desc: 'Add custom HTML content' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label: 'Youtube', desc: 'Embed a YouTube link' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Quote', desc: 'Add an inspirational quote' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Sparkles className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'AI Creator', desc: 'Generate content with AI' }, ...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label: 'DocuSign', desc: 'Send for signature' }] : []),
-                                          ].map((item) => (
-                                            <PopoverClose asChild key={item.label}>
-                                            <div
-                                              className="group/item flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer transition-colors"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                if (item.label === 'Moment') {
-                                                  insertAfterPostIdRef.current = widget.afterPostId || null; setInsertAfterPostId(widget.afterPostId || null);
-                                                  setIsAddMomentModalOpen(true);
-                                                } else if (item.label === 'HTML') {
-                                                  setHtmlWidgetAfterPostId(widget.afterPostId);
-                                                  setEditingHtmlWidgetId(null);
-                                                  setIsAddHtmlModalOpen(true);
-                                                } else if (item.label === 'Youtube') {
-                                                  setYoutubeWidgetAfterPostId(widget.afterPostId);
-                                                  setIsAddYoutubeModalOpen(true);
-                                                } else if (item.label === 'Quote') {
-                                                  setQuoteWidgetAfterPostId(widget.afterPostId);
-                                                  setIsAddQuoteModalOpen(true);
-                                                } else if (item.label === 'AI Creator') {
-                                                  setAiCreatorWidgetAfterPostId(widget.afterPostId);
-                                                  setIsAddAiCreatorModalOpen(true);
-                                                } else if (item.label === 'Call to Action') {
-                                                  setCtaWidgetAfterPostId(widget.afterPostId);
-                                                  setEditingCtaWidgetId(null);
-                                                  setIsAddCtaModalOpen(true);
-                                                } else if (item.label === 'Share Request a Moment') {
-                                                  openAddRequestMomentCta(widget.afterPostId);
-                                                } else if (item.label === 'Voice to Text') {
-                                                  setVoiceToTextAfterPostId(widget.afterPostId || null);
-                                                  setIsVoiceToTextOpen(true);
-                                                } else {
-                                                  if (item.label === 'DocuSign') { setDocuSignPostId(widget.afterPostId || null); setShowDocuSignSendModal(true); } else { toast.info(`${item.label} widget coming soon!`); }
-                                                }
-                                              }}
-                                            >
-                                              <div className="w-10 h-10 flex-shrink-0">
-                                                {item.icon}
-                                              </div>
-                                              <div>
-                                                <p className="text-sm font-medium text-gray-900">{item.label}</p>
-                                                <p className="text-xs text-gray-500">{item.desc}</p>
-                                              </div>
-                                            </div>
-                                            </PopoverClose>
-                                          ))}
-                                        </div>
-                                      </PopoverContent>
-                                    </Popover>
-                                  </div>
                                 </div>
                               </div>
                             </div>
@@ -13886,7 +13116,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         })}
                         {/* AI Creator widget titles after this post */}
                         {aiCreatorWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
-                          <div key={widget.id} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer" onClick={() => {
+                          <div key={widget.id} style={{ order: slotRanks.get(String(widget.id)) ?? 0 }} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer" onClick={() => {
                             const el = aiCreatorWidgetCardRefs.current[widget.id];
                             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                           }}>
@@ -13903,6 +13133,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                     </div>
                                   </PopoverTrigger>
                                   <PopoverContent side="bottom" align="end" className="w-44 p-1 rounded-lg shadow-lg border border-gray-200 bg-white" sideOffset={4}>
+                                    {widgetMoveRows(widget.id)}
                                     <div
                                       className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                       onClick={(e) => { e.stopPropagation(); deleteAiCreatorWidget(widget); }}
@@ -13929,7 +13160,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           const isYtActive = activeYoutubeWidgetId === widget.id;
                           const widgetTime = new Date(widget.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
                           return (
-                            <div key={widget.id} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer">
+                            <div key={widget.id} style={{ order: slotRanks.get(String(widget.id)) ?? 0 }} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer">
                               <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
                               <div className="absolute -left-3.5 top-0 w-7 h-7 rounded-full flex items-center justify-center transition-all bg-[#6C60FF]/10 text-[#6C60FF]">
                                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10.6665 8.66664L14.1485 10.988C14.1987 11.0214 14.257 11.0405 14.3172 11.0434C14.3775 11.0463 14.4373 11.0328 14.4905 11.0043C14.5437 10.9759 14.5881 10.9335 14.6191 10.8818C14.6501 10.8301 14.6665 10.7709 14.6665 10.7106V5.24664C14.6665 5.18799 14.6511 5.13037 14.6217 5.07961C14.5923 5.02884 14.5501 4.98672 14.4992 4.95751C14.4484 4.92829 14.3907 4.91301 14.332 4.91321C14.2734 4.91341 14.2158 4.92908 14.1652 4.95864L10.6665 6.99997" stroke="currentColor" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round"/><path d="M9.3335 4H2.66683C1.93045 4 1.3335 4.59695 1.3335 5.33333V10.6667C1.3335 11.403 1.93045 12 2.66683 12H9.3335C10.0699 12 10.6668 11.403 10.6668 10.6667V5.33333C10.6668 4.59695 10.0699 4 9.3335 4Z" stroke="currentColor" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -13956,6 +13187,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                           <Edit className="w-4 h-4 text-[#6C60FF]" />
                                           <span className="text-sm text-gray-700">Edit Video</span>
                                         </div>
+                                        {widgetMoveRows(widget.id)}
                                         <div
                                           className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                           onClick={(e) => {
@@ -13979,75 +13211,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 </div>
                                 <div className="relative mt-8">
                                   <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                                  <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                                    <Popover>
-                                      <PopoverTrigger asChild>
-                                        <div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer transition-colors duration-200">
-                                          <Plus className="w-4 h-4 text-[#6C60FF]" />
-                                        </div>
-                                      </PopoverTrigger>
-                                      <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                        <div className="p-4 pb-2">
-                                          <h4 className="text-base font-semibold text-gray-900">Add Widget</h4>
-                                          <p className="text-sm text-gray-500">Choose a widget to add to your timeline</p>
-                                        </div>
-                                        <div className="max-h-[320px] overflow-y-auto">
-                                          {[
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Moment', desc: 'Add a special moment' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Call to Action', desc: 'Add a button with a link' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Upload className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label: 'Voice to Text', desc: 'Create moment captions' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'HTML', desc: 'Add custom HTML content' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label: 'Youtube', desc: 'Embed a YouTube link' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Quote', desc: 'Add an inspirational quote' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Sparkles className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'AI Creator', desc: 'Generate content with AI' }, ...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label: 'DocuSign', desc: 'Send for signature' }] : []),
-                                          ].map((item) => (
-                                            <PopoverClose asChild key={item.label}>
-                                            <div
-                                              className="group/item flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer transition-colors"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                if (item.label === 'Moment') {
-                                                  insertAfterPostIdRef.current = widget.afterPostId || null; setInsertAfterPostId(widget.afterPostId || null);
-                                                  setIsAddMomentModalOpen(true);
-                                                } else if (item.label === 'HTML') {
-                                                  setHtmlWidgetAfterPostId(widget.afterPostId);
-                                                  setEditingHtmlWidgetId(null);
-                                                  setIsAddHtmlModalOpen(true);
-                                                } else if (item.label === 'Youtube') {
-                                                  setYoutubeWidgetAfterPostId(widget.afterPostId);
-                                                  setIsAddYoutubeModalOpen(true);
-                                                } else if (item.label === 'Quote') {
-                                                  setQuoteWidgetAfterPostId(widget.afterPostId);
-                                                  setIsAddQuoteModalOpen(true);
-                                                } else if (item.label === 'AI Creator') {
-                                                  setAiCreatorWidgetAfterPostId(widget.afterPostId);
-                                                  setIsAddAiCreatorModalOpen(true);
-                                                } else if (item.label === 'Call to Action') {
-                                                  setCtaWidgetAfterPostId(widget.afterPostId);
-                                                  setEditingCtaWidgetId(null);
-                                                  setIsAddCtaModalOpen(true);
-                                                } else if (item.label === 'Share Request a Moment') {
-                                                  openAddRequestMomentCta(widget.afterPostId);
-                                                } else if (item.label === 'Voice to Text') {
-                                                  setVoiceToTextAfterPostId(widget.afterPostId || null);
-                                                  setIsVoiceToTextOpen(true);
-                                                } else {
-                                                  if (item.label === 'DocuSign') { setDocuSignPostId(widget.afterPostId || null); setShowDocuSignSendModal(true); } else { toast.info(`${item.label} widget coming soon!`); }
-                                                }
-                                              }}
-                                            >
-                                              <div className="w-10 h-10 flex-shrink-0">
-                                                {item.icon}
-                                              </div>
-                                              <div>
-                                                <p className="text-sm font-medium text-gray-900">{item.label}</p>
-                                                <p className="text-xs text-gray-500">{item.desc}</p>
-                                              </div>
-                                            </div>
-                                            </PopoverClose>
-                                          ))}
-                                        </div>
-                                      </PopoverContent>
-                                    </Popover>
-                                  </div>
                                 </div>
                               </div>
                             </div>
@@ -14058,7 +13221,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           const isQActive = activeQuoteWidgetId === widget.id;
                           const widgetTime = new Date(widget.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
                           return (
-                            <div key={widget.id} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer">
+                            <div key={widget.id} style={{ order: slotRanks.get(String(widget.id)) ?? 0 }} className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer">
                               <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
                               <div className="absolute -left-3.5 top-0 w-7 h-7 rounded-full flex items-center justify-center transition-all bg-[#6C60FF]/10 text-[#6C60FF]">
                                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10.6668 2C10.3132 2 9.97407 2.14048 9.72402 2.39052C9.47397 2.64057 9.3335 2.97971 9.3335 3.33333V7.33333C9.3335 7.68696 9.47397 8.02609 9.72402 8.27614C9.97407 8.52619 10.3132 8.66667 10.6668 8.66667C10.8436 8.66667 11.0132 8.7369 11.1382 8.86193C11.2633 8.98695 11.3335 9.15652 11.3335 9.33333V10C11.3335 10.3536 11.193 10.6928 10.943 10.9428C10.6929 11.1929 10.3538 11.3333 10.0002 11.3333C9.82335 11.3333 9.65378 11.4036 9.52876 11.5286C9.40373 11.6536 9.3335 11.8232 9.3335 12V13.3333C9.3335 13.5101 9.40373 13.6797 9.52876 13.8047C9.65378 13.9298 9.82335 14 10.0002 14C11.061 14 12.0784 13.5786 12.8286 12.8284C13.5787 12.0783 14.0002 11.0609 14.0002 10V3.33333C14.0002 2.97971 13.8597 2.64057 13.6096 2.39052C13.3596 2.14048 13.0205 2 12.6668 2H10.6668Z" stroke="currentColor" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round"/><path d="M3.33333 2C2.97971 2 2.64057 2.14048 2.39052 2.39052C2.14048 2.64057 2 2.97971 2 3.33333V7.33333C2 7.68696 2.14048 8.02609 2.39052 8.27614C2.64057 8.52619 2.97971 8.66667 3.33333 8.66667C3.51014 8.66667 3.67971 8.7369 3.80474 8.86193C3.92976 8.98695 4 9.15652 4 9.33333V10C4 10.3536 3.85952 10.6928 3.60948 10.9428C3.35943 11.1929 3.02029 11.3333 2.66667 11.3333C2.48986 11.3333 2.32029 11.4036 2.19526 11.5286C2.07024 11.6536 2 11.8232 2 12V13.3333C2 13.5101 2.07024 13.6797 2.19526 13.8047C2.32029 13.9298 2.48986 14 2.66667 14C3.72753 14 4.74495 13.5786 5.49509 12.8284C6.24524 12.0783 6.66667 11.0609 6.66667 10V3.33333C6.66667 2.97971 6.52619 2.64057 6.27614 2.39052C6.02609 2.14048 5.68696 2 5.33333 2H3.33333Z" stroke="currentColor" strokeWidth="1.33333" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -14085,6 +13248,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                         <Edit className="w-4 h-4 text-[#6C60FF]" />
                                         <span className="text-sm text-gray-700">Edit Quote</span>
                                       </div>
+                                      {widgetMoveRows(widget.id)}
                                       <div
                                         className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                         onClick={(e) => {
@@ -14111,87 +13275,19 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 </div>
                                 <div className="relative mt-8">
                                   <div className="border-b border-dashed border-[#6C60FF]/40 group-hover/border:border-[#6C60FF]/40" />
-                                  <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 group-hover/border:opacity-100 transition-opacity duration-200 z-10">
-                                    <Popover>
-                                      <PopoverTrigger asChild>
-                                        <div className="w-7 h-7 rounded-full border border-[#6C60FF] bg-white hover:bg-[#6C60FF]/10 flex items-center justify-center cursor-pointer transition-colors duration-200">
-                                          <Plus className="w-4 h-4 text-[#6C60FF]" />
-                                        </div>
-                                      </PopoverTrigger>
-                                      <PopoverContent side="right" align="center" className="w-80 p-0 rounded-xl shadow-lg border border-gray-200 bg-white" sideOffset={8}>
-                                        <div className="p-4 pb-2">
-                                          <h4 className="text-base font-semibold text-gray-900">Add Widget</h4>
-                                          <p className="text-sm text-gray-500">Choose a widget to add to your timeline</p>
-                                        </div>
-                                        <div className="max-h-[320px] overflow-y-auto">
-                                          {[
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F0FDFA" fillOpacity="0.4"/><circle cx="17.5" cy="17.5" r="6.5" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="17.5 13.5 17.5 17.5 20.5 19" stroke="#009689" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Moment', desc: 'Add a special moment' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Pointer className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Call to Action', desc: 'Add a button with a link' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Upload className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'Share Request a Moment', desc: 'Allow photos and caption contributions' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><rect x="14" y="10" width="7" height="10" rx="3.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M11 20.5C11 23.538 13.91 26 17.5 26C21.09 26 24 23.538 24 20.5" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><line x1="17.5" y1="26" x2="17.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/><line x1="14.5" y1="29" x2="20.5" y2="29" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round"/></svg>, label: 'Voice to Text', desc: 'Create moment captions' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#6C60FF" fillOpacity="0.1"/><polyline points="21 22 25 17.5 21 13" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><polyline points="14 13 10 17.5 14 22" stroke="#6C60FF" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'HTML', desc: 'Add custom HTML content' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#FF4444" fillOpacity="0.1"/><path d="M22.5 13H12.5C11.67 13 11 13.67 11 14.5V20.5C11 21.33 11.67 22 12.5 22H22.5C23.33 22 24 21.33 24 20.5V14.5C24 13.67 23.33 13 22.5 13Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 19.5V15.5L20 17.5L16 19.5Z" stroke="#FF4444" strokeWidth="1.45808" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg>, label: 'Youtube', desc: 'Embed a YouTube link' },
-                                            { icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#F59E0B" fillOpacity="0.1"/><path d="M19.5 12C19.15 12 18.82 12.14 18.57 12.39C18.32 12.64 18.17 12.98 18.17 13.33V17.33C18.17 17.68 18.32 18.02 18.57 18.27C18.82 18.52 19.15 18.67 19.5 18.67C19.68 18.67 19.85 18.74 19.97 18.86C20.1 18.99 20.17 19.16 20.17 19.33V20C20.17 20.35 20.02 20.69 19.77 20.94C19.52 21.19 19.19 21.33 18.83 21.33C18.65 21.33 18.49 21.4 18.36 21.53C18.24 21.65 18.17 21.82 18.17 22V23.33C18.17 23.51 18.24 23.68 18.36 23.8C18.49 23.93 18.65 24 18.83 24C19.89 24 20.91 23.58 21.66 22.83C22.41 22.08 22.83 21.06 22.83 20V13.33C22.83 12.98 22.69 12.64 22.44 12.39C22.19 12.14 21.85 12 21.5 12H19.5Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/><path d="M13.17 12C12.81 12 12.47 12.14 12.22 12.39C11.97 12.64 11.83 12.98 11.83 13.33V17.33C11.83 17.68 11.97 18.02 12.22 18.27C12.47 18.52 12.81 18.67 13.17 18.67C13.34 18.67 13.51 18.74 13.64 18.86C13.76 18.99 13.83 19.16 13.83 19.33V20C13.83 20.35 13.69 20.69 13.44 20.94C13.19 21.19 12.85 21.33 12.5 21.33C12.32 21.33 12.16 21.4 12.03 21.53C11.9 21.65 11.83 21.82 11.83 22V23.33C11.83 23.51 11.9 23.68 12.03 23.8C12.16 23.93 12.32 24 12.5 24C13.56 24 14.58 23.58 15.33 22.83C16.08 22.08 16.5 21.06 16.5 20V13.33C16.5 12.98 16.36 12.64 16.11 12.39C15.86 12.14 15.52 12 15.17 12H13.17Z" stroke="#F59E0B" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>, label: 'Quote', desc: 'Add an inspirational quote' }, { icon: <div className="w-full h-full rounded-[8px] bg-[#6C60FF]/10 flex items-center justify-center"><Sparkles className="w-5 h-5 text-[#6C60FF]" /></div>, label: 'AI Creator', desc: 'Generate content with AI' }, ...(docuSignConnected ? [{ icon: <svg width="32" height="32" viewBox="0 0 35 35" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8.75C0 3.91751 3.91751 0 8.75 0H26.2439C31.0764 0 34.9939 3.91751 34.9939 8.75V26.2439C34.9939 31.0764 31.0764 34.9939 26.2439 34.9939H8.75C3.91751 34.9939 0 31.0764 0 26.2439V8.75Z" fill="#1464A5" fillOpacity="0.1"/><rect x="12" y="10" width="11" height="14" rx="1.5" stroke="#1464A5" strokeWidth="1.45808"/><line x1="14.5" y1="14" x2="20.5" y2="14" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/><line x1="14.5" y1="17" x2="18.5" y2="17" stroke="#1464A5" strokeWidth="1.3" strokeLinecap="round"/></svg>, label: 'DocuSign', desc: 'Send for signature' }] : []),
-                                          ].map((item) => (
-                                            <PopoverClose asChild key={item.label}>
-                                            <div
-                                              className="group/item flex items-center gap-4 px-5 py-4 hover:bg-gray-50 cursor-pointer transition-colors"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                if (item.label === 'Moment') {
-                                                  insertAfterPostIdRef.current = widget.afterPostId || null; setInsertAfterPostId(widget.afterPostId || null);
-                                                  setIsAddMomentModalOpen(true);
-                                                } else if (item.label === 'HTML') {
-                                                  setHtmlWidgetAfterPostId(widget.afterPostId);
-                                                  setEditingHtmlWidgetId(null);
-                                                  setIsAddHtmlModalOpen(true);
-                                                } else if (item.label === 'Youtube') {
-                                                  setYoutubeWidgetAfterPostId(widget.afterPostId);
-                                                  setIsAddYoutubeModalOpen(true);
-                                                } else if (item.label === 'Quote') {
-                                                  setQuoteWidgetAfterPostId(widget.afterPostId);
-                                                  setIsAddQuoteModalOpen(true);
-                                                } else if (item.label === 'AI Creator') {
-                                                  setAiCreatorWidgetAfterPostId(widget.afterPostId);
-                                                  setIsAddAiCreatorModalOpen(true);
-                                                } else if (item.label === 'Call to Action') {
-                                                  setCtaWidgetAfterPostId(widget.afterPostId);
-                                                  setEditingCtaWidgetId(null);
-                                                  setIsAddCtaModalOpen(true);
-                                                } else if (item.label === 'Share Request a Moment') {
-                                                  openAddRequestMomentCta(widget.afterPostId);
-                                                } else if (item.label === 'Voice to Text') {
-                                                  setVoiceToTextAfterPostId(widget.afterPostId || null);
-                                                  setIsVoiceToTextOpen(true);
-                                                } else {
-                                                  if (item.label === 'DocuSign') { setDocuSignPostId(widget.afterPostId || null); setShowDocuSignSendModal(true); } else { toast.info(`${item.label} widget coming soon!`); }
-                                                }
-                                              }}
-                                            >
-                                              <div className="w-10 h-10 flex-shrink-0">
-                                                {item.icon}
-                                              </div>
-                                              <div>
-                                                <p className="text-sm font-medium text-gray-900">{item.label}</p>
-                                                <p className="text-xs text-gray-500">{item.desc}</p>
-                                              </div>
-                                            </div>
-                                            </PopoverClose>
-                                          ))}
-                                        </div>
-                                      </PopoverContent>
-                                    </Popover>
-                                  </div>
                                 </div>
                               </div>
                             </div>
                           );
                         })}
                         {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom).map(widget => renderCtaSidebarEntry(widget))}
+                        </div>
                         </React.Fragment>
                       );
                       }
                     })}
                     {/* Pinned "Share Request a Moment" buttons — always after the last item */}
-                    {ctaWidgets.filter(w => w.pinToBottom).map(widget => renderCtaSidebarEntry(widget))}
+                    {ctaWidgets.filter(isPinnedCta).map(widget => renderCtaSidebarEntry(widget))}
 
                     {/* E-Business Card - desktop only */}
                     {!!apiMemoryData?.user?.is_business && (
@@ -14220,8 +13316,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             )}
                           </div>
                           {apiMemoryData?.user?.website && (
-                            <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-xs text-[#6C60FF] hover:underline mb-3">
-                              {apiMemoryData.user.website}
+                            <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-sm text-[#6C60FF] hover:underline mb-3">
+                              {displayWebsite(apiMemoryData.user.website)}
                             </a>
                           )}
                           <div className="flex items-center gap-3 mt-2 mb-3">
@@ -14245,13 +13341,15 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 </div>
 
                 {/* CENTER PANEL - Header Image + Scrollable Memory Cards */}
-                <div className="w-[394px] flex-shrink-0 flex flex-col overflow-hidden bg-[#F8F8FA]">
+                <div className={`${productPhotosHidden ? 'hidden' : 'flex'} flex-[0_1_394px] min-w-[300px] flex-col overflow-hidden bg-[#F8F8FA]`}>
                   <div className="flex-1 overflow-y-auto" ref={rightScrollContainerRef}>
                     <div className="relative">
                       {/* Header Image/Video */}
                       <div ref={headerImageRef} className="relative rounded-2xl overflow-hidden" style={{ height: 'min(600px, calc(100vh - 14rem))' }}>
                         {(() => {
-                          const coverImageSrc = apiMemoryData?.last_update_img || (viewType === 'property' ? currentProperty?.image : null) || apiMemoryData?.user?.profile_image;
+                          // No chosen cover → the brand (property image in the property view, else the owner's avatar). utils/campaignCover.ts
+                        const ownerCover = campaignCover({ chosen: apiMemoryData?.last_update_img, brand: (viewType === 'property' ? currentProperty?.image : null) || apiMemoryData?.user?.profile_image, ownerAvatar: apiMemoryData?.user?.profile_image });
+                        const coverImageSrc = ownerCover.src;
                           const profileColor = apiMemoryData?.user?.profile_color
                             ? (apiMemoryData.user.profile_color.startsWith('#') ? apiMemoryData.user.profile_color : `#${apiMemoryData.user.profile_color}`)
                             : categoryColorHex || '#6C60FF';
@@ -14302,10 +13400,12 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 </button>
                               </div>
                             ) : (
-                              <ImageWithFallback
+                              <CampaignCover
                                 src={coverImageSrc}
                                 alt={uiMemory.title}
-                                className="w-full h-full object-cover"
+                                isFallback={ownerCover.isBrand}
+                                color={profileColor}
+                                className="w-full h-full"
                                 fallback={
                                   <div className="w-full h-full flex items-center justify-center" style={{ backgroundColor: profileColor }}>
                                     <span className="text-white font-bold text-6xl uppercase">
@@ -14362,8 +13462,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         )}
                       </div>
 
-                      {/* Edit Introduction Button - Outside overflow-hidden so popover isn't clipped */}
-                      {!isSuggestedCategory && (
+                      {/* Edit Introduction Button - Outside overflow-hidden so popover isn't clipped (none on read-only inventory;
+                          a product page's owner has it when the product's photos can change: Chris 20 Nov 2026, point 16) */}
+                      {!isSuggestedCategory && (!isInventoryDetail || productControls.coverEditable) && (
                         <div className="absolute top-0 left-0 right-0 p-4 z-10">
                           <div className="flex items-start justify-end">
                             <Popover open={isCenterCoverPhotoMenuOpen} onOpenChange={setIsCenterCoverPhotoMenuOpen}>
@@ -14371,6 +13472,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 <Button
                                   variant="outline"
                                   size="sm"
+                                  data-testid="desktop-edit-cover"
                                   className="bg-black/30 backdrop-blur-sm border-white/30 text-white hover:bg-black/40 hover:text-white shadow-lg text-xs lg:text-sm"
                                 >
                                   <ImageIcon className="w-3 h-3 lg:w-4 lg:h-4 mr-1 lg:mr-2" />
@@ -14406,7 +13508,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                       <p className="text-xs text-gray-500">Choose from uploaded media</p>
                                     </div>
                                   </button>
-                                  <button
+                                  {!isProductPage && <button
                                     onClick={() => {
                                       setIsCenterCoverPhotoMenuOpen(false);
                                       setYoutubeUrlInput('');
@@ -14419,7 +13521,19 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                       <p className="text-sm font-medium text-gray-900 text-left">YouTube Video</p>
                                       <p className="text-xs text-gray-500">Paste a YouTube video URL</p>
                                     </div>
-                                  </button>
+                                  </button>}
+                                  {/* Remove cover (Chris 20 Nov 2026, I10) */}
+                                  {removeCoverShown && <button
+                                    data-testid="desktop-remove-cover"
+                                    onClick={() => { setIsCenterCoverPhotoMenuOpen(false); setShowRemoveCoverConfirm(true); }}
+                                    className="flex items-center gap-3 px-3 py-3 text-gray-700 hover:bg-red-50 rounded-lg transition-colors"
+                                  >
+                                    <Trash2 className="w-5 h-5 text-red-500" />
+                                    <div>
+                                      <p className="text-sm font-medium text-red-600 text-left">Remove cover</p>
+                                      <p className="text-xs text-gray-500">{isProductPage ? 'Show your logo; keep the photo' : 'Show the default cover'}</p>
+                                    </div>
+                                  </button>}
                                 </div>
                               </PopoverContent>
                             </Popover>
@@ -14434,12 +13548,15 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           <div className="text-lg">
                             <span className="font-semibold text-white">Timeline</span>
                             <span className="mx-2 text-white">•</span>
-                            <span className="text-white">{totalMomentsCount} moments</span>
+                            <span className="text-white">{totalMomentsCount}</span>
                           </div>
                         </div>
+                        {/* "+" at the top (Chris, 9 Nov 2026, point 5 — moved here from the left list's Introduction) */}
+                        {renderCardAddWidgetPlus(null, undefined, { atStart: true })}
 
                         {/* HTML widgets added from intro + */}
-                        {htmlWidgets.filter(w => w.afterPostId === null).map(widget => (
+                        <div className="flex flex-col gap-6 empty:hidden" data-testid="timeline-slot">{/* the top slot: widgets in widget_order, a "+" after each (Chris, 12 Nov 2026) */}
+                        {htmlWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                           <div
                             key={widget.id}
                             ref={(el) => { htmlWidgetCardRefs.current[widget.id] = el; }}
@@ -14450,10 +13567,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           >
                             <div className="[&_h1]:text-2xl [&_h1]:font-bold [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-semibold [&_h4]:text-base [&_h4]:font-semibold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold [&_em]:italic [&_blockquote]:border-l-4 [&_blockquote]:border-gray-300 [&_blockquote]:pl-4 [&_blockquote]:italic" dangerouslySetInnerHTML={{ __html: widget.content }} />
                           </div>
-                        ))}
+                        ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
 
                         {/* YouTube widgets added from intro + */}
-                        {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => (
+                        {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                           <div
                             key={widget.id}
                             ref={(el) => { youtubeWidgetCardRefs.current[widget.id] = el; }}
@@ -14471,10 +13588,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               className="rounded-lg"
                             />
                           </div>
-                        ))}
+                        ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
 
                         {/* Quote widgets added from intro + */}
-                        {quoteWidgets.filter(w => w.afterPostId === null).map(widget => (
+                        {quoteWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                           <div
                             key={widget.id}
                             ref={(el) => { quoteWidgetCardRefs.current[widget.id] = el; }}
@@ -14488,12 +13605,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             {widget.author && <p className="text-sm text-gray-500 text-center mt-3">{"\u2014"} {widget.author}</p>}
                             <svg width="24" height="24" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" className="absolute bottom-4 right-4 text-[#6C60FF]/30 rotate-180"><path d="M10.6668 2C10.3132 2 9.97407 2.14048 9.72402 2.39052C9.47397 2.64057 9.3335 2.97971 9.3335 3.33333V7.33333C9.3335 7.68696 9.47397 8.02609 9.72402 8.27614C9.97407 8.52619 10.3132 8.66667 10.6668 8.66667C10.8436 8.66667 11.0132 8.7369 11.1382 8.86193C11.2633 8.98695 11.3335 9.15652 11.3335 9.33333V10C11.3335 10.3536 11.193 10.6928 10.943 10.9428C10.6929 11.1929 10.3538 11.3333 10.0002 11.3333C9.82335 11.3333 9.65378 11.4036 9.52876 11.5286C9.40373 11.6536 9.3335 11.8232 9.3335 12V13.3333C9.3335 13.5101 9.40373 13.6797 9.52876 13.8047C9.65378 13.9298 9.82335 14 10.0002 14C11.061 14 12.0784 13.5786 12.8286 12.8284C13.5787 12.0783 14.0002 11.0609 14.0002 10V3.33333C14.0002 2.97971 13.8597 2.64057 13.6096 2.39052C13.3596 2.14048 13.0205 2 12.6668 2H10.6668Z" fill="currentColor"/><path d="M3.33333 2C2.97971 2 2.64057 2.14048 2.39052 2.39052C2.14048 2.64057 2 2.97971 2 3.33333V7.33333C2 7.68696 2.14048 8.02609 2.39052 8.27614C2.64057 8.52619 2.97971 8.66667 3.33333 8.66667C3.51014 8.66667 3.67971 8.7369 3.80474 8.86193C3.92976 8.98695 4 9.15652 4 9.33333V10C4 10.3536 3.85952 10.6928 3.60948 10.9428C3.35943 11.1929 3.02029 11.3333 2.66667 11.3333C2.48986 11.3333 2.32029 11.4036 2.19526 11.5286C2.07024 11.6536 2 11.8232 2 12V13.3333C2 13.5101 2.07024 13.6797 2.19526 13.8047C2.32029 13.9298 2.48986 14 2.66667 14C3.72753 14 4.74495 13.5786 5.49509 12.8284C6.24524 12.0783 6.66667 11.0609 6.66667 10V3.33333C6.66667 2.97971 6.52619 2.64057 6.27614 2.39052C6.02609 2.14048 5.68696 2 5.33333 2H3.33333Z" fill="currentColor"/></svg>
                           </div>
-                        ))}
-                        {renderProductWidgets(null)}
-                        {renderAiCreatorWidgets(null)}
-                        {ctaWidgets.filter(w => w.afterPostId === null && !w.pinToBottom).map(widget => (
+                        ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
+                        {renderProductWidgets(null, (w) => renderCardAddWidgetPlus(w.afterPostId, undefined, { afterWidgetId: w.id }), undefined, true)}
+                        {renderAiCreatorWidgets(null, (w) => renderCardAddWidgetPlus(w.afterPostId, undefined, { afterWidgetId: w.id }))}
+                        {ctaWidgets.filter(w => w.afterPostId === null && isTimelineCta(w)).map(widget => slotItem(widget, (
                           <CTAWidgetCard key={widget.id} widget={widget} memoryId={memoryId} cardRef={(el) => { ctaWidgetCardRefs.current[widget.id] = el; }} isActive={activeCtaWidgetId === widget.id} />
-                        ))}
+                        ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
+                        </div>
 
                         {isLoadingMemory ? (
                           <div className="text-center py-12 bg-white rounded-xl">
@@ -14575,6 +13693,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               const postIndex = sortedTimelinePosts.findIndex((p: any) => String(p.id) === item.id);
                               if (postIndex === -1) return null;
                               const post = sortedTimelinePosts[postIndex];
+                              const plusAfterPostId = addSlotAfter(item); // the "+" under this card (Chris, 9 Nov 2026, point 5)
 
                               const memoryOwnerId = apiMemoryData?.user_id?.toString()
                                 || apiMemoryData?.user?.id?.toString()
@@ -14607,7 +13726,6 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 is_featured: p.is_featured || 0
                               }));
 
-                              const widgetsAfterThis = htmlWidgets.filter(w => w.afterPostId === post.id?.toString());
 
                               return (
                                 <React.Fragment key={post.id}>
@@ -14627,6 +13745,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                     ) : (
                                     <PostCard
                                       post={post}
+                                      cardButton={renderProductCardButton(post.id?.toString(), { anchor: true })}
                                       variant="card"
                                       onContentUpdate={handlePostContentUpdate}
                                       onImageClick={handleTimelineImageView}
@@ -14637,15 +13756,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                       subImageCount={subImageCount}
                                       subImages={postSubImages}
                                       memoryTitle={apiMemoryData?.title}
-                                      memoryThumbnail={apiMemoryData?.last_update_img}
-                                      memoryCreatedDate={apiMemoryData?.created_at}
+                                      memoryThumbnail={campaignPickerCover || undefined}
+                                      memoryCreatedDate={campaignPickerDate}
+                                      memoryDateLabel={campaignPickerDateLabel}
                                       memoryImages={memoryImagesWithSubImages}
                                       memoryPublished={apiMemoryData?.published}
                                       memoryId={memoryId}
+                                      carSpec={apiMemoryData?.spec_summary}
+                                      editCaptionRequest={sidebarEditCaptionRequest?.postId === String(post.id) ? sidebarEditCaptionRequest.nonce : undefined}
                                       searchHighlight={activeSearchQuery || undefined}
                                       storyTags={allStoryTags}
                                       onInsufficientCredits={(available) => { setAiScanAvailableCredits(available); setShowAiScanCreditsModal(true); }}
-                                      docusignDocument={apiMemoryData?.docusign_documents?.[post.id?.toString()]}
+                                      docusignDocument={DOCUSIGN_ENABLED ? apiMemoryData?.docusign_documents?.[post.id?.toString()] : undefined}
                                       onMoveUp={combinedIndex > 0 ? () => handleMoveTimelineItem(String(post.id), 'post', 'up') : undefined}
                                       onMoveDown={combinedIndex < totalItems - 1 ? () => handleMoveTimelineItem(String(post.id), 'post', 'down') : undefined}
                                       onRefresh={async () => {
@@ -14658,7 +13780,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                   </div>
                                   {/* DocuSign PDF Card */}
                                   {(() => {
-                                    const doc = apiMemoryData?.docusign_documents?.[post.id?.toString()];
+                                    const doc = DOCUSIGN_ENABLED ? apiMemoryData?.docusign_documents?.[post.id?.toString()] : undefined; // hidden while FEATURES.docusign is off
                                     if (!doc) return null;
                                     const authorName = apiMemoryData?.user?.name || 'Unknown';
                                     const authorAvatar = apiMemoryData?.user?.profile_image;
@@ -14700,7 +13822,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                   })()}
 
                                   {/* HTML widgets inserted after this post card */}
-                                  {widgetsAfterThis.map(widget => (
+                                  {/* "+" right under every moment card (first in its slot), and after each of its widgets (Chris, 9 + 12 Nov 2026) */}
+                                  {plusAfterPostId !== undefined && renderCardAddWidgetPlus(plusAfterPostId, undefined, { atStart: true })}
+                                  <div className="flex flex-col gap-6 empty:hidden" data-testid="timeline-slot">
+                                  {htmlWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                                     <div
                                       key={widget.id}
                                       ref={(el) => { htmlWidgetCardRefs.current[widget.id] = el; }}
@@ -14711,9 +13836,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                     >
                                       <div className="[&_h1]:text-2xl [&_h1]:font-bold [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-semibold [&_h4]:text-base [&_h4]:font-semibold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold [&_em]:italic [&_blockquote]:border-l-4 [&_blockquote]:border-gray-300 [&_blockquote]:pl-4 [&_blockquote]:italic" dangerouslySetInnerHTML={{ __html: widget.content }} />
                                     </div>
-                                  ))}
+                                  ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
                                   {/* YouTube widgets inserted after this post card */}
-                                  {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                                  {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                                     <div
                                       key={widget.id}
                                       ref={(el) => { youtubeWidgetCardRefs.current[widget.id] = el; }}
@@ -14731,9 +13856,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                         className="rounded-lg"
                                       />
                                     </div>
-                                  ))}
+                                  ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
                                   {/* Quote widgets inserted after this post card */}
-                                  {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                                  {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                                     <div
                                       key={widget.id}
                                       ref={(el) => { quoteWidgetCardRefs.current[widget.id] = el; }}
@@ -14747,14 +13872,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                       {widget.author && <p className="text-sm text-gray-500 text-center mt-3">{"—"} {widget.author}</p>}
                                       <svg width="24" height="24" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" className="absolute bottom-4 right-4 text-[#6C60FF]/30 rotate-180"><path d="M10.6668 2C10.3132 2 9.97407 2.14048 9.72402 2.39052C9.47397 2.64057 9.3335 2.97971 9.3335 3.33333V7.33333C9.3335 7.68696 9.47407 8.02609 9.72402 8.27614C9.97407 8.52619 10.3132 8.66667 10.6668 8.66667C10.8436 8.66667 11.0132 8.7369 11.1382 8.86193C11.2633 8.98695 11.3335 9.15652 11.3335 9.33333V10C11.3335 10.3536 11.193 10.6928 10.943 10.9428C10.6929 11.1929 10.3538 11.3333 10.0002 11.3333C9.82335 11.3333 9.65378 11.4036 9.52876 11.5286C9.40373 11.6536 9.3335 11.8232 9.3335 12V13.3333C9.3335 13.5101 9.40373 13.6797 9.52876 13.8047C9.65378 13.9298 9.82335 14 10.0002 14C11.061 14 12.0784 13.5786 12.8286 12.8284C13.5787 12.0783 14.0002 11.0609 14.0002 10V3.33333C14.0002 2.97971 13.8597 2.64057 13.6096 2.39052C13.3596 2.14048 13.0205 2 12.6668 2H10.6668Z" fill="currentColor"/><path d="M3.33333 2C2.97971 2 2.64057 2.14048 2.39052 2.39052C2.14048 2.64057 2 2.97971 2 3.33333V7.33333C2 7.68696 2.14048 8.02609 2.39052 8.27614C2.64057 8.52619 2.97971 8.66667 3.33333 8.66667C3.51014 8.66667 3.67971 8.7369 3.80474 8.86193C3.92976 8.98695 4 9.15652 4 9.33333V10C4 10.3536 3.85952 10.6928 3.60948 10.9428C3.35943 11.1929 3.02029 11.3333 2.66667 11.3333C2.48986 11.3333 2.32029 11.4036 2.19526 11.5286C2.07024 11.6536 2 11.8232 2 12V13.3333C2 13.5101 2.07024 13.6797 2.19526 13.8047C2.32029 13.9298 2.48986 14 2.66667 14C3.72753 14 4.74495 13.5786 5.49509 12.8284C6.24524 12.0783 6.66667 11.0609 6.66667 10V3.33333C6.66667 2.97971 6.52619 2.64057 6.27614 2.39052C6.02609 2.14048 5.68696 2 5.33333 2H3.33333Z" fill="currentColor"/></svg>
                                     </div>
-                                  ))}
-                                  {renderProductWidgets(post.id?.toString())}
-                                  {renderAiCreatorWidgets(post.id?.toString())}
-                                  {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom).map(widget => (
+                                  ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
+                                  {renderProductWidgets(post.id?.toString(), (w) => renderCardAddWidgetPlus(w.afterPostId, undefined, { afterWidgetId: w.id }), undefined, true)}
+                                  {renderAiCreatorWidgets(post.id?.toString(), (w) => renderCardAddWidgetPlus(w.afterPostId, undefined, { afterWidgetId: w.id }))}
+                                  {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom && !isCardCta(w)).map(widget => slotItem(widget, (
                                     <CTAWidgetCard key={widget.id} widget={widget} memoryId={memoryId} cardRef={(el) => { ctaWidgetCardRefs.current[widget.id] = el; }} isActive={activeCtaWidgetId === widget.id} />
-                                  ))}
-                                  {/* Plus Divider after each card - mobile only, not after last */}
-                                  {combinedIndex < totalItems - 1 && renderPlusDivider(`detail-${postIndex}`, post.id?.toString())}
+                                  ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
+                                  </div>
                                 </React.Fragment>
                               );
                             }
@@ -14764,6 +13888,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             <Activity className="w-12 h-12 text-gray-400 mx-auto mb-4" />
                             <h3 className="text-lg font-medium text-gray-900 mb-2">No moments yet</h3>
                             <p className="text-gray-500 mb-4">Start capturing campaigns by adding your first moment.</p>
+                            {!isInventoryDetail && (
                             <Button
                               onClick={() => setIsAddMomentModalOpen(true)}
                               className="bg-[#6C60FF] hover:bg-[#5A52E6] text-white"
@@ -14772,10 +13897,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               <ImageIcon className="w-4 h-4 mr-2" />
                               Add First Moment
                             </Button>
+                            )}
                           </div>
                         )}
                         {/* Pinned "Share Request a Moment" buttons — always after the last item */}
-                        {ctaWidgets.filter(w => w.pinToBottom).map(widget => (
+                        {ctaWidgets.filter(isPinnedCta).map(widget => (
                           <CTAWidgetCard key={widget.id} widget={widget} memoryId={memoryId} cardRef={(el) => { ctaWidgetCardRefs.current[widget.id] = el; }} isActive={activeCtaWidgetId === widget.id} />
                         ))}
 
@@ -14788,7 +13914,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               </div>
 
               {/* Media Section - Hidden on desktop (shown in sidebar) */}
-              <div className="hidden md:block lg:hidden pb-0 md:pb-6 px-2 md:px-0">
+              <div className={`hidden ${productPhotosHidden ? '' : 'md:block'} lg:hidden pb-0 md:pb-6 px-2 md:px-0`}>
                 {/* Bulk Actions - Moved outside Card for sticky to work */}
                 {selectedItems.length > 0 && !isSuggestedCategory && (
                   <div className="sticky top-20 z-50 mb-4">
@@ -14806,89 +13932,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 )}
                 <Card className="border-0 shadow-sm">
                   <CardHeader className="pb-3 md:pb-4 px-3 md:px-6">
-                    <div className="md:flex items-center justify-between">
+                    <div className="md:flex md:flex-wrap items-center justify-between gap-x-3">
                       <CardTitle className="flex items-center gap-2 text-base md:text-lg my-2">
                         <ImageIcon className="w-4 h-4 md:w-5 md:h-5 text-[#6C60FF]" />
-                        <span className="text-sm md:text-base">Media ({filteredAndSortedMediaItems.length} photos)</span>
+                        <span className="text-sm md:text-base whitespace-nowrap">Media ({filteredAndSortedMediaItems.length} photos)</span>
                       </CardTitle>
-                      <div className="flex items-center gap-3">
-                        {/* AI Memory Wizard Button - Hide for Suggested category */}
-                        {!isSuggestedCategory && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId}
-                            onClick={async () => {
-                            // Check if another memory is being processed
-                            if (aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId) {
-                              toast.info('Please wait for the current AI analysis to complete before starting a new one.');
-                              return;
-                            }
-
-                            // Check if we have enough photos (minimum 3)
-                            const photoCount = filteredAndSortedMediaItems.length;
-                            if (photoCount < 3) {
-                              const remaining = 3 - photoCount;
-                              toast.error(`Please upload ${remaining} more photo${remaining > 1 ? 's' : ''} to use AI Campaign Wizard (minimum 3 photos required)`);
-                              return;
-                            }
-
-                            // Check credits before showing modal
-                            try {
-                              const creditCheck = await aiCreditsAPI.checkSufficientCredits('ai_memory_wizard', 2);
-                              console.log('AI Memory Wizard credit check response:', creditCheck);
-
-                              if (creditCheck && creditCheck.has_sufficient_credits) {
-                                // Show results modal with static options
-                                setIsAIResultsModalOpen(true);
-                              } else {
-                                // Show insufficient credits modal
-                                setInsufficientCreditsData(creditCheck);
-                                setPurchaseOptions(creditCheck?.purchase_options);
-                                setIsPurchaseModalOpen(true);
-                              }
-                            } catch (error) {
-                              console.error('Error checking credits:', error);
-                              toast.error('Failed to check credits. Please try again.');
-                            }
-                          }}
-                          className="hidden lg:flex h-9 px-3 relative overflow-hidden items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
-                          style={
-                            aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId
-                              ? {
-                                  background: '#f3f4f6',
-                                  border: '1px solid #e5e7eb'
-                                }
-                              : {
-                                  background: 'linear-gradient(white, white) padding-box, linear-gradient(to right, #6C60FF, #EC4899) border-box',
-                                  border: '1px solid transparent'
-                                }
-                          }
-                        >
-                          <Sparkles
-                            className="w-4 h-4 mr-2 flex-shrink-0"
-                            style={{
-                              color: aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId ? '#9ca3af' : '#6C60FF'
-                            }}
-                          />
-                          <span style={
-                            aiProcessingData?.status === 'processing' && aiProcessingData?.memoryId !== memoryId
-                              ? {
-                                  color: '#9ca3af',
-                                  display: 'inline-block'
-                                }
-                              : {
-                                  background: 'linear-gradient(to right, #6C60FF, #EC4899)',
-                                  WebkitBackgroundClip: 'text',
-                                  WebkitTextFillColor: 'transparent',
-                                  backgroundClip: 'text',
-                                  display: 'inline-block'
-                                }
-                          }>
-                            AI Campaign Wizard
-                          </span>
-                        </Button>
-                        )}
+                      <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+                        {/* Alvin AI / AI Campaign Wizard (tablet media section; desktop shows it in the media sidebar) */}
+                        {!isSuggestedCategory && !isInventoryDetail && renderCampaignAIButton('flex h-9')}
 
                         {/* Simple Filter Bar */}
                         <div className="flex items-center gap-2">
@@ -14897,6 +13948,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
+                              <SelectItem value="order">Order</SelectItem>
                               <SelectItem value="date">Date</SelectItem>
                               <SelectItem value="name">Name</SelectItem>
                               <SelectItem value="size">Size</SelectItem>
@@ -14916,7 +13968,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             }
                           </Button>
 
-                          {!isSuggestedCategory && (
+                          {!isSuggestedCategory && !isInventoryDetail && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -14947,15 +13999,17 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               key={item.id}
                               item={item}
                               isSelected={selectedItems.includes(item.id)}
-                              onToggleSelect={isSuggestedCategory ? undefined : () => handleMediaItemToggle(item.id)}
+                              // Catalogue-product photos aren't memory images: no select (batch actions), edit or delete.
+                              onToggleSelect={isSuggestedCategory || isCatalogItemDetail || mediaItemLocked(item.id) ? undefined : () => handleMediaItemToggle(item.id)}
                               onView={() => handleMediaItemView(item)}
                               onViewImage={(src, alt, title, subtitle, imageId) => handleImageView(src, alt, title, subtitle, imageId)}
-                              onUpdateItem={isSuggestedCategory ? undefined : handleUpdateItem}
-                              onDeleteItem={isSuggestedCategory ? undefined : () => handleDeleteItem(item.id)}
+                              onUpdateItem={isSuggestedCategory || isCatalogItemDetail || mediaItemLocked(item.id) ? undefined : handleUpdateItem}
+                              onDeleteItem={isSuggestedCategory || isCatalogItemDetail || mediaItemLocked(item.id) ? undefined : () => handleDeleteItem(item.id, isCarPhotoId(item.id))}
                               memoryOwnerId={memoryOwnerId}
                               memoryTitle={apiMemoryData?.title}
-                              memoryThumbnail={apiMemoryData?.last_update_img}
-                              memoryCreatedDate={apiMemoryData?.created_at}
+                              memoryThumbnail={campaignPickerCover || undefined}
+                              memoryCreatedDate={campaignPickerDate}
+                              memoryDateLabel={campaignPickerDateLabel}
                               memoryImages={memoryImagesWithSubImages}
                               index={idx + 1}
                               isHidden={hiddenImageUrls.has(item.image) || hiddenImageUrls.has(item.thumbnail)}
@@ -14970,6 +14024,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         <p className="text-gray-600 mb-6">
                           Start capturing campaigns by adding your first photo to this campaign.
                         </p>
+                        {!isInventoryDetail && (
                         <Button 
                           className="bg-[#6C60FF] hover:bg-[#5A52E6] text-white disabled:opacity-50 disabled:cursor-not-allowed"
                           onClick={() => setIsAddMomentModalOpen(true)}
@@ -14978,6 +14033,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           <ImageIcon className="w-4 h-4 mr-2" />
                           Add Photos
                         </Button>
+                        )}
                       </div>
                     )}
                   </CardContent>
@@ -14997,7 +14053,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       {apiMemoryData?.user?.email && <a href={`mailto:${apiMemoryData.user.email}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Mail className="w-3 h-3" />{apiMemoryData.user.email}</a>}
                       {apiMemoryData?.user?.phone_number && <a href={`tel:${apiMemoryData.user.phone_number}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Phone className="w-3 h-3" />{apiMemoryData.user.phone_number}</a>}
                     </div>
-                    {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-xs text-[#6C60FF] hover:underline mb-3">{apiMemoryData.user.website}</a>}
+                    {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-sm text-[#6C60FF] hover:underline mb-3">{displayWebsite(apiMemoryData.user.website)}</a>}
                     <div className="flex items-center gap-3 mt-2 mb-3">
                       {[
                         { url: apiMemoryData?.user?.instagram_url, src: '/social-instagram.png', alt: 'Instagram' },
@@ -15015,8 +14071,24 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               )}
             </TabsContent>
 
+            {/* A product with its photos hidden (phone, tablet): its details in place of the timeline */}
+            {productPhotosHidden && productDetail && activeTab === "overview" && (
+              <div className="lg:hidden relative -mt-[100px] md:mt-6 rounded-t-3xl md:rounded-none bg-white px-0 md:px-0 pb-6">
+                <ProductPageDetails detail={productDetail} />
+                <ProductBuyButton detail={productDetail} className="px-5 md:px-0 md:mt-4" />
+              </div>
+            )}
+
             {/* Mobile Timeline Section - Only visible on mobile when Timeline tab is active */}
-            <div className={`md:hidden -mt-[100px] md:mt-0 ${activeTab === "overview" ? "block" : "hidden"}`}>
+            <div className={`md:hidden -mt-[100px] md:mt-0 ${activeTab === "overview" && !productPhotosHidden ? "block" : "hidden"}`}>
+              {/* Phone: a product's details first, then its photos (Chris 20 Nov 2026, points 13, 14) */}
+              {isProductPage && productDetail && !productPhotosHidden && (
+                <div className="relative rounded-t-3xl bg-white pb-2">
+                  <ProductPageDetails detail={productDetail} />
+                  {/* Buy link under the Description card, before the Timeline (Chris 21 Nov 2026, P2) */}
+                  <ProductBuyButton detail={productDetail} className="px-5 pb-4" />
+                </div>
+              )}
               <div className="bg-white">
                 {/* Timeline Content */}
                 <div className="p-0 lg:p-4 space-y-4 bg-white lg:bg-gray-50">
@@ -15025,10 +14097,13 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       <div className="w-6 h-6 border-2 border-[#6C60FF] border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
                       <p className="text-gray-500 text-sm">Loading timeline...</p>
                     </div>
-                  ) : sortedTimelinePosts.length > 0 ? (
+                  ) : (
                     <>
                       {/* HTML widgets before posts (afterPostId === null) */}
-                      {htmlWidgets.filter(w => w.afterPostId === null).map(widget => (
+                      {/* "+" under the top (first in the top slot), after every widget and every moment card (Chris, 12 Nov 2026). The top widgets show with no moments too. */}
+                      {renderPlusDivider('mobile-top', undefined, { atStart: true }, true)}
+                      <div className="flex flex-col gap-4 empty:hidden" data-testid="timeline-slot">
+                      {htmlWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <React.Fragment key={`mobile-html-top-${widget.id}`}>
                         <div
                           className={`rounded-2xl overflow-hidden bg-white p-4 mx-4 transition-all duration-200 relative ${
@@ -15057,6 +14132,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                   <Type className="w-4 h-4 text-[#6C60FF]" />
                                   <span className="text-sm text-gray-700">Edit HTML</span>
                                 </div>
+                                {widgetMoveRows(widget.id)}
                                 <div
                                   className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                   onClick={(e) => {
@@ -15075,12 +14151,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           </div>
                           <div className="[&_h1]:text-2xl [&_h1]:font-bold [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-semibold [&_h4]:text-base [&_h4]:font-semibold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold [&_em]:italic [&_blockquote]:border-l-4 [&_blockquote]:border-gray-300 [&_blockquote]:pl-4 [&_blockquote]:italic" dangerouslySetInnerHTML={{ __html: widget.content }} />
                         </div>
-                          {renderPlusDivider(`mobile-html-top-div-${widget.id}`)}
                         </React.Fragment>
-                      ))}
+                      ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
 
                       {/* YouTube widgets before posts (afterPostId === null) */}
-                      {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => (
+                      {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <React.Fragment key={`mobile-yt-top-${widget.id}`}>
                         <div
                           className={`rounded-2xl overflow-hidden bg-white p-4 mx-4 transition-all duration-200 relative ${
@@ -15108,6 +14183,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                   <Edit className="w-4 h-4 text-[#6C60FF]" />
                                   <span className="text-sm text-gray-700">Edit Video</span>
                                 </div>
+                                {widgetMoveRows(widget.id)}
                                 <div
                                   className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                   onClick={(e) => {
@@ -15133,12 +14209,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             className="rounded-lg"
                           />
                         </div>
-                          {renderPlusDivider(`mobile-yt-top-div-${widget.id}`)}
                         </React.Fragment>
-                      ))}
+                      ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
 
                       {/* Quote widgets before posts (afterPostId === null) */}
-                      {quoteWidgets.filter(w => w.afterPostId === null).map(widget => (
+                      {quoteWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <React.Fragment key={`mobile-quote-top-${widget.id}`}>
                         <div
                           className={`rounded-2xl overflow-hidden bg-[#F0EEFF] p-5 mx-4 transition-all duration-200 relative border-l-4 border-l-[#6C60FF] ${
@@ -15167,6 +14242,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                   <Edit className="w-4 h-4 text-[#6C60FF]" />
                                   <span className="text-sm text-gray-700">Edit Quote</span>
                                 </div>
+                                {widgetMoveRows(widget.id)}
                                 <div
                                   className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                   onClick={(e) => {
@@ -15186,20 +14262,20 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           <p className="text-lg font-bold text-gray-800 text-center leading-relaxed">{widget.text}</p>
                           {widget.author && <p className="text-sm text-gray-500 text-center mt-2">{"\u2014"} {widget.author}</p>}
                         </div>
-                          {renderPlusDivider(`mobile-quote-top-div-${widget.id}`)}
                         </React.Fragment>
-                      ))}
-                      {renderProductWidgets(null)}
-                      {renderAiCreatorWidgets(null)}
-                      {ctaWidgets.filter(w => w.afterPostId === null && !w.pinToBottom).map(widget => (
+                      ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+                      {renderProductWidgets(null, (w) => renderPlusDivider(`mobile-plus-${w.id}`, w.afterPostId ?? undefined, { afterWidgetId: w.id }), 'gap-4', true)}
+                      {renderAiCreatorWidgets(null, (w) => renderPlusDivider(`mobile-plus-${w.id}`, w.afterPostId ?? undefined, { afterWidgetId: w.id }), 'gap-4', true)}
+                      {ctaWidgets.filter(w => w.afterPostId === null && isTimelineCta(w)).map(widget => slotItem(widget, (
                         <React.Fragment key={`mobile-cta-top-${widget.id}`}>
                         <div className="mx-4">
-                          <CTAWidgetCard widget={widget} memoryId={memoryId} isActive={activeCtaWidgetId === widget.id} onEdit={() => openEditCta(widget)} onDelete={() => deleteCta(widget)} />
+                          <CTAWidgetCard widget={widget} memoryId={memoryId} isActive={activeCtaWidgetId === widget.id} onEdit={() => openEditCta(widget)} onDelete={() => deleteCta(widget)} onMoveUp={widgetMoveFn(widget.id, 'up')} onMoveDown={widgetMoveFn(widget.id, 'down')} onDuplicate={() => duplicateCta(widget)} />
                         </div>
-                          {renderPlusDivider(`mobile-cta-top-div-${widget.id}`)}
                         </React.Fragment>
-                      ))}
+                      ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+                      </div>
 
+                      {((combinedTimeline || []).length > 0 || sortedTimelinePosts.length > 0) ? (<>
                       {(combinedTimeline || []).map((item, combinedIndex) => {
                         const totalItems = (combinedTimeline || []).length;
                         if (item.type === 'linked') {
@@ -15317,6 +14393,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             ) : (
                             <PostCard
                               post={post}
+                              cardButton={renderProductCardButton(post.id?.toString(), { owner: true })}
                               variant="card"
                               onContentUpdate={handlePostContentUpdate}
                               onImageClick={handleTimelineImageView}
@@ -15327,15 +14404,17 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               subImageCount={subImageCount}
                               subImages={postSubImages}
                               memoryTitle={apiMemoryData?.title}
-                              memoryThumbnail={apiMemoryData?.last_update_img}
-                              memoryCreatedDate={apiMemoryData?.created_at}
+                              memoryThumbnail={campaignPickerCover || undefined}
+                              memoryCreatedDate={campaignPickerDate}
+                              memoryDateLabel={campaignPickerDateLabel}
                               memoryImages={memoryImagesWithSubImages}
                               memoryPublished={apiMemoryData?.published}
                               memoryId={memoryId}
+                              carSpec={apiMemoryData?.spec_summary}
                               searchHighlight={activeSearchQuery || undefined}
                               storyTags={allStoryTags}
                               onInsufficientCredits={(available) => { setAiScanAvailableCredits(available); setShowAiScanCreditsModal(true); }}
-                              docusignDocument={apiMemoryData?.docusign_documents?.[post.id?.toString()]}
+                              docusignDocument={DOCUSIGN_ENABLED ? apiMemoryData?.docusign_documents?.[post.id?.toString()] : undefined}
                               onMoveUp={combinedIndex > 0 ? () => handleMoveTimelineItem(String(post.id), 'post', 'up') : undefined}
                               onMoveDown={combinedIndex < totalItems - 1 ? () => handleMoveTimelineItem(String(post.id), 'post', 'down') : undefined}
                               onRefresh={async () => {
@@ -15347,7 +14426,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             )}
                             {/* DocuSign PDF Card */}
                             {(() => {
-                              const doc = apiMemoryData?.docusign_documents?.[post.id?.toString()];
+                              const doc = DOCUSIGN_ENABLED ? apiMemoryData?.docusign_documents?.[post.id?.toString()] : undefined; // hidden while FEATURES.docusign is off
                               if (!doc) return null;
                               const authorName = apiMemoryData?.user?.name || 'Unknown';
                               const authorAvatar = apiMemoryData?.user?.profile_image;
@@ -15389,9 +14468,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             })()}
 
                             {/* HTML widgets after this post */}
-                            {htmlWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                            {renderPlusDivider(`mobile-after-${post.id}`, post.id?.toString(), { atStart: true })}
+                            <div className="flex flex-col gap-4 empty:hidden" data-testid="timeline-slot">
+                            {htmlWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                               <React.Fragment key={`mobile-html-${widget.id}`}>
-                                {renderPlusDivider(`mobile-html-div-${widget.id}`, post.id?.toString())}
                               <div
                                 className={`rounded-2xl overflow-hidden bg-white p-4 mx-4 transition-all duration-200 relative ${
                                   activeHtmlWidgetId === widget.id ? 'border-2 border-[#6C60FF]' : 'border border-gray-100'
@@ -15419,6 +14499,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                         <Type className="w-4 h-4 text-[#6C60FF]" />
                                         <span className="text-sm text-gray-700">Edit HTML</span>
                                       </div>
+                                      {widgetMoveRows(widget.id)}
                                       <div
                                         className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                         onClick={(e) => {
@@ -15438,11 +14519,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 <div className="[&_h1]:text-2xl [&_h1]:font-bold [&_h2]:text-xl [&_h2]:font-bold [&_h3]:text-lg [&_h3]:font-semibold [&_h4]:text-base [&_h4]:font-semibold [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_a]:text-[#6C60FF] [&_a]:underline [&_strong]:font-bold [&_em]:italic [&_blockquote]:border-l-4 [&_blockquote]:border-gray-300 [&_blockquote]:pl-4 [&_blockquote]:italic" dangerouslySetInnerHTML={{ __html: widget.content }} />
                               </div>
                               </React.Fragment>
-                            ))}
+                            ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
                             {/* YouTube widgets after this post */}
-                            {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                            {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                               <React.Fragment key={`mobile-yt-${widget.id}`}>
-                                {renderPlusDivider(`mobile-yt-div-${widget.id}`, post.id?.toString())}
                               <div
                                 className={`rounded-2xl overflow-hidden bg-white p-4 mx-4 transition-all duration-200 relative ${
                                   activeYoutubeWidgetId === widget.id ? 'border-2 border-[#6C60FF]' : 'border border-gray-100'
@@ -15469,6 +14549,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                         <Edit className="w-4 h-4 text-[#6C60FF]" />
                                         <span className="text-sm text-gray-700">Edit Video</span>
                                       </div>
+                                      {widgetMoveRows(widget.id)}
                                       <div
                                         className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                         onClick={(e) => {
@@ -15495,11 +14576,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 />
                               </div>
                               </React.Fragment>
-                            ))}
+                            ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
                             {/* Quote widgets after this post */}
-                            {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
+                            {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                               <React.Fragment key={`mobile-quote-${widget.id}`}>
-                                {renderPlusDivider(`mobile-quote-div-${widget.id}`, post.id?.toString())}
                               <div
                                 className={`rounded-2xl overflow-hidden bg-[#F0EEFF] p-5 mx-4 transition-all duration-200 relative border-l-4 border-l-[#6C60FF] ${
                                   activeQuoteWidgetId === widget.id ? 'border-2 border-[#6C60FF]' : 'border border-gray-100 border-l-4 border-l-[#6C60FF]'
@@ -15527,6 +14607,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                         <Edit className="w-4 h-4 text-[#6C60FF]" />
                                         <span className="text-sm text-gray-700">Edit Quote</span>
                                       </div>
+                                      {widgetMoveRows(widget.id)}
                                       <div
                                         className="flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 cursor-pointer rounded-md transition-colors"
                                         onClick={(e) => {
@@ -15547,27 +14628,25 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 {widget.author && <p className="text-sm text-gray-500 text-center mt-2">{"\u2014"} {widget.author}</p>}
                               </div>
                               </React.Fragment>
-                            ))}
-                            {renderProductWidgets(post.id?.toString())}
-                            {renderAiCreatorWidgets(post.id?.toString())}
-                            {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom).map(widget => (
+                            ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+                            {renderProductWidgets(post.id?.toString(), (w) => renderPlusDivider(`mobile-plus-${w.id}`, w.afterPostId ?? undefined, { afterWidgetId: w.id }), 'gap-4', true)}
+                            {renderAiCreatorWidgets(post.id?.toString(), (w) => renderPlusDivider(`mobile-plus-${w.id}`, w.afterPostId ?? undefined, { afterWidgetId: w.id }), 'gap-4', true)}
+                            {ctaWidgets.filter(w => w.afterPostId === post.id?.toString() && !w.pinToBottom && !isCardCta(w)).map(widget => slotItem(widget, (
                               <React.Fragment key={`mobile-cta-${widget.id}`}>
-                                {renderPlusDivider(`mobile-cta-div-${widget.id}`, post.id?.toString())}
                               <div className="mx-4">
-                                <CTAWidgetCard widget={widget} memoryId={memoryId} isActive={activeCtaWidgetId === widget.id} onEdit={() => openEditCta(widget)} onDelete={() => deleteCta(widget)} />
+                                <CTAWidgetCard widget={widget} memoryId={memoryId} isActive={activeCtaWidgetId === widget.id} onEdit={() => openEditCta(widget)} onDelete={() => deleteCta(widget)} onMoveUp={widgetMoveFn(widget.id, 'up')} onMoveDown={widgetMoveFn(widget.id, 'down')} onDuplicate={() => duplicateCta(widget)} />
                               </div>
                               </React.Fragment>
-                            ))}
-                            {/* Plus Divider after each card, not after last */}
-                            {combinedIndex < totalItems - 1 && renderPlusDivider(`mobile-${postIndex}`, post.id?.toString())}
+                            ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+                            </div>
                           </React.Fragment>
                         );
                         }
                       })}
                       {/* Pinned "Share Request a Moment" buttons — always after the last item */}
-                      {ctaWidgets.filter(w => w.pinToBottom).map(widget => (
+                      {ctaWidgets.filter(isPinnedCta).map(widget => (
                         <div key={`mobile-cta-bottom-${widget.id}`} className="mx-4">
-                          <CTAWidgetCard widget={widget} memoryId={memoryId} isActive={activeCtaWidgetId === widget.id} onEdit={() => openEditCta(widget)} onDelete={() => deleteCta(widget)} />
+                          <CTAWidgetCard widget={widget} memoryId={memoryId} isActive={activeCtaWidgetId === widget.id} onEdit={() => openEditCta(widget)} onDelete={() => deleteCta(widget)} onMoveUp={widgetMoveFn(widget.id, 'up')} onMoveDown={widgetMoveFn(widget.id, 'down')} onDuplicate={() => duplicateCta(widget)} />
                         </div>
                       ))}
 
@@ -15584,7 +14663,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               {apiMemoryData?.user?.email && <a href={`mailto:${apiMemoryData.user.email}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Mail className="w-3 h-3" />{apiMemoryData.user.email}</a>}
                               {apiMemoryData?.user?.phone_number && <a href={`tel:${apiMemoryData.user.phone_number}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Phone className="w-3 h-3" />{apiMemoryData.user.phone_number}</a>}
                             </div>
-                            {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-xs text-[#6C60FF] hover:underline mb-3">{apiMemoryData.user.website}</a>}
+                            {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-sm text-[#6C60FF] hover:underline mb-3">{displayWebsite(apiMemoryData.user.website)}</a>}
                             <div className="flex items-center gap-3 mt-2 mb-3">
                               {[
                                 { url: apiMemoryData?.user?.instagram_url, src: '/social-instagram.png', alt: 'Instagram' },
@@ -15600,15 +14679,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           </div>
                         </div>
                       )}
-                    </>
-                  ) : (
-                    <>
+                    </>) : (<>
                       <div className="text-center py-12">
                         <Activity className="w-12 h-12 text-gray-400 mx-auto mb-4" />
                         <h3 className="text-base font-medium text-gray-900 mb-2">No moments yet</h3>
                         <p className="text-sm text-gray-500 mb-4">
                           Start capturing campaigns by adding your first moment.
                         </p>
+                        {!isInventoryDetail && (
                         <Button
                           onClick={() => setIsAddMomentModalOpen(true)}
                           className="bg-[#6C60FF] hover:bg-[#5A52E6] text-white"
@@ -15617,6 +14695,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           <ImageIcon className="w-4 h-4 mr-2" />
                           Add First Moment
                         </Button>
+                        )}
                       </div>
 
                       {/* E-Business Card - Real Mobile (no moments state) */}
@@ -15632,7 +14711,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               {apiMemoryData?.user?.email && <a href={`mailto:${apiMemoryData.user.email}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Mail className="w-3 h-3" />{apiMemoryData.user.email}</a>}
                               {apiMemoryData?.user?.phone_number && <a href={`tel:${apiMemoryData.user.phone_number}`} className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors"><Phone className="w-3 h-3" />{apiMemoryData.user.phone_number}</a>}
                             </div>
-                            {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-xs text-[#6C60FF] hover:underline mb-3">{apiMemoryData.user.website}</a>}
+                            {apiMemoryData?.user?.website && <a href={apiMemoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-sm text-[#6C60FF] hover:underline mb-3">{displayWebsite(apiMemoryData.user.website)}</a>}
                             <div className="flex items-center gap-3 mt-2 mb-3">
                               {[
                                 { url: apiMemoryData?.user?.instagram_url, src: '/social-instagram.png', alt: 'Instagram' },
@@ -15648,6 +14727,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           </div>
                         </div>
                       )}
+                    </>)}
                     </>
                   )}
                 </div>
@@ -16334,15 +15414,15 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             <div className="mb-4">
                               <div className="flex items-center gap-1.5 mb-2">
                                 <div className="w-4 h-4 rounded-full border border-gray-400 flex items-center justify-center">
-                                  <span className="text-[10px] text-gray-500 font-bold">i</span>
+                                  <span className="text-[12px] text-gray-500 font-bold">i</span>
                                 </div>
                                 <span className="text-sm font-medium text-gray-700">Required Format</span>
                               </div>
                               <p className="text-xs text-gray-500 mb-2">Your CSV file should include the following columns:</p>
                               <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 font-mono text-xs text-gray-700 space-y-1">
                                 <p className="font-semibold text-gray-900">name, email or phone, role</p>
-                                <p>John Doe, john@example.com, viewer</p>
-                                <p>Jane Smith, 1234567890, contributor</p>
+                                <p>John Doe, name@example.com, viewer</p>
+                                <p>Jane Smith, 1235555555, contributor</p>
                               </div>
                               <p className="text-xs text-gray-400 mt-1.5">Role must be <span className="font-medium text-gray-600">viewer</span> or <span className="font-medium text-gray-600">contributor</span></p>
                             </div>
@@ -16891,7 +15971,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       </div>
 
       {/* Media Sidebar - Fixed Right Position */}
-      <aside className="hidden lg:block fixed right-0 top-20 bottom-0 w-[28rem] bg-white border-l border-gray-200 shadow-lg z-10 overflow-y-auto">
+      <aside className={`hidden ${productPhotosHidden ? '' : 'lg:block'} fixed right-0 top-20 bottom-0 w-80 2xl:w-[28rem] bg-white border-l border-gray-200 shadow-lg z-10 overflow-y-auto`}>
         <div className="flex flex-col h-full">
           {/* Sidebar Tab Toggle */}
           <div className="flex-shrink-0 border-b border-gray-200">
@@ -16927,19 +16007,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           <>
           {/* Media Header */}
           <div className="flex-shrink-0 p-5 border-b border-gray-100">
-            {/* Row 1: Media title + Upload button */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
+            {/* Row 1: Media title + AI Campaign Wizard / Upload (the buttons take their own row when they don't fit) */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 whitespace-nowrap">
                 <ImageIcon className="w-5 h-5 text-[#6C60FF]" />
                 <span className="text-base font-semibold text-gray-900">Media</span>
                 <span className="text-sm text-gray-500">· ({filteredAndSortedMediaItems.length} photos)</span>
                 {apiMemoryData?.new_images > 0 && (
-                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-[#6C60FF] text-white text-[10px] font-semibold leading-none">
+                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-[#6C60FF] text-white text-[12px] font-semibold leading-none">
                     +{apiMemoryData.new_images} new
                   </span>
                 )}
               </div>
-              {!isSuggestedCategory && (
+              {/* No uploads (or AI wizard) on read-only inventory (cars, catalogue products) */}
+              {!isSuggestedCategory && !isInventoryDetail && (
+                <div className="ml-auto flex items-center gap-2">
+                {renderCampaignAIButton('flex h-8')}
                 <Button
                   variant="outline"
                   size="sm"
@@ -16950,6 +16033,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   <Download className="w-4 h-4 mr-1.5" />
                   Upload
                 </Button>
+                </div>
               )}
             </div>
             <p className="text-xs text-gray-400 mb-3">Drag images to change the order</p>
@@ -16966,13 +16050,31 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg bg-white text-base focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
                 />
               </div>
+              {/* Campaign order (what dragging changes) ↔ newest first (Chris, 19 Nov 2026; two states, 20 Nov — "Oldest
+                  first" dropped; a sort-arrows icon, not the list icon that read as a "list view"). */}
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setMediaSortOrder(mediaSortOrder === 'asc' ? 'desc' : 'asc')}
+                data-testid="media-sort-toggle"
+                data-sort={mediaSortBy === 'order' ? `order-${mediaSortOrder}` : `${mediaSortBy}-${mediaSortOrder}`}
+                aria-label={mediaSortBy === 'order' ? 'Campaign order' : mediaSortOrder === 'desc' ? 'Newest first' : 'Oldest first'}
+                title={mediaSortBy === 'order' ? 'Campaign order' : mediaSortOrder === 'desc' ? 'Newest first' : 'Oldest first'}
+                onClick={() => { const next = nextMediaSort(mediaSortBy as MediaSortBy, mediaSortOrder); setMediaSortBy(next.by); setMediaSortOrder(next.dir); }}
                 className="h-9 w-9 p-0 border-gray-200 flex-shrink-0"
               >
-                {mediaSortOrder === 'asc' ? <SortAsc className="w-4 h-4" /> : <SortDesc className="w-4 h-4" />}
+                {mediaSortBy === 'order' ? <ArrowUpDown className="w-4 h-4" /> : mediaSortOrder === 'asc' ? <SortAsc className="w-4 h-4" /> : <SortDesc className="w-4 h-4" />}
+              </Button>
+              {/* 2 or 3 photos across (Chris, 19 Nov 2026, point 12): smaller thumbnails, easier to drag in order. */}
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid="media-columns-toggle"
+                aria-label={mediaColumns === 3 ? 'Show 2 per row' : 'Show 3 per row'}
+                title={mediaColumns === 3 ? 'Show 2 per row' : 'Show 3 per row'}
+                onClick={() => { const next: MediaColumns = mediaColumns === 3 ? 2 : 3; setMediaColumns(next); saveMediaColumns(next); }}
+                className="h-9 w-9 p-0 border-gray-200 flex-shrink-0"
+              >
+                {mediaColumns === 3 ? <Grid2x2 className="w-4 h-4" /> : <Grid3x3 className="w-4 h-4" />}
               </Button>
               <button
                 onClick={() => {
@@ -17110,7 +16212,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             className={`relative cursor-pointer rounded-xl overflow-hidden border-2 transition-all ${isChosen ? 'border-[#0075FF] ring-2 ring-[#0075FF]/20' : 'border-gray-200 hover:border-gray-300'}`}
                           >
                             <div className="aspect-square bg-gray-100">
-                              <img src={post.image || ''} alt={post.title || post.name || ''} className="w-full h-full object-cover" />
+                              <ImageWithFallback src={post.image || ''} alt={post.title || post.name || ''} className="w-full h-full object-cover" />
                             </div>
                             {/* Checkbox */}
                             <div
@@ -17168,7 +16270,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           setShowAddMomentModal(false);
                           setSelectedItems([]);
                           setAddMomentSelectedParentId(null);
-                          await fetchMemoryDetails();
+                          // In place, fresh (raw fetch: the GET cache isn't cleared for us) — Chris, 19 Nov 2026
+                          clearApiCache();
+                          await fetchMemoryDetails(true);
                         } else {
                           toast.error(data.error || 'Failed to add moment');
                         }
@@ -17243,7 +16347,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             {displayMediaItems.length > 0 ? (
               <>
               <div
-                className="grid grid-cols-2 gap-3 relative [&_*]:!cursor-none [&_button]:!cursor-pointer [&_a]:!cursor-pointer [&_[role=button]]:!cursor-pointer cursor-none"
+                data-testid="media-panel-grid"
+                data-columns={mediaColumns}
+                className={`grid ${mediaColumns === 3 ? 'grid-cols-3 gap-2' : 'grid-cols-2 gap-3'} relative [&_*]:!cursor-none [&_button]:!cursor-pointer [&_a]:!cursor-pointer [&_[role=button]]:!cursor-pointer cursor-none`}
                 onMouseMove={(e) => {
                   const target = e.target as HTMLElement;
                   const isOverButton = !!(target.closest('button') || target.closest('a') || target.closest('[role="button"]'));
@@ -17276,18 +16382,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     <MemoryDetailsMediaItem
                       item={item}
                       isSelected={selectedItems.includes(item.id)}
-                      onToggleSelect={isSuggestedCategory ? undefined : () => handleMediaItemToggle(item.id)}
+                      // Catalogue-product photos aren't memory images: no select (batch actions), edit or delete.
+                      onToggleSelect={isSuggestedCategory || isCatalogItemDetail || mediaItemLocked(item.id) ? undefined : () => handleMediaItemToggle(item.id)}
                       onView={() => handleMediaItemView(item)}
                       onViewImage={(src, alt, title, subtitle, imageId) => handleImageView(src, alt, title, subtitle, imageId)}
-                      onUpdateItem={isSuggestedCategory ? undefined : handleUpdateItem}
-                      onDeleteItem={isSuggestedCategory ? undefined : () => handleDeleteItem(item.id)}
+                      onUpdateItem={isSuggestedCategory || isCatalogItemDetail || mediaItemLocked(item.id) ? undefined : handleUpdateItem}
+                      onDeleteItem={isSuggestedCategory || isCatalogItemDetail || mediaItemLocked(item.id) ? undefined : () => handleDeleteItem(item.id, isCarPhotoId(item.id))}
                       memoryOwnerId={memoryOwnerId}
                       memoryTitle={apiMemoryData?.title}
-                      memoryThumbnail={apiMemoryData?.last_update_img}
-                      memoryCreatedDate={apiMemoryData?.created_at}
+                      memoryThumbnail={campaignPickerCover || undefined}
+                      memoryCreatedDate={campaignPickerDate}
+                      memoryDateLabel={campaignPickerDateLabel}
                       memoryImages={memoryImagesWithSubImages}
                       index={idx + 1}
                       isHidden={isItemHidden}
+                      isCar={isInventoryDetail}
+                      compact={mediaColumns === 3}
                     />
                     </div>
                   );
@@ -17304,6 +16414,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 <ImageIcon className="w-12 h-12 text-gray-300 mx-auto mb-4" />
                 <h4 className="text-lg font-medium text-gray-900 mb-2">No photos yet</h4>
                 <p className="text-gray-600 mb-4 text-sm">Add your first photo to this campaign.</p>
+                {!isInventoryDetail && (
                 <Button
                   className="bg-[#6C60FF] hover:bg-[#5A52E6] text-white"
                   onClick={() => setIsAddMomentModalOpen(true)}
@@ -17312,18 +16423,19 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   <ImageIcon className="w-4 h-4 mr-2" />
                   Add Photos
                 </Button>
+                )}
               </div>
             )}
           </div>
           </>
           ) : (
           <>
-          {/* Library Header */}
+          {/* Library Header — wraps rather than clips in the 20rem sidebar below 1536px */}
           <div className="flex-shrink-0 p-4 border-b border-gray-100">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <FileText className="w-5 h-5 text-[#6C60FF]" />
-                <span className="text-base font-semibold text-gray-900">
+                <span className="text-base font-semibold text-gray-900 whitespace-nowrap">
                   Library ({aiScanResults?.clusters?.faces?.length || 0} people)
                 </span>
               </div>
@@ -17342,7 +16454,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   <button
                     disabled
                     type="button"
-                    className="h-8 rounded-md px-3 text-sm font-medium inline-flex items-center gap-1.5 bg-gray-200 text-gray-400 cursor-not-allowed border-0"
+                    className="h-8 rounded-md px-3 text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap bg-gray-200 text-gray-400 cursor-not-allowed border-0"
                   >
                     <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                       <rect x="1" y="1" width="5" height="5" rx="1" stroke="#9CA3AF" strokeWidth="1.5"/>
@@ -17364,7 +16476,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       type="button"
                     >
                       <div
-                        className="h-full px-3 rounded-[5px] text-sm font-medium inline-flex items-center gap-1.5 transition-all duration-200"
+                        className="h-full px-3 rounded-[5px] text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-all duration-200"
                         style={{ background: 'white' }}
                       >
                         {isAiScanning ? (
@@ -17525,10 +16637,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       <input
                         id="person-thumb-input"
                         type="file"
-                        accept={isMobile ? MOBILE_IMAGE_EXTENSIONS : 'image/*'}
+                        accept={isMobile ? MOBILE_IMAGE_EXTENSIONS : IMAGE_ACCEPT}
                         className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
+                        onChange={async (e) => {
+                          const input = e.target;
+                          const file = await preparePickedImage(input.files?.[0]);
                           if (file) {
                             const url = URL.createObjectURL(file);
                             setCropImageSrc(url);
@@ -17536,7 +16649,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             setCropZoom(1);
                             setCroppedAreaPixels(null);
                           }
-                          e.target.value = '';
+                          input.value = '';
                         }}
                       />
                     </div>
@@ -18168,25 +17281,34 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         onAdd={handleAddProductWidgets}
       />
 
+      {/* "+" → Video (P5, 24 Nov 2026): a video moment at that "+" */}
+      <VideoMomentDialog
+        open={videoMomentAt !== null && !isInventoryDetail}
+        onOpenChange={(o) => { if (!o) setVideoMomentAt(null); }}
+        memoryId={memoryId}
+        saving={videoMomentSaving}
+        onSave={saveVideoMoment}
+      />
+
       {/* Add Moment Modal */}
       <AddMomentModal
-        isOpen={isAddMomentModalOpen}
+        isOpen={isAddMomentModalOpen && !isInventoryDetail} // never on read-only inventory (cars, catalogue products)
         onClose={() => {
           setIsAddMomentModalOpen(false);
-          insertAfterPostIdRef.current = null; setInsertAfterPostId(null);
+          insertAfterPostIdRef.current = null; insertMomentAtStartRef.current = false; setInsertAfterPostId(null);
           setSelectedMediaLibraryImagesForMoment([]);
           setParentImageIdForSubImage(undefined); // Clear parent image ID
           setCapturedFiles(null); // Clear captured files
-          // Refresh page data when modal closes
-          fetchMemoryDetails();
+          // Refresh page data in place when the modal closes (Chris, 19 Nov 2026: no "Loading campaign…")
+          fetchMemoryDetails(true);
           fetchMemoryActivity();
           // NOTE: We do NOT call onRefreshMedia() here to avoid heavy reload
           // The media page will refresh when the user navigates to it
         }}
         memoryId={memoryId}
         memoryTitle={uiMemory.title}
-        memoryThumbnail={apiMemoryData?.last_update_img || apiMemoryData?.thumbnail}
-        memoryCreatedDate={apiMemoryData?.created_at}
+        memoryThumbnail={campaignPickerCover || undefined}
+        memoryCreatedDate={campaignPickerDate}
         memoryLocation={apiMemoryData?.location}
         userRole={currentUserRole}
         parentImageId={parentImageIdForSubImage}
@@ -18196,11 +17318,21 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         buttonRef={addMomentButtonRef}
         insertAfterPostId={insertAfterPostId}
         getInsertAfterPostId={() => insertAfterPostIdRef.current}
+        getInsertAtStart={() => insertMomentAtStartRef.current}
+        // Chris, 7 Nov 2026: the owner can add Website Catalogue products / vehicles here too (saved at once).
+        inventory={memoryId && !isCollaboratorView ? campaignPageInventory({
+          memoryId,
+          afterPostId: () => insertAfterPostIdRef.current,
+          onAdded: () => { clearApiCache(); fetchMemoryDetails(true); },
+          linkedVehicleIds: (apiMemoryData?.linked_memories || []).filter((lm: any) => lm?.is_car === true || Number(lm?.is_car) === 1).map((lm: any) => String(lm.id)),
+          linkedCampaignIds: (apiMemoryData?.linked_memories || []).filter((lm: any) => !(lm?.is_car === true || Number(lm?.is_car) === 1)).map((lm: any) => String(lm.id)),
+        }) : undefined}
         onOpenMediaLibrary={() => {
           console.log('🔍 onOpenMediaLibrary called - Opening media library');
           console.log('🔍 Current userRole:', currentUserRole);
           console.log('🔍 Setting isAddMomentSelectionMode: true');
           console.log('🔍 Setting isMediaLibraryOpen: true');
+          libraryForViewerRef.current = false;
           setIsAddMomentSelectionMode(true);
           setIsMediaLibraryOpen(true);
           console.log('🔍 States updated');
@@ -18208,13 +17340,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         selectedMediaLibraryImages={selectedMediaLibraryImagesForMoment}
         onAddMoment={(momentData) => {
           console.log('Moment added:', momentData);
+          // Scroll the Timeline to the newly added moment once the refreshed
+          // data renders — reuses the same pendingScrollPostIdRef mechanism
+          // the Voice-to-Text modal's onMomentsCreated already relies on.
+          const newPostId = Array.isArray(momentData) ? momentData[momentData.length - 1]?.image?.id : undefined;
+          if (newPostId != null) pendingScrollPostIdRef.current = String(newPostId);
           // Close modal immediately
           setIsAddMomentModalOpen(false);
-          insertAfterPostIdRef.current = null; setInsertAfterPostId(null);
+          insertAfterPostIdRef.current = null; insertMomentAtStartRef.current = false; setInsertAfterPostId(null);
           setSelectedMediaLibraryImagesForMoment([]);
           setCapturedFiles(null); // Clear captured files
-          // Refresh memory data instead of page reload
-          fetchMemoryDetails();
+          // Refresh memory data in place: no "Loading campaign…", the scroll position stays (Chris, 19 Nov 2026)
+          fetchMemoryDetails(true);
 
           // Refresh memories list on parent page
           if (onRefresh) {
@@ -18225,16 +17362,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         }}
       />
 
-      {/* DocuSign Send for Signature Modal */}
+      {/* DocuSign Send for Signature Modal (hidden while FEATURES.docusign is off) */}
+      {DOCUSIGN_ENABLED && (
       <DocuSignSendModal
         isOpen={showDocuSignSendModal}
         onClose={() => setShowDocuSignSendModal(false)}
         memoryId={memoryId}
         postId={docuSignPostId}
       />
+      )}
 
-      {/* DocuSign Envelopes Status Panel */}
-      {memoryId && <DocuSignEnvelopesSection memoryId={memoryId} />}
+      {/* DocuSign Envelopes Status Panel (hidden while FEATURES.docusign is off: no envelopes call) */}
+      {DOCUSIGN_ENABLED && memoryId && <DocuSignEnvelopesSection memoryId={memoryId} />}
 
       {/* Voice to Text Modal - Owner View */}
       <VoiceToTextModal
@@ -18250,7 +17389,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       <input
         ref={cameraInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,video/*"
         capture="environment"
         className="hidden"
         onChange={handleCameraCapture}
@@ -18260,7 +17399,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       <input
         ref={mediaLibraryInputRef}
         type="file"
-        accept={isMobile ? MOBILE_IMAGE_EXTENSIONS : 'image/*'}
+        accept={isMobile ? MOBILE_ALL_EXTENSIONS : MEDIA_ACCEPT}
         className="hidden"
         onChange={handleMediaLibrarySelection}
       />
@@ -18346,8 +17485,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 </svg>
               </div>
               <div className="flex flex-col">
-                <span className="text-[14px] font-semibold text-[#101828]">Add a Moment</span>
-                <span className="text-[12px] text-[#6A7282]">Add a special moment</span>
+                <span className="text-[14px] font-semibold text-[#101828]">Add Media</span>
+                <span className="text-[12px] text-[#6A7282]">Add photos or videos</span>
               </div>
             </button>
 
@@ -18355,7 +17494,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             <button
               type="button"
               onClick={() => setShowMoreCameraOptions(prev => !prev)}
-              className="w-full flex items-center justify-center px-4 py-2 text-[13px] font-medium text-[#6C60FF] active:bg-black/5 transition-colors"
+              className="w-full flex items-center justify-center px-4 py-2 text-[14px] font-medium text-[#6C60FF] active:bg-black/5 transition-colors"
             >
               {showMoreCameraOptions ? 'Show less' : 'Show more'}
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`ml-1 transition-transform ${showMoreCameraOptions ? 'rotate-180' : ''}`}>
@@ -18438,6 +17577,60 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       </button>
 
       {/* Delete Confirmation Dialog */}
+      {/* Edit = the Storeel flow on this campaign: step 1 prefilled (Save Changes = PUT /memories/{id}), then Send
+          (optional) or Done back to this page. The preview shows this campaign's moments. */}
+      {storeelFlow ? (
+        // The Send card's Visibility choice (Chris 9 Nov 2026), shared by its Visibility section and Save & Send; Save
+        // Changes applies it where a send can't (Chris 29 Nov 2026: no "Publish now") — the same publish call.
+        <PublishChoiceProvider published={apiMemoryData?.published} onApply={(role) => handlePublish(role, true)}>
+        <CreateMemory
+          open
+          onOpenChange={(o) => { if (!o) setStoreelFlow(false); }}
+          categories={categories}
+          campaignId={Number(memoryId)}
+          campaignSeed={(() => {
+            const seed = seedFromMemory(apiMemoryData, categories);
+            return seed ? { ...seed, moments: totalMomentsCount } : null;
+          })()}
+          canSend={isOwner}
+          onDeleteCampaign={() => setShowDeleteDialog(true)}
+          onCampaignSaved={() => { void fetchMemoryDetails(true); onRefresh?.(); }}
+          // The preview's "+" (Chris, 8 Nov 2026, point 1): every Add Widget option opens this page's own editor.
+          onAddWidget={(kind, afterPostId) => openAddWidget(kind, afterPostId)}
+          widgetOptions={addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true /* no Alvin AI: the full-window Storeel editor sits above the Alvin panel */ })}
+          previewWidgets={previewWidgetsFrom({ html: htmlWidgets, youtube: youtubeWidgets, quote: quoteWidgets, cta: ctaWidgets, aiCreator: aiCreatorWidgets, product: productWidgets })}
+          previewCardButtons={previewCardButtons(ctaWidgets)}
+          // The "Published!" modal opens over the stepper (its Visibility applied by Save Changes), like a widget editor.
+          widgetEditorOpen={widgetEditorOpen || isPublishModalOpen}
+          opensAt={storeelFlow}
+          publishing={(
+            <CampaignPublishing
+              published={publishedRole(apiMemoryData?.published)}
+              canPublish={isOwner}
+              isPublishing={isPublishing}
+              publishProgress={publishProgress}
+              onUnpublish={() => { void handlePublish(); }}
+              linkPanel={(
+                <PublishedLinkPanel
+                  apiMemoryData={apiMemoryData}
+                  uiMemory={uiMemory}
+                  isOwner={isOwner}
+                  currentUserRole={currentUserRole}
+                  setApiMemoryData={setApiMemoryData}
+                  inCard
+                />
+              )}
+            />
+          )}
+        />
+        </PublishChoiceProvider>
+      ) : null}
+
+      {/* Phones: the live QR code's bottom sheet, opened from the cover bar's ⋯ menu or the compact ⋮ menu */}
+      {liveQrShown && isMobile && (
+        <LiveQrPopover memoryId={Number(memoryId)} title={uiMemory?.title ?? ''} open={liveQrOpen} onOpenChange={setLiveQrOpen} onModerationChange={onLiveQrModeration} />
+      )}
+
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent className="w-[calc(100%-2rem)] max-w-sm md:max-w-lg bg-white border-0 rounded-2xl shadow-xl">
           <AlertDialogHeader>
@@ -18456,6 +17649,52 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               className="h-11 md:h-9 text-[14px] md:text-sm bg-red-600 hover:bg-red-700 text-white"
             >
               {isDeleting ? 'Deleting...' : 'Delete Campaign'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Timeline sidebar: remove-cover confirmation (Introduction ⋮ → Delete) */}
+      <AlertDialog open={showRemoveCoverConfirm} onOpenChange={(open) => { if (!open && !isRemovingCover) setShowRemoveCoverConfirm(false); }}>
+        <AlertDialogContent className="bg-white">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove cover</AlertDialogTitle>
+            <AlertDialogDescription>
+              {isProductPage
+                ? "Remove this product's cover? Its photos stay; the product shows your logo instead."
+                : "Remove this campaign's cover? The campaign will show its default cover instead."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isRemovingCover}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); handleRemoveCoverConfirm(); }}
+              disabled={isRemovingCover}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {isRemovingCover ? 'Removing...' : 'Remove'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Timeline sidebar: delete-moment confirmation */}
+      <AlertDialog open={!!sidebarPostToDelete} onOpenChange={(open) => { if (!open && !isSidebarPostDeleting) setSidebarPostToDelete(null); }}>
+        <AlertDialogContent className="bg-white">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Moment</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete this moment? This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isSidebarPostDeleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => { e.preventDefault(); handleSidebarDeletePostConfirm(); }}
+              disabled={isSidebarPostDeleting}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {isSidebarPostDeleting ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -19122,6 +18361,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         description={imageViewer.description}
         specs={imageViewer.specs}
         disableDescriptionEdit={imageViewer.disableDescriptionEdit}
+        positionOverride={imageViewer.positionOverride}
         images={imageViewer.images}
         largeSize={true}
         coverContentOnly={false}
@@ -19137,7 +18377,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         memoryThumbnail={apiMemoryData?.last_update_img || apiMemoryData?.thumbnail}
         memoryCreatedDate={apiMemoryData?.created_at}
         memoryImages={memoryImagesWithSubImages}
-        userRole={currentUserRole}
+        // Inventory photos (cars, catalogue products) aren't memory images: read-only viewer
+        // (no comments, add, rotate, crop, tags, featured or sub-image delete).
+        userRole={isInventoryDetail ? 'viewer' : currentUserRole}
+        readOnly={isInventoryDetail}
         parentImageIsFeatured={imageViewer.parentImageIsFeatured}
         initialTags={imageViewer.tags || []}
         storyTags={allStoryTags}
@@ -19147,42 +18390,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           await fetchMemoryActivity();
         }}
         onGetSubImages={(parentImageId) => {
-          // Get all sub-images for the given parent image ID from raw API posts
-          const allPosts = rawApiPosts || [];
-          console.log('🔍 onGetSubImages called with parentImageId:', parentImageId);
-          console.log('🔍 All posts count:', allPosts.length);
-          console.log('🔍 Posts with parent_id:', allPosts.filter((p: any) => p.parent_id).map((p: any) => ({ id: p.id, parent_id: p.parent_id, image: p.image_link })));
-
-          const subImages = allPosts
-            .filter((post: any) => {
-              // Convert both to strings for comparison to handle type mismatches
-              const postParentId = post.parent_id?.toString();
-              const searchParentId = parentImageId?.toString();
-              const isSubImage = postParentId === searchParentId;
-
-              // Only show approved sub-images (admin_approval !== 0)
-              const isApproved = post.admin_approval === 1 || post.admin_approval === '1' || post.admin_approval === undefined || post.admin_approval === null;
-
-              if (post.parent_id) {
-                console.log(`🔍 Checking post ${post.id}: parent_id=${postParentId}, searching for=${searchParentId}, isSubImage=${isSubImage}, admin_approval=${post.admin_approval}, isApproved=${isApproved}`);
-              }
-
-              return isSubImage && isApproved;
-            })
-            .map((post: any) => ({
-              id: post.id?.toString(),
-              src: post.image_link ? post.image_link.replace(/\\\//g, '/') : (post.image || post.image_url || ''),
-              alt: post.name || post.title || 'Sub-image',
-              title: post.name || post.title,
-              description: post.description || '',
-              location: post.location || '',
-              dateTaken: post.capture_date || post.created_at || '',
-              filename: post.name || post.title || 'Sub-image',
-              is_featured: post.is_featured || 0
-            }));
-
-          console.log(`📸 Found ${subImages.length} sub-images for parent ${parentImageId}:`, subImages);
-          return subImages;
+          return getSubImagesForParent(parentImageId);
         }}
         initialSubImageId={(imageViewer as any).initialSubImageId}
         initialRotation={imageViewer.rotation_angle}
@@ -19217,7 +18425,20 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         }}
         onCommentCountChange={handleCommentCountChange}
         activeCollaborators={apiCollaborators.filter(c => c.status === 'active')}
-        onDeleteSubImage={handleDeleteSubImage}
+        onDeleteSubImage={isInventoryDetail ? undefined : handleDeleteSubImage}
+        onOpenMediaLibrary={() => {
+          libraryForViewerRef.current = true;
+          setIsAddMomentSelectionMode(true);
+          setIsMediaLibraryOpen(true);
+        }}
+        selectedMediaLibraryImages={viewerLibraryImages}
+        onClearMediaLibraryImages={() => setViewerLibraryImages([])}
+        mediaLibraryOpen={isMediaLibraryOpen}
+        onCloseMediaLibrary={() => {
+          setIsMediaLibraryOpen(false);
+          setIsAddMomentSelectionMode(false);
+          setMediaLibrarySelectedItems([]);
+        }}
       />
 
       {/* Media Library Modal */}
@@ -19455,7 +18676,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     console.log('Passing moments to AddMomentModal:', selectedImages);
 
                     // Pass selected images to AddMomentModal
-                    setSelectedMediaLibraryImagesForMoment(selectedImages);
+                    if (libraryForViewerRef.current) setViewerLibraryImages(selectedImages);
+                    else setSelectedMediaLibraryImagesForMoment(selectedImages);
 
                     // Close media library modal
                     setIsMediaLibraryOpen(false);
@@ -19584,10 +18806,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         </div>
       )}
 
-      <nav className="fixed bottom-0 left-0 right-0 z-50 md:hidden" style={{ overflow: 'visible' }}>
+      <nav className="phone-bottom-bar-pin fixed bottom-0 left-0 right-0 z-50 md:hidden" style={{ overflow: 'visible' }}>
         <div className="relative bg-white border-t border-gray-200" style={{ height: '66px' }}>
 
-          {/* Floating Center Camera Button */}
+          {/* Floating Center Camera Button (adds moments; none on read-only inventory) */}
+          {!isInventoryDetail && (
           <button
             type="button"
             onClick={handleCameraClick}
@@ -19599,6 +18822,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
               <path d="M38.5 46.1389C40.1875 46.1389 41.6219 45.5312 42.8031 44.316C43.9844 43.1007 44.575 41.625 44.575 39.8889C44.575 38.1528 43.9844 36.6771 42.8031 35.4618C41.6219 34.2465 40.1875 33.6389 38.5 33.6389C36.8125 33.6389 35.3781 34.2465 34.1969 35.4618C33.0156 36.6771 32.425 38.1528 32.425 39.8889C32.425 41.625 33.0156 43.1007 34.1969 44.316C35.3781 45.5312 36.8125 46.1389 38.5 46.1389ZM38.5 43.3611C37.555 43.3611 36.7563 43.0255 36.1038 42.3542C35.4513 41.6829 35.125 40.8611 35.125 39.8889C35.125 38.9167 35.4513 38.0949 36.1038 37.4236C36.7563 36.7523 37.555 36.4167 38.5 36.4167C39.445 36.4167 40.2438 36.7523 40.8963 37.4236C41.5487 38.0949 41.875 38.9167 41.875 39.8889C41.875 40.8611 41.5487 41.6829 40.8963 42.3542C40.2438 43.0255 39.445 43.3611 38.5 43.3611ZM27.7 51C26.9575 51 26.3219 50.728 25.7931 50.184C25.2644 49.64 25 48.9861 25 48.2222V31.5556C25 30.7917 25.2644 30.1377 25.7931 29.5938C26.3219 29.0498 26.9575 28.7778 27.7 28.7778H31.9525L34.45 26H42.55L45.0475 28.7778H49.3C50.0425 28.7778 50.6781 29.0498 51.2069 29.5938C51.7356 30.1377 52 30.7917 52 31.5556V48.2222C52 48.9861 51.7356 49.64 51.2069 50.184C50.6781 50.728 50.0425 51 49.3 51H27.7ZM27.7 48.2222H49.3V31.5556H43.8325L41.3688 28.7778H35.6313L33.1675 31.5556H27.7V48.2222Z" fill="white"/>
             </svg>
           </button>
+          )}
 
           {/* Tab Row */}
           <div className="flex items-center h-full">
@@ -19768,6 +18992,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         );
       })()}
 
+      {/* A product page: the product editor and the delete confirm */}
+      {productControls.layers}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 ﻿import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
-import { Calendar, MapPin, MessageSquare, ArrowLeft, Clock, Lock, Circle, X, ChevronLeft, ChevronRight, Send, Link, Facebook, Linkedin, Code, Eye, Globe, ChevronDown, Download, Mail, FileText, Heart, Search, Play, Pause, Phone, Share2, Copy, MoreVertical, BookOpen, ArrowRight, ExternalLink, ShoppingCart, Star, Gift, Pointer, Quote, Plus, Upload, Loader2, Camera } from "lucide-react";
+import { Calendar, MapPin, MessageSquare, ArrowLeft, Clock, Lock, Circle, X, ChevronLeft, ChevronRight, Send, Link, Facebook, Linkedin, Code, Eye, Globe, ChevronDown, Download, Mail, FileText, Heart, Search, Play, Pause, Phone, Share2, Copy, MoreVertical, BookOpen, ArrowRight, ExternalLink, ShoppingCart, Star, Gift, Pointer, Quote, Plus, Upload, Loader2, Camera, Image as ImageIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
@@ -10,13 +10,34 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "../components/ui/
 import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog";
 import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from "../components/ui/popover";
 import { ImageWithFallback } from "../components/figma/ImageWithFallback";
+import CampaignCover from "../components/ui/CampaignCover";
+import { categoryDisplayName } from "../utils/products";
+import { campaignCover } from "../utils/campaignCover";
 import { PdfThumbnail } from "../components/PdfThumbnail";
 import MemoryCard from "../components/MemoryCard";
+import { isCarCampaign } from "../utils/memoryUtils";
+import { displayWebsite } from "../utils/displayUrl";
+import { addMomentBarLook } from '../utils/addMomentBar';
+import { withGuestAuthors } from '../utils/guestAuthor';
 import RequestMomentModal from "../components/RequestMomentModal";
+import { campaignModerated } from "../utils/requestMomentMedia";
+import CarPhotoViewer from '../components/CarPhotoViewer';
 import { toast, Toaster } from "sonner";
 import exifr from "exifr";
 import { dashboardAPI } from "../utils/authUtils";
 import { useAuth } from "../contexts/AuthContext";
+import { useStoreelTracking } from "../hooks/useStoreelTracking";
+import { endOfTimelinePostId } from "../utils/addMomentPosition";
+import { addMediaBarRevealed } from "../utils/addMediaBarReveal";
+import ProductCardButton, { productButtonData } from "../components/ProductCardButton";
+import { productButtonsByPost } from "../utils/productCardButton";
+import ProductEnquireModal from "../components/ProductEnquireModal";
+import { enquireColorMap, enquirePostMap } from "../utils/productEnquiry";
+import { isProductPost, splitProductCaption, viewerDetails } from "../utils/productMoment";
+import { ProductEnquireButton, ProductPriceBadge } from "../components/ProductMomentParts";
+import { UserFallbackAvatar, VideoThumbnail } from "../components/MemoryCard";
+import { qrFromSearch, withQr } from "../utils/qrAccess";
+import { DOCUSIGN_ENABLED } from "../constants/features.ts";
 
 // Custom Comment Icon Component (for mobile)
 const CommentIcon = ({ className = "" }: { className?: string }) => (
@@ -61,11 +82,15 @@ function pubNormalizeUrl(url: string): string {
 
 // Renders a single widget by its widget_type. `widget` is the raw API object
 // ({ id, widget_type, widget_data, ... }). memoryId is used for CTA click tracking.
-function PublishedWidget({ widget, memoryId, onRequestMoment }: {
+function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick }: {
   widget: any;
   memoryId?: string | number | null;
   // Invoked by a CTA saved with mode 'request_moment'; opens the submission form.
   onRequestMoment?: (afterPostId: string | null) => void;
+  // Storeel viewer beacon (spec §5.4 cta_clicked) — separate from the legacy
+  // dashboardAPI.trackWidgetClick() call below, which only powers the
+  // Studio-side widget click_count, not Storeel measurement.
+  onCtaClick?: (widgetId?: number | string) => void;
 }) {
   const data = widget?.widget_data || {};
   switch (widget?.widget_type) {
@@ -99,6 +124,7 @@ function PublishedWidget({ widget, memoryId, onRequestMoment }: {
       const href = pubNormalizeUrl(data.buttonLink || '');
       const buttonWidth = data.buttonWidth || 0; // 0 = full width
       const trackClick = () => {
+        onCtaClick?.(widget?.id);
         const mid = widget?.memory_id ?? memoryId;
         if (!mid || !widget?.id) return;
         try { dashboardAPI.trackWidgetClick(String(mid), String(widget.id)).catch(() => {}); } catch { /* ignore */ }
@@ -152,6 +178,7 @@ function PublishedWidget({ widget, memoryId, onRequestMoment }: {
       const priceLabel = data.price ? (data.currency ? `${data.currency} ${data.price}` : String(data.price)) : '';
       const shortDesc = (data.description || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
       const trackClick = () => {
+        onCtaClick?.(widget?.id);
         const mid = widget?.memory_id ?? memoryId;
         if (!mid || !widget?.id) return;
         try { dashboardAPI.trackWidgetClick(String(mid), String(widget.id)).catch(() => {}); } catch { /* ignore */ }
@@ -193,11 +220,21 @@ interface PublishedPostCardProps {
   memoryData: any;
   onImageClick: (post: any, index: number) => void;
   onCommentClick?: (post: any, index: number) => void;
+  /** A product's "View on website" button, inside the card under its details (Chris, 8 Nov 2026). */
+  cardButton?: React.ReactNode;
 }
 
 const isVideoUrl = (url: string): boolean => {
   if (!url) return false;
-  const videoExtensions = ['.mp4', '.mov', '.avi', '.webm', '.mkv', '.m4v'];
+  // Includes the raw-MIME-subtype extensions (.quicktime, .x-msvideo, etc.) that
+  // some iPhone/.mov uploads still carry from a since-fixed backend naming bug
+  // (ClickUp wdy2xgympv) — without these, those files render as a plain image
+  // with no play button. Keep this list in sync with the mobile app's
+  // _isVideoFile() in stasht-app-2026/lib/new_development/stories/story_detail_cover.dart.
+  const videoExtensions = [
+    '.mp4', '.mov', '.avi', '.mkv', '.flv', '.wmv', '.webm', '.3gp', '.m4v',
+    '.mts', '.m2ts', '.quicktime', '.x-msvideo', '.x-matroska', '.x-ms-wmv', '.3gpp',
+  ];
   const lowerUrl = url.toLowerCase();
   return videoExtensions.some(ext => lowerUrl.includes(ext));
 };
@@ -228,8 +265,16 @@ const carLinkedMemoryTags = (lm: any): string[] => {
   if (lm?.stock_number) tags.push(`Stock #${lm.stock_number}`);
   return tags;
 };
+// eDealer CDN encodes the image size as the first path segment
+// (https://images.edealer.ca/{sizeId}/{id}.jpeg). Car galleries stored the tiny
+// thumbnail preset (e.g. /21/ ≈ 2.6 KB), so large displays looked like thumbnails.
+// Rewrite to the full-res preset (/1/ ≈ 83 KB). Non-eDealer URLs pass through.
+const carImageLarge = (url: string): string =>
+  typeof url === 'string'
+    ? url.replace(/^(https?:\/\/images\.edealer\.ca)\/\d+\//i, '$1/1/')
+    : url;
 
-function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentClick }: PublishedPostCardProps) {
+function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentClick, cardButton }: PublishedPostCardProps) {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
 
   // Build array of all images (main + sub-images)
@@ -248,6 +293,14 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
 
   const hasMultipleImages = allImages.length > 1;
   const currentImage = allImages[currentImageIndex];
+  // Chris 21 Nov 2026 (P3): a product moment shows its price as the product page's badge and its description (without
+  // the "Price: …" line the API adds) in the caption slot. Every other moment: exactly as before.
+  const product = isProductPost(post) ? splitProductCaption(post.description, post.title) : null;
+  const description: string = product ? product.caption : (post.description || '');
+  const hasDescription = !!description.trim();
+  // P7: a moment with no picture (a product without a photo) shows the campaign's brand — the owner's avatar on their
+  // profile colour, initials without one — as a campaign with no cover does.
+  const brand = { name: memoryData?.user?.name, avatar: memoryData?.user?.profile_image || undefined, profile_color: memoryData?.user?.profile_color || undefined };
 
   const handlePrevImage = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -266,7 +319,9 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
         className="relative aspect-[4/5] bg-gray-100 cursor-pointer group rounded-t-2xl overflow-hidden"
         onClick={() => onImageClick(post, index)}
       >
-        {currentImage?.src?.toLowerCase().endsWith('.svg') ? (
+        {!currentImage?.src ? (
+          <div data-testid="published-moment-brand" className="h-full w-full"><UserFallbackAvatar user={brand} scrim={false} /></div>
+        ) : currentImage?.src?.toLowerCase().endsWith('.svg') ? (
           (post.user?.profile_image || memoryData.user?.profile_image) ? (
             <img
               src={post.user?.profile_image || memoryData.user?.profile_image}
@@ -280,6 +335,14 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
               </span>
             </div>
           )
+        ) : isVideoUrl(currentImage.src) ? (
+          // A video moment (Storeel "+" → Video, P5 24 Nov 2026): its first frame and a play mark; a tap opens it.
+          <div className="relative w-full h-full" data-testid="published-moment-video">
+            <VideoThumbnail poster src={currentImage.src} className="w-full h-full object-cover" />
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
+              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm"><Play className="ml-0.5 h-6 w-6 text-white" /></span>
+            </span>
+          </div>
         ) : (
           <ImageWithFallback
             src={currentImage?.src}
@@ -330,9 +393,9 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
       </div>
 
       {/* Post Content */}
-      <div className={`px-4 pt-4 bg-white ${post.description && post.description.trim() ? 'pb-4' : 'pb-2'}`}>
+      <div className={`px-4 pt-4 bg-white ${hasDescription || product?.price ? 'pb-4' : 'pb-2'}`}>
         {/* Author Info and Comments */}
-        <div className={`flex items-center justify-between gap-2 ${(post.location || post.uploaded_at || post.capture_date || post.title) ? 'mb-2' : (post.description && post.description.trim() ? 'mb-3' : 'mb-0')}`}>
+        <div className={`flex items-center justify-between gap-2 ${(post.location || post.uploaded_at || post.capture_date || post.title) ? 'mb-2' : (hasDescription ? 'mb-3' : 'mb-0')}`}>
           <div className="flex items-center gap-2 flex-1">
             <div className="h-10 w-10 rounded-full overflow-hidden shrink-0 flex items-center justify-center bg-gradient-to-br from-[#6C60FF] to-purple-600 text-white text-sm font-medium relative">
               {post.user?.profile_image && (
@@ -362,7 +425,7 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
 
         {/* Location and Date - with location icon always showing with date */}
         <div
-          className={`flex items-center ${(post.title || (post.description && post.description.trim())) ? 'mb-2' : 'mb-0'}`}
+          className={`flex items-center ${(post.title || hasDescription || product?.price) ? 'mb-2' : 'mb-0'}`}
           style={{
             color: '#6A7282',
             fontSize: '14px',
@@ -378,7 +441,7 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
             <span className="truncate">{post.location || '-'}</span>
           </div>
           {/* Date on the right */}
-          {(post.uploaded_at || post.capture_date) && (
+          {(post.uploaded_at || post.capture_date) && !isCarCampaign(memoryData) && (
             <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
               <Calendar className="w-4 h-4 flex-shrink-0" />
               <span className="whitespace-nowrap">{new Date(post.uploaded_at || post.capture_date).toLocaleDateString('en-US', {
@@ -393,7 +456,7 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
         {/* Title - below location */}
         {post.title && (
           <p
-            className={`font-medium ${post.description && post.description.trim() ? 'mb-2' : 'mb-0'}`}
+            className={`font-medium ${hasDescription || product?.price ? 'mb-2' : 'mb-0'}`}
             style={{
               color: '#364153',
               fontSize: '16px',
@@ -404,8 +467,11 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
           </p>
         )}
 
+        {/* A product's price: the product page's badge (P3) */}
+        {product?.price ? <div className={hasDescription ? 'mb-2' : ''}><ProductPriceBadge price={product.price} /></div> : null}
+
         {/* Description */}
-        {post.description && post.description.trim() && (
+        {hasDescription && (
           <p
             className="whitespace-pre-line"
             style={{
@@ -417,9 +483,10 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
               letterSpacing: '-0.15px'
             }}
           >
-            {post.description}
+            {description}
           </p>
         )}
+        {cardButton}
       </div>
     </div>
   );
@@ -439,6 +506,14 @@ export default function PublishedMemoryPage() {
   const viewOnly = searchParams.get('viewonly') === '1';
   const accessToken = searchParams.get('access_token');
   const postIdParam = searchParams.get('post_id'); // Get post_id from URL to auto-open specific post
+  // Storeel measurement (spec §5.3/5.4): the tokenised send this visit came
+  // from, forwarded by the /share/memory/{slug} redirect. Empty for organic/
+  // untracked visits — useStoreelTracking no-ops entirely in that case.
+  const storeelSendToken = searchParams.get('s');
+  // QR codes v2 (3 Nov 2026 evening): opened from a printed QR code (/q/<code> → ?qr=<code>). The campaign, linked
+  // campaigns, comments, the view counter and "Add a moment" pass it along: while the code points at this campaign, the
+  // API opens it like a Public one (published or not) and answers qr_access: true, which turns "Add a moment" on.
+  const qr = qrFromSearch(searchParams);
 
   // Image viewer state
   const [imageViewer, setImageViewer] = useState<{
@@ -458,6 +533,8 @@ export default function PublishedMemoryPage() {
     sub_images?: any[];
     title?: string;
     isPdf?: boolean;
+    /** A product moment's price: a "Price" detail row, never a "Price: …" line in the text (Chris 21 Nov 2026). */
+    price?: string;
   }>({
     isOpen: false,
     imageSrc: '',
@@ -480,6 +557,14 @@ export default function PublishedMemoryPage() {
       return isEmbedded || fromAuthor;
     } catch {
       // Cross-origin window.top access implies we are embedded
+      return true;
+    }
+  });
+  // Inside an iframe (the embed HTML): the "Add a moment" bar stays off there.
+  const [isEmbedded] = useState<boolean>(() => {
+    try {
+      return window.self !== window.top;
+    } catch {
       return true;
     }
   });
@@ -572,9 +657,22 @@ export default function PublishedMemoryPage() {
   };
 
   const handleLinkedMemoryClick = async (lm: any) => {
+    // Cars aren't Memory records — they're rows on the memory_cars pivot, so
+    // dashboardAPI.getMemoryDetail(lm.id) below would look up a Memory by that id
+    // (wrong record, or a 404) instead of the car. Every field the detail view
+    // needs is already on the linked_memories entry itself (see
+    // PublishedMemoryController::index()'s $carEntries mapping on the backend),
+    // so just show it directly with no extra request.
+    if (lm.is_car) {
+      setCarPhotoIndex(0);
+      setSelectedCarDetail(lm);
+      return;
+    }
+
     setIsLoadingSubMemory(true);
     try {
-      const res = await dashboardAPI.getMemoryDetail(String(lm.id));
+      // A Private parent's linked campaigns need this page's token (the URL's, or the one typed into the prompt).
+      const res = await dashboardAPI.getMemoryDetail(String(lm.id), accessToken || enteredAccessToken || null, qr);
       console.log('🔗 memory-detail response:', res);
       if (res.success && res.data) {
         const rawData = res.data?.data || res.data;
@@ -583,9 +681,13 @@ export default function PublishedMemoryPage() {
         setMemoryHistory(prev => [...prev, memoryData]);
         setMemoryData({
           ...newMemory,
+          qr_access: (newMemory?.qr_access ?? rawData?.qr_access) === true,
+          guest_moments: (newMemory?.guest_moments ?? rawData?.guest_moments) === true,
+          guest_moments_reviewed: newMemory?.guest_moments_reviewed ?? rawData?.guest_moments_reviewed,
           linked_memories: newMemory?.linked_memories ?? rawData?.linked_memories ?? [],
           unified_order: newMemory?.unified_order ?? rawData?.unified_order ?? null,
           widgets: newMemory?.widgets ?? rawData?.widgets ?? [],
+          enquire_products: newMemory?.enquire_products ?? rawData?.enquire_products ?? [],
         });
         setCombinedPublishedTimeline(null);
         setActivePubLmId(null);
@@ -641,8 +743,40 @@ export default function PublishedMemoryPage() {
   // Opened by a CTA widget the owner authored with mode 'request_moment', so any
   // visitor — signed in or not — can offer a photo + caption for review.
   const [showRequestMomentModal, setShowRequestMomentModal] = useState(false);
+  // "Enquire" on a product moment (Chris 16 Nov 2026): which product the form is open for.
+  const [enquireTarget, setEnquireTarget] = useState<{ postId: string; title: string } | null>(null);
   // Which post the submission should land after; null = top of the timeline.
   const [requestMomentAfterPostId, setRequestMomentAfterPostId] = useState<string | null>(null);
+  // Bumped after a visitor's moment goes straight on (moderation off): reloads the campaign quietly.
+  const [reloadKey, setReloadKey] = useState(0);
+  // The "Add a moment" bar's button, and whether it opened the form: it is hidden while the form shows, so focus
+  // is put back on it by hand when the form closes.
+  const addMomentButtonRef = useRef<HTMLButtonElement>(null);
+  const formFromBarRef = useRef(false);
+
+  // Cars aren't real Memory records (see handleLinkedMemoryClick), so clicking one
+  // opens a public, read-only, timeline-style view built entirely from the data on
+  // the linked_memories entry — no extra fetch.
+  // Step 2: the car whose timeline is open (null = not viewing a car).
+  const [selectedCarDetail, setSelectedCarDetail] = useState<any | null>(null);
+  // Step 3: index of the car photo open in the full-screen viewer; null = closed.
+  const [carPhotoIndex, setCarPhotoIndex] = useState<number | null>(null);
+  // Car photo viewer keyboard nav: Esc closes the viewer (back to the campaign),
+  // ←/→ move between the car's photos.
+  useEffect(() => {
+    if (!selectedCarDetail) return;
+    const imgs: string[] = (Array.isArray(selectedCarDetail.images) && selectedCarDetail.images.length)
+      ? selectedCarDetail.images
+      : (selectedCarDetail.cover_image ? [selectedCarDetail.cover_image] : []);
+    const t = imgs.length;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedCarDetail(null);
+      else if (t > 1 && e.key === 'ArrowLeft') setCarPhotoIndex((i) => (i === null ? 0 : (((i - 1) % t) + t) % t));
+      else if (t > 1 && e.key === 'ArrowRight') setCarPhotoIndex((i) => (i === null ? 0 : (((i + 1) % t) + t) % t));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedCarDetail]);
 
   // Cover video state
   const [isCoverVideoPlaying, setIsCoverVideoPlaying] = useState(false);
@@ -720,10 +854,53 @@ export default function PublishedMemoryPage() {
   const rightContentRef = useRef<HTMLDivElement>(null);
   const headerImageRef = useRef<HTMLDivElement>(null);
   const mobileHeaderImageRef = useRef<HTMLDivElement>(null);
+  // Chris, 26 Nov 2026: the visitor's "Add Media" bar is hidden on the phone cover and slides up once it is scrolled.
+  const [addMediaBarShown, setAddMediaBarShown] = useState(false);
+  const addMediaBarRef = useRef<HTMLDivElement>(null);
+  // Out of the Tab order too while it is tucked away (set by hand: React 18 and its types disagree on `inert`).
+  useEffect(() => {
+    const bar = addMediaBarRef.current;
+    if (!bar) return;
+    if (addMediaBarShown) bar.removeAttribute('inert'); else bar.setAttribute('inert', '');
+  });
+  useEffect(() => {
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const cover = mobileHeaderImageRef.current;
+      setAddMediaBarShown(addMediaBarRevealed({
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        coverBottom: cover && cover.offsetParent !== null ? cover.getBoundingClientRect().bottom : null,
+        atPageEnd: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2,
+      }));
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    measure();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [memoryData]);
   const timelineItemRefs = useRef<(HTMLDivElement | null)[]>([]);
   const sidebarWidgetRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const rightScrollContainerRef = useRef<HTMLDivElement>(null);
   const [mobileActiveMemoryIndex, setMobileActiveMemoryIndex] = useState(0);
+
+  // Storeel viewer beacon. Must be called unconditionally before the loading/
+  // error early-returns below (rules of hooks), so it can't use the fully
+  // sorted/filtered totalMomentsCount computed further down — this simpler
+  // count is a close-enough proxy for milestone-percentage purposes.
+  const storeelTotalMomentsEarly =
+    (memoryData?.posts?.length || 0) + (memoryData?.linked_memories?.length || 0);
+  const { trackCtaClick: trackStoreelCtaClick } = useStoreelTracking(
+    storeelSendToken,
+    Math.max(activeMemoryIndex, mobileActiveMemoryIndex),
+    storeelTotalMomentsEarly
+  );
 
   // Access token state for private memories
   const [requiresToken, setRequiresToken] = useState(false);
@@ -950,13 +1127,14 @@ export default function PublishedMemoryPage() {
       }
 
       try {
-        setLoading(true);
+        // A reload after a visitor's submit (reloadKey > 0) is silent: no spinner, the page stays where it is.
+        if (reloadKey === 0) setLoading(true);
         console.log('Fetching published memory with slug:', slug);
 
         // Use access token from URL or manually entered token
         const tokenToUse = accessToken || enteredAccessToken || undefined;
 
-        const response = await dashboardAPI.getPublishedMemory(slug, tokenToUse);
+        const response = await dashboardAPI.getPublishedMemory(slug, tokenToUse, qr);
         console.log('📥 Published Memory Response:', response);
         console.log('📥 Response.data:', response?.data);
         console.log('📥 Response.data.requires_token?', response?.data?.requires_token);
@@ -991,17 +1169,27 @@ export default function PublishedMemoryPage() {
           if (memory) {
             setMemoryData({
               ...memory,
+              // Visitors' moments show the visitor's name, not the owner's (Deepak 25 Nov 2026).
+              posts: withGuestAuthors(memory.posts),
+              // Opened through a printed QR code that points here: visitors may add moments, published or not.
+              qr_access: (memory?.qr_access ?? actualData?.qr_access ?? response.data?.qr_access) === true,
+              // The owner added "Share Request a Moment" (+ chooser): the "Add a moment" bar shows (Chris, 13 Nov 2026).
+              guest_moments: (memory?.guest_moments ?? actualData?.guest_moments) === true,
+              // c26: the visitor form says "reviewed" only where the API says moments wait (business owner + Moderation on).
+              guest_moments_reviewed: memory?.guest_moments_reviewed ?? actualData?.guest_moments_reviewed,
               docusign_documents: memory?.docusign_documents ?? actualData?.docusign_documents,
               linked_memories: memory?.linked_memories ?? actualData?.linked_memories ?? [],
               unified_order: memory?.unified_order ?? actualData?.unified_order ?? null,
               widgets: memory?.widgets ?? actualData?.widgets ?? [],
+              // Product moments with an "Enquire" button (Chris 16 Nov 2026).
+              enquire_products: memory?.enquire_products ?? actualData?.enquire_products ?? [],
             });
             setSortOrder(actualData.order_by || 'asc');
             setRequiresToken(false);
             setTokenError('');
             // Track view count — fire and forget, don't block rendering
-            if (memory.id) {
-              dashboardAPI.trackMemoryView(memory.id).catch(() => {});
+            if (memory.id && reloadKey === 0) {
+              dashboardAPI.trackMemoryView(memory.id, qr, tokenToUse, !!storeelSendToken).catch(() => {});
             }
           } else {
             console.error('Memory not found in response');
@@ -1023,7 +1211,7 @@ export default function PublishedMemoryPage() {
     };
 
     fetchPublishedMemory();
-  }, [slug, accessToken, isAuthenticated, enteredAccessToken]);
+  }, [slug, accessToken, isAuthenticated, enteredAccessToken, qr, reloadKey]);
 
   // Restore image modal state after login/signup redirect
   useEffect(() => {
@@ -1154,7 +1342,7 @@ export default function PublishedMemoryPage() {
               setImageViewer({
                 isOpen: true,
                 imageId: prevPost.id,
-                imageSrc: prevPost.image_link || prevPost.master_image_link,
+                imageSrc: prevPost.image_link || prevPost.master_image_link || memoryData?.user?.profile_image, // no picture (P7): the brand
                 imageAlt: prevPost.name || 'Moment',
                 currentIndex: prevIndex,
                 user_name: prevPost.user?.name || memoryData?.user?.name,
@@ -1162,7 +1350,7 @@ export default function PublishedMemoryPage() {
                 location: prevPost.location,
                 uploaded_at: prevPost.uploaded_at,
                 capture_date: prevPost.capture_date,
-                description: prevPost.description,
+                ...viewerDetails(prevPost),
                 comments_count: prevPost.comments_count,
                 comments: prevPost.comments || []
               });
@@ -1177,7 +1365,7 @@ export default function PublishedMemoryPage() {
               setImageViewer({
                 isOpen: true,
                 imageId: nextPost.id,
-                imageSrc: nextPost.image_link || nextPost.master_image_link,
+                imageSrc: nextPost.image_link || nextPost.master_image_link || memoryData?.user?.profile_image, // no picture (P7): the brand
                 imageAlt: nextPost.name || 'Moment',
                 currentIndex: nextIndex,
                 user_name: nextPost.user?.name || memoryData?.user?.name,
@@ -1185,7 +1373,7 @@ export default function PublishedMemoryPage() {
                 location: nextPost.location,
                 uploaded_at: nextPost.uploaded_at,
                 capture_date: nextPost.capture_date,
-                description: nextPost.description,
+                ...viewerDetails(nextPost),
                 comments_count: nextPost.comments_count,
                 comments: nextPost.comments || []
               });
@@ -1201,7 +1389,8 @@ export default function PublishedMemoryPage() {
 
   // YouTube IFrame API — autoplay with sound (must be before any early returns)
   useEffect(() => {
-    const coverSrc = memoryData?.last_update_img || memoryData?.posts?.[0]?.master_image_link;
+    // Only the campaign's own cover can be a YouTube link (no cover → the brand avatar: "Brand everywhere", 4 Nov 2026).
+    const coverSrc = memoryData?.last_update_img;
     if (!coverSrc || !isYoutubeUrl(coverSrc)) return;
     const videoId = getYoutubeVideoId(coverSrc);
     if (!videoId) return;
@@ -1450,13 +1639,54 @@ export default function PublishedMemoryPage() {
   // ── Widgets (html / youtube / quote / cta) from the API response ──
   // Group visible/approved widgets by after_post_id so each renders after its post,
   // in widget_order. Widgets with a null/empty after_post_id render at the top.
+  // Whether the fixed "Add a moment" bar shows (details where it's drawn, below).
+  const publishedValue = memoryData?.published;
+  const isRequestMomentCta = (w: any) => w?.widget_type === 'cta' && w?.widget_data?.mode === 'request_moment';
+  // Visitors may add moments only where the owner added "Share Request a Moment" with the + chooser (Chris, 13 Nov
+  // 2026: the bar used to show on every Storeel) — the API's guest_moments, or the widget itself for an older API.
+  const offersGuestMoments = memoryData?.guest_moments === true
+    || (memoryData?.widgets || []).some((w: any) => w && w.is_visible !== false && w.admin_approval !== 0 && isRequestMomentCta(w));
+  const publishedForGuests = publishedValue === undefined || publishedValue === null || [1, 2, 3].includes(Number(publishedValue));
+  // N5 (Chris/Deepak 25 Nov 2026): never by default — only where the owner added Share Request a Moment. A QR code
+  // (the account's or the campaign's live one) still opens an unpublished campaign, but adds no bar on its own.
+  const acceptsGuestMoments = offersGuestMoments && (publishedForGuests || memoryData?.qr_access === true);
+  const addMomentBarOn = !viewOnly && !isEmbedded && acceptsGuestMoments && !!memoryData?.id;
+  // The bar wears the owner's "Share Request a Moment" button text and colours (Chris, 25 Nov 2026).
+  const addMomentBar = addMomentBarLook(memoryData?.widgets);
+  // While that bar shows, an owner's "Share a Moment" button (a CTA saved as request_moment) would be a second
+  // copy of it (Chris, 31 Oct): leave those out. They still show where the bar doesn't (view-only, iframes).
   const publishedWidgets = (memoryData?.widgets || [])
     .filter((w: any) => w && w.is_visible !== false && w.admin_approval !== 0)
+    .filter((w: any) => !(addMomentBarOn && isRequestMomentCta(w)))
     .slice()
     .sort((a: any, b: any) => (a.widget_order ?? 0) - (b.widget_order ?? 0));
+  // A product moment's own "View on website" button goes inside that moment's card (Chris, 8 Nov 2026), so it is
+  // neither a card of its own nor an entry in the left timeline nav.
+  const { byPost: publishedProductButtons, rest: publishedTimelineWidgets } = productButtonsByPost(publishedWidgets);
+  // A product moment whose product has "Show the Enquire button" on gets an Enquire button under it (Chris 16 Nov 2026).
+  const enquirePosts = enquirePostMap(memoryData?.enquire_products);
+  // Both buttons in the product's / brand colour from the payload (Chris 21 Nov 2026, R2-2), not purple.
+  const enquireColors = enquireColorMap(memoryData?.enquire_products);
+  const renderProductButton = (postId: any) => {
+    const w = publishedProductButtons.get(String(postId));
+    const data = w ? productButtonData(w as any) : null;
+    const button = w && data ? <ProductCardButton button={data} memoryId={w.memory_id ?? memoryData?.id} onClick={() => trackStoreelCtaClick(w.id)} className="mt-3" /> : null;
+    const enquireTitle = enquirePosts.get(String(postId));
+    if (enquireTitle === undefined) return button;
+    return (
+      <>
+        {button}
+        <ProductEnquireButton postId={String(postId)} color={enquireColors.get(String(postId)) ?? data?.buttonColor} onClick={() => setEnquireTarget({ postId: String(postId), title: enquireTitle })} />
+      </>
+    );
+  };
+  // Widgets pinned to bottom render at the very end of the timeline regardless of their
+  // after_post_id — matching the owner/editor view. Keep them out of the per-post grouping.
+  const bottomWidgetList: any[] = publishedTimelineWidgets.filter((w: any) => w.widget_data?.pinToBottom);
   const widgetsByAfterPostId = (() => {
     const map = new Map<string, any[]>();
-    publishedWidgets.forEach((w: any) => {
+    publishedTimelineWidgets.forEach((w: any) => {
+      if (w.widget_data?.pinToBottom) return; // rendered at the end via bottomWidgetList
       const key = (w.after_post_id === null || w.after_post_id === undefined || w.after_post_id === '' || w.after_post_id === 0 || w.after_post_id === '0')
         ? 'top'
         : String(w.after_post_id);
@@ -1473,8 +1703,8 @@ export default function PublishedMemoryPage() {
   const renderWidgets = (list: any[], withAnchor: boolean) =>
     list.map((w: any) => (
       withAnchor
-        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} /></div>
-        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} />
+        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} /></div>
+        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} />
     ));
   // The combined timeline actually rendered by both feeds. Falls back to a
   // post-only list before the API's unified_order has been merged in.
@@ -1483,12 +1713,25 @@ export default function PublishedMemoryPage() {
 
   // "N moments" in the Timeline header should count linked memories (incl. car listings) too,
   // not just this memory's own posts — otherwise a memory made entirely of linked items shows 0.
-  const totalMomentsCount = sortedPosts.length + (memoryData?.linked_memories?.length || 0);
+  // Chris, 26 Nov 2026: YouTube videos count too, and the header shows just the number ("Timeline • 4"), as on the card.
+  const totalMomentsCount = sortedPosts.length + (memoryData?.linked_memories?.length || 0)
+    + publishedTimelineWidgets.filter((w: any) => w?.widget_type === 'youtube').length;
 
   const openRequestMoment = (afterPostId?: string | null) => {
     setRequestMomentAfterPostId(afterPostId || null);
     setShowRequestMomentModal(true);
   };
+
+  // "Add a moment" bar, fixed to the bottom of the screen: where the owner added "Share Request a Moment" (or a QR
+  // code opened the campaign), any visitor can send a moment for review, added at the end of the timeline (after the last post shown) (the API takes guest moments when published is 1, 2 or 3). Off for view-only links, inside
+  // an iframe, and while the image viewer, the comments sheet, the author card, the car viewer or the form is open.
+  // The loading, error and access-token screens return earlier, so it never shows there.
+  // Hidden (not unmounted) while something covers the page, so closing the form puts focus back on the button.
+  const addMomentBarCovered = imageViewer.isOpen || showMobileComments || showAuthorModal || showDesktopAuthorModal
+    || !!selectedCarDetail || showRequestMomentModal || !!enquireTarget;
+  // The bar: 12px + 48px button + 12px, plus its 1px top border. Content keeps the same room at the bottom
+  // (also while the bar is hidden under a viewer, so nothing behind it moves).
+  const addMomentRoom = addMomentBarOn ? { paddingBottom: 'calc(73px + env(safe-area-inset-bottom))' } : undefined;
 
   // Title + subtitle + type icon for a widget's entry in the left timeline nav.
   // Mirrors the Studio (MemoryDetailsPage) sidebar widget entries.
@@ -1555,10 +1798,29 @@ export default function PublishedMemoryPage() {
     return `${window.location.origin}/${imageUrl}`;
   };
 
+  // The cover ("Brand everywhere", Deepak 4 Nov 2026): the campaign's own, else the brand — the author's avatar —
+  // never the first moment photo. utils/campaignCover.ts
+  const publishedCover = campaignCover({ chosen: memoryData.last_update_img, brand: memoryData.user?.profile_image, ownerAvatar: memoryData.user?.profile_image });
+  // When the cover can't load: the author's avatar, unless the avatar is what failed — then their initials.
+  const publishedCoverFallback = (rounded: string) => (
+    <div className={`absolute inset-0 ${rounded} bg-gray-100 flex items-center justify-center`}>
+      {!publishedCover.isBrand && memoryData.user?.profile_image ? (
+        <div className="w-28 h-28 rounded-full overflow-hidden border-4 border-white/60">
+          <img src={memoryData.user.profile_image} className="w-full h-full object-cover" alt={memoryData.user?.name || 'User'} />
+        </div>
+      ) : (
+        <div className="w-28 h-28 rounded-full bg-gradient-to-br from-[#6C60FF] to-purple-600 flex items-center justify-center text-white text-4xl font-semibold border-4 border-white/60">
+          {memoryData.user?.name?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}
+        </div>
+      )}
+    </div>
+  );
+
   // Get the best available image for Open Graph tags
   const memoryImage = memoryData.last_update_img ||
                      allPosts[0]?.master_image_link ||
-                     allPosts[0]?.image_link;
+                     allPosts[0]?.image_link ||
+                     memoryData?.linked_memories?.[0]?.cover_image;
 
   const ogImageUrl = getAbsoluteImageUrl(memoryImage);
 
@@ -1593,6 +1855,7 @@ export default function PublishedMemoryPage() {
   const maxDate = memoryData.max_uploaded_img_date ? new Date(memoryData.max_uploaded_img_date) : null;
 
   const formatDateRange = () => {
+    if (isCarCampaign(memoryData)) return ''; // dates are meaningless for car campaigns
     if (!minDate || !maxDate) return '';
 
     // Format like "Oct 19 - Oct 30, 2025"
@@ -1631,7 +1894,7 @@ export default function PublishedMemoryPage() {
     setImageViewer({
       isOpen: true,
       imageId: post.id,
-      imageSrc: post.image_link || post.master_image_link,
+      imageSrc: post.image_link || post.master_image_link || memoryData?.user?.profile_image, // no picture (P7): the brand
       imageAlt: post.name || 'Moment',
       currentIndex: index,
       user_name: post.user?.name || memoryData.user?.name,
@@ -1639,7 +1902,7 @@ export default function PublishedMemoryPage() {
       location: post.location,
       uploaded_at: post.uploaded_at,
       capture_date: post.capture_date,
-      description: post.description,
+      ...viewerDetails(post),
       comments_count: post.comments_count,
       comments: post.comments || [],
       sub_images: post.sub_images || [],
@@ -1727,7 +1990,7 @@ export default function PublishedMemoryPage() {
 
     try {
       console.log('Submitting comment for post:', imageViewer.imageId);
-      const response = await dashboardAPI.addPostComment(imageViewer.imageId, newComment.trim());
+      const response = await dashboardAPI.addPostComment(imageViewer.imageId, newComment.trim(), undefined, qr, accessToken || enteredAccessToken || null);
 
       if (response.success) {
         toast.success("Comment added successfully!");
@@ -1879,11 +2142,11 @@ export default function PublishedMemoryPage() {
       </Helmet>
 
       {/* MOBILE LAYOUT */}
-      <div className="lg:hidden min-h-screen bg-[#F8F8FA]">
+      <div className="lg:hidden min-h-screen bg-[#F8F8FA]" style={addMomentRoom}>
         {/* Header Image with Overlay - shorter height to allow cards to overlap */}
         <div ref={mobileHeaderImageRef} className="relative" style={{ height: '78vh' }}>
           {(() => {
-            const coverSrc = memoryData.last_update_img || allPosts[0]?.master_image_link;
+            const coverSrc = publishedCover.src;
             return isYoutubeUrl(coverSrc) ? (
               <div id="yt-cover-mobile" className="w-full h-full absolute inset-0 rounded-b-3xl overflow-hidden" />
             ) : isVideoUrl(coverSrc) ? (
@@ -1899,27 +2162,14 @@ export default function PublishedMemoryPage() {
                 />
               </div>
             ) : (
-              <ImageWithFallback
+              // No cover of its own → the brand (the author's avatar), shown like the campaign page (CampaignCover).
+              <CampaignCover
                 src={coverSrc}
                 alt={memoryData.title}
-                className="w-full h-full object-cover absolute inset-0 rounded-b-3xl"
-                fallback={
-                  <div className="absolute inset-0 rounded-b-3xl bg-gray-100 flex items-center justify-center">
-                    {memoryData.user?.profile_image ? (
-                      <div className="w-28 h-28 rounded-full overflow-hidden border-4 border-white/60">
-                        <img
-                          src={memoryData.user.profile_image}
-                          className="w-full h-full object-cover"
-                          alt={memoryData.user?.name || 'User'}
-                        />
-                      </div>
-                    ) : (
-                      <div className="w-28 h-28 rounded-full bg-gradient-to-br from-[#6C60FF] to-purple-600 flex items-center justify-center text-white text-4xl font-semibold border-4 border-white/60">
-                        {memoryData.user?.name?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}
-                      </div>
-                    )}
-                  </div>
-                }
+                isFallback={publishedCover.isBrand}
+                color={memoryData.user?.profile_color}
+                className="w-full h-full absolute inset-0 rounded-b-3xl"
+                fallback={publishedCoverFallback('rounded-b-3xl')}
               />
             );
           })()}
@@ -1928,7 +2178,7 @@ export default function PublishedMemoryPage() {
           <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none" />
 
           {/* Cover Video Play/Pause */}
-          {isVideoUrl(memoryData.last_update_img || allPosts[0]?.master_image_link) && (
+          {isVideoUrl(publishedCover.src) && (
             <button
               type="button"
               className="absolute inset-0 w-full h-full flex items-center justify-center bg-transparent border-0 p-0 z-20"
@@ -1967,7 +2217,7 @@ export default function PublishedMemoryPage() {
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <Badge className="bg-[#6C60FF] text-white border-0 px-3 py-1.5 text-base">
-                  {memoryData.category?.name || 'Personal'}
+                  {categoryDisplayName(memoryData.category?.name || 'Personal')}
                 </Badge>
                 {memoryData.sub_category?.name && (
                   <Badge className="bg-[#FEC53D] text-[#364153] border-0 px-3 py-1.5 text-base">
@@ -2167,7 +2417,7 @@ export default function PublishedMemoryPage() {
             <div className="text-white text-lg">
               <span className="font-semibold">Timeline</span>
               <span className="mx-2 text-white/70">•</span>
-              <span className="text-white/80">{totalMomentsCount} moments</span>
+              <span className="text-white/80">{totalMomentsCount}</span>
             </div>
             <button
               className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg"
@@ -2220,7 +2470,7 @@ export default function PublishedMemoryPage() {
               if (postIndex === -1) return null;
               const post = sortedPosts[postIndex];
               const index = postIndex;
-              const docusignDoc = memoryData?.docusign_documents?.[post.id?.toString()];
+              const docusignDoc = DOCUSIGN_ENABLED ? memoryData?.docusign_documents?.[post.id?.toString()] : undefined; // hidden while FEATURES.docusign is off
               const authorName = memoryData?.user?.name || 'Unknown';
               const authorAvatar = memoryData?.user?.profile_image;
               const initials = authorName.split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2);
@@ -2241,6 +2491,7 @@ export default function PublishedMemoryPage() {
                       memoryData={memoryData}
                       onImageClick={handleImageClick}
                       onCommentClick={handleCommentClick}
+                      cardButton={renderProductButton(post.id)}
                     />
                   </div>
                   {docusignDoc && (
@@ -2276,6 +2527,9 @@ export default function PublishedMemoryPage() {
             </div>
           )}
 
+          {/* Pinned-to-bottom widgets — render after the whole timeline */}
+          {renderWidgets(bottomWidgetList, false)}
+
           {/* E-Business Card - Mobile */}
           {!!memoryData?.user?.is_business && (
             <div className="mt-10 mx-2">
@@ -2302,8 +2556,8 @@ export default function PublishedMemoryPage() {
                   )}
                 </div>
                 {memoryData?.user?.website && (
-                  <a href={memoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-xs text-[#6C60FF] hover:underline mb-3">
-                    {memoryData.user.website}
+                  <a href={memoryData.user.website} target="_blank" rel="noopener noreferrer" className="text-sm text-[#6C60FF] hover:underline mb-3">
+                    {displayWebsite(memoryData.user.website)}
                   </a>
                 )}
                 <div className="flex items-center gap-3 mt-2 mb-3">
@@ -2333,7 +2587,7 @@ export default function PublishedMemoryPage() {
       </div>
 
       {/* DESKTOP TWO-COLUMN LAYOUT */}
-      <div className="hidden lg:block h-screen bg-[#F8F8FA] overflow-y-hidden">
+      <div className="hidden lg:block h-screen bg-[#F8F8FA] overflow-y-hidden" style={addMomentRoom}>
         {/* Main Two-Column Container */}
         <div className="relative max-w-4xl mx-auto px-6 md:px-8 py-6 h-full">
           {/* Back to Campaigns - show for authenticated users, sub-memory, or when opened from an author page */}
@@ -2356,7 +2610,7 @@ export default function PublishedMemoryPage() {
                   <div className="flex items-center gap-4">
                     {/* Category Badge */}
                     <Badge className="bg-[#6C60FF] text-white border-0 px-3 py-1.5 text-sm rounded-2xl">
-                      {memoryData.category?.name}
+                      {categoryDisplayName(memoryData.category?.name)}
                     </Badge>
                     {/* Year Badge */}
                     {(memoryData.sub_category?.name) && (
@@ -2514,7 +2768,7 @@ export default function PublishedMemoryPage() {
                   <div className="flex items-center justify-between pb-4 mb-4 border-b" style={{ borderColor: '#BFBFBF' }}>
                     <div>
                       <h3 className="font-semibold text-gray-900 text-lg">Timeline</h3>
-                      <p className="text-base text-gray-500">{totalMomentsCount} moments</p>
+                      <p className="text-base text-gray-500">{totalMomentsCount}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {/* Share Button */}
@@ -2631,7 +2885,8 @@ export default function PublishedMemoryPage() {
                       const index = postIndex;
                       const isActive = activeMemoryIndex === index && isHeaderImageScrolled;
                       const postDate = post.uploaded_at || post.capture_date;
-                      const description = post.description || post.title || 'Untitled moment';
+                      // A product moment is named by its title here, never its "Price: …" line (Chris 21 Nov 2026, P3).
+                      const description = (isProductPost(post) ? (post.title || splitProductCaption(post.description).caption) : post.description) || post.title || 'Untitled moment';
                       const postWidgets = widgetsAfter(post.id);
                       const isLastItem = combinedSidebarIndex === totalItems - 1;
                       return (
@@ -2670,6 +2925,9 @@ export default function PublishedMemoryPage() {
                       );
                     })}
 
+                    {/* Pinned-to-bottom widgets — after the whole timeline */}
+                    {bottomWidgetList.map((w: any, wi: number) => renderSidebarWidgetNode(w, wi !== bottomWidgetList.length - 1))}
+
                     {/* E-Business Card - desktop only */}
                     {!!memoryData?.user?.is_business && <div className="mx-3">
                       <div className="h-10" />
@@ -2705,9 +2963,9 @@ export default function PublishedMemoryPage() {
                             href={memoryData.user.website}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-xs text-[#6C60FF] hover:underline mb-3"
+                            className="text-sm text-[#6C60FF] hover:underline mb-3"
                           >
-                            {memoryData.user.website}
+                            {displayWebsite(memoryData.user.website)}
                           </a>
                         )}
 
@@ -2760,7 +3018,7 @@ export default function PublishedMemoryPage() {
                   {/* Header Image */}
                   <div ref={headerImageRef} className="relative rounded-3xl overflow-hidden mx-2" style={{ height: 'min(800px, calc(100vh - 80px))' }}>
                     {(() => {
-                      const coverSrc = memoryData.last_update_img || allPosts[0]?.master_image_link;
+                      const coverSrc = publishedCover.src;
                       return isYoutubeUrl(coverSrc) ? (
                         <div id="yt-cover-desktop" className="w-full h-full absolute inset-0 overflow-hidden" />
                       ) : isVideoUrl(coverSrc) ? (
@@ -2793,10 +3051,13 @@ export default function PublishedMemoryPage() {
                           )}
                         </div>
                       ) : (
-                        <ImageWithFallback
+                        <CampaignCover
                           src={coverSrc}
                           alt={memoryData.title}
-                          className="w-full h-full object-cover"
+                          isFallback={publishedCover.isBrand}
+                          color={memoryData.user?.profile_color}
+                          className="w-full h-full"
+                          fallback={publishedCoverFallback('')}
                         />
                       );
                     })()}
@@ -2891,7 +3152,7 @@ export default function PublishedMemoryPage() {
                     if (postIndex === -1) return null;
                     const post = sortedPosts[postIndex];
                     const index = postIndex;
-                    const docusignDoc = memoryData?.docusign_documents?.[post.id?.toString()];
+                    const docusignDoc = DOCUSIGN_ENABLED ? memoryData?.docusign_documents?.[post.id?.toString()] : undefined; // hidden while FEATURES.docusign is off
                     const authorName = memoryData?.user?.name || 'Unknown';
                     const authorAvatar = memoryData?.user?.profile_image;
                     const initials = authorName.split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2);
@@ -2912,6 +3173,7 @@ export default function PublishedMemoryPage() {
                             memoryData={memoryData}
                             onImageClick={handleImageClick}
                             onCommentClick={handleCommentClick}
+                            cardButton={renderProductButton(post.id)}
                           />
                         </div>
                         {docusignDoc && (
@@ -2947,6 +3209,8 @@ export default function PublishedMemoryPage() {
                     <p className="text-lg">No moments to display</p>
                   </div>
                 )}
+                  {/* Pinned-to-bottom widgets — render after the whole timeline */}
+                  {renderWidgets(bottomWidgetList, true)}
                   {/* Footer inside parallax scrolling area */}
                   <div className="mt-8 py-6 text-center">
                     <p className="text-base text-gray-500">
@@ -2991,6 +3255,9 @@ export default function PublishedMemoryPage() {
                 pdfBlobUrl
                   ? <iframe src={pdfBlobUrl} className="w-4/5 h-full border-0 rounded-lg" title={imageViewer.title || 'PDF'} style={{ minHeight: '60vh' }} />
                   : <div className="flex flex-col items-center gap-3 text-white/60"><svg xmlns="http://www.w3.org/2000/svg" className="w-16 h-16 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg><span className="text-sm">Loading PDF…</span></div>
+              ) : isVideoUrl(currentDisplayImage.src || '') ? (
+                // A video moment (Storeel "+" → Video, P5 24 Nov 2026) plays here.
+                <video key={currentDisplayImage.src} data-testid="published-viewer-video" src={currentDisplayImage.src} controls playsInline preload="metadata" className="w-full max-h-[70vh] object-contain bg-black" />
               ) : (
                 <ImageWithFallback
                   src={currentDisplayImage.src}
@@ -3069,6 +3336,12 @@ export default function PublishedMemoryPage() {
                       {imageViewer.description}
                     </p>
                   )}
+                  {imageViewer.price ? (
+                    <div data-testid="viewer-price-detail" className="mt-3">
+                      <p className="text-xs text-gray-400 uppercase tracking-wide">Price</p>
+                      <p className="text-sm text-white font-medium">{imageViewer.price}</p>
+                    </div>
+                  ) : null}
                 </div>
               </div>
 
@@ -3252,11 +3525,16 @@ export default function PublishedMemoryPage() {
                     className="relative transition-transform duration-200 ease-out"
                     style={{ maxWidth: '100%' }}
                   >
+                    {isVideoUrl(currentDisplayImage.src || '') ? (
+                      // A video moment (P5, 24 Nov 2026) plays here.
+                      <video key={currentDisplayImage.src} data-testid="published-viewer-video" src={currentDisplayImage.src} controls playsInline preload="metadata" className="w-full object-contain max-h-[calc(100vh-200px)] rounded-lg bg-black" />
+                    ) : (
                     <ImageWithFallback
                       src={currentDisplayImage.src}
                       alt={currentDisplayImage.alt}
                       className="w-full h-full object-contain max-h-[calc(100vh-200px)]"
                     />
+                    )}
                   </div>
                 )}
 
@@ -3338,6 +3616,12 @@ export default function PublishedMemoryPage() {
               <p className="text-gray-300 text-sm leading-relaxed">
                 {imageViewer.description || imageViewer.title || 'No description'}
               </p>
+              {imageViewer.price ? (
+                    <div data-testid="viewer-price-detail" className="mt-3">
+                      <p className="text-xs text-gray-400 uppercase tracking-wide">Price</p>
+                      <p className="text-sm text-white font-medium">{imageViewer.price}</p>
+                    </div>
+                  ) : null}
             </div>
 
             {/* Comments Section */}
@@ -3438,14 +3722,14 @@ export default function PublishedMemoryPage() {
                       <Button
                         onClick={() => {
                           const redirectData = {
-                            url: window.location.pathname,
+                            url: withQr(window.location.pathname, qr),
                             imageIndex: imageViewer.currentIndex,
                             slug: slug,
                             timestamp: Date.now()
                           };
                           sessionStorage.setItem('redirectAfterLogin', JSON.stringify(redirectData));
                           localStorage.setItem('pendingRedirectAfterLogin', JSON.stringify(redirectData));
-                          navigate(`/login?redirect=${encodeURIComponent(window.location.pathname)}&imageIndex=${imageViewer.currentIndex}`);
+                          navigate(`/login?redirect=${encodeURIComponent(withQr(window.location.pathname, qr))}&imageIndex=${imageViewer.currentIndex}`);
                         }}
                         className="bg-[#6C60FF] hover:bg-[#5850E5] text-white px-6"
                       >
@@ -3454,14 +3738,14 @@ export default function PublishedMemoryPage() {
                       <Button
                         onClick={() => {
                           const redirectData = {
-                            url: window.location.pathname,
+                            url: withQr(window.location.pathname, qr),
                             imageIndex: imageViewer.currentIndex,
                             slug: slug,
                             timestamp: Date.now()
                           };
                           sessionStorage.setItem('redirectAfterLogin', JSON.stringify(redirectData));
                           localStorage.setItem('pendingRedirectAfterLogin', JSON.stringify(redirectData));
-                          navigate(`/signup?redirect=${encodeURIComponent(window.location.pathname)}&imageIndex=${imageViewer.currentIndex}`);
+                          navigate(`/signup?redirect=${encodeURIComponent(withQr(window.location.pathname, qr))}&imageIndex=${imageViewer.currentIndex}`);
                         }}
                         variant="outline"
                         className="border-[#6C60FF] text-[#6C60FF] hover:bg-[#6C60FF] hover:text-white px-6"
@@ -3578,6 +3862,12 @@ export default function PublishedMemoryPage() {
                       {imageViewer.description}
                     </p>
                   )}
+                  {imageViewer.price ? (
+                    <div data-testid="viewer-price-detail" className="mt-3">
+                      <p className="text-xs text-gray-500 uppercase tracking-wide">Price</p>
+                      <p className="text-sm text-gray-900 font-medium">{imageViewer.price}</p>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -3709,7 +3999,7 @@ export default function PublishedMemoryPage() {
                     <Button
                       onClick={() => {
                         const redirectData = {
-                          url: window.location.pathname,
+                          url: withQr(window.location.pathname, qr),
                           imageIndex: imageViewer.currentIndex,
                           openComments: true,
                           slug: slug,
@@ -3717,7 +4007,7 @@ export default function PublishedMemoryPage() {
                         };
                         sessionStorage.setItem('redirectAfterLogin', JSON.stringify(redirectData));
                         localStorage.setItem('pendingRedirectAfterLogin', JSON.stringify(redirectData));
-                        navigate(`/login?redirect=${encodeURIComponent(window.location.pathname)}`);
+                        navigate(`/login?redirect=${encodeURIComponent(withQr(window.location.pathname, qr))}`);
                       }}
                       className="bg-[#6C60FF] hover:bg-[#5850E5] text-white px-6"
                       size="sm"
@@ -3727,7 +4017,7 @@ export default function PublishedMemoryPage() {
                     <Button
                       onClick={() => {
                         const redirectData = {
-                          url: window.location.pathname,
+                          url: withQr(window.location.pathname, qr),
                           imageIndex: imageViewer.currentIndex,
                           openComments: true,
                           slug: slug,
@@ -3735,7 +4025,7 @@ export default function PublishedMemoryPage() {
                         };
                         sessionStorage.setItem('redirectAfterLogin', JSON.stringify(redirectData));
                         localStorage.setItem('pendingRedirectAfterLogin', JSON.stringify(redirectData));
-                        navigate(`/signup?redirect=${encodeURIComponent(window.location.pathname)}`);
+                        navigate(`/signup?redirect=${encodeURIComponent(withQr(window.location.pathname, qr))}`);
                       }}
                       variant="outline"
                       className="border-[#6C60FF] text-[#6C60FF] hover:bg-[#6C60FF] hover:text-white px-6"
@@ -3751,14 +4041,74 @@ export default function PublishedMemoryPage() {
         </>
       )}
 
+      {/* ── "Add a moment" bar: fixed to the bottom on phones and desktop ── */}
+      {addMomentBarOn && (
+        <div
+          className={`fixed inset-x-0 bottom-0 z-[45] border-t border-gray-200 bg-white/90 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)] transition-[transform,opacity] duration-300 ease-out motion-reduce:transition-none ${addMediaBarShown ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-full opacity-0'} ${addMomentBarCovered ? 'hidden' : ''}`}
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          aria-hidden={addMediaBarShown ? undefined : true}
+          ref={addMediaBarRef}
+          data-add-moment-bar
+          data-revealed={addMediaBarShown ? 'true' : 'false'}
+        >
+          <div className="mx-auto w-full max-w-md px-4 py-3">
+            <button
+              ref={addMomentButtonRef}
+              type="button"
+              onClick={() => { formFromBarRef.current = true; openRequestMoment(endOfTimelinePostId(publishedTimelineItems)); }}
+              className={`flex h-12 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF] focus-visible:ring-offset-2 ${addMomentBar.buttonColor ? 'transition-opacity hover:opacity-90' : 'bg-[#6C60FF] transition-colors hover:bg-[#5B52FF]'} ${addMomentBar.textColor ? '' : 'text-white'}`}
+              style={{ backgroundColor: addMomentBar.buttonColor, color: addMomentBar.textColor }}
+            >
+              <Camera className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+              <span className="truncate">{addMomentBar.text}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── Request a Moment submission modal ─────────────────────────────── */}
       <RequestMomentModal
         open={showRequestMomentModal}
         onOpenChange={setShowRequestMomentModal}
         memoryId={memoryData?.id}
         afterPostId={requestMomentAfterPostId}
+        // Moderation off: the new moment is on the campaign now — show it without a reload (Deepak 25 Nov 2026).
+        onSubmitted={(live) => { if (live) setReloadKey((k) => k + 1); }}
         variant="public"
+        qr={qr}
+        // Says "reviewed" only when this campaign moderates guest moments (Chris 26 Nov 2026: photo or video).
+        moderated={campaignModerated(memoryData)}
+        onCloseAutoFocus={(e) => {
+          if (!formFromBarRef.current) return;
+          formFromBarRef.current = false;
+          if (!addMomentButtonRef.current) return;
+          e.preventDefault();
+          addMomentButtonRef.current.focus();
+        }}
       />
+
+      {/* ── Enquire on a product moment (Chris 16 Nov 2026) ─────────────────── */}
+      <ProductEnquireModal
+        open={!!enquireTarget}
+        onOpenChange={(next) => { if (!next) setEnquireTarget(null); }}
+        memoryId={memoryData?.id}
+        postId={enquireTarget?.postId ?? null}
+        productTitle={enquireTarget?.title ?? ''}
+        accessToken={accessToken || enteredAccessToken || null}
+        qr={qr}
+      />
+
+      {/* ── Car photo viewer: opens directly from the campaign (filmstrip + spec sheet, no comments) ── */}
+      {selectedCarDetail && (
+        <CarPhotoViewer
+          car={selectedCarDetail}
+          photoIndex={carPhotoIndex}
+          onPhotoIndexChange={setCarPhotoIndex}
+          onClose={() => setSelectedCarDetail(null)}
+          imageLarge={carImageLarge}
+          linkedLabel={carLinkedMemoryLabel}
+        />
+      )}
     </>
   );
 }

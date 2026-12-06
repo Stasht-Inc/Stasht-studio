@@ -8,8 +8,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
 import { Textarea } from "./ui/textarea";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
+import { VideoThumbnail } from "./MemoryCard";
+
+/** A video file by its extension: a product's video moment (Chris 21 Nov 2026, P11) plays here instead of an <img>. */
+const VIDEO_FILE = /\.(mp4|mov|m4v|webm)(?:[?#]|$)/i;
 import { LocationInfoDialog } from "./LocationInfoDialog";
 import { AddMomentModal } from "./AddMomentModal";
+import { photoCounterLabel } from "../utils/photoCounter";
 import { mediaAPI, Comment } from "../services/mediaAPI";
 import { userDisplayUtils, dashboardAPI } from "../utils/authUtils";
 import { useAuth } from "../contexts/AuthContext";
@@ -233,6 +238,24 @@ interface ImageViewerProps {
   isPdf?: boolean; // Whether the current src is a PDF document
   specs?: Array<{ label: string; value: string }>; // Read-only key/value grid shown below the description (e.g. car specs)
   disableDescriptionEdit?: boolean; // Hide edit/delete on the description — for sources with no real post to save changes to (e.g. cars)
+  // Overrides the "Image N of M" filmstrip label with a caller-supplied position
+  // instead of deriving it from currentSubImageIndex/subImages.length — needed
+  // when the sub-image list always excludes "whichever image is currently open"
+  // (e.g. cars), which means an index within that list can never reflect the
+  // image's true position among all of them.
+  positionOverride?: { current: number; total: number };
+  // Photos that aren't memory images (cars, Website Catalogue products): view-only. No comments
+  // are fetched or posted, and rotate (not saved), crop, tags, featured, location and add are off.
+  readOnly?: boolean;
+  // "+ Add" → Add a Moment → Choose Files → Add from Media Library (Chris, 19 Nov 2026, point 17): the page's
+  // library picker. Without these the option did nothing here. `selectedMediaLibraryImages` are the photos picked in
+  // it (for this viewer's Add a Moment only); `mediaLibraryOpen` / `onCloseMediaLibrary` let Escape close the
+  // library first, then Add a Moment, then the viewer.
+  onOpenMediaLibrary?: () => void;
+  selectedMediaLibraryImages?: any[];
+  onClearMediaLibraryImages?: () => void;
+  mediaLibraryOpen?: boolean;
+  onCloseMediaLibrary?: () => void;
 }
 
 export function ImageViewer({
@@ -284,7 +307,14 @@ export function ImageViewer({
   storyTags = [],
   isPdf = false,
   specs = [],
-  disableDescriptionEdit = false
+  disableDescriptionEdit = false,
+  positionOverride,
+  readOnly = false,
+  onOpenMediaLibrary,
+  selectedMediaLibraryImages,
+  onClearMediaLibraryImages,
+  mediaLibraryOpen = false,
+  onCloseMediaLibrary,
 }: ImageViewerProps) {
 
   // Helper function to format profile color
@@ -400,6 +430,11 @@ export function ImageViewer({
     is_featured?: boolean;
   }>>([]);
   const [isAddMomentModalOpen, setIsAddMomentModalOpen] = useState(false);
+  /** Close the viewer's Add a Moment; library photos picked for it are dropped with it. */
+  const closeAddMoment = () => {
+    setIsAddMomentModalOpen(false);
+    onClearMediaLibraryImages?.();
+  };
   const [currentSubImageIndex, setCurrentSubImageIndex] = useState(0);
   const [featuredImageId, setFeaturedImageId] = useState<string | null>(null);
   const [manualFeaturedUpdate, setManualFeaturedUpdate] = useState(false);
@@ -409,6 +444,13 @@ export function ImageViewer({
 
   // Ref for mobile comments section (for scrolling when focusComments is true)
   const mobileCommentsRef = useRef<HTMLDivElement>(null);
+
+  // Ref to whichever thumbnail is currently selected in the sidebar filmstrip
+  // (the parent block when currentSubImageIndex is 0, else the matching
+  // sub-image block) — used to scroll it into view below, since opening the
+  // viewer partway through a long list otherwise leaves the highlighted
+  // thumbnail scrolled off-screen with nothing visible pointing to it.
+  const selectedThumbnailRef = useRef<HTMLDivElement>(null);
 
   // State for touch/swipe gestures (mobile only)
   const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
@@ -462,16 +504,28 @@ export function ImageViewer({
         console.log('⏭️ Skipping featured state initialization due to manual update flag');
       }
 
-      // If initialSubImageId is provided, find its index and set it as current
-      if (initialSubImageId) {
-        const subImageIndex = fetchedSubImages.findIndex(img => img.id === initialSubImageId);
+      // positionOverride mode (cars): subImages is the full ordered list
+      // INCLUDING whichever image is currently open — there's no separate
+      // "parent" slot (it's hidden in the sidebar render below) — so re-locate
+      // the live imageId within the list on every run, not just once. This is
+      // what keeps next/prev navigation in sync instead of freezing on
+      // whichever photo the viewer originally opened on.
+      //
+      // Regular mode: initialSubImageId is a one-time "open directly on this
+      // sub-image" instruction from the caller (e.g. a notification link) —
+      // only honored on the images/effect run it's meant for; navigating to a
+      // different parent post correctly falls through to index 0 since that
+      // post's own sub-images won't contain the old id.
+      const targetSubImageId = positionOverride ? imageId : initialSubImageId;
+      if (targetSubImageId) {
+        const subImageIndex = fetchedSubImages.findIndex(img => img.id === targetSubImageId);
         if (subImageIndex !== -1) {
           // Add 1 because index 0 is the parent image
           const targetIndex = subImageIndex + 1;
-          console.log(`🎯 Setting initial sub-image: ${initialSubImageId} at index ${targetIndex}`);
+          console.log(`🎯 Setting initial sub-image: ${targetSubImageId} at index ${targetIndex}`);
           setCurrentSubImageIndex(targetIndex);
         } else {
-          console.log(`⚠️ Could not find sub-image with id ${initialSubImageId}, showing parent instead`);
+          console.log(`⚠️ Could not find sub-image with id ${targetSubImageId}, showing parent instead`);
           setCurrentSubImageIndex(0); // Fallback to parent if sub-image not found
         }
       } else {
@@ -485,7 +539,16 @@ export function ImageViewer({
       setManualFeaturedUpdate(false);
       // Don't clear manuallyFeaturedImageRef - let it persist to remember user's choice
     }
-  }, [isOpen, imageId, onGetSubImages, initialSubImageId, parentImageIsFeatured]);
+  }, [isOpen, imageId, onGetSubImages, initialSubImageId, parentImageIsFeatured, positionOverride]);
+
+  // Keep the selected thumbnail visible in the sidebar filmstrip — without
+  // this, opening the viewer partway through a long list (e.g. photo 6 of 26)
+  // leaves the highlighted thumbnail scrolled off-screen with nothing on
+  // screen indicating which one is selected.
+  useEffect(() => {
+    if (!isOpen) return;
+    selectedThumbnailRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [isOpen, currentSubImageIndex, subImages]);
 
   // Update featured image ID when parent featured status changes
   // This useEffect should NOT override manual updates or interfere with user actions
@@ -815,7 +878,7 @@ export function ImageViewer({
   };
 
   const fetchComments = async () => {
-    if (!currentImageId) return;
+    if (!currentImageId || readOnly) return;
 
     // Prevent duplicate calls while already loading
     if (isLoadingComments) {
@@ -970,6 +1033,16 @@ export function ImageViewer({
       const target = e.target as HTMLElement;
       const isInputField = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.contentEditable === 'true';
       
+      // A modal opened from the viewer is on top (Chris, 19 Nov 2026, point 17): Escape closes only the top one
+      // (the media library, then Add a Moment), and the viewer's shortcuts don't act behind it.
+      if (mediaLibraryOpen || isAddMomentModalOpen) {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        if (mediaLibraryOpen) onCloseMediaLibrary?.();
+        else closeAddMoment();
+        return;
+      }
+
       switch (e.key) {
         case 'Escape':
           onClose();
@@ -1032,7 +1105,7 @@ export function ImageViewer({
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, onNextImage, onPrevImage, images.length, onToggleSelection, imageId]);
+  }, [isOpen, onClose, onNextImage, onPrevImage, images.length, onToggleSelection, imageId, mediaLibraryOpen, isAddMomentModalOpen, onCloseMediaLibrary]);
 
   // Prevent body scroll when modal is open (only for full screen mode)
   useEffect(() => {
@@ -1057,6 +1130,7 @@ export function ImageViewer({
 
   // Save crop settings to localStorage (frontend only - no API call)
   const handleSaveCrop = useCallback(() => {
+    if (readOnly) return;
     if (!croppedAreaPixels || !imageId) {
       toast.error('Unable to save crop settings');
       return;
@@ -1119,7 +1193,7 @@ export function ImageViewer({
     };
 
     img.src = currentImageSrc;
-  }, [croppedAreaPixels, imageId, cropZoom, onRefreshData, currentImageSrc]);
+  }, [croppedAreaPixels, imageId, cropZoom, onRefreshData, currentImageSrc, readOnly]);
 
   // Cancel cropping
   const handleCancelCrop = useCallback(() => {
@@ -1131,6 +1205,7 @@ export function ImageViewer({
 
   // Start cropping with saved crop data if available
   const handleStartCrop = useCallback(() => {
+    if (readOnly) return;
     // Try to load saved crop data if imageId exists
     if (imageId) {
       try {
@@ -1172,7 +1247,7 @@ export function ImageViewer({
     }
 
     setIsCropping(true);
-  }, [imageId]);
+  }, [imageId, readOnly]);
 
   // Touch/swipe handlers for mobile navigation
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -1232,7 +1307,7 @@ export function ImageViewer({
   if (!isOpen) return null;
 
   const handleSaveTags = async (tagsToSave: string[]) => {
-    if (!imageId) return;
+    if (!imageId || readOnly) return;
     setIsSavingTags(true);
     try {
       const result = await mediaAPI.updateImageTags(imageId, tagsToSave);
@@ -1279,6 +1354,7 @@ export function ImageViewer({
 
   // Save rotation to database
   const saveRotationToDatabase = async (newRotation: number) => {
+    if (readOnly) return; // view-only rotation; there is no memory image to save it to
     if (!imageId) {
       console.warn('🔄 Cannot save rotation: imageId is not provided');
       return;
@@ -1310,6 +1386,7 @@ export function ImageViewer({
 
   const handleToggleFeatured = async (e: React.MouseEvent, subImageId: string) => {
     e.stopPropagation();
+    if (readOnly) return;
 
     try {
       // Toggle featured state
@@ -1689,7 +1766,7 @@ export function ImageViewer({
   };
 
   const handleAddComment = async () => {
-    if (!newComment.trim() || !imageId) {
+    if (!newComment.trim() || !imageId || readOnly) {
       return;
     }
 
@@ -1789,7 +1866,7 @@ export function ImageViewer({
   };
 
   const handleAddReply = async (parentId: number) => {
-    if (!replyText.trim() || !imageId) return;
+    if (!replyText.trim() || !imageId || readOnly) return;
 
     try {
       const response = await mediaAPI.addComment({
@@ -2212,7 +2289,8 @@ export function ImageViewer({
           </div>
           
           <div className="flex items-center gap-2">
-            {/* Tags Icon - Before Location icon */}
+            {/* Tags Icon - Before Location icon (not for read-only photos) */}
+            {!readOnly && (
             <div className="relative" ref={tagsPanelRef}>
               <Button
                 variant="ghost"
@@ -2237,7 +2315,7 @@ export function ImageViewer({
                       {imageTags.map((tag) => (
                         <span
                           key={tag}
-                          className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 bg-gray-200 text-gray-900 text-[13px] rounded-full border border-gray-300"
+                          className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 bg-gray-200 text-gray-900 text-[14px] rounded-full border border-gray-300"
                         >
                           <span className="leading-none">{tag}</span>
                           <button
@@ -2296,7 +2374,7 @@ export function ImageViewer({
                         <p className="text-xs text-gray-400 mb-1.5">Suggested</p>
                         <div className="flex flex-wrap gap-1.5">
                           {suggestions.map(tag => (
-                            <button key={tag} type="button" disabled={isSavingTags} onClick={() => { if (!imageTags.includes(tag)) handleSaveTags([...imageTags, tag]); }} className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] bg-gray-100 text-gray-700 rounded-full border border-gray-200 hover:bg-gray-200 transition-colors disabled:opacity-40">
+                            <button key={tag} type="button" disabled={isSavingTags} onClick={() => { if (!imageTags.includes(tag)) handleSaveTags([...imageTags, tag]); }} className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[14px] bg-gray-100 text-gray-700 rounded-full border border-gray-200 hover:bg-gray-200 transition-colors disabled:opacity-40">
                               {tag}<span className="text-gray-400 font-medium">+</span>
                             </button>
                           ))}
@@ -2307,8 +2385,10 @@ export function ImageViewer({
                 </div>
               )}
             </div>
+            )}
 
-            {/* Location Icon */}
+            {/* Location Icon (its dialog edits the photo's location; not for read-only photos) */}
+            {!readOnly && (
             <Button
               variant="ghost"
               size="sm"
@@ -2318,6 +2398,7 @@ export function ImageViewer({
             >
               <MapPin className="w-4 h-4" />
             </Button>
+            )}
 
             {/* Comments Icon with count */}
             <Button
@@ -2325,7 +2406,7 @@ export function ImageViewer({
               size="sm"
               onClick={() => setShowSidebar(!showSidebar)}
               className={`text-white hover:bg-white/20 relative ${showSidebar ? 'bg-white/20' : ''}`}
-              title={showSidebar ? "Hide Comments" : "Show Comments"}
+              title={readOnly ? (showSidebar ? "Hide details" : "Show details") : (showSidebar ? "Hide Comments" : "Show Comments")}
             >
               <svg width="16" height="16" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path d="M7.70919 17.862C9.37851 18.7184 11.2988 18.9503 13.124 18.5161C14.9492 18.0818 16.5593 17.01 17.6641 15.4937C18.7689 13.9774 19.2959 12.1163 19.15 10.2458C19.004 8.37538 18.1949 6.61855 16.8682 5.29192C15.5416 3.96529 13.7848 3.1561 11.9143 3.01018C10.0439 2.86426 8.18278 3.3912 6.66647 4.49605C5.15015 5.60089 4.0783 7.21098 3.64407 9.03617C3.20984 10.8614 3.44178 12.7816 4.2981 14.451L2.54883 19.6113L7.70919 17.862Z" stroke="currentColor" strokeWidth="1.74928" strokeLinecap="round" strokeLinejoin="round"/>
@@ -2373,7 +2454,8 @@ export function ImageViewer({
               <RotateCw className="w-4 h-4" />
             </Button>
 
-            {/* Crop for Timeline */}
+            {/* Crop for Timeline (saved to the memory image; not for read-only photos) */}
+            {!readOnly && (
             <Button
               variant="ghost"
               size="sm"
@@ -2383,6 +2465,7 @@ export function ImageViewer({
             >
               <Crop className="w-4 h-4" />
             </Button>
+            )}
 
             {/* Download */}
             <Button
@@ -2424,7 +2507,7 @@ export function ImageViewer({
           {imageId && memoryId && (subImages.length > 0) && (
             <div className="flex items-center justify-center bg-white/10 rounded-full px-3 py-1.5">
               <span className="text-xs text-white font-medium whitespace-nowrap">
-                {currentSubImageIndex + 1}/{subImages.length + 1}
+                {positionOverride ? `${positionOverride.current}/${positionOverride.total}` : `${currentSubImageIndex + 1}/${subImages.length + 1}`}
               </span>
             </div>
           )}
@@ -2436,7 +2519,7 @@ export function ImageViewer({
           {imageId && memoryId && (
             <div className="flex flex-row md:flex-col w-full md:w-[180px] h-[100px] md:h-auto flex-shrink-0 border-b md:border-b-0 md:border-r border-gray-800 bg-black px-3 py-2 md:p-4 gap-2 md:gap-3 overflow-x-auto md:overflow-x-visible md:overflow-y-auto">
               {/* Add Button - Only show if user role is not 'view' (viewer) */}
-              {userRole !== 'viewer' && (
+              {userRole !== 'viewer' && !readOnly && (
                 <div className="flex flex-col items-center flex-shrink-0">
                   {/* Mobile Add Button */}
                   <button
@@ -2456,76 +2539,91 @@ export function ImageViewer({
                     <span className="text-xs text-gray-400 group-hover:text-white mt-2">Add</span>
                   </button>
                   {/* Mobile Add Label */}
-                  <span className="md:hidden text-[9px] text-gray-400 mt-1">Add</span>
+                  <span className="md:hidden text-[12px] text-gray-400 mt-1">Add</span>
                 </div>
               )}
 
-              {/* Image Counter - Desktop only (mobile shows in header) */}
-              <div className="hidden md:flex items-center justify-center text-center py-2">
-                <span className="text-sm text-white font-medium">
-                  Image {currentSubImageIndex + 1} of {subImages.length + 1}
-                </span>
-              </div>
+              {/* Image Counter - Desktop only (mobile shows in header). Only for 2+ photos: no "Image 1 of 1"
+                  (Chris, 19 Nov 2026, point 19 — same rule as the app's "1 / 1"). */}
+              {(() => {
+                const label = positionOverride
+                  ? photoCounterLabel(positionOverride.current, positionOverride.total)
+                  : photoCounterLabel(currentSubImageIndex + 1, subImages.length + 1);
+                return label ? (
+                  <div data-testid="viewer-photo-counter" className="hidden md:flex items-center justify-center text-center py-2">
+                    <span className="text-sm text-white font-medium">{label}</span>
+                  </div>
+                ) : null;
+              })()}
 
-              {/* Current/Main Image Thumbnail */}
-              <div
-                className={`group relative cursor-pointer rounded-full md:rounded-lg overflow-hidden border-2 transition-all w-[70px] h-[70px]  md:w-[120px] md:h-[120px] md:w-full md:aspect-square flex-shrink-0 ${
-                  currentSubImageIndex === 0 ? 'border-[#6C60FF] shadow-lg shadow-[#6C60FF]/30' : 'border-gray-700 hover:border-gray-500'
-                }`}
-                onClick={() => setCurrentSubImageIndex(0)}
-              >
-                <img
-                  src={imageSrc}
-                  alt={imageAlt}
-                  className="w-full h-full object-cover"
-                  style={{ transform: `rotate(${rotation}deg)` }}
-                />
-                {currentSubImageIndex === 0 && (
-                  <div className="absolute inset-0 bg-[#6C60FF]/20"></div>
-                )}
+              {/* Current/Main Image Thumbnail — hidden in positionOverride mode
+                  (cars), where subImages is already the full ordered list
+                  including the current photo, so this pinned duplicate would
+                  otherwise show the same photo a second time, unhighlighted,
+                  permanently glued to the top instead of appearing once at its
+                  real position in the list. */}
+              {!positionOverride && (
+                <div
+                  ref={currentSubImageIndex === 0 ? selectedThumbnailRef : null}
+                  className={`group relative cursor-pointer rounded-full md:rounded-lg overflow-hidden border-2 transition-all w-[70px] h-[70px]  md:w-[120px] md:h-[120px] md:w-full md:aspect-square flex-shrink-0 ${
+                    currentSubImageIndex === 0 ? 'border-[#6C60FF] shadow-lg shadow-[#6C60FF]/30' : 'border-gray-700 hover:border-gray-500'
+                  }`}
+                  onClick={() => setCurrentSubImageIndex(0)}
+                >
+                  {VIDEO_FILE.test(imageSrc || '') ? <VideoThumbnail poster src={imageSrc} className="w-full h-full object-cover" /> : <img
+                    src={imageSrc}
+                    alt={imageAlt}
+                    className="w-full h-full object-cover"
+                    style={{ transform: `rotate(${rotation}deg)` }}
+                  />}
+                  {currentSubImageIndex === 0 && (
+                    <div className="absolute inset-0 bg-[#6C60FF]/20"></div>
+                  )}
 
-                {/* Star icon for featured image - Only show when sub-images exist */}
-                {imageId && subImages.length > 0 && (
-                  <button
-                    onClick={(e) => {
-                      console.log('⭐ Parent star clicked - imageId:', imageId, 'featuredImageId:', featuredImageId);
-                      handleToggleFeatured(e, imageId);
-                    }}
-                    className={`absolute top-1 left-1 p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-full shadow-lg transition-all z-50 ${
-                      featuredImageId === imageId ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                    }`}
-                    title={featuredImageId === imageId ? "Remove from featured" : "Set as featured image"}
-                  >
-                    <Star
-                      className="w-3 h-3 md:w-4 md:h-4"
-                      fill={featuredImageId === imageId ? "#FCD34D" : "none"}
-                      stroke={featuredImageId === imageId ? "#FCD34D" : "white"}
-                      strokeWidth={2}
-                    />
-                  </button>
-                )}
-                {void console.log('🎨 Rendering parent star - imageId:', imageId, 'featuredImageId:', featuredImageId, 'Match:', featuredImageId === imageId)}
-              </div>
+                  {/* Star icon for featured image - Only show when sub-images exist */}
+                  {imageId && subImages.length > 0 && !readOnly && (
+                    <button
+                      onClick={(e) => {
+                        console.log('⭐ Parent star clicked - imageId:', imageId, 'featuredImageId:', featuredImageId);
+                        handleToggleFeatured(e, imageId);
+                      }}
+                      className={`absolute top-1 left-1 p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-full shadow-lg transition-all z-50 ${
+                        featuredImageId === imageId ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                      title={featuredImageId === imageId ? "Remove from featured" : "Set as featured image"}
+                    >
+                      <Star
+                        className="w-3 h-3 md:w-4 md:h-4"
+                        fill={featuredImageId === imageId ? "#FCD34D" : "none"}
+                        stroke={featuredImageId === imageId ? "#FCD34D" : "white"}
+                        strokeWidth={2}
+                      />
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Sub-images Thumbnails */}
               {subImages.map((subImage, index) => (
                 <div
                   key={subImage.id}
+                  ref={currentSubImageIndex === index + 1 ? selectedThumbnailRef : null}
                   className={`group relative cursor-pointer rounded-full md:rounded-lg overflow-hidden border-2 transition-all w-[70px] h-[70px] md:w-[120px] md:h-[120px] md:w-full md:aspect-square flex-shrink-0 ${
                     currentSubImageIndex === index + 1 ? 'border-[#6C60FF] shadow-lg shadow-[#6C60FF]/30' : 'border-gray-700 hover:border-gray-500'
                   }`}
                   onClick={() => setCurrentSubImageIndex(index + 1)}
                 >
-                  <img
+                  {VIDEO_FILE.test(subImage.src || '') ? <VideoThumbnail poster src={subImage.src} className="w-full h-full object-cover" /> : <img
                     src={subImage.src}
                     alt={subImage.alt}
                     className="w-full h-full object-cover"
-                  />
+                  />}
                   {currentSubImageIndex === index + 1 && (
                     <div className="absolute inset-0 bg-[#6C60FF]/20"></div>
                   )}
 
                   {/* Star icon for featured image - Visible on hover or if featured */}
+                  {!readOnly && (
                   <button
                     onClick={(e) => handleToggleFeatured(e, subImage.id)}
                     className={`absolute top-1 left-1 p-1.5 bg-black/60 hover:bg-black/80 text-white rounded-full shadow-lg transition-all z-50 ${
@@ -2540,9 +2638,10 @@ export function ImageViewer({
                       strokeWidth={2}
                     />
                   </button>
+                  )}
 
                   {/* Delete button for sub-images - Only visible on hover */}
-                  {onDeleteSubImage && (
+                  {onDeleteSubImage && !readOnly && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation(); // Prevent selecting the image when clicking delete
@@ -2617,7 +2716,9 @@ export function ImageViewer({
                 maxWidth: '100%',
               }}
             >
-              <ImageWithFallback
+              {VIDEO_FILE.test(currentImageSrc || '') ? (
+                <video key={currentImageSrc} data-testid="viewer-video" src={currentImageSrc} controls playsInline preload="metadata" className="w-full max-h-[50vh] md:max-h-[75vh] object-contain rounded-lg bg-black" />
+              ) : <ImageWithFallback
                 src={currentImageSrc}
                 alt={currentImageAlt}
                 className="w-full h-full object-contain"
@@ -2635,7 +2736,7 @@ export function ImageViewer({
                     </div>
                   </div>
                 }
-              />
+              />}
             </div>
           )}
 
@@ -2866,7 +2967,7 @@ export function ImageViewer({
               {currentDescription && (
                 <div className="flex gap-3 mt-2">
                   <div className="w-10 flex-shrink-0" />
-                  <p className="text-base text-gray-700 leading-relaxed flex-1">
+                  <p className="text-base text-gray-700 leading-relaxed flex-1 break-words whitespace-pre-wrap">
                     {renderCommentWithMentions(currentDescription)}
                   </p>
                 </div>
@@ -2876,8 +2977,8 @@ export function ImageViewer({
                 <div className="flex gap-3 mt-3">
                   <div className="w-10 flex-shrink-0" />
                   <div className="grid grid-cols-2 gap-x-4 gap-y-3 flex-1">
-                    {specs.map((spec) => (
-                      <div key={spec.label}>
+                    {specs.map((spec, specIndex) => (
+                      <div key={`${specIndex}-${spec.label}`}>
                         <p className="text-xs text-gray-500 uppercase tracking-wide">{spec.label}</p>
                         <p className="text-sm text-gray-900 font-medium break-words">{spec.value}</p>
                       </div>
@@ -3055,8 +3156,8 @@ export function ImageViewer({
             {/* Spec grid (e.g. car mileage/engine/trim) — read-only, shown below the description */}
             {specs.length > 0 && (
               <div className="grid grid-cols-2 gap-x-4 gap-y-3 mb-4 pb-4 border-b border-gray-800">
-                {specs.map((spec) => (
-                  <div key={spec.label}>
+                {specs.map((spec, specIndex) => (
+                  <div key={`${specIndex}-${spec.label}`}>
                     <p className="text-xs text-gray-500 uppercase tracking-wide">{spec.label}</p>
                     <p className="text-sm text-gray-200 font-medium break-words">{spec.value}</p>
                   </div>
@@ -3085,8 +3186,8 @@ export function ImageViewer({
             </div>
           </div>
           
-          {/* Comments Section */}
-          <div className="p-6 md:block hidden">
+          {/* Comments Section (none for read-only photos: they aren't memory images) */}
+          <div className={readOnly ? 'hidden' : 'p-6 md:block hidden'}>
             <div className="flex items-center gap-2 mb-6">
               <svg width="20" height="20" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path d="M7.70919 17.862C9.37851 18.7184 11.2988 18.9503 13.124 18.5161C14.9492 18.0818 16.5593 17.01 17.6641 15.4937C18.7689 13.9774 19.2959 12.1163 19.15 10.2458C19.004 8.37538 18.1949 6.61855 16.8682 5.29192C15.5416 3.96529 13.7848 3.1561 11.9143 3.01018C10.0439 2.86426 8.18278 3.3912 6.66647 4.49605C5.15015 5.60089 4.0783 7.21098 3.64407 9.03617C3.20984 10.8614 3.44178 12.7816 4.2981 14.451L2.54883 19.6113L7.70919 17.862Z" stroke="currentColor" strokeWidth="1.74928" strokeLinecap="round" strokeLinejoin="round"/>
@@ -3201,7 +3302,7 @@ export function ImageViewer({
           </div>
 
           {/* Comments Section - Mobile */}
-          <div ref={mobileCommentsRef} className="md:hidden p-4 bg-white pb-24">
+          <div ref={mobileCommentsRef} className={readOnly ? 'hidden' : 'md:hidden p-4 bg-white pb-24'}>
 
             {/* Comments List */}
             <div className="space-y-4 mb-20">
@@ -3379,7 +3480,7 @@ export function ImageViewer({
           </div>
 
           {/* Fixed Input Section - Mobile */}
-          <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 p-4 z-[100001]">
+          <div className={readOnly ? 'hidden' : 'md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 p-4 z-[100001]'}>
             <div className="flex gap-2 items-center">
               <UserFallbackAvatar
                 user={getCurrentUserForAvatar()}
@@ -3443,7 +3544,7 @@ export function ImageViewer({
       {memoryId && imageId && (
         <AddMomentModal
           isOpen={isAddMomentModalOpen}
-          onClose={() => setIsAddMomentModalOpen(false)}
+          onClose={closeAddMoment}
           memoryId={memoryId}
           memoryTitle={memoryTitle}
           memoryThumbnail={memoryThumbnail}
@@ -3451,8 +3552,11 @@ export function ImageViewer({
           memoryImages={memoryImages}
           parentImageId={imageId}
           userRole={userRole === 'view' ? 'viewer' : userRole === 'edit' ? 'contributor' : userRole as 'contributor' | 'viewer' | 'admin' | undefined}
+          onOpenMediaLibrary={onOpenMediaLibrary}
+          selectedMediaLibraryImages={selectedMediaLibraryImages}
           onAddMoment={(momentData) => {
             console.log('Sub-image added:', momentData);
+            onClearMediaLibraryImages?.();
 
             // Don't show toast here - AddMomentModal already shows the appropriate message
             // Just refresh the sub-images list

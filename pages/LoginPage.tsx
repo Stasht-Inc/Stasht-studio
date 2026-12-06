@@ -17,7 +17,11 @@ import { toast } from 'sonner';
 import { DeviceVerificationModal } from '../components/DeviceVerificationModal';
 import { PopupBlockedGuideModal } from '../components/PopupBlockedGuideModal';
 import { getInviteParams, isEmail, isPhoneNumber, isCorrectCollaborator } from '../utils/inviteUtils';
+import { parsePhonePrefill } from '../utils/phoneUtils';
 import { AccountChoiceModal, getAdminCollaborator, AdminCollaborator } from '../components/AccountChoiceModal';
+import { clearAccountState } from '../utils/accountState';
+import { landsStraightInExternal } from '../utils/salespersonLanding';
+import { isInstalledAppWindow } from '../utils/appLaunch';
 
 interface LoginPageProps {
   onLogin: (email: string, password: string, phone_number?: string) => Promise<boolean>;
@@ -26,6 +30,16 @@ interface LoginPageProps {
 }
 
 export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: LoginPageProps) {
+  // Signed out in a browser tab that came from a lead link (/leads?lead=N; App.tsx keeps it as pending_lead_link).
+  // Not shown inside the installed app window itself — there the hint would point nowhere.
+  const [showOpenInAppHint] = useState(() => {
+    try {
+      const fromLink = /[?&]lead=\d/.test(window.location.search) || !!sessionStorage.getItem('pending_lead_link');
+      return fromLink && !isInstalledAppWindow();
+    } catch {
+      return false;
+    }
+  });
   // Track component renders
   console.log('🔄 ===== LoginPage: Component RENDER START =====');
   console.log('🔄 Render timestamp:', new Date().toISOString());
@@ -430,24 +444,14 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
       const decodedPhone = decodeURIComponent(magicLinkPhone);
       console.log('🔗 [LoginPage] Decoded phone:', decodedPhone);
 
-      // Extract country code and phone number if the phone starts with +
-      if (decodedPhone.startsWith('+')) {
-        // Common country codes (1-3 digits after +)
-        const countryCodeMatch = decodedPhone.match(/^(\+\d{1,3})/);
-        if (countryCodeMatch) {
-          const extractedCountryCode = countryCodeMatch[1];
-          const extractedPhoneNumber = decodedPhone.slice(extractedCountryCode.length);
-
-          setCountryCode(extractedCountryCode);
-          setPhoneNumber(extractedPhoneNumber);
-          console.log('🔗 [LoginPage] Extracted country code:', extractedCountryCode);
-          console.log('🔗 [LoginPage] Extracted phone number:', extractedPhoneNumber);
-        } else {
-          setPhoneNumber(decodedPhone);
-        }
-      } else {
-        setPhoneNumber(decodedPhone);
+      // Split the invited phone into the correct country code + national number.
+      // Handles both "+11235555555" and "11235555555" (see parsePhonePrefill).
+      const parsedPhone = parsePhonePrefill(decodedPhone);
+      if (parsedPhone.countryCode) {
+        setCountryCode(parsedPhone.countryCode);
       }
+      setPhoneNumber(parsedPhone.number);
+      console.log('🔗 [LoginPage] Prefilled phone:', parsedPhone.countryCode, parsedPhone.number);
 
       setMethod('phone'); // Switch to phone method
 
@@ -550,11 +554,11 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
         setResendActivationCooldown(60); // 60s before resend allowed
       } else {
         // No account / any failure → stay on login and show the backend message
-        setError(res.error || 'Failed to send OTP. Please try again.');
+        setError(res.error || "We couldn't send your verification code. Please try again.");
       }
     } catch (err) {
       console.error('Send OTP (login) error:', err);
-      setError('Failed to send OTP. Please try again.');
+      setError("We couldn't send your verification code. Please try again.");
     } finally {
       setIsLoading(false);
     }
@@ -586,7 +590,8 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
 
         const allAdminCollaborators = [...adminCollaboratorsFromAPI, ...partialAdminCollaborators];
 
-        // 2. Get owned and shared properties from new API structure
+        // 2. Get owned and shared properties from new API structure. A salesperson's own external property is
+        // listed too: their External account, offered next to their personal account (utils/salespersonLanding).
         const ownedProperties = response.data?.owned_properties || response.owned_properties || [];
         const sharedProperties = response.data?.shared_properties || response.shared_properties || [];
 
@@ -600,7 +605,9 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
         // 4. Check if user should see account choice modal
         const hasAdminCollaborators = allAdminCollaborators.length > 0;
         const hasProperties = ownedProperties.length > 0 || sharedProperties.length > 0;
-        const shouldShowAccountChoice = hasAdminCollaborators || hasProperties;
+        // An external-only account (13 Nov 2026) with nothing else to choose opens its External view straight away.
+        const externalOnlyId = landsStraightInExternal([...ownedProperties, ...sharedProperties], allAdminCollaborators.length, response.user);
+        const shouldShowAccountChoice = (hasAdminCollaborators || hasProperties) && !externalOnlyId;
 
         console.log('🔐 LoginPage: Account choice check:', { hasAdminCollaborators, hasProperties, shouldShowAccountChoice });
 
@@ -623,7 +630,10 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
         }
 
         // No admin collaborator - normal flow
-        // Store auth data directly (same as AuthContext does)
+        // Store auth data directly (same as AuthContext does). A direct sign-in has no account to switch back to.
+        localStorage.removeItem('admin_switch_data');
+        clearAccountState(); // nothing of a previous sign-in (property view, plan picker flag) carries over
+        if (externalOnlyId) localStorage.setItem('pending_property_switch', externalOnlyId);
         localStorage.setItem('stasht_user', JSON.stringify(response.user));
         localStorage.setItem('stasht_token', response.token);
 
@@ -903,7 +913,9 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
     // 3. Check if should show account choice — same condition as normal login
     const hasAdminCollaboratorsDV = allAdminCollaboratorsDV.length > 0;
     const hasPropertiesDV = dvOwnedProperties.length > 0 || dvSharedProperties.length > 0;
-    const shouldShowAccountChoiceDV = hasAdminCollaboratorsDV || hasPropertiesDV;
+    // An external-only account (13 Nov 2026) with nothing else to choose opens its External view straight away.
+    const externalOnlyIdDV = landsStraightInExternal([...dvOwnedProperties, ...dvSharedProperties], allAdminCollaboratorsDV.length, user);
+    const shouldShowAccountChoiceDV = (hasAdminCollaboratorsDV || hasPropertiesDV) && !externalOnlyIdDV;
 
     console.log('🔐 LoginPage: Device verification account choice check:', { hasAdminCollaboratorsDV, hasPropertiesDV, shouldShowAccountChoiceDV });
 
@@ -918,6 +930,8 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
     }
 
     // No admin accounts - safe to store auth data now (won't trigger redirect before modal)
+    clearAccountState(); // nothing of a previous sign-in (property view, plan picker flag) carries over
+    if (externalOnlyIdDV) localStorage.setItem('pending_property_switch', externalOnlyIdDV);
     localStorage.setItem('stasht_user', JSON.stringify(user));
     localStorage.setItem('stasht_token', token);
 
@@ -1093,7 +1107,7 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
       console.log('📡 Resend OTP response:', response);
 
       if (response.success) {
-        setResendActivationMessage(response.message || 'OTP has been resent to your phone number');
+        setResendActivationMessage(response.message || 'A new verification code has been sent to your phone number');
         setResendActivationCooldown(60);
         setShowActivationError(false); // Hide activation error
         setShowOtpScreen(true); // Show OTP input screen
@@ -1101,11 +1115,11 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
         // Clear message after 5 seconds
         setTimeout(() => setResendActivationMessage(''), 5000);
       } else {
-        setError(response.error || 'Failed to resend OTP. Please try again.');
+        setError(response.error || "We couldn't send a new verification code. Please try again.");
       }
     } catch (err) {
       console.error('Resend OTP error:', err);
-      setError('Failed to resend OTP. Please try again.');
+      setError("We couldn't send a new verification code. Please try again.");
     } finally {
       setIsResendingActivation(false);
     }
@@ -1146,7 +1160,7 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
   // Handle OTP verification for phone login activation
   const handleVerifyOtp = async () => {
     if (!otp || otp.trim().length < 4) {
-      setOtpError('Please enter a valid OTP');
+      setOtpError('Please enter the verification code');
       return;
     }
 
@@ -1164,7 +1178,7 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
         const verifyRes = await authAPI.verifyOtp({ ...identifier, otp: otp.trim() });
 
         if (!verifyRes.success || !verifyRes.verification_token) {
-          setOtpError(verifyRes.error || 'Invalid OTP. Please try again.');
+          setOtpError(verifyRes.error || "That code isn't right. Please check it and try again.");
           setIsVerifyingOtp(false);
           return;
         }
@@ -1245,6 +1259,8 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
 
         // 2. Save authentication token (AuthContext checks this first)
         console.log('🔐 Step 2: Saving stasht_token...');
+        localStorage.removeItem('admin_switch_data'); // a direct sign-in has no account to switch back to
+        clearAccountState(); // nothing of a previous sign-in (property view, plan picker flag) carries over
         localStorage.setItem('stasht_token', tokenData);
         console.log('✅ stasht_token saved');
 
@@ -1299,7 +1315,7 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
         console.log('  - response.message:', response.message);
 
         // Show detailed error alert
-        alert('OTP VERIFICATION FAILED - Missing Data!\n\n' +
+        alert('CODE VERIFICATION FAILED - Missing Data!\n\n' +
           'userData found: ' + !!userData + '\n' +
           'tokenData found: ' + !!tokenData + '\n' +
           'response.user: ' + !!response.user + '\n' +
@@ -1309,7 +1325,7 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
           'error: ' + (response.error || 'none') + '\n' +
           'message: ' + (response.message || 'none'));
 
-        setOtpError(response.error || response.message || 'Invalid OTP or missing user/token data. Please try again.');
+        setOtpError(response.error || response.message || "That code didn't work, or your sign-in details are missing. Please try again.");
         setIsVerifyingOtp(false);
       }
     } catch (error) {
@@ -1320,7 +1336,7 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
       console.error('🔥 Full error object:', error);
 
       // Show exception alert
-      alert('OTP VERIFICATION EXCEPTION!\n\n' +
+      alert('CODE VERIFICATION EXCEPTION!\n\n' +
         (error instanceof Error ? error.message : String(error)));
 
       setOtpError('An error occurred. Please try again.');
@@ -1347,16 +1363,16 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
         const res = await authAPI.sendOtp(identifier, 'login');
 
         if (res.success) {
-          setResendActivationMessage(res.message || `OTP has been resent to your ${method === "email" ? "email" : "phone number"}`);
+          setResendActivationMessage(res.message || `A new verification code has been sent to your ${method === "email" ? "email" : "phone number"}`);
           setResendActivationCooldown(60);
           setOtpCountdown(600);
           setTimeout(() => setResendActivationMessage(''), 5000);
         } else {
-          setOtpError(res.error || 'Failed to resend OTP. Please try again.');
+          setOtpError(res.error || "We couldn't send a new verification code. Please try again.");
         }
       } catch (err) {
         console.error('Resend OTP (passwordless) error:', err);
-        setOtpError('Failed to resend OTP. Please try again.');
+        setOtpError("We couldn't send a new verification code. Please try again.");
       } finally {
         setIsResendingActivation(false);
       }
@@ -1371,17 +1387,17 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
       console.log('📡 Resend OTP response:', response);
 
       if (response.success) {
-        setResendActivationMessage(response.message || 'OTP has been resent to your phone number');
+        setResendActivationMessage(response.message || 'A new verification code has been sent to your phone number');
         setResendActivationCooldown(60);
 
         // Clear message after 5 seconds
         setTimeout(() => setResendActivationMessage(''), 5000);
       } else {
-        setOtpError(response.error || 'Failed to resend OTP. Please try again.');
+        setOtpError(response.error || "We couldn't send a new verification code. Please try again.");
       }
     } catch (err) {
       console.error('Resend OTP error:', err);
-      setOtpError('Failed to resend OTP. Please try again.');
+      setOtpError("We couldn't send a new verification code. Please try again.");
     } finally {
       setIsResendingActivation(false);
     }
@@ -1426,7 +1442,9 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
         if (response.success && response.user && response.token) {
           console.log('✅ User authenticated successfully!');
 
-          // Store auth data
+          // Store auth data (a direct sign-in has no account to switch back to)
+          localStorage.removeItem('admin_switch_data');
+          clearAccountState(); // nothing of a previous sign-in (property view, plan picker flag) carries over
           localStorage.setItem('stasht_user', JSON.stringify(response.user));
           localStorage.setItem('stasht_token', response.token);
 
@@ -1586,7 +1604,7 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
         {/* Logo/Brand Section */}
         <div className="text-center">
           <div className="mx-auto mb-4 flex justify-center items-center">
-            <StashtLogo className="h-16 w-auto max-w-[200px] object-contain" fill="#6C60FF" style={{ aspectRatio: 'auto' }} />
+            <StashtLogo className="h-16 w-auto max-w-[200px]" fill="#6C60FF" />
           </div>
           <p className="text-indigo-600 mt-2 text-lg">
             {showForgotPassword
@@ -1606,7 +1624,7 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
                   {method === "email" ? "Verify Your Email" : "Verify Your Phone"}
                 </CardTitle>
                 <CardDescription className="text-center">
-                  Enter the OTP sent to {method === "email" ? email : `${countryCode} ${phoneNumber}`}
+                  We sent a verification code to {method === "email" ? email : `${countryCode} ${phoneNumber}`}
                 </CardDescription>
                 {authMode === "otp" && otpCountdown > 0 && (
                   <p className="text-center text-xs text-gray-500 pt-1">
@@ -1657,7 +1675,7 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
                 {/* OTP Input */}
                 <div>
                   <label htmlFor="otp" className="block text-sm font-medium text-gray-700 mb-2">
-                    Enter OTP <span className="text-red-500">*</span>
+                    Enter the verification code <span className="text-red-500">*</span>
                   </label>
                   <input
                     id="otp"
@@ -1695,12 +1713,12 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
                   ) : isVerifyingOtp ? (
                     <>
                       <Loader2 className="h-5 w-5 animate-spin" />
-                      Verifying OTP...
+                      Verifying code...
                     </>
                   ) : authMode === "otp" ? (
                     'Verify & Sign In'
                   ) : (
-                    'Verify OTP & Activate Account'
+                    'Verify Code & Activate Account'
                   )}
                 </button>
 
@@ -1729,9 +1747,9 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
                         Resending...
                       </span>
                     ) : resendActivationCooldown > 0 ? (
-                      `Resend OTP in ${resendActivationCooldown}s`
+                      `Resend code in ${resendActivationCooldown}s`
                     ) : (
-                      "Didn't receive OTP? Resend"
+                      "Didn't receive the code? Resend"
                     )}
                   </button>
                 </div>
@@ -1977,12 +1995,12 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
                               {isResendingActivation ? (
                                 <div className="flex items-center justify-center space-x-2">
                                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                                  <span>Resending OTP...</span>
+                                  <span>Resending code...</span>
                                 </div>
                               ) : resendActivationCooldown > 0 ? (
-                                `Resend OTP in ${resendActivationCooldown}s`
+                                `Resend code in ${resendActivationCooldown}s`
                               ) : (
-                                'Resend OTP'
+                                'Resend code'
                               )}
                             </Button>
                           ) : (
@@ -2027,12 +2045,12 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
                     {isLoading ? (
                       <div className="flex items-center space-x-2">
                         <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                        <span>{authMode === "otp" ? "Sending OTP..." : "Signing In..."}</span>
+                        <span>{authMode === "otp" ? "Sending Code..." : "Signing In..."}</span>
                       </div>
                     ) : authMode === "otp" ? (
                       <div className="flex items-center space-x-2">
                         <ArrowRight className="h-4 w-4" />
-                        <span>Send OTP</span>
+                        <span>Send Verification Code</span>
                       </div>
                     ) : (
                       <div className="flex items-center space-x-2">
@@ -2106,7 +2124,8 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
                 {/* Signup Link */}
                 {onSwitchToSignup && (
                   <div className="text-center mt-6">
-                    <p className="text-gray-600">
+                    {/* Chris 13 Nov: the card's small secondary size (desktop + phone), not the body size */}
+                    <p className="text-gray-600 text-sm" data-auth-footer="signup">
                       Don't have an account?{' '}
                       <button
                         onClick={onSwitchToSignup}
@@ -2116,7 +2135,15 @@ export default function LoginPage({ onLogin, onSwitchToSignup, onSocialLogin }: 
                       </button>
                     </p>
                   </div>
-                )}  
+                )}
+
+                {/* Opened a lead link (lead email "Open conversation") in a browser that isn't signed in, while the
+                    Stasht app may be open and signed in elsewhere. Sign-in still lands on the lead (App.tsx). */}
+                {showOpenInAppHint && (
+                  <p className="text-center text-xs text-gray-500 mt-4">
+                    Using the Stasht app? Open this link from the app, or turn on &lsquo;Open supported links&rsquo; for Stasht in your browser&apos;s app settings.
+                  </p>
+                )}
               </CardContent>
             </>
           ) : (

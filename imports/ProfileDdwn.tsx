@@ -4,9 +4,31 @@ const imgFemaleAvatar = 'https://images.unsplash.com/photo-1494790108755-2616b61
 import { imgFemaleAvatar1 } from "./svg-2rf14";
 import { useAuth } from "../contexts/AuthContext";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
-import { getAdminSwitchData, switchAccount, clearAdminSwitchData } from "../components/AccountChoiceModal";
+import { getAdminSwitchData, switchAccount, clearAdminSwitchData, switchIntoPropertyAccount } from "../components/AccountChoiceModal";
+import { newAccountFlagged } from '../utils/accountState';
+import { opensAsFullAccount, propertyRowActions } from "../utils/propertyRows";
+import { toast } from "sonner";
+import { toUploadableImage } from "../utils/uploadFiles";
 import { dashboardAPI } from "../utils/authUtils";
 import { useProperty } from "../contexts/PropertyContext";
+import useAlvinEnabled from "../components/alvin/useAlvinEnabled";
+import { Camera } from "lucide-react";
+import { PROPERTY_IMAGE_ACCEPT, canChangePropertyImage, propertyAvatarImage, propertyImageErrorMessage, propertyImageFileError } from "../utils/propertyImage";
+import { externalRowAvatar, groupPropertyAccounts, groupedPropertyCounts, isExternalOnlyRow, isOwnExternalProperty, propertyAccountGroups, signedInUserOr, withoutCurrentAccountRow } from "../utils/salespersonLanding";
+import { planKey } from "../utils/effectivePlan";
+import { adminAccountDisplay } from "../utils/adminSwitchAccounts";
+import { creditsLabel } from "../utils/creditsLabel";
+
+// __APP_BUILD_TIME__ is injected at build time (see vite.config.ts's `define`)
+// as the ISO timestamp of when this exact bundle was built.
+function formatBuildVersion(buildTimeIso: string): string {
+  const d = new Date(buildTimeIso);
+  if (isNaN(d.getTime())) return 'Build unknown';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  const time = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  return `Build ${date} ${time} UTC`;
+}
 
 function MaskGroup({ user }: { user?: { name?: string; email?: string; phone_number?: string; profile_image?: string; avatar?: string; profile_color?: string; plan_name?: string; credits?: number; location?: string } }) {
   const getInitials = (name?: string, email?: string, phone_number?: string) => {
@@ -81,24 +103,42 @@ function Frame193({ user }: { user?: { name?: string; email?: string; phone_numb
   );
 }
 
-// Resolve a property's avatar: when the property was invited by a different
-// user/org (e.g. BMW), prefer the inviter's logo from invited_by; otherwise
-// fall back to the property's own image. invited_by may be an object or array.
+// The AI credits icon (the purple clock-coins drawn next to "N credits" since the original header design).
+function CreditsIcon({ className, clipId }: { className: string; clipId: string }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 13 13" fill="none" aria-hidden="true">
+      <g clipPath={`url(#${clipId})`}>
+        <path d="M4.08333 7.14581C5.7747 7.14581 7.14583 5.77469 7.14583 4.08331C7.14583 2.39194 5.7747 1.02081 4.08333 1.02081C2.39196 1.02081 1.02083 2.39194 1.02083 4.08331C1.02083 5.77469 2.39196 7.14581 4.08333 7.14581Z" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
+        <path d="M9.23342 5.29303C9.71593 5.47291 10.1453 5.77156 10.4818 6.16135C10.8183 6.55114 11.0511 7.01948 11.1586 7.52307C11.2661 8.02667 11.2449 8.54924 11.097 9.04247C10.949 9.5357 10.6791 9.98367 10.3122 10.3449C9.9452 10.7062 9.49308 10.9691 8.9976 11.1093C8.50212 11.2496 7.97928 11.2626 7.47743 11.1472C6.97558 11.0319 6.51092 10.7918 6.12643 10.4493C5.74194 10.1067 5.45003 9.67276 5.27769 9.18751" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
+        <path d="M3.57292 3.0625H4.08334V5.10417" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
+        <path d="M8.52904 7.08459L8.88634 7.44699L7.44696 8.88637" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
+      </g>
+      <defs>
+        <clipPath id={clipId}>
+          <rect width="12.25" height="12.25" fill="white"/>
+        </clipPath>
+      </defs>
+    </svg>
+  );
+}
+
+// "Property" (the account-type badge). Shown under the name in the menu; the header shows the credits instead.
+function PropertyBadge({ className = '' }: { className?: string }) {
+  return <span data-testid="account-type-badge" className={`inline-flex px-2 py-0.5 bg-purple-100 text-purple-700 text-[12px] font-medium rounded-full ${className}`}>Property</span>;
+}
+
+// Resolve a property's avatar: its own image (properties.image) first; without one, the inviter's logo from
+// invited_by when a different user/org (e.g. BMW) invited the viewer; else null (the building icon). invited_by
+// may be an object or array. See utils/propertyImage.
 function resolvePropertyAvatar(property: any, user?: any) {
-  const invitedByRaw = property?.invited_by;
-  const invitedBy = Array.isArray(invitedByRaw) ? invitedByRaw[0] : invitedByRaw;
-  const showInvitedBy = !!invitedBy &&
-    String(user?.external_user_id ?? '') !== String(invitedBy.external_user_id ?? '');
-  const avatarImage = (showInvitedBy && invitedBy?.profile_image)
-    ? invitedBy.profile_image
-    : property?.image;
-  return { invitedBy, avatarImage };
+  const { image, invitedBy } = propertyAvatarImage(property, user);
+  return { invitedBy, avatarImage: image };
 }
 
 function PropertyHeaderInfo({ property, user }: { property: any; user?: any }) {
   const displayName = property?.name || 'Property Account';
-  const location = property?.location;
   const { invitedBy, avatarImage } = resolvePropertyAvatar(property, user);
+  const credits = creditsLabel(user?.credits);
 
   return (
     <div className="flex items-center gap-3 justify-start">
@@ -113,16 +153,22 @@ function PropertyHeaderInfo({ property, user }: { property: any; user?: any }) {
           )}
         </div>
       </div>
-      <div className="text-[#202224] text-left flex flex-col">
+      <div className="text-[#202224] text-left hidden xl:flex flex-col">
         <div className="flex items-baseline gap-2">
           <p className="block leading-[normal] whitespace-nowrap font-medium">{displayName}</p>
         </div>
         {invitedBy?.name && (
           <p className="text-xs text-gray-600 leading-[normal] truncate mt-0.5" title={invitedBy.name}>{invitedBy.name}</p>
         )}
-        <div className="flex items-center gap-1.5 sm:gap-1 mt-1 sm:mt-0.5">
-          <span className="px-2 py-0.5 bg-purple-100 text-purple-700 text-[10.5px] font-medium rounded-full">Property</span>
-        </div>
+        {/* Chris 27 Nov 2026: the credits in place of the "Property" badge (the badge is in the menu). */}
+        {credits && (
+          <div className="flex items-center gap-1.5 sm:gap-1 mt-1 sm:mt-0.5">
+            <span data-testid="header-credits" className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-100 text-purple-700 text-[12px] font-medium rounded-full whitespace-nowrap">
+              <CreditsIcon className="w-3 h-3" clipId="clip_header_property_credits" />
+              {credits}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -131,8 +177,8 @@ function PropertyHeaderInfo({ property, user }: { property: any; user?: any }) {
 function ProfileInfo({ user }: { user?: { name?: string; email?: string; phone_number?: string; profile_image?: string; avatar?: string; profile_color?: string; plan_name?: string; credits?: number; location?: string } }) {
   const displayName = user?.name || user?.email || user?.phone_number || 'User';
   const planName = user?.plan_name || 'free';
-  const credits = user?.credits ?? 0;
-  const [isNewUser, setIsNewUser] = useState(() => localStorage.getItem('is_new_user') === 'true');
+  const credits = creditsLabel(user?.credits);
+  const [isNewUser, setIsNewUser] = useState(() => newAccountFlagged());
   useEffect(() => {
     const handler = () => setIsNewUser(false);
     window.addEventListener('is_new_user_removed', handler);
@@ -141,11 +187,12 @@ function ProfileInfo({ user }: { user?: { name?: string; email?: string; phone_n
 
   // Get plan badge styling
   const getPlanBadge = (plan: string) => {
-    const planLower = plan.toLowerCase();
-    if (planLower === 'professional') {
-      return { label: 'Professional', className: 'bg-purple-100 text-purple-700', show: true };
-    } else if (planLower === 'intermediate') {
-      return { label: 'Intermediate', className: 'bg-pink-100 text-pink-700', show: true };
+    // The names Studio sells (utils/effectivePlan): a plans row named "Business" is Business too.
+    const key = planKey(plan);
+    if (key === 'professional') {
+      return { label: 'Business', className: 'bg-purple-100 text-purple-700', show: true };
+    } else if (key === 'intermediate') {
+      return { label: 'Teams', className: 'bg-pink-100 text-pink-700', show: true };
     } else {
       return { label: '', className: '', show: false };
     }
@@ -156,12 +203,12 @@ function ProfileInfo({ user }: { user?: { name?: string; email?: string; phone_n
   return (
     <div className="flex items-center gap-3 justify-start">
       <Frame193 user={user} />
-      <div className="text-[#202224] text-left flex flex-col">
+      <div className="text-[#202224] text-left hidden xl:flex flex-col">
         <div className="flex items-baseline gap-2">
           <p className="block leading-[normal] whitespace-nowrap font-medium">{displayName}</p>
         </div>
-        {!isNewUser ? (
-          <div className="flex items-center gap-1.5 sm:gap-1 mt-1 sm:mt-0.5 bg-[#F5F4FF] sm:bg-transparent px-2 sm:px-0 py-1 sm:py-0 rounded-full sm:rounded-none">
+        {!isNewUser ? (credits && (
+          <div data-testid="header-credits" className="flex items-center gap-1.5 sm:gap-1 mt-1 sm:mt-0.5 bg-[#F5F4FF] sm:bg-transparent px-2 sm:px-0 py-1 sm:py-0 rounded-full sm:rounded-none">
             <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4 sm:w-[13px] sm:h-[13px]" viewBox="0 0 13 13" fill="none">
               <g clipPath="url(#clip0_10034_11794)">
                 <path d="M4.08333 7.14581C5.7747 7.14581 7.14583 5.77469 7.14583 4.08331C7.14583 2.39194 5.7747 1.02081 4.08333 1.02081C2.39196 1.02081 1.02083 2.39194 1.02083 4.08331C1.02083 5.77469 2.39196 7.14581 4.08333 7.14581Z" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
@@ -175,15 +222,15 @@ function ProfileInfo({ user }: { user?: { name?: string; email?: string; phone_n
                 </clipPath>
               </defs>
             </svg>
-            <span className="text-[#4A5565] font-medium sm:font-normal text-xs sm:text-[10.5px] leading-4 sm:leading-[14px]">{credits} credits</span>
+            <span className="text-[#4A5565] font-medium sm:font-normal text-xs sm:text-[12px] leading-4 sm:leading-[14px]">{credits}</span>
           </div>
-        ) : (
+        )) : (
           <div className="flex items-center gap-1 mt-1 sm:mt-0.5">
             <svg xmlns="http://www.w3.org/2000/svg" className="w-3 h-3 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
               <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
             </svg>
-            <span className="text-[10px] text-amber-600 font-medium leading-none">Select a plan to unlock</span>
+            <span className="text-[12px] text-amber-600 font-medium leading-none">Select a plan to unlock</span>
           </div>
         )}
 
@@ -252,10 +299,14 @@ function Dropdown({ isOpen, onClick }: { isOpen: boolean; onClick: () => void })
 }
 
 export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettings, onShowBillingPayment, viewType, currentProperty, switchToPersonal }: { isOpen: boolean; onClose: () => void; user?: { name?: string; email?: string; phone_number?: string; profile_image?: string; avatar?: string; profile_color?: string; plan_name?: string; credits?: number; location?: string }; onShowProfileSettings?: () => void; onShowBillingPayment?: () => void; viewType?: string; currentProperty?: any; switchToPersonal?: () => void }) {
+  const alvinEnabled = useAlvinEnabled();
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const { logout, updateUser } = useAuth();
-  const { switchToProperty } = useProperty();
-  const [isNewUser, setIsNewUser] = useState(() => localStorage.getItem('is_new_user') === 'true');
+  const { logout, updateUser, user: authUser } = useAuth();
+  const { switchToProperty, updateCurrentProperty } = useProperty();
+  // The property view's avatar camera: changes the PROPERTY's own image, not the person's (Chris, 1 Nov 2026).
+  const propertyImageInputRef = useRef<HTMLInputElement>(null);
+  const [isUploadingPropertyImage, setIsUploadingPropertyImage] = useState(false);
+  const [isNewUser, setIsNewUser] = useState(() => newAccountFlagged());
   useEffect(() => {
     const handler = () => setIsNewUser(false);
     window.addEventListener('is_new_user_removed', handler);
@@ -268,6 +319,7 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
   const [propertyCounts, setPropertyCounts] = useState({ owned: 0, shared: 0, total: 0 });
   const [isLoadingProperties, setIsLoadingProperties] = useState(false);
   const [isPropertySectionExpanded, setIsPropertySectionExpanded] = useState(false);
+  const [isExternalSectionExpanded, setIsExternalSectionExpanded] = useState(false);
 
   // Check for admin switch data
   const adminSwitchData = getAdminSwitchData();
@@ -319,9 +371,12 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
   };
 
   const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(null);
+  // One external-property account switch at a time (a second click before the first answers would race it).
+  const propertySwitchInFlight = useRef(false);
   const [isAdminSectionExpanded, setIsAdminSectionExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [propertySearchQuery, setPropertySearchQuery] = useState('');
+  const [externalSearchQuery, setExternalSearchQuery] = useState('');
 
   // Separate admin collaborators from properties
   const actualAdminAccounts = adminSwitchData?.admin_accounts?.filter(admin =>
@@ -348,9 +403,14 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
     return (p.name || '').toLowerCase().includes(q) || (p.location || '').toLowerCase().includes(q);
   });
 
-  const filteredSharedProperties = sharedProperties.filter(p => {
-    if (!propertySearchQuery.trim()) return true;
-    const q = propertySearchQuery.toLowerCase();
+  // External-only account (13 Nov 2026): it is always in its own External view, with no "Back to …". Its own row in
+  // "External (N)" would only switch into the account it is already in, so it is left out (and the section with it
+  // when that was the only row).
+  const viewingExternalOnly = viewType === 'property' && isExternalOnlyRow(currentProperty, signedInUserOr(authUser ?? user));
+  const menuSharedProperties = viewingExternalOnly ? withoutCurrentAccountRow(sharedProperties, currentProperty) : sharedProperties;
+  const filteredSharedProperties = menuSharedProperties.filter(p => {
+    if (!externalSearchQuery.trim()) return true;
+    const q = externalSearchQuery.toLowerCase();
     return (p.name || '').toLowerCase().includes(q) || (p.location || '').toLowerCase().includes(q);
   });
 
@@ -508,9 +568,12 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
             console.log('🏠 ProfileDropdown: Shared properties:', sharedProps);
             console.log('🏠 ProfileDropdown: Counts:', counts);
 
-            setOwnedProperties(ownedProps);
-            setSharedProperties(sharedProps);
-            setPropertyCounts(counts);
+            // A salesperson's own external property is their External account: listed and counted under External
+            // (utils/salespersonLanding groupPropertyAccounts).
+            const grouped = groupPropertyAccounts({ owned: ownedProps, shared: sharedProps }, signedInUserOr(authUser ?? user));
+            setOwnedProperties(grouped.owned);
+            setSharedProperties(grouped.shared);
+            setPropertyCounts(groupedPropertyCounts(counts, grouped.moved));
           } else {
             console.error('❌ ProfileDropdown: Invalid response structure');
           }
@@ -569,12 +632,168 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
   console.log('🎨 displayLocation (FINAL):', displayLocation);
   console.log('🎨 =====================================');
 
+  // One row of the Profile menu's Properties dropdown (the account's own properties: the property view).
+  const renderOwnedPropertyRow = (property: any, index: number) => {
+    const propertyName = property.name || `Property ${index + 1}`;
+    const propertyLocation = property.location || '';
+    const { invitedBy, avatarImage } = resolvePropertyAvatar(property, user);
+
+    return (
+      <button
+        key={property.id || index}
+        onClick={() => {
+          console.log('🏠 Switching to owned property:', property);
+          localStorage.setItem('view_type', 'property');
+          localStorage.setItem('selected_property', JSON.stringify(property));
+          switchToProperty(property);
+          onClose();
+          window.location.reload();
+        }}
+        className="w-full px-4 py-2 text-left hover:bg-white transition-all duration-200 border-b border-gray-100 last:border-b-0"
+      >
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg overflow-hidden bg-purple-100 flex items-center justify-center flex-shrink-0">
+            {avatarImage ? (
+              <img src={avatarImage} alt={propertyName} className="w-full h-full object-cover" />
+            ) : (
+              <svg className="w-4 h-4 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+              </svg>
+            )}
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="text-gray-900 font-medium text-sm truncate">
+              {propertyName}
+            </div>
+            {propertyLocation && (
+              <div className="text-xs text-gray-500 truncate mt-0.5" title={propertyLocation}>{propertyLocation}</div>
+            )}
+            {invitedBy?.name && (
+              <div className="text-xs text-gray-600 truncate mt-0.5" title={invitedBy.name}>{invitedBy.name}</div>
+            )}
+          </div>
+        </div>
+      </button>
+    );
+  };
+
+  // One row of the External dropdown (external accounts, a salesperson's own External account first).
+  const renderSharedPropertyRow = (property: any, index: number) => {
+    const propertyName = property.name || `Property ${index + 1}`;
+    const propertyLocation = property.location || '';
+    const userRole = property.user_role || 'viewer';
+    const deactivatedNote = propertyRowActions(property).view.note;
+    const switchKey = `property_${property.id}`;
+    // The salesperson's own External account represents the main account (its logo and name).
+    const ownExternalLook = isOwnExternalProperty(property, signedInUserOr(authUser ?? user)) ? resolvePropertyAvatar(property, user) : null;
+    // The Users page rule (property image, then the account's own image), then the main account's logo for the
+    // salesperson's own External row (utils/salespersonLanding externalRowAvatar).
+    const sharedAvatar = externalRowAvatar(property, signedInUserOr(authUser ?? user));
+
+    return (
+      <button
+        key={property.id || index}
+        onClick={async () => {
+          // An external property is its own full account: switch into it (login-as-admin).
+          if (opensAsFullAccount(property)) {
+            if (propertySwitchInFlight.current) return;
+            propertySwitchInFlight.current = true;
+            setSwitchingAccountId(switchKey);
+            const result = await switchIntoPropertyAccount(property);
+            if (result.ok) {
+              onClose();
+              window.location.href = '/'; // stays locked: the page is leaving
+            } else {
+              propertySwitchInFlight.current = false;
+              toast.error(result.error);
+              setSwitchingAccountId(null);
+            }
+            return;
+          }
+          console.log('🏠 Switching to shared property:', property);
+          localStorage.setItem('view_type', 'property');
+          localStorage.setItem('selected_property', JSON.stringify(property));
+          switchToProperty(property);
+          onClose();
+          window.location.reload();
+        }}
+        disabled={!!deactivatedNote || switchingAccountId === switchKey}
+        className="w-full px-4 py-2 text-left hover:bg-white transition-all duration-200 border-b border-gray-100 last:border-b-0 disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg overflow-hidden bg-blue-100 flex items-center justify-center flex-shrink-0">
+            {sharedAvatar ? (
+              <img src={sharedAvatar} alt={propertyName} className="w-full h-full object-cover" />
+            ) : (
+              <svg className="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+              </svg>
+            )}
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="text-gray-900 font-medium text-sm truncate">
+              {propertyName}
+            </div>
+            {propertyLocation && (
+              <div className="text-xs text-gray-500 truncate mt-0.5" title={propertyLocation}>{propertyLocation}</div>
+            )}
+            {ownExternalLook?.invitedBy?.name && (
+              <div className="text-xs text-gray-600 truncate mt-0.5" title={ownExternalLook.invitedBy.name}>{ownExternalLook.invitedBy.name}</div>
+            )}
+          </div>
+          {deactivatedNote && (
+            <span className="text-xs text-gray-500 flex-shrink-0">{deactivatedNote}</span>
+          )}
+        </div>
+      </button>
+    );
+  };
+
+  const propertyGroups = propertyAccountGroups({ owned: ownedProperties, shared: menuSharedProperties });
+  // "Back to …" is offered in a property view unless the account is external-only (or there is no way back). Sign Out
+  // shows whenever "Back to …" doesn't, so every account can always sign out.
+  const showBackTo = viewType === 'property' && !!switchToPersonal && !viewingExternalOnly;
+
   const displayName = user?.name || 'User';
   const displayEmail = user?.email || user?.phone_number || 'No contact info';
 
-  // Resolve the current property's avatar (inviter's logo via invited_by, else its own image)
-  const { invitedBy: currentPropertyInvitedBy, avatarImage: currentPropertyAvatar } =
+  // Resolve the current property's avatar (its own image, else the inviter's logo via invited_by)
+  const menuCredits = creditsLabel(user?.credits);
+  const { avatarImage: currentPropertyAvatar } =
     resolvePropertyAvatar(currentProperty, user);
+  const mayChangePropertyImage = viewType === 'property' && !!currentProperty?.id &&
+    canChangePropertyImage(currentProperty, authUser ?? user);
+
+  const handlePropertyImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files?.[0];
+    e.target.value = ''; // the same file can be picked again
+    if (!picked || !currentProperty?.id) return;
+    const file = await toUploadableImage(picked, (m) => toast.error(m)); // HEIC → JPEG (Chris 19 Nov 2026)
+    if (!file) return;
+    const problem = propertyImageFileError(file);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    const propertyId = currentProperty.id;
+    setIsUploadingPropertyImage(true);
+    try {
+      const formData = new FormData();
+      formData.append('image', file);
+      const response = await dashboardAPI.updateProperty(Number(propertyId), formData);
+      if (!response.success) {
+        toast.error(propertyImageErrorMessage(response));
+        return;
+      }
+      const saved = response.data?.data?.property ?? response.data?.property;
+      if (saved?.image) updateCurrentProperty(propertyId, { image: saved.image });
+      toast.success('Property image updated');
+    } catch {
+      toast.error(propertyImageErrorMessage(null));
+    } finally {
+      setIsUploadingPropertyImage(false);
+    }
+  };
 
   return (
     <div
@@ -586,13 +805,42 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
         /* Property Info Section */
         <div className="px-4 py-3 border-b border-gray-100">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-lg overflow-hidden bg-purple-100 flex items-center justify-center flex-shrink-0">
-              {currentPropertyAvatar ? (
-                <img src={currentPropertyAvatar} alt={currentProperty.name} className="w-full h-full object-cover" />
-              ) : (
-                <svg className="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                </svg>
+            <div className="relative flex-shrink-0" data-testid="property-avatar">
+              <div className="relative w-11 h-11 rounded-lg overflow-hidden bg-purple-100 flex items-center justify-center">
+                {currentPropertyAvatar ? (
+                  <img src={currentPropertyAvatar} alt={currentProperty.name} className="w-full h-full object-cover" />
+                ) : (
+                  <svg className="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                  </svg>
+                )}
+                {isUploadingPropertyImage && (
+                  <div className="absolute inset-0 rounded-lg bg-black/40 flex items-center justify-center">
+                    <div className="w-4 h-4 border-2 border-white/60 border-t-white rounded-full animate-spin" />
+                  </div>
+                )}
+              </div>
+              {mayChangePropertyImage && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => propertyImageInputRef.current?.click()}
+                    disabled={isUploadingPropertyImage}
+                    className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-white border border-gray-200 shadow-sm flex items-center justify-center text-[#6C60FF] hover:bg-purple-50 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                    aria-label="Change property image"
+                    title="Change property image"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    ref={propertyImageInputRef}
+                    type="file"
+                    accept={PROPERTY_IMAGE_ACCEPT}
+                    onChange={handlePropertyImageChange}
+                    className="hidden"
+                    data-testid="property-avatar-input"
+                  />
+                </>
               )}
             </div>
             <div className="flex-1 min-w-0">
@@ -600,11 +848,15 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
               {currentProperty.location && (
                 <p className="text-xs text-gray-500 truncate">{currentProperty.location}</p>
               )}
-              {/* Show the name of the user who invited / created this property */}
-              {currentPropertyInvitedBy?.name && (
-                <p className="text-xs text-gray-600 mt-0.5 truncate">
-                  {currentPropertyInvitedBy.name}
-                </p>
+              {/* Chris 27 Nov 2026: the badge in place of the inviting business's name, which the header already shows
+                  ("we don't need to say it twice"). */}
+              <PropertyBadge className="mt-1" />
+              {/* Credits: phones and tablets, where the header has no room for them. */}
+              {!isNewUser && menuCredits && (
+                <div className="flex items-center gap-1.5 mt-1.5 xl:hidden">
+                  <CreditsIcon className="w-3.5 h-3.5" clipId="clip_dropdown_property_credits" />
+                  <span className="text-[#6C60FF] font-medium text-xs">{menuCredits}</span>
+                </div>
               )}
               {/* Show creator name for shared properties only */}
               {currentProperty.is_creator === false && currentProperty.creator && (
@@ -626,23 +878,11 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
               {displayLocation && (
                 <p className="text-xs text-gray-400 mt-0.5 truncate" title={displayLocation}>{displayLocation}</p>
               )}
-              {/* Credits - Mobile only (hidden for new users) */}
-              {!isNewUser && (
-                <div className="flex items-center gap-1.5 mt-1.5 md:hidden">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5" viewBox="0 0 13 13" fill="none">
-                    <g clipPath="url(#clip0_dropdown_credits)">
-                      <path d="M4.08333 7.14581C5.7747 7.14581 7.14583 5.77469 7.14583 4.08331C7.14583 2.39194 5.7747 1.02081 4.08333 1.02081C2.39196 1.02081 1.02083 2.39194 1.02083 4.08331C1.02083 5.77469 2.39196 7.14581 4.08333 7.14581Z" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
-                      <path d="M9.23342 5.29303C9.71593 5.47291 10.1453 5.77156 10.4818 6.16135C10.8183 6.55114 11.0511 7.01948 11.1586 7.52307C11.2661 8.02667 11.2449 8.54924 11.097 9.04247C10.949 9.5357 10.6791 9.98367 10.3122 10.3449C9.9452 10.7062 9.49308 10.9691 8.9976 11.1093C8.50212 11.2496 7.97928 11.2626 7.47743 11.1472C6.97558 11.0319 6.51092 10.7918 6.12643 10.4493C5.74194 10.1067 5.45003 9.67276 5.27769 9.18751" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
-                      <path d="M3.57292 3.0625H4.08334V5.10417" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
-                      <path d="M8.52904 7.08459L8.88634 7.44699L7.44696 8.88637" stroke="#6C60FF" strokeWidth="1.02083" strokeLinecap="round" strokeLinejoin="round"/>
-                    </g>
-                    <defs>
-                      <clipPath id="clip0_dropdown_credits">
-                        <rect width="12.25" height="12.25" fill="white"/>
-                      </clipPath>
-                    </defs>
-                  </svg>
-                  <span className="text-[#6C60FF] font-medium text-xs">{user?.credits ?? 0} credits</span>
+              {/* Credits: phones and tablets, where the header has no room for them (hidden for new users) */}
+              {!isNewUser && menuCredits && (
+                <div className="flex items-center gap-1.5 mt-1.5 xl:hidden">
+                  <CreditsIcon className="w-3.5 h-3.5" clipId="clip_dropdown_credits" />
+                  <span className="text-[#6C60FF] font-medium text-xs">{menuCredits}</span>
                 </div>
               )}
 
@@ -663,8 +903,21 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
 
       {/* Menu Items */}
       <div className="py-1">
-        {/* Back to Primary Account - Only show when viewing property */}
-        {viewType === 'property' && switchToPersonal ? (
+        {/* Alvin AI help centre (wdy2xh1r0r). On phones this is Alvin's only entry point: the top bar has no room. */}
+        {alvinEnabled && <button
+          onClick={() => {
+            onClose();
+            window.dispatchEvent(new Event('alvin-open'));
+          }}
+          className="w-full px-4 py-2 text-left hover:bg-gray-50 transition-all duration-200 text-gray-700 hover:text-gray-900 flex items-center gap-3"
+        >
+          <img src="/alvin/alvin-logo-button.svg" alt="" width={16} height={13} className="w-4 h-[13px]" />
+          Alvin AI
+        </button>}
+
+        {/* Back to Primary Account - Only show when viewing property. Never for an external-only account (13 Nov 2026):
+            its External view is its account, so it gets the account's own menu (Billing, Settings) instead. */}
+        {showBackTo && switchToPersonal ? (
           <button
             onClick={() => {
               switchToPersonal();
@@ -704,12 +957,20 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
               Settings
             </button>
 
-            {/* Property Accounts Section */}
-            {propertyCounts.total > 0 && (
-          <div className="border-t border-gray-100">
-            {/* Property Accounts Header - Collapsible */}
+            {/* Property accounts: two dropdowns, "Properties (N)" and "External (N)" (Chris, 1 Nov 2026; was one
+                "Property Accounts (N) · n internal, n external"). Each only when it has rows. */}
+            {propertyGroups.map((group) => {
+              const isProperties = group.key === 'properties';
+              const expanded = isProperties ? isPropertySectionExpanded : isExternalSectionExpanded;
+              const setExpanded = isProperties ? setIsPropertySectionExpanded : setIsExternalSectionExpanded;
+              const query = isProperties ? propertySearchQuery : externalSearchQuery;
+              const setQuery = isProperties ? setPropertySearchQuery : setExternalSearchQuery;
+              const rows = isProperties ? filteredOwnedProperties : filteredSharedProperties;
+              return (
+          <div key={group.key} className="border-t border-gray-100" data-testid={`profile-${group.key}-section`}>
             <button
-              onClick={() => setIsPropertySectionExpanded(!isPropertySectionExpanded)}
+              onClick={() => setExpanded(!expanded)}
+              aria-expanded={expanded}
               className="w-full px-4 py-2 text-left hover:bg-gray-50 transition-all duration-200 flex items-center gap-3"
             >
               <svg className="w-4 h-4 text-[#6C60FF]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -717,14 +978,11 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
               </svg>
               <div className="flex-1 min-w-0">
                 <div className="text-gray-900 font-medium text-sm">
-                  Property Accounts ({propertyCounts.total})
-                </div>
-                <div className="text-xs text-gray-500 mt-0.5">
-                  {propertyCounts.owned} internal, {propertyCounts.shared} external
+                  {group.label} ({group.rows.length})
                 </div>
               </div>
               <svg
-                className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${isPropertySectionExpanded ? 'rotate-180' : ''}`}
+                className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -733,8 +991,7 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
               </svg>
             </button>
 
-            {/* Expanded Property Accounts Section */}
-            {isPropertySectionExpanded && (
+            {expanded && (
               <div className="bg-gray-50 border-t border-gray-100">
                 {/* Search Bar */}
                 <div className="px-3 py-2">
@@ -749,132 +1006,28 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
                     </svg>
                     <input
                       type="text"
-                      placeholder="Search properties..."
-                      value={propertySearchQuery}
-                      onChange={(e) => setPropertySearchQuery(e.target.value)}
+                      placeholder={isProperties ? 'Search properties...' : 'Search external accounts...'}
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
                       className="w-full pl-8 pr-3 py-1.5 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-[#6C60FF] focus:border-transparent bg-white"
                     />
                   </div>
                 </div>
 
-                {/* Property Accounts List - Scrollable */}
+                {/* List - Scrollable */}
                 <div className="max-h-[240px] overflow-y-auto">
-                  {/* Owned Properties */}
-                  {filteredOwnedProperties.length > 0 && (
-                    <>
-                      <div className="px-4 py-2 bg-purple-50 border-b border-gray-200">
-                        <div className="text-xs font-semibold text-purple-700 uppercase tracking-wide">
-                          Internal ({filteredOwnedProperties.length})
-                        </div>
-                      </div>
-                      {filteredOwnedProperties.map((property, index) => {
-                        const propertyName = property.name || `Property ${index + 1}`;
-                        const propertyLocation = property.location || '';
-                        const { invitedBy, avatarImage } = resolvePropertyAvatar(property, user);
-
-                        return (
-                          <button
-                            key={property.id || index}
-                            onClick={() => {
-                              console.log('🏠 Switching to owned property:', property);
-                              localStorage.setItem('view_type', 'property');
-                              localStorage.setItem('selected_property', JSON.stringify(property));
-                              switchToProperty(property);
-                              onClose();
-                              window.location.reload();
-                            }}
-                            className="w-full px-4 py-2 text-left hover:bg-white transition-all duration-200 border-b border-gray-100 last:border-b-0"
-                          >
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-lg overflow-hidden bg-purple-100 flex items-center justify-center flex-shrink-0">
-                                {avatarImage ? (
-                                  <img src={avatarImage} alt={propertyName} className="w-full h-full object-cover" />
-                                ) : (
-                                  <svg className="w-4 h-4 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                                  </svg>
-                                )}
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <div className="text-gray-900 font-medium text-sm truncate">
-                                  {propertyName}
-                                </div>
-                                {propertyLocation && (
-                                  <div className="text-xs text-gray-500 truncate mt-0.5" title={propertyLocation}>{propertyLocation}</div>
-                                )}
-                                {invitedBy?.name && (
-                                  <div className="text-xs text-gray-600 truncate mt-0.5" title={invitedBy.name}>{invitedBy.name}</div>
-                                )}
-                              </div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </>
-                  )}
-
-                  {/* Shared Properties */}
-                  {filteredSharedProperties.length > 0 && (
-                    <>
-                      <div className="px-4 py-2 bg-blue-50 border-b border-gray-200">
-                        <div className="text-xs font-semibold text-blue-700 uppercase tracking-wide">
-                          External ({filteredSharedProperties.length})
-                        </div>
-                      </div>
-                      {filteredSharedProperties.map((property, index) => {
-                        const propertyName = property.name || `Property ${index + 1}`;
-                        const propertyLocation = property.location || '';
-                        const userRole = property.user_role || 'viewer';
-
-                        return (
-                          <button
-                            key={property.id || index}
-                            onClick={() => {
-                              console.log('🏠 Switching to shared property:', property);
-                              localStorage.setItem('view_type', 'property');
-                              localStorage.setItem('selected_property', JSON.stringify(property));
-                              switchToProperty(property);
-                              onClose();
-                              window.location.reload();
-                            }}
-                            className="w-full px-4 py-2 text-left hover:bg-white transition-all duration-200 border-b border-gray-100 last:border-b-0"
-                          >
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-lg overflow-hidden bg-blue-100 flex items-center justify-center flex-shrink-0">
-                                {property.image ? (
-                                  <img src={property.image} alt={propertyName} className="w-full h-full object-cover" />
-                                ) : (
-                                  <svg className="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                                  </svg>
-                                )}
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <div className="text-gray-900 font-medium text-sm truncate">
-                                  {propertyName}
-                                </div>
-                                {propertyLocation && (
-                                  <div className="text-xs text-gray-500 truncate mt-0.5" title={propertyLocation}>{propertyLocation}</div>
-                                )}
-                              </div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </>
-                  )}
-
-                  {/* No results */}
-                  {filteredOwnedProperties.length === 0 && filteredSharedProperties.length === 0 && (
+                  {rows.map((property, index) => (isProperties ? renderOwnedPropertyRow(property, index) : renderSharedPropertyRow(property, index)))}
+                  {rows.length === 0 && (
                     <div className="px-4 py-3 text-center text-gray-500 text-xs">
-                      No properties found
+                      {isProperties ? 'No properties found' : 'No external accounts found'}
                     </div>
                   )}
                 </div>
               </div>
             )}
           </div>
-        )}
+              );
+            })}
 
         {/* Switch Account Buttons - Show all admin accounts if user has admin access */}
         {hasAdminAccess && adminSwitchData && (
@@ -921,7 +1074,9 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
                     {/* Admin Accounts Header - Collapsible */}
                     <button
                       onClick={() => setIsAdminSectionExpanded(!isAdminSectionExpanded)}
-                      className="w-full px-4 py-2 text-left hover:bg-gray-50 transition-all duration-200 flex items-center gap-3"
+                      aria-expanded={isAdminSectionExpanded}
+                      // Chris 23 Nov 2026: open reads as a darker gray, no black click outline; keyboard keeps a ring.
+                      className={`w-full px-4 py-2 text-left transition-all duration-200 flex items-center gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-400 ${isAdminSectionExpanded ? 'bg-gray-100' : 'hover:bg-gray-50'}`}
                     >
                       <svg className="w-4 h-4 text-[#6C60FF]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
@@ -971,9 +1126,9 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
                         <div className="max-h-[240px] overflow-y-auto">
                           {filteredAdminAccounts.length > 0 ? (
                             filteredAdminAccounts.map((adminAccount, index) => {
-                              const adminName = adminAccount.user?.name || '';
-                              const adminEmail = adminAccount.user?.email || '';
-                              const adminDisplayName = adminName || adminEmail || `Admin Account ${index + 1}`;
+                              const shown = adminAccountDisplay(adminAccount);
+                              const adminEmail = shown.email;
+                              const adminDisplayName = shown.name;
                               const isCurrentlySwitching = switchingAccountId === adminAccount.owner_id;
 
                               return (
@@ -1000,12 +1155,12 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
                                           {adminDisplayName}
                                         </div>
                                         {adminAccount.isPartialAdmin && (
-                                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-orange-100 text-orange-600 border border-orange-200 flex-shrink-0">
+                                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[12px] font-semibold bg-orange-100 text-orange-600 border border-orange-200 flex-shrink-0">
                                             Partial Access
                                           </span>
                                         )}
                                       </div>
-                                      {!isCurrentlySwitching && adminEmail && adminName && (
+                                      {!isCurrentlySwitching && adminEmail && (
                                         <div className="text-xs text-gray-500 truncate mt-0.5" title={adminEmail}>{adminEmail}</div>
                                       )}
                                       {!isCurrentlySwitching && adminAccount.user?.location && (
@@ -1033,8 +1188,9 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
           </>
         )}
 
-        {/* Separator and Sign Out - Only show when NOT viewing property */}
-        {viewType !== 'property' && (
+        {/* Separator and Sign Out - whenever "Back to …" isn't offered (not in a property view, an external-only
+            account, or no way back) */}
+        {!showBackTo && (
           <>
             {/* Separator */}
             <div className="border-t border-gray-100 my-1 mx-4"></div>
@@ -1051,6 +1207,12 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
             </button>
           </>
         )}
+
+        {/* Build version — lets us confirm which build a user is actually
+            running when troubleshooting, without asking them to check DevTools. */}
+        <div className="px-4 pt-2 pb-1 text-[12px] text-gray-400 text-center select-text">
+          {formatBuildVersion(__APP_BUILD_TIME__)}
+        </div>
       </div>
     </div>
   );
@@ -1081,7 +1243,7 @@ export default function ProfileDdwn({ user, onShowProfileSettings, onShowBilling
         className="absolute border-[0px_1px] border-[rgba(217,218,255,0.56)] border-solid inset-0 pointer-events-none"
       />
       <div className="flex flex-row items-center relative size-full">
-        <div className="box-border content-stretch flex flex-row gap-6 items-center justify-start px-8 py-0 relative size-full">
+        <div className="box-border content-stretch flex flex-row gap-3 xl:gap-6 items-center justify-start px-3 xl:px-8 py-0 relative size-full">
           {viewType === 'property' && currentProperty ? (
             /* Show Property Info in Header */
             <PropertyHeaderInfo property={currentProperty} user={user} />

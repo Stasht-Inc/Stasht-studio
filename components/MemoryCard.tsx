@@ -1,14 +1,27 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import * as Popover from '@radix-ui/react-popover';
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { Plus, MapPin, Check, X, Loader2, Camera, Calendar, Home, Globe, Eye, Lock } from "lucide-react";
 import { getCategoryColor } from "../constants/mediaConstants";
+import { categoryTextColor, isLightCategoryColor } from "../utils/categoryColorManager";
 import { useAuth } from "../contexts/AuthContext";
 import { userDisplayUtils } from "../utils/authUtils";
+import CampaignCover from "./ui/CampaignCover";
+import { categoryDisplayName } from "../utils/products";
+import { videoPosterUrl } from "../utils/videoPoster";
+import { cardCountBadge } from "../utils/cardCountBadge";
 
 const isVideoUrl = (url?: string): boolean => {
   if (!url) return false;
-  const videoExtensions = ['.mp4', '.mov', '.avi', '.webm', '.mkv', '.m4v'];
+  // Includes the raw-MIME-subtype extensions (.quicktime, .x-msvideo, etc.) that
+  // some iPhone/.mov uploads still carry from a since-fixed backend naming bug
+  // (ClickUp wdy2xgympv) — without these, those files render as a plain image
+  // with no play button. Keep this list in sync with the mobile app's
+  // _isVideoFile() in stasht-app-2026/lib/new_development/stories/story_detail_cover.dart.
+  const videoExtensions = [
+    '.mp4', '.mov', '.avi', '.mkv', '.flv', '.wmv', '.webm', '.3gp', '.m4v',
+    '.mts', '.m2ts', '.quicktime', '.x-msvideo', '.x-matroska', '.x-ms-wmv', '.3gpp',
+  ];
   const lowerUrl = url.toLowerCase();
   return videoExtensions.some(ext => lowerUrl.includes(ext));
 };
@@ -25,13 +38,39 @@ const isYoutubeUrl = (url?: string): boolean => {
   return !!getYoutubeVideoId(url);
 };
 
-function VideoThumbnail({ src, className }: { src: string; className?: string }) {
+/**
+ * A video cover's first frame (Chris 18 Nov 2026: "It is a video. So it should show vid thumbnail"). With
+ * preload="metadata" a browser may load the metadata and never the first frame (Safari never fires loadeddata
+ * then), which left the card grey for good. Seeking once the metadata is in fetches the frame and fires `seeked`
+ * (as the campaign page's cover video and PublishMemoriesModal do); a video that can't load at all calls onFail,
+ * so the card shows its brand / initials instead of a grey box.
+ */
+export function VideoThumbnail({ src, className, onFail, poster = false }: { src: string; className?: string; onFail?: () => void; poster?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [frameReady, setFrameReady] = useState(false);
+  // A moment video's poster JPG first (Deepak 25 Nov 2026: the web API stores one next to it); none → the first frame.
+  const posterUrl = poster ? videoPosterUrl(src) : null;
+  const [posterFailed, setPosterFailed] = useState(false);
 
   useEffect(() => {
     setFrameReady(false);
+    setPosterFailed(false);
   }, [src]);
+
+  if (posterUrl && !posterFailed) {
+    return (
+      <div className="relative w-full h-full">
+        <img src={posterUrl} alt="" className={className} data-testid="video-poster" data-poster="1" onError={() => setPosterFailed(true)} />
+      </div>
+    );
+  }
+
+  const seekToFrame = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    const at = Number.isFinite(v.duration) && v.duration > 0 ? Math.min(0.1, v.duration / 2) : 0.1;
+    try { v.currentTime = at; } catch { /* not seekable yet: loadeddata / seeked still mark it ready */ }
+  };
 
   return (
     <div className="relative w-full h-full">
@@ -42,11 +81,10 @@ function VideoThumbnail({ src, className }: { src: string; className?: string })
         preload="metadata"
         muted
         playsInline
-        onLoadedData={() => {
-          if (videoRef.current && videoRef.current.currentTime === 0) videoRef.current.currentTime = 0.1;
-          setFrameReady(true);
-        }}
+        onLoadedMetadata={seekToFrame}
+        onLoadedData={() => setFrameReady(true)}
         onSeeked={() => setFrameReady(true)}
+        onError={() => onFail?.()}
       />
       {!frameReady && (
         <div className="absolute inset-0 bg-gray-200" />
@@ -87,13 +125,17 @@ const generateAvatarColor = (name: string): string => {
 
 // Remove local getCategoryColor function - now using the consistent one from mediaConstants
 
-// User Fallback Avatar Component for memory card backgrounds
-function UserFallbackAvatar({
+// User Fallback Avatar Component for memory card backgrounds — the account's brand cover (also the Products grid's
+// photo-less cards, Chris 20 Nov 2026 point 17)
+export function UserFallbackAvatar({
   user,
-  className = ''
+  className = '',
+  scrim = true
 }: {
   user?: { name?: string; avatar?: string; profile_color?: string };
   className?: string;
+  /** False where nothing is written over it (a moment card's picture): CampaignCover's scrim off. */
+  scrim?: boolean;
 }) {
   const initials = userDisplayUtils.generateInitials(user?.name || '');
   const profileColor = userDisplayUtils.formatProfileColor(user?.profile_color);
@@ -108,31 +150,20 @@ function UserFallbackAvatar({
     : `w-full h-full bg-gradient-to-br from-[#6C60FF] to-purple-600 text-white font-bold text-4xl flex items-center justify-center ${className}`;
 
   if (user?.avatar) {
-    // Show user profile image if available
+    // The profile image is the brand default here: shown as the round avatar over a blurred copy of itself, not
+    // stretched across the card (CampaignCover). Initials if it fails to load.
     return (
-      <div className={`w-full h-full overflow-hidden ${className}`}>
-        <img
-          src={user.avatar}
-          alt={user.name || 'User'}
-          className="w-full h-full object-cover"
-          onError={(e) => {
-            // Fallback to initials if profile image fails to load
-            const target = e.target as HTMLImageElement;
-            target.style.display = 'none';
-            const fallback = target.nextElementSibling as HTMLElement;
-            if (fallback) fallback.style.display = 'flex';
-          }}
-        />
-        <div
-          className={fallbackClassName}
-          style={{
-            ...backgroundStyle,
-            display: 'none'
-          }}
-        >
-          {initials}
-        </div>
-      </div>
+      <CampaignCover
+        src={user.avatar}
+        alt={user.name || 'User'}
+        isFallback
+        backdrop="color"
+        color={profileColor}
+        loading="lazy"
+        scrim={scrim}
+        className={`w-full h-full ${className}`}
+        fallback={<div className={fallbackClassName} style={backgroundStyle}>{initials}</div>}
+      />
     );
   }
 
@@ -156,6 +187,22 @@ function UserFallbackAvatar({
   );
 }
 
+// Cards with a yellow label (a car's price) carry three pills on the right — count, category, price — over a
+// title at the bottom; on small cards (~190px with the sidebar and categories column open) they don't all fit
+// (Chris, ClickUp wdy2xh2x96: "2025 Audi A5 45" sat under "$44,095"). Such a card lays its overlay out as one
+// column (pills at the top, title at the bottom) and, while the two don't fit with this much room between them,
+// steps through FIT_LEVELS in order. Cards without a label keep the original layout untouched — except a suggested
+// campaign's card (Chris, 7 Nov 2026: its "suggested" pill sat over the title), which fits the same way.
+const FIT_MIN_GAP = 6;
+const FIT_LEVELS = {
+  pillsInRow: 1,   // category + price share a row when both fit (wraps back under each other when not)
+  compact: 2,      // tighter pill gaps and corner inset, less padding around the title
+  titleOneLine: 3, // the title clamps to one line (ellipsis) instead of two
+  hideLocation: 4, // last resorts, for very small cards (e.g. 132px at 1280px with both side columns open)
+  hideCount: 5,
+} as const;
+const FIT_MAX = FIT_LEVELS.hideCount;
+
 interface Contributor {
   name: string;
   avatar?: string;
@@ -167,6 +214,7 @@ interface MemoryCardProps {
   title: string;
   dateRange: string;
   location?: string; // Location where the memory was created
+  subtitle?: string; // Small info line under the location (e.g. car spec: "STK# … / … km / …")
   category?: string;
   categoryColor?: string;
   label?: string; // Yellow label for memory classification
@@ -176,6 +224,9 @@ interface MemoryCardProps {
   avatar?: string;
   fullName?: string;
   profileColor?: string; // Author's profile color
+  // The author props are another account (e.g. the owner of a read-only car): show only them, never fall back to the
+  // signed-in user's name, photo or colour.
+  authorIsSomeoneElse?: boolean;
   contributors?: Contributor[];
   tags?: string[];
   onClick?: () => void;
@@ -192,12 +243,17 @@ interface MemoryCardProps {
   property?: { id: number; name: string }; // Property data if memory belongs to a property
   properties?: { id: number; name: string }[]; // All properties this memory belongs to
   published?: number; // Publication status: 1 = Public, 2 = View Only, 3 = Private
-  countLabel?: string; // Override "moments" label (e.g. "stories")
+  countLabel?: string; // What the count counts, when it isn't a campaign's moments (e.g. "campaigns"); none → the bare number
   isEditMode?: boolean;
   isSelected?: boolean;
   onSelectToggle?: () => void;
+  // Shared-with campaigns can't be selected/deleted (you don't own them); in edit
+  // mode they show a "Leave" control instead, which removes your collaboration.
+  onLeaveShared?: () => void;
   actionButton?: React.ReactNode;
   whiteFooter?: boolean;
+  /** The image is the brand default (no chosen cover): shown by CampaignCover's brand mode. */
+  coverIsBrand?: boolean;
 }
 
 export default function MemoryCard({
@@ -205,6 +261,7 @@ export default function MemoryCard({
   title,
   dateRange,
   location,
+  subtitle,
   category,
   categoryColor,
   label,
@@ -214,6 +271,7 @@ export default function MemoryCard({
   avatar,
   fullName,
   profileColor,
+  authorIsSomeoneElse = false,
   contributors = [],
   tags = [],
   onClick,
@@ -230,12 +288,14 @@ export default function MemoryCard({
   property,
   properties,
   published,
-  countLabel = 'moments',
+  countLabel = '',
   isEditMode = false,
   isSelected = false,
   onSelectToggle,
+  onLeaveShared,
   actionButton,
   whiteFooter = false,
+  coverIsBrand = false,
 }: MemoryCardProps) {
   const [isHovered, setIsHovered] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(true);
@@ -243,9 +303,98 @@ export default function MemoryCard({
   const locationRef = useRef<HTMLParagraphElement>(null);
   const { user } = useAuth();
 
+  // Fit the overlay of a labelled card (see FIT_LEVELS). The level is tied to everything that changes the
+  // layout (photo size, texts), so a resize or new data starts again from the full layout.
+  const photoRef = useRef<HTMLDivElement>(null);
+  const badgesRef = useRef<HTMLDivElement>(null);
+  const titleBlockRef = useRef<HTMLDivElement>(null);
+  const textColRef = useRef<HTMLDivElement>(null);
+  // The web API's AI-suggested campaigns come in category "suggested" (lower case, a see-through colour). Cards in the
+  // Accept / No flow ("Suggested", suggestedCategory) keep their own look.
+  const isSuggestedPill = String(category ?? '').trim() === 'suggested';
+  const fitEnabled = !!label || isSuggestedPill;
+  const [photoSize, setPhotoSize] = useState('');
+  const [fitTick, setFitTick] = useState(0);
+  const [fitState, setFitState] = useState({ key: '', level: 0 });
+  const propertyCount = properties?.length || (property ? 1 : 0);
+  const fitKey = `${photoSize}|${title}|${label}|${category}|${location}|${imagesCount}|${countLabel}|${dateRange}|${propertyCount}|${published ?? ''}|${isEditMode}`;
+  const fitLevel = fitEnabled && fitState.key === fitKey ? fitState.level : 0;
+  const fitPillsInRow = fitLevel >= FIT_LEVELS.pillsInRow;
+  const fitCompact = fitLevel >= FIT_LEVELS.compact;
+  const fitTitleOneLine = fitLevel >= FIT_LEVELS.titleOneLine;
+  const fitHideLocation = fitLevel >= FIT_LEVELS.hideLocation;
+  const fitHideCount = fitLevel >= FIT_LEVELS.hideCount;
+  // The pills start below the top-left badge (Public / View Only, or Edit's checkbox) when any of them would sit on it
+  // (a narrow card): px pushed down.
+  const publishedRef = useRef<HTMLDivElement>(null);
+  const [fitClear, setFitClear] = useState({ key: '', px: 0 });
+  // How tall the title / meta block is, so a light brand fill's scrim reaches above it (CampaignCover textHeight).
+  const [titleBlockHeight, setTitleBlockHeight] = useState(0);
+  // The free area for a brand cover (Chris 7 Nov grid review): from below the top row of pills to above the title.
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const [brandArea, setBrandArea] = useState<{ top: number; bottom: number; left?: number; right?: number } | null>(null);
+  useLayoutEffect(() => {
+    const h = titleBlockRef.current?.offsetHeight ?? 0;
+    if (h && h !== titleBlockHeight) setTitleBlockHeight(h);
+    const photo = photoRef.current?.getBoundingClientRect();
+    const titleEl = textColRef.current?.firstElementChild ?? titleRef.current;
+    const title = titleEl?.getBoundingClientRect();
+    if (!photo || !title || !photo.height) return;
+    // Below the top-left badge (Public / Edit's checkbox); the right column's pills only narrow it from the right.
+    const badge = publishedRef.current?.getBoundingClientRect();
+    const top = Math.round((badge && badge.width > 0 ? badge.bottom - photo.top : 2) + 6);
+    const bottom = Math.round(title.top - photo.top - 6);
+    const rects = Array.from(badgesRef.current?.querySelectorAll(':scope > *, :scope > div > *') ?? [])
+      .map(el => el.getBoundingClientRect())
+      .filter(r => r.width > 0);
+    const lower = rects.filter(r => r.bottom - photo.top > top && r.top - photo.top < bottom);
+    const right = lower.length ? Math.round(Math.min(...lower.map(r => r.left)) - photo.left - 6) : undefined;
+    const next = right !== undefined ? { top, bottom, left: 8, right } : { top, bottom };
+    if (JSON.stringify(next) !== JSON.stringify(brandArea)) setBrandArea(next);
+  });
+  const fitClearTop = fitEnabled && fitClear.key === fitKey ? fitClear.px : 0;
+
+  useLayoutEffect(() => {
+    if (!fitEnabled) return;
+    const photo = photoRef.current;
+    if (!photo) return;
+    // Layout size (offsetWidth/Height), so the hover scale doesn't count as a resize.
+    const sizeOf = () => `${photo.offsetWidth}x${photo.offsetHeight}`;
+    setPhotoSize(sizeOf());
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const size = sizeOf();
+      setPhotoSize(prev => (prev === size ? prev : size));
+      setFitTick(t => t + 1); // the pills or title changed size (e.g. web fonts arrived): measure again
+    });
+    [photo, badgesRef.current, titleBlockRef.current].forEach(el => { if (el) observer.observe(el); });
+    return () => observer.disconnect();
+  }, [fitEnabled]);
+
+  useLayoutEffect(() => {
+    if (!fitEnabled || !photoSize) return;
+    const photo = photoRef.current;
+    const badges = badgesRef.current;
+    const block = titleBlockRef.current;
+    const text = textColRef.current;
+    if (!photo || !badges || !block || !text || !photo.offsetWidth || !photo.offsetHeight) return;
+    const pub = publishedRef.current?.getBoundingClientRect();
+    const pills = Array.from(badges.querySelectorAll(':scope > *, :scope > div > *')).map(el => el.getBoundingClientRect()).filter(r => r.width > 0);
+    const hit = pub && pills.some(r => pub.right + 4 > r.left && pub.left < r.right && pub.bottom > r.top && pub.top < r.bottom);
+    if (pub && hit && !fitClearTop) {
+      setFitClear({ key: fitKey, px: Math.ceil(pub.bottom - Math.min(...pills.map(r => r.top))) + 6 });
+      return;
+    }
+    const gap = text.getBoundingClientRect().top - badges.getBoundingClientRect().bottom;
+    const overflows = block.getBoundingClientRect().bottom - photo.getBoundingClientRect().bottom > 0.5;
+    if ((gap < FIT_MIN_GAP || overflows) && fitLevel < FIT_MAX) {
+      setFitState({ key: fitKey, level: fitLevel + 1 });
+    }
+  }, [fitEnabled, fitKey, fitLevel, fitTick, photoSize, fitClearTop]);
+
   // Use the getCategoryColor function to match sidebar exactly
   const getInvitesCategoryColor = () => {
-    if (category === 'Suggested' || suggestedCategory) {
+    if (category === 'Suggested' || suggestedCategory || isSuggestedPill) {
       return '#9CA3AF'; // Grey color for Suggested
     }
 
@@ -257,6 +406,8 @@ export default function MemoryCard({
   };
 
   const finalCategoryColor = getInvitesCategoryColor();
+  // A pending invite with Accept / Deny: those are the only buttons on top of the photo (Chris 19 Nov 2026).
+  const inviteActionsShown = isInvite && !!(onAcceptInvite || onRejectInvite);
 
   // Debug logging for suggested category
   useEffect(() => {
@@ -272,24 +423,17 @@ export default function MemoryCard({
     }
   }, [suggestedCategory, title, category, isInvite, onAcceptSuggestion, onRejectSuggestion]);
 
-  // Check if background image loads successfully
+  // No cover → author fallback. A cover that fails to load switches to the same fallback via the
+  // <img>'s own onError below. (This used to preload every cover with `new Image()` on mount,
+  // which defeated lazy loading: a grid with hundreds of catalogue/car cards fetched every image.)
   useEffect(() => {
-    if (!image) {
-      setImageLoaded(false);
-      return;
-    }
-
-    // Video/YouTube URLs can't be loaded via Image() — treat them as always loaded
-    if (isVideoUrl(image) || isYoutubeUrl(image)) {
-      setImageLoaded(true);
-      return;
-    }
-
-    const img = new Image();
-    img.onload = () => setImageLoaded(true);
-    img.onerror = () => setImageLoaded(false);
-    img.src = image;
+    setImageLoaded(!!image);
   }, [image]);
+
+  const handleCoverError = () => {
+    console.warn(`⚠️ MemoryCard: cover image failed to load for "${title}", falling back to avatar. URL: ${image}`);
+    setImageLoaded(false);
+  };
 
   // Calculate precise truncation based on available space
   useEffect(() => {
@@ -351,14 +495,73 @@ export default function MemoryCard({
   }, [location, imagesCount]);
 
   // Always show author - use passed author data or fall back to logged-in user
-  const displayName = fullName || user?.name || '';
-  const displayAvatar = avatar || user?.avatar || '';
+  const displayName = authorIsSomeoneElse ? (fullName || '') : (fullName || user?.name || '');
+  const displayAvatar = authorIsSomeoneElse ? (avatar || '') : (avatar || user?.avatar || '');
   // Own campaigns → use the logged-in user's own profile_color (from their profile) for the initials.
-  // Shared campaigns → use the memory author/owner's profile_color.
-  const displayProfileColor = isSharedWith
-    ? (profileColor || user?.profile_color || '')
-    : (user?.profile_color || profileColor || '');
+  // Shared campaigns → use the memory author/owner's profile_color. Someone else's card → only theirs.
+  const displayProfileColor = authorIsSomeoneElse
+    ? (profileColor || '')
+    : isSharedWith
+      ? (profileColor || user?.profile_color || '')
+      : (user?.profile_color || profileColor || '');
   const hasFooterContent = !!displayName || contributors.length > 0 || tags.length > 0;
+
+  // Category Badge. "Suggested" is a plain white pill like "12 moments" (Chris, 7 Nov 2026): its category colour is
+  // see-through (#80808000), so it showed as faint white text over the photo.
+  const categoryPill = category && isSuggestedPill ? (
+    <div
+      data-testid="memory-card-suggested"
+      className="shadow-md flex items-center bg-white whitespace-nowrap"
+      style={{ padding: '6px 12px', borderRadius: '8px', color: '#374151', fontSize: '12px', fontWeight: 600, lineHeight: '16px' }}
+    >
+      Suggested
+    </div>
+  ) : category ? (
+    <div
+      className="shadow-md whitespace-nowrap"
+      data-testid="memory-card-category"
+      style={{
+        display: 'flex',
+        // Chris, 26 Nov 2026: "why these badges are so big. They should be same size as suggested" — the size of the
+        // Suggested and count pills (12px text, 6px 12px), replacing the 15px of 21 Sep.
+        padding: '6px 12px',
+        alignItems: 'center',
+        gap: '10px',
+        borderRadius: '8px',
+        backgroundColor: (category === 'Suggested' || suggestedCategory) ? '#ffffff' : finalCategoryColor,
+        // Chris, 26 Nov 2026: white text, or black on a light category colour (any brand colour can be picked).
+        color: (category === 'Suggested' || suggestedCategory) ? '#6B7280' : categoryTextColor(finalCategoryColor),
+        // White text stays readable on mid colours (lime / green) over a bright cover.
+        textShadow: (category === 'Suggested' || suggestedCategory || isLightCategoryColor(finalCategoryColor)) ? undefined : '0 1px 2px rgba(0,0,0,.35)',
+        fontSize: '12px',
+        fontWeight: 600,
+        lineHeight: '16px'
+      }}
+    >
+      {categoryDisplayName(category)}
+    </div>
+  ) : null;
+  // Label Badge (yellow - e.g. Keepsakes)
+  const labelPill = label ? (
+    <div
+      className="text-gray-900 shadow-md whitespace-nowrap"
+      data-testid="memory-card-label"
+      style={{
+        display: 'flex',
+        // Chris, 26 Nov 2026: the same size as the Suggested and count pills. Still bold (it carries a car's price).
+        padding: '6px 12px',
+        alignItems: 'center',
+        gap: '10px',
+        borderRadius: '8px',
+        background: '#FCD34D',
+        fontSize: '12px',
+        fontWeight: 700,
+        lineHeight: '16px'
+      }}
+    >
+      {label}
+    </div>
+  ) : null;
 
   return (
     <div
@@ -379,21 +582,33 @@ export default function MemoryCard({
       aria-label={isInvite ? `${title} campaign invitation` : `View ${title} campaign details`}
     >
       {/* Image Section with overlay content */}
-      <div className="relative bg-gray-200 overflow-hidden rounded-2xl aspect-[3/4] md:aspect-square w-full shadow-[0px_2px_12px_0px_rgba(0,0,0,0.10)]">
+      <div ref={photoRef} className="relative bg-gray-200 overflow-hidden rounded-2xl aspect-[3/4] md:aspect-square w-full shadow-[0px_2px_12px_0px_rgba(0,0,0,0.10)]">
         {imageLoaded && image ? (
           isYoutubeUrl(image) ? (
             <img
               src={`https://img.youtube.com/vi/${getYoutubeVideoId(image)}/hqdefault.jpg`}
               alt={title}
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover"
             />
           ) : isVideoUrl(image) ? (
-            <VideoThumbnail src={image} className="w-full h-full object-cover" />
+            <VideoThumbnail src={image} className="w-full h-full object-cover" onFail={handleCoverError} />
           ) : (
-            <img
+            <CampaignCover
               src={image}
               alt={title}
-              className="w-full h-full object-cover"
+              loading="lazy"
+              onError={handleCoverError}
+              isFallback={coverIsBrand || (!!displayAvatar && image === displayAvatar)}
+              backdrop="color"
+              color={displayProfileColor}
+              className="w-full h-full"
+              // A judged logo on its solid colour is smaller on a card, so the pills above and the title below run over
+              // it less (Chris, 7 Nov 2026 review: no shadow separates them any more).
+              brandFraction={0.45}
+              textHeight={titleBlockHeight || undefined}
+              fitArea={brandArea}
             />
           )
         ) : (
@@ -411,6 +626,7 @@ export default function MemoryCard({
         {/* Edit Mode Checkbox - Top Left */}
         {isEditMode && !isSharedWith && (
           <div
+            ref={publishedRef}
             className="absolute top-3 left-3 z-20"
             onClick={e => { e.stopPropagation(); onSelectToggle?.(); }}
           >
@@ -430,9 +646,30 @@ export default function MemoryCard({
           </div>
         )}
 
-        {/* Published Badge - Top Left */}
-        {published && !isEditMode && (
-          <div className="absolute top-3 left-3 z-10">
+        {/* Edit Mode — Leave (shared campaigns aren't owned, so they can't be
+            selected/deleted; leaving removes your collaboration instead). Shown
+            as a prominent centered button over a light scrim so it's unmistakable
+            that a shared campaign can be left. */}
+        {isEditMode && isSharedWith && onLeaveShared && (
+          <div
+            className="absolute inset-0 z-20 flex items-center justify-center bg-black/25"
+            onClick={e => { e.stopPropagation(); onLeaveShared(); }}
+          >
+            <button
+              type="button"
+              className="flex items-center gap-2 rounded-full bg-red-500 px-5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-red-600 transition-colors"
+              onClick={e => { e.stopPropagation(); onLeaveShared(); }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" x2="9" y1="12" y2="12" /></svg>
+              Leave Campaign
+            </button>
+          </div>
+        )}
+
+        {/* Published Badge - Top Left. Not on an invite with Accept / Deny: it sat behind them as a second button
+            row (Chris 19 Nov 2026). */}
+        {published && !isEditMode && !inviteActionsShown && (
+          <div ref={publishedRef} className="absolute top-3 left-3 z-10">
             <div
               className="shadow-md flex items-center gap-1.5 bg-white"
               style={{
@@ -464,12 +701,23 @@ export default function MemoryCard({
           </div>
         )}
 
-        {/* Right side badges column */}
-        <div className="absolute top-3 right-3 z-10 flex flex-col items-end gap-2">
+        {/* Overlay: a labelled card stacks the pills and the title in one column so they can't overlap (see
+            FIT_LEVELS); any other card keeps both absolutely placed as before (`contents` adds no box). */}
+        <div className={fitEnabled ? 'absolute inset-0 z-10 flex flex-col' : 'contents'}>
+        {/* Right side badges column (hidden behind an invite's Accept / Deny — the pink "Invites" pill and the count
+            read as a second button row there, Chris 19 Nov 2026) */}
+        <div
+          ref={badgesRef}
+          className={fitEnabled
+            ? `self-end flex flex-col items-end flex-shrink-0 ${fitCompact ? 'mt-2 mr-2 gap-1' : 'mt-3 mr-3 gap-2'}`
+            : 'absolute top-3 right-3 z-10 flex flex-col items-end gap-2'}
+          style={inviteActionsShown ? { display: 'none' } : fitClearTop ? { paddingTop: fitClearTop } : undefined}
+          data-testid={inviteActionsShown ? 'invite-hidden-badges' : undefined}
+        >
           {/* Moments Count Badge */}
-          {imagesCount > 0 && (
+          {imagesCount > 0 && !fitHideCount && (
             <>
-              {/* Desktop: "X moments" text badge */}
+              {/* Desktop: the count — a bare number for a campaign (Chris, 26 Nov 2026), else "X campaigns" */}
               <div
                 className="hidden md:flex shadow-md items-center gap-1.5 bg-white"
                 style={{
@@ -481,7 +729,7 @@ export default function MemoryCard({
                   lineHeight: '16px'
                 }}
               >
-                {imagesCount} {countLabel}
+                {cardCountBadge(imagesCount, countLabel)}
               </div>
               {/* Mobile: compact clock icon + number */}
               <div
@@ -504,52 +752,26 @@ export default function MemoryCard({
             </>
           )}
 
-          {/* Category Badge */}
-          {category && (
-            <div
-              className="shadow-lg"
-              style={{
-                display: 'flex',
-                padding: '6px 12px',
-                alignItems: 'center',
-                gap: '10px',
-                borderRadius: '6px',
-                backgroundColor: (category === 'Suggested' || suggestedCategory) ? '#ffffff' : finalCategoryColor,
-                color: (category === 'Suggested' || suggestedCategory) ? '#6B7280' : '#ffffff',
-                fontSize: '12px',
-                fontWeight: 500,
-                lineHeight: '16px'
-              }}
-            >
-              {category}
+          {fitEnabled ? (
+            // Category + price: under each other, or on one row once the card is short of room (wraps if they don't fit).
+            <div className={`${fitPillsInRow ? 'flex flex-row flex-wrap justify-end' : 'flex flex-col items-end'} ${fitCompact ? 'gap-1' : 'gap-2'}`}>
+              {categoryPill}
+              {labelPill}
             </div>
-          )}
-
-          {/* Label Badge (yellow - e.g. Keepsakes) */}
-          {label && (
-            <div
-              className="text-gray-900 shadow-md"
-              style={{
-                display: 'flex',
-                padding: '6px 12px',
-                alignItems: 'center',
-                gap: '10px',
-                borderRadius: '6px',
-                background: '#FCD34D',
-                fontSize: '12px',
-                fontWeight: 500,
-                lineHeight: '16px'
-              }}
-            >
-              {label}
-            </div>
+          ) : (
+            categoryPill
           )}
         </div>
 
         {/* Title, Location, Date - Overlaid on image bottom */}
-        <div className="absolute bottom-0 left-0 right-0 p-4 z-10 flex items-end gap-3">
+        <div
+          ref={titleBlockRef}
+          className={fitEnabled
+            ? `mt-auto flex items-end gap-3 ${fitCompact ? 'px-4 pt-0 pb-2.5' : 'p-4'}`
+            : 'absolute bottom-0 left-0 right-0 p-4 z-10 flex items-end gap-3'}
+        >
           {/* Left: Text content */}
-          <div className="flex-1 min-w-0">
+          <div ref={textColRef} className="flex-1 min-w-0">
             {/* Property Name */}
             {(property || (properties && properties.length > 0)) && (() => {
               const propList = properties && properties.length > 0 ? properties : (property ? [property] : []);
@@ -587,14 +809,15 @@ export default function MemoryCard({
 
             {/* Title */}
             <h3
-              className="font-bold text-white line-clamp-2 mb-1.5"
+              ref={titleRef}
+              className={`font-bold text-white ${fitTitleOneLine ? 'line-clamp-1' : 'line-clamp-2'} ${fitCompact ? 'mb-0.5' : 'mb-1.5'}`}
               style={{ fontSize: '24px', lineHeight: '28px', letterSpacing: '-0.44px' }}
             >
               {title}
             </h3>
 
             {/* Location */}
-            {location && (
+            {location && !fitHideLocation && (
               <div className="flex items-center gap-1.5 mb-0.5">
                 <MapPin className="w-3.5 h-3.5 text-white/90 flex-shrink-0" />
                 <p
@@ -608,13 +831,19 @@ export default function MemoryCard({
               </div>
             )}
 
-            {/* Date */}
-            <div className="flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-white/90 flex-shrink-0" />
-              <span className="text-white/90" style={{ fontSize: '14px', fontWeight: 400, lineHeight: '18px' }}>
-                {dateRange}
-              </span>
-            </div>
+            {/* Date — hidden entirely when there's no date to show (e.g. car listings,
+                which have no upload-date range) rather than rendering a bare icon. */}
+            {dateRange && (
+              <div className="flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-white/90 flex-shrink-0" />
+                <span className="text-white/90" style={{ fontSize: '14px', fontWeight: 400, lineHeight: '18px' }}>
+                  {dateRange}
+                </span>
+              </div>
+            )}
+
+            {/* The subtitle (e.g. a car's "STK# … / … km / …") shows only under the card, beside the author
+                (Chris, 31 Oct): inside the photo it repeated that line and pushed the title over the price. */}
           </div>
 
           {/* Right: Add Media button */}
@@ -630,6 +859,7 @@ export default function MemoryCard({
               <Plus style={{ width: '20px', height: '20px', flexShrink: 0, color: '#F6339A' }} />
             </button>
           )}
+        </div>
         </div>
       </div>
 
@@ -665,6 +895,11 @@ export default function MemoryCard({
               )}
             </div>
 
+            {/* Subtitle (e.g. a car's spec line) — footer variant, under the author */}
+            {subtitle && (
+              <p className="text-[14px] text-gray-500 ml-0.5 truncate" title={subtitle}>{subtitle}</p>
+            )}
+
             {/* Row 2: Contributors (left) + Tags (far right) */}
             {(contributors.length > 0 || tags.length > 0) && (
               <div className="flex items-center justify-between ml-0.5">
@@ -679,7 +914,7 @@ export default function MemoryCard({
                         return (
                           <Avatar key={index} className="border-2 border-white" style={{ height: '26px', width: '26px', flexShrink: 0 }}>
                             <AvatarImage src={contributor.avatar} alt={contributor.name} />
-                            <AvatarFallback className="text-[9px] text-white" style={{ backgroundColor }}>
+                            <AvatarFallback className="text-[12px] text-white" style={{ backgroundColor }}>
                               {contributor.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
                             </AvatarFallback>
                           </Avatar>
@@ -694,11 +929,11 @@ export default function MemoryCard({
                 {/* Tags — far right */}
                 {tags.length > 0 && (
                   <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
-                    <span className="text-[13px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full">{tags[0]}</span>
+                    <span className="text-[14px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full">{tags[0]}</span>
                     {tags.length > 1 && (
                       <Popover.Root>
                         <Popover.Trigger asChild>
-                          <button className="text-[13px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full hover:bg-gray-200 cursor-pointer">+{tags.length - 1}</button>
+                          <button className="text-[14px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full hover:bg-gray-200 cursor-pointer">+{tags.length - 1}</button>
                         </Popover.Trigger>
                         <Popover.Portal>
                           <Popover.Content
@@ -710,7 +945,7 @@ export default function MemoryCard({
                           >
                             <div className="flex flex-wrap gap-1.5">
                               {tags.slice(1).map((tag, i) => (
-                                <span key={i} className="text-[13px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full">{tag}</span>
+                                <span key={i} className="text-[14px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full">{tag}</span>
                               ))}
                             </div>
                           </Popover.Content>
@@ -758,7 +993,7 @@ export default function MemoryCard({
                         return (
                           <Avatar key={index} className="border-2 border-white" style={{ height: '24px', width: '24px', flexShrink: 0 }}>
                             <AvatarImage src={contributor.avatar} alt={contributor.name} />
-                            <AvatarFallback className="text-[8px] text-white" style={{ backgroundColor }}>
+                            <AvatarFallback className="text-[12px] text-white" style={{ backgroundColor }}>
                               {contributor.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
                             </AvatarFallback>
                           </Avatar>
@@ -766,23 +1001,23 @@ export default function MemoryCard({
                       })}
                     </div>
                     {contributors.length > 2 && (
-                      <span className="text-[11px] text-gray-500 font-medium">+{contributors.length - 2}</span>
+                      <span className="text-[12px] text-gray-500 font-medium">+{contributors.length - 2}</span>
                     )}
                   </div>
                 ) : <span />}
                 {tags.length > 0 && (
                   <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
-                    <span className="text-[13px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full">{tags[0]}</span>
+                    <span className="text-[14px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full">{tags[0]}</span>
                     {tags.length > 1 && (
                       <Popover.Root>
                         <Popover.Trigger asChild>
-                          <button className="text-[13px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full hover:bg-gray-200 cursor-pointer">+{tags.length - 1}</button>
+                          <button className="text-[14px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full hover:bg-gray-200 cursor-pointer">+{tags.length - 1}</button>
                         </Popover.Trigger>
                         <Popover.Portal>
                           <Popover.Content side="top" align="end" sideOffset={4} className="bg-white rounded-lg shadow-lg border border-gray-100 p-2 z-50 max-w-[160px]" style={{ zIndex: 9999 }}>
                             <div className="flex flex-wrap gap-1.5">
                               {tags.slice(1).map((tag, i) => (
-                                <span key={i} className="text-[13px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full">{tag}</span>
+                                <span key={i} className="text-[14px] font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full">{tag}</span>
                               ))}
                             </div>
                           </Popover.Content>
@@ -851,21 +1086,22 @@ export default function MemoryCard({
       )}
 
       {/* Accept/No Buttons for Invites - overlay on image */}
-      {isInvite && (onAcceptInvite || onRejectInvite) && (
-        <div className="absolute top-14 right-3 md:top-3 md:right-auto md:left-1/2 md:-translate-x-1/2 flex gap-1 z-20">
+      {inviteActionsShown && (
+        <div className="absolute top-14 left-3 right-3 md:top-3 flex justify-end md:justify-center gap-1 z-30" data-testid="invite-actions">
           {/* Accept Button */}
           {onAcceptInvite && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                onAcceptInvite?.(notificationId);
+                if (!isAcceptingOrRejecting) onAcceptInvite?.(notificationId);
               }}
-              className="flex items-center justify-center gap-1 bg-[#F9FAFB] hover:bg-white text-gray-800 text-xs font-medium transition-all duration-200 shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed w-[71px] md:w-[87px]"
+              disabled={isAcceptingOrRejecting}
+              className="flex items-center justify-center gap-1 bg-[#F9FAFB] hover:bg-white text-gray-800 text-xs font-medium transition-all duration-200 shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed min-w-0 flex-1 max-w-[71px] md:max-w-[87px]"
               style={{ height: '34px', padding: '4px', borderRadius: '8px' }}
               title="Accept invitation"
               aria-label="Accept invitation"
             >
-              <Check className="w-3 h-3" />
+              {isAcceptingOrRejecting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
               <span style={{ fontSize: '12px', fontWeight: 500, lineHeight: '18px' }}>Accept</span>
             </button>
           )}
@@ -875,14 +1111,15 @@ export default function MemoryCard({
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                onRejectInvite?.(notificationId);
+                if (!isAcceptingOrRejecting) onRejectInvite?.(notificationId);
               }}
-              className="flex items-center justify-center gap-1 bg-[#F9FAFB] hover:bg-white text-gray-800 text-xs font-medium transition-all duration-200 shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed w-[71px] md:w-[87px]"
+              disabled={isAcceptingOrRejecting}
+              className="flex items-center justify-center gap-1 bg-[#F9FAFB] hover:bg-white text-gray-800 text-xs font-medium transition-all duration-200 shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed min-w-0 flex-1 max-w-[71px] md:max-w-[87px]"
               style={{ height: '34px', padding: '4px', borderRadius: '8px' }}
               title="Decline invitation"
               aria-label="Decline invitation"
             >
-              <X className="w-3 h-3" />
+              {isAcceptingOrRejecting ? <Loader2 className="w-3 h-3 animate-spin" /> : <X className="w-3 h-3" />}
               <span style={{ fontSize: '12px', fontWeight: 500, lineHeight: '18px' }}>Deny</span>
             </button>
           )}

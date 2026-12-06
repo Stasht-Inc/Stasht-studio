@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { X, Calendar as CalendarIcon, MapPin, Upload, Plus, AlignLeft, Image as ImageIcon, Trash2, FileText, CheckCircle, Loader2, File, Save, ChevronDown, Type, Camera, Tag } from 'lucide-react';
+import { X, Calendar as CalendarIcon, MapPin, Upload, Plus, AlignLeft, Image as ImageIcon, Trash2, FileText, CheckCircle, Loader2, File, Save, ChevronDown, Type, Camera, Tag, Play, Pause } from 'lucide-react';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Input } from './ui/input';
@@ -7,7 +7,7 @@ import { Calendar } from './ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import GooglePlacesInput from './ui/google-places-input';
 import { mediaAPI } from '../services/mediaAPI';
-import { dashboardAPI } from '../utils/authUtils';
+import { dashboardAPI, getApiBaseUrl } from '../utils/authUtils';
 import exifr from 'exifr';
 import { useAuth } from '../contexts/AuthContext';
 import { useProperty } from '../contexts/PropertyContext';
@@ -17,6 +17,16 @@ import { format } from 'date-fns';
 import { toast } from 'sonner';
 import ToneSelectionModal from './ToneSelectionModal';
 import AISuggestionModal from './AISuggestionModal';
+import { localDateISO } from '../utils/localDate';
+import SegmentedSwitch from './newsletters/SegmentedSwitch';
+import InventoryMomentPicker, { useInventorySources, type MomentInventory, type MomentSource } from './storeel/InventoryMomentPicker';
+import CampaignsMultiSelect from './storeel/CampaignsMultiSelect';
+import { addMediaWindow } from '../utils/addMediaWindow';
+import type { CampaignPick } from './storeel/lib/momentCampaigns';
+import { canUseHandlePicker, MEDIA_ACCEPT, PHOTO_READ_FAILED, pickFiles, readVideoDuration, UploadFileError } from '../utils/uploadFiles';
+import { momentVideoNote, uploadMomentVideo } from '../utils/momentVideo';
+import { videoFrameSrc, videoPosterUrl } from '../utils/videoPoster';
+import { momentUploadFailedMessage, momentUploadKind, uploadMomentFile } from '../utils/momentUpload';
 
 interface UploadProgressItem {
   id: string;
@@ -63,6 +73,7 @@ interface AddMomentModalProps {
   storyTags?: string[];
   insertAfterPostId?: string | null; // ID of the post this moment should be inserted after
   getInsertAfterPostId?: () => string | null; // Ref-based getter to always get fresh value
+  getInsertAtStart?: () => boolean; // the "+" at the top of the timeline: the new moment goes first (Chris, 19 Nov 2026)
   libraryMode?: boolean; // When true, saves directly to media library (no story required)
   editPhotoData?: {
     index: number;
@@ -75,6 +86,13 @@ interface AddMomentModalProps {
     tags: string[];
     originalSizeMB: number;
   };
+  /** Chris, 7 Nov 2026: also offer the account's Website Catalogue products and a dealer's vehicles. */
+  inventory?: MomentInventory;
+  /**
+   * Chris, 20 Nov 2026 (I9): Storeel step 2's "+ Products" / "+ Campaigns" open this same window straight on its
+   * Products list, or with its "Campaigns" list first and open. Unset: as before (Media).
+   */
+  openOn?: 'product' | 'campaigns';
 }
 
 // HEIC/HEIF has no browser decoder, so it can never be shown as an <img> preview —
@@ -85,6 +103,50 @@ const isHeicFile = (file: File): boolean => {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   return ext === 'heic' || ext === 'heif';
 };
+
+/**
+ * A picked video in Add a Moment's strip (Deepak, 25 Nov 2026): its first frame with a play mark; the play mark plays /
+ * pauses it right here (muted, inline). Tapping elsewhere selects it, as a photo.
+ */
+function MomentVideoThumb({ src, label, poster }: { src: string; label: string; poster?: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const toggle = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+    const v = ref.current;
+    if (!v) return;
+    if (v.paused) void v.play().catch(() => setPlaying(false)); else v.pause();
+  };
+  return (
+    <>
+      <video
+        ref={ref}
+        src={videoFrameSrc(src)}
+        poster={poster}
+        muted
+        playsInline
+        preload="metadata"
+        aria-label={label}
+        data-testid="add-moment-video-preview"
+        className="w-full h-full object-cover rounded-[7px] bg-black"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+      />
+      <span
+        role="button"
+        tabIndex={0}
+        aria-label={playing ? 'Pause video' : 'Play video'}
+        data-testid="add-moment-video-play"
+        onClick={toggle}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') toggle(e); }}
+        className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/55 flex items-center justify-center transition-opacity ${playing ? 'opacity-0 hover:opacity-100' : 'opacity-100'}`}
+      >
+        {playing ? <Pause className="w-5 h-5 text-white" /> : <Play className="w-5 h-5 text-white ml-0.5" fill="white" />}
+      </span>
+    </>
+  );
+}
 
 export function AddMomentModal({
   isOpen,
@@ -105,8 +167,11 @@ export function AddMomentModal({
   storyTags = [],
   insertAfterPostId,
   getInsertAfterPostId,
+  getInsertAtStart,
   libraryMode = false,
-  editPhotoData
+  editPhotoData,
+  inventory,
+  openOn
 }: AddMomentModalProps) {
   const { user } = useAuth();
   const { viewType } = useProperty();
@@ -134,9 +199,13 @@ export function AddMomentModal({
   // distinct from files still in flight — see the catch blocks below and the
   // !memoryId branch of handleSubmit, which need to tell "still uploading"
   // apart from "will never finish, please retry".
-  const [uploadErrors, setUploadErrors] = useState<{ [index: number]: boolean }>({});
+  const [uploadErrors, setUploadErrors] = useState<{ [index: number]: string }>({});
+  // Picked videos (Deepak, 25 Nov 2026): their local preview and length (for the 30-second note), by file — so nothing
+  // here needs re-indexing when a file is removed. Entries for files no longer in the list are dropped (and revoked).
+  const [videoMeta, setVideoMeta] = useState<Map<File, { url: string; duration: number | null; poster?: string | null }>>(() => new Map());
   const [modalPosition, setModalPosition] = useState({ top: 0, left: 0 });
   const tabsContainerRef = useRef<HTMLDivElement>(null);
+  const thumbnailsContainerRef = useRef<HTMLDivElement>(null);
   const [isFileMenuOpen, setIsFileMenuOpen] = useState(false);
   const [isAddMoreMenuOpen, setIsAddMoreMenuOpen] = useState(false);
   const [isMemoryDropdownOpen, setIsMemoryDropdownOpen] = useState(false);
@@ -153,6 +222,44 @@ export function AddMomentModal({
 
   // Calculate total images count (desktop files + media library images)
   const totalImagesCount = formData.files.length + mediaLibraryImages.length;
+  // Products / vehicles (Chris, 7 Nov 2026): a switch above the photos when the account has any; "Add all (N)" counts
+  // the photos and the picks together.
+  const sources = useInventorySources(Boolean(inventory) && isOpen && !editPhotoData && !libraryMode);
+  const [source, setSource] = useState<MomentSource>('media');
+  const [pickedProducts, setPickedProducts] = useState<string[]>([]);
+  const [pickedVehicles, setPickedVehicles] = useState<string[]>([]);
+  // Chris, 26 Nov 2026 (points 5, 8): opened from a campaign's "+" / Add Media (no `openOn`), this is just "Add Media" —
+  // photos or videos added into this campaign where the "+" was: no "Campaigns (optional)" list, no "Choose a Moment".
+  // Storeel step 2's "+ Campaigns" / "+ Products" (openOn, Chris 20 Nov I9) keep the Campaigns list. utils/addMediaWindow.ts
+  // Media's "Campaigns (optional)" (Chris, 8 Nov 2026, point 2): link existing campaigns, where a campaign is being built.
+  const { title: windowTitle, showCampaigns: campaignsShown, showMomentPicker } = addMediaWindow({ libraryMode, editing: Boolean(editPhotoData), openOn, hasCampaigns: Boolean(inventory?.campaigns) });
+  const [pickedCampaigns, setPickedCampaigns] = useState<CampaignPick[]>([]);
+  const toggleCampaign = (c: CampaignPick) => setPickedCampaigns((prev) => (prev.some((x) => x.id === c.id) ? prev.filter((x) => x.id !== c.id) : [...prev, c]));
+  // Chris, 8 Nov 2026: "Photos & Videos" → "Media" (one short label, so the three fit one row on phones too). Products /
+  // Vehicles only when the account has them; Media alone → no tab bar.
+  const sourceOptions: Array<{ value: MomentSource; label: string }> = inventory && !editPhotoData && !libraryMode ? [
+    { value: 'media', label: 'Media' },
+    ...(sources.productGate !== 'hidden' ? [{ value: 'product' as const, label: 'Products' }] : []),
+    ...(sources.vehicles.length ? [{ value: 'vehicle' as const, label: 'Vehicles' }] : []),
+  ] : [];
+  const pickCount = pickedProducts.length + pickedVehicles.length + pickedCampaigns.length;
+  const togglePick = (setList: (fn: (prev: string[]) => string[]) => void) => (id: string) =>
+    setList((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  useEffect(() => {
+    if (!isOpen) { setSource('media'); setPickedProducts([]); setPickedVehicles([]); setPickedCampaigns([]); }
+    else if (openOn === 'product' && inventory && !editPhotoData && !libraryMode) setSource('product'); // I9: "+ Products"
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, openOn]);
+  const campaignsFirst = openOn === 'campaigns' && campaignsShown; // I9: "+ Campaigns"
+  const campaignsBlock = campaignsShown ? (
+    <CampaignsMultiSelect
+      picked={pickedCampaigns}
+      onToggle={toggleCampaign}
+      alreadyLinked={inventory?.alreadyAdded?.campaigns}
+      exclude={inventory?.campaigns?.exclude ?? null}
+      defaultOpen={campaignsFirst}
+    />
+  ) : null;
 
   // Handle media library images when they're passed in
   useEffect(() => {
@@ -173,7 +280,7 @@ export function AddMomentModal({
         newPreviews[imageIndex] = img.image;
         newDetails[imageIndex] = {
           description: img.content || '',
-          date: img.date || new Date().toISOString().split('T')[0],
+          date: img.date || localDateISO(),
           location: img.location || memoryLocation || ''
         };
       });
@@ -240,33 +347,38 @@ export function AddMomentModal({
   // and never re-fires once it does, since selectedImageIndex/totalImagesCount
   // don't change again after that.
   useEffect(() => {
-    if (tabsContainerRef.current && totalImagesCount > 0) {
-      const container = tabsContainerRef.current;
+    // Pills row: an outer scroll container wrapping one inner flex div, so the
+    // Nth item is container.children[0].children[N]. Thumbnail strip: the
+    // scroll container IS the flex parent, so the Nth item is container.children[N].
+    const scrollToActive = (container: HTMLDivElement | null, getChild: (c: HTMLDivElement) => HTMLElement | undefined) => {
+      if (!container || totalImagesCount === 0) return;
 
       if (selectedImageIndex === totalImagesCount - 1) {
         container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
         return;
       }
 
-      const activeTab = container.children[0]?.children[selectedImageIndex] as HTMLElement;
+      const activeItem = getChild(container);
+      if (!activeItem) return;
 
-      if (activeTab) {
-        const containerWidth = container.offsetWidth;
-        const tabLeft = activeTab.offsetLeft;
-        const tabWidth = activeTab.offsetWidth;
-        const scrollLeft = container.scrollLeft;
+      const containerWidth = container.offsetWidth;
+      const itemLeft = activeItem.offsetLeft;
+      const itemWidth = activeItem.offsetWidth;
+      const scrollLeft = container.scrollLeft;
 
-        // Check if tab is not fully visible
-        if (tabLeft < scrollLeft || tabLeft + tabWidth > scrollLeft + containerWidth) {
-          // Center the active tab if possible
-          const targetScroll = tabLeft - (containerWidth / 2) + (tabWidth / 2);
-          container.scrollTo({
-            left: Math.max(0, targetScroll),
-            behavior: 'smooth'
-          });
-        }
+      // Check if item is not fully visible
+      if (itemLeft < scrollLeft || itemLeft + itemWidth > scrollLeft + containerWidth) {
+        // Center the active item if possible
+        const targetScroll = itemLeft - (containerWidth / 2) + (itemWidth / 2);
+        container.scrollTo({
+          left: Math.max(0, targetScroll),
+          behavior: 'smooth'
+        });
       }
-    }
+    };
+
+    scrollToActive(tabsContainerRef.current, (c) => c.children[0]?.children[selectedImageIndex] as HTMLElement);
+    scrollToActive(thumbnailsContainerRef.current, (c) => c.children[selectedImageIndex] as HTMLElement);
   }, [selectedImageIndex, totalImagesCount, isUploading]);
 
   // Debug: Monitor imageDetails changes
@@ -313,13 +425,18 @@ export function AddMomentModal({
 
         setUploadProgress(uploadItems);
 
-        // Process files in batches of 5
-        const BATCH_SIZE = 5;
+        // Process files in small concurrent batches — not all at once. The backend's
+        // PHP-FPM pool runs in "ondemand" mode (no pre-warmed workers), so a burst of
+        // simultaneous uploads forces several cold worker forks at the same moment;
+        // whichever request draws the short straw in that queue can exceed the
+        // connection timeout and fail with a raw network error before any response
+        // ever comes back. A small batch size keeps bursts short enough to avoid that.
+        const BATCH_SIZE = 2;
         const processedFiles: File[] = [];
         const newPreviews: { [key: number]: string } = { ...imagePreviews };
         const newDetails: { [key: number]: { description: string; date: string; location: string; title?: string; showTitleInput?: boolean } } = { ...imageDetails };
 
-        console.log('🚀 Starting BATCH upload of', files.length, 'files (batch size: 5)');
+        console.log('🚀 Starting BATCH upload of', files.length, 'files (batch size: 2)');
 
         for (let batchStart = 0; batchStart < files.length; batchStart += BATCH_SIZE) {
           const batch = files.slice(batchStart, batchStart + BATCH_SIZE);
@@ -337,9 +454,21 @@ export function AddMomentModal({
               const fileIndex = currentFileCount + globalIndex;
 
               try {
-                const exif = await exifr.parse(file, ['Orientation']).catch(() => null);
-                const orientation = exif?.Orientation ?? 1;
-                const metadataResponse = await dashboardAPI.uploadImageWithMetadata(file, file.name, orientation);
+                // A video (Deepak 25 Nov 2026): uploaded as "+" → Video uploads it (purpose=moment, first 30 s kept).
+                const up = await uploadMomentFile(file, {
+                  photo: async (f) => {
+                    const exif = await exifr.parse(f, ['Orientation']).catch(() => null);
+                    const orientation = exif?.Orientation ?? 1;
+                    return dashboardAPI.uploadImageWithMetadata(f, f.name, orientation);
+                  },
+                  video: uploadPickedVideo,
+                });
+                if (up.kind === 'video') {
+                  takeUploadedVideo(up.file, fileIndex, up.video, item.id);
+                  newDetails[fileIndex] = { description: '', date: localDateISO(), location: memoryLocation || '' };
+                  return { file: up.file, success: true };
+                }
+                const metadataResponse = up.photo;
 
                 // uploadImageWithMetadata resolves normally (does not throw)
                 // even when the server rejects the upload (auth expiry, size
@@ -357,7 +486,7 @@ export function AddMomentModal({
 
                 // Extract metadata
                 let extractedMetadata = {
-                  capture_date: new Date().toISOString().split('T')[0],
+                  capture_date: localDateISO(),
                   capture_location: ''
                 };
 
@@ -399,13 +528,15 @@ export function AddMomentModal({
                 // uploadImageWithMetadata does the actual S3 upload AND
                 // metadata extraction in one call — if it throws, the file
                 // was never uploaded at all (not just a metadata hiccup).
-                // Mark it as a genuine failure so the "Add all" guard can
-                // tell the user to retry instead of waiting forever.
+                // Mark it as a genuine failure (with the real reason, so it's
+                // both shown to the user and debuggable) so the "Add all"
+                // guard can tell the user to retry instead of waiting forever.
                 setUploadProgress(prev => prev.map(upload =>
                   upload.id === item.id ? { ...upload, progress: 100, status: 'error' } : upload
                 ));
-                setUploadErrors(prev => ({ ...prev, [fileIndex]: true }));
+                setUploadErrors(prev => ({ ...prev, [fileIndex]: error instanceof Error ? error.message : 'Upload failed' }));
                 setUploadedFilesCount(prev => prev + 1);
+                if (momentUploadKind(file) === 'video') noteVideo(file);
                 if (file.type.startsWith('image/') && !isHeicFile(file)) {
                   const reader = new FileReader();
                   reader.onloadend = () => {
@@ -417,7 +548,7 @@ export function AddMomentModal({
                   ...prev,
                   [fileIndex]: {
                     description: prev[fileIndex]?.description || '',
-                    date: new Date().toISOString().split('T')[0],
+                    date: localDateISO(),
                     location: memoryLocation || ''
                   }
                 }));
@@ -487,13 +618,87 @@ export function AddMomentModal({
     setSelectedImageIndex(0);
   }, [isOpen, editPhotoData]);
 
+  useEffect(() => {
+    setVideoMeta((prev) => {
+      const keep = new Set<File>(formData.files);
+      let changed = false;
+      const next = new Map<File, { url: string; duration: number | null; poster?: string | null }>();
+      prev.forEach((v, k) => {
+        if (keep.has(k)) next.set(k, v);
+        else { URL.revokeObjectURL(v.url); changed = true; }
+      });
+      return changed ? next : prev;
+    });
+  }, [formData.files]);
+
   if (!isOpen) return null;
+
+  /** A picked video: its local preview, and its length read (for "Only the first 30 seconds will be used."). */
+  const noteVideo = (file: File) => {
+    if (videoMeta.has(file)) return;
+    const url = URL.createObjectURL(file);
+    setVideoMeta((prev) => new Map(prev).set(file, { url, duration: null }));
+    void readVideoDuration(file).then((duration) => setVideoMeta((prev) => {
+      const cur = prev.get(file);
+      return cur ? new Map(prev).set(file, { ...cur, duration }) : prev;
+    }));
+  };
+
+  /** Upload a picked video for a moment, as "+" → Video does (memories/upload-video purpose=moment). */
+  const uploadPickedVideo = (file: File) => {
+    noteVideo(file);
+    return uploadMomentVideo(file, {
+      apiBase: getApiBaseUrl(),
+      token: typeof localStorage !== 'undefined' ? localStorage.getItem('stasht_token') : null,
+      memoryId: memoryId ?? null,
+    }).promise;
+  };
+
+  /** A video uploaded: it is a moment like a photo, its URL a video's (today's date, the campaign's location). */
+  const takeUploadedVideo = (file: File, fileIndex: number, video: { fileUrl: string; sizeMB: number; thumbnailUrl?: string | null }, itemId: string) => {
+    // Its poster (25 Nov 2026): an iPhone HEVC pick draws no first frame in Chrome.
+    if (video.thumbnailUrl) {
+      const poster = video.thumbnailUrl;
+      setVideoMeta((prev) => { const cur = prev.get(file); return cur ? new Map(prev).set(file, { ...cur, poster }) : prev; });
+    }
+    setUploadProgress(prev => prev.map(upload => (upload.id === itemId ? { ...upload, progress: 100, status: 'complete' } : upload)));
+    setUploadedS3Urls(prev => ({ ...prev, [fileIndex]: video.fileUrl }));
+    setUploadedSizes(prev => ({ ...prev, [fileIndex]: video.sizeMB }));
+    setImageDetails(prev => ({
+      ...prev,
+      [fileIndex]: {
+        ...prev[fileIndex],
+        description: prev[fileIndex]?.description || '',
+        date: prev[fileIndex]?.date || localDateISO(),
+        location: prev[fileIndex]?.location || memoryLocation || ''
+      }
+    }));
+    setUploadedFilesCount(prev => prev + 1);
+  };
 
   // Handle backdrop click
   const handleBackdropClick = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) {
       handleCancel();
     }
+  };
+
+  // Upload from Desktop: Chrome / Edge in a browser tab on a computer use the re-readable picker, every pick read into memory at once
+  // (a Mac Photos pick is written by macOS at pick time; Chrome refused to send it — Chris 19 Nov 2026). Other browsers:
+  // the hidden file input, as before.
+  const openDesktopPicker = (inputId: string) => {
+    if (!canUseHandlePicker()) {
+      document.getElementById(inputId)?.click();
+      return;
+    }
+    pickFiles({ kind: 'media', multiple: true })
+      .then((files) => {
+        if (files.length) void handleFileSelect({ target: { files } } as unknown as React.ChangeEvent<HTMLInputElement>);
+      })
+      .catch((error) => toast.error(error instanceof UploadFileError ? error.message : PHOTO_READ_FAILED, {
+        // A new pick with the plain file window (the installed Studio app and other browsers use it too).
+        action: { label: 'Pick again', onClick: () => document.getElementById(inputId)?.click() },
+      }));
   };
 
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -542,9 +747,10 @@ export function AddMomentModal({
       setImageDetails(newDetails);
     }
 
-    // Process files in batches of 5
-    const BATCH_SIZE = 5;
-    console.log('🚀 handleFileSelect: Starting BATCH upload of', files.length, 'files (batch size: 5)');
+    // Small concurrent batches, not all at once — see the comment on the other
+    // BATCH_SIZE above for why (PHP-FPM ondemand cold-start under concurrent bursts).
+    const BATCH_SIZE = 2;
+    console.log('🚀 handleFileSelect: Starting BATCH upload of', files.length, 'files (batch size: 2)');
 
     const processedFiles: File[] = [];
 
@@ -564,9 +770,20 @@ export function AddMomentModal({
           const fileIndex = currentFileCount + globalIndex;
 
           try {
-            const exif = await exifr.parse(file, ['Orientation']).catch(() => null);
-            const orientation = exif?.Orientation ?? 1;
-            const metadataResponse = await dashboardAPI.uploadImageWithMetadata(file, file.name, orientation);
+            // A video (Deepak 25 Nov 2026): uploaded as "+" → Video uploads it (purpose=moment, first 30 s kept).
+            const up = await uploadMomentFile(file, {
+              photo: async (f) => {
+                const exif = await exifr.parse(f, ['Orientation']).catch(() => null);
+                const orientation = exif?.Orientation ?? 1;
+                return dashboardAPI.uploadImageWithMetadata(f, f.name, orientation);
+              },
+              video: uploadPickedVideo,
+            });
+            if (up.kind === 'video') {
+              takeUploadedVideo(up.file, fileIndex, up.video, item.id);
+              return { file: up.file, success: true };
+            }
+            const metadataResponse = up.photo;
 
             console.log(`EXIF response for ${file.name}:`, metadataResponse);
 
@@ -586,7 +803,7 @@ export function AddMomentModal({
 
             // Extract metadata from response
             let extractedMetadata = {
-              capture_date: new Date().toISOString().split('T')[0],
+              capture_date: localDateISO(),
               location: ''
             };
 
@@ -631,13 +848,15 @@ export function AddMomentModal({
             console.error(`Error processing ${file.name}:`, error);
             // uploadImageWithMetadata does the actual S3 upload AND metadata
             // extraction in one call — if it throws, the file was never
-            // uploaded at all. Mark it as a genuine failure so the "Add all"
-            // guard can tell the user to retry instead of waiting forever.
+            // uploaded at all. Mark it as a genuine failure (with the real
+            // reason, so it's both shown to the user and debuggable) so the
+            // "Add all" guard can tell the user to retry instead of waiting forever.
             setUploadProgress(prev => prev.map(upload =>
               upload.id === item.id ? { ...upload, progress: 100, status: 'error' } : upload
             ));
-            setUploadErrors(prev => ({ ...prev, [fileIndex]: true }));
+            setUploadErrors(prev => ({ ...prev, [fileIndex]: error instanceof Error ? error.message : 'Upload failed' }));
             setUploadedFilesCount(prev => prev + 1);
+            if (momentUploadKind(file) === 'video') noteVideo(file);
             if (file.type.startsWith('image/') && !isHeicFile(file)) {
               const reader = new FileReader();
               reader.onloadend = () => {
@@ -649,7 +868,7 @@ export function AddMomentModal({
               ...prev,
               [fileIndex]: {
                 description: prev[fileIndex]?.description || '',
-                date: new Date().toISOString().split('T')[0],
+                date: localDateISO(),
                 location: memoryLocation || ''
               }
             }));
@@ -806,7 +1025,7 @@ export function AddMomentModal({
           [selectedImageIndex]: {
             ...prev[selectedImageIndex],
             description: response.data.description,
-            date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0],
+            date: prev[selectedImageIndex]?.date || localDateISO(),
             location: prev[selectedImageIndex]?.location || memoryLocation || ''
           }
         }));
@@ -829,7 +1048,7 @@ export function AddMomentModal({
       [selectedImageIndex]: {
         ...prev[selectedImageIndex],
         description: currentSuggestion,
-        date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0],
+        date: prev[selectedImageIndex]?.date || localDateISO(),
         location: prev[selectedImageIndex]?.location || memoryLocation || ''
       }
     }));
@@ -871,7 +1090,7 @@ export function AddMomentModal({
       let successCount = 0;
       for (let i = 0; i < formData.files.length; i++) {
         const file = formData.files[i];
-        const details = imageDetails[i] || { description: '', date: new Date().toISOString().split('T')[0], location: '' };
+        const details = imageDetails[i] || { description: '', date: localDateISO(), location: '' };
         const response = await dashboardAPI.uploadPhotosFromMediaWithOutMemory(
           file,
           file.name,
@@ -900,6 +1119,27 @@ export function AddMomentModal({
       return handleLibrarySubmit();
     }
 
+    // Products / vehicles first (Chris, 7 Nov 2026): they need nothing uploaded. Then the photos, if any.
+    if (inventory && pickCount > 0) {
+      if (isUploading) { toast.error('Still uploading — please wait a moment and try again.'); return; }
+      setIsSubmitting(true);
+      let added = false;
+      try {
+        added = await inventory.onAdd({
+          products: sources.products.filter((p) => pickedProducts.includes(String(p.id))),
+          vehicles: sources.vehicles.filter((v) => pickedVehicles.includes(String(v.id))),
+          campaigns: pickedCampaigns,
+        });
+      } finally {
+        setIsSubmitting(false);
+      }
+      if (!added) return;
+      setPickedProducts([]);
+      setPickedVehicles([]);
+      setPickedCampaigns([]);
+      if (totalImagesCount === 0) { handleCancel(); return; }
+    }
+
     if (!memoryId) {
       // Files finish uploading to S3 in the background after selection
       // (see the batch-upload effect above), populating uploadedS3Urls per
@@ -908,9 +1148,11 @@ export function AddMomentModal({
       // to the new campaign with no actual file attached. Block instead.
       // Check genuine failures first — those will never resolve on their
       // own, so "please wait" would be actively misleading.
-      const hasFailedUpload = formData.files.some((_, index) => uploadErrors[index]);
-      if (hasFailedUpload) {
-        toast.error('One or more photos failed to upload. Please remove them and try again.');
+      const failedIndex = formData.files.findIndex((_, index) => uploadErrors[index]);
+      if (failedIndex !== -1) {
+        const reason = uploadErrors[failedIndex];
+        console.error('Photo upload failed:', { fileName: formData.files[failedIndex]?.name, reason });
+        toast.error(momentUploadFailedMessage(formData.files[failedIndex], reason));
         return;
       }
       const stillUploading = formData.files.some((_, index) => !uploadedS3Urls[index]);
@@ -925,7 +1167,7 @@ export function AddMomentModal({
           title: imageDetails[index]?.title || '',
           description: imageDetails[index]?.description || '',
           location: imageDetails[index]?.location || '',
-          capture_date: imageDetails[index]?.date || new Date().toISOString().split('T')[0],
+          capture_date: imageDetails[index]?.date || localDateISO(),
           capture_time: '',
           fileUrl: uploadedS3Urls[index] || '',
           imageName: file.name,
@@ -981,7 +1223,7 @@ export function AddMomentModal({
         const globalIndex = formData.files.length + index;
         const details = imageDetails[globalIndex] || {
           description: img.content || '',
-          date: img.date || new Date().toISOString().split('T')[0],
+          date: img.date || localDateISO(),
           location: img.location || '',
           title: undefined,
           tags: [] as string[]
@@ -990,7 +1232,9 @@ export function AddMomentModal({
         return {
           image_url: img.image,
           media_id: img.id,
-          title: details.title || img.title, // Use custom title if provided, otherwise use default
+          name: img.title, // the library photo's own name
+          // Only a title the user typed (Chris, 19 Nov 2026): the library photo's file name used to be sent as the title.
+          title: details.title || '',
           description: details.description,
           capture_date: details.date,
           location: details.location,
@@ -1005,8 +1249,9 @@ export function AddMomentModal({
         mediaLibraryImagesData
       });
 
-      // Use selectedParentImageId if set, otherwise fall back to parentImageId prop
-      const finalParentImageId = selectedParentImageId || parentImageId;
+      // Use selectedParentImageId if set, otherwise fall back to parentImageId prop. With no "Choose a Moment" shown
+      // (Add Media, 26 Nov 2026) only the prop counts (the viewer's own moment, or none), never a stale earlier pick.
+      const finalParentImageId = showMomentPicker ? (selectedParentImageId || parentImageId) : parentImageId;
       console.log('🎯 AddMomentModal - Submitting with parentImageId:', finalParentImageId);
       // Use getter (ref-based) if available for fresh value, fallback to prop
       const freshAfterPostId = getInsertAfterPostId ? getInsertAfterPostId() : insertAfterPostId;
@@ -1023,6 +1268,7 @@ export function AddMomentModal({
         userRole,
         parentImageId: finalParentImageId,
         afterPostId: finalAfterPostId,
+        insertAtStart: finalAfterPostId === undefined && !!getInsertAtStart?.(),
         s3Urls: uploadedS3Urls,
         isProperty: viewType === 'property',
         sizes: uploadedSizes
@@ -1139,7 +1385,7 @@ export function AddMomentModal({
       [selectedImageIndex]: {
         ...prev[selectedImageIndex],
         description: prev[selectedImageIndex]?.description || '',
-        date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0],
+        date: prev[selectedImageIndex]?.date || localDateISO(),
         location: prev[selectedImageIndex]?.location || memoryLocation || '',
         tags: [...currentTags, ...newTags]
       }
@@ -1153,7 +1399,7 @@ export function AddMomentModal({
       [selectedImageIndex]: {
         ...prev[selectedImageIndex],
         description: prev[selectedImageIndex]?.description || '',
-        date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0],
+        date: prev[selectedImageIndex]?.date || localDateISO(),
         location: prev[selectedImageIndex]?.location || memoryLocation || '',
         tags: (prev[selectedImageIndex]?.tags || []).filter(t => t !== tagToRemove)
       }
@@ -1196,7 +1442,7 @@ export function AddMomentModal({
             <div className="w-8 h-8 bg-[#7B68EE] rounded-full flex items-center justify-center">
               <Plus className="w-4 h-4 text-white" />
             </div>
-            <h2 className="text-[18px] md:text-lg font-semibold text-gray-900">Add a Moment</h2>
+            <h2 className="text-[18px] md:text-lg font-semibold text-gray-900">{windowTitle}</h2>
           </div>
           <button
             onClick={handleCancel}
@@ -1208,6 +1454,22 @@ export function AddMomentModal({
 
         {/* Form Content */}
         <div className="flex-1 p-4 md:p-4 space-y-4 overflow-y-auto">
+          {sourceOptions.length > 1 ? (
+            <SegmentedSwitch<MomentSource> label="Add from" options={sourceOptions} value={source} onChange={setSource} fill />
+          ) : null}
+          {source !== 'media' ? (
+            <InventoryMomentPicker
+              kind={source}
+              gate={source === 'product' ? sources.productGate : 'ready'}
+              items={source === 'product' ? sources.products : sources.vehicles}
+              loading={sources.loading}
+              picked={source === 'product' ? pickedProducts : pickedVehicles}
+              onToggle={source === 'product' ? togglePick(setPickedProducts) : togglePick(setPickedVehicles)}
+              alreadyAdded={source === 'product' ? inventory?.alreadyAdded?.products : inventory?.alreadyAdded?.vehicles}
+              onSeePlans={inventory?.onSeePlans ? () => { handleCancel(); inventory.onSeePlans?.(); } : undefined}
+            />
+          ) : (<>
+          {campaignsFirst ? campaignsBlock : null}
           {/* Photos & Videos */}
           <div>
             <label className="flex items-center gap-2 text-[14px] md:text-sm font-medium text-gray-700 mb-2">
@@ -1224,7 +1486,7 @@ export function AddMomentModal({
                 <input
                   type="file"
                   multiple
-                  accept="image/*"
+                  accept={MEDIA_ACCEPT}
                   onChange={handleFileSelect}
                   className="hidden"
                   id="file-upload"
@@ -1258,7 +1520,7 @@ export function AddMomentModal({
                       <button
                         onClick={() => {
                           setIsFileMenuOpen(false);
-                          document.getElementById('file-upload')?.click();
+                          openDesktopPicker('file-upload');
                         }}
                         className="flex items-start gap-3 px-3 py-3 hover:bg-gray-100 rounded-lg text-left transition-colors"
                       >
@@ -1434,7 +1696,7 @@ export function AddMomentModal({
                     <input
                       type="file"
                       multiple
-                      accept="image/*"
+                      accept={MEDIA_ACCEPT}
                       onChange={handleFileSelect}
                       className="hidden"
                       id="file-upload-more"
@@ -1465,7 +1727,7 @@ export function AddMomentModal({
                           <button
                             onClick={() => {
                               setIsAddMoreMenuOpen(false);
-                              document.getElementById('file-upload-more')?.click();
+                              openDesktopPicker('file-upload-more');
                             }}
                             className="flex items-start gap-3 px-3 py-3 hover:bg-gray-100 rounded-lg text-left transition-colors"
                           >
@@ -1502,7 +1764,7 @@ export function AddMomentModal({
                     photo (143x141 each, per the Figma "Moment - Dialog full" spec),
                     not just the one currently picked via the pills above. Clicking a
                     thumbnail still selects it, which drives the description form below. */}
-                <div className="flex gap-2 overflow-x-auto pb-1">
+                <div ref={thumbnailsContainerRef} className="flex gap-2 overflow-x-auto pb-1">
                   {formData.files.map((file, index) => {
                     const isHeicIndexed = isHeicFile(file);
                     const previewSrc = imagePreviews[index] || uploadedS3Urls[index];
@@ -1518,7 +1780,9 @@ export function AddMomentModal({
                         onClick={() => setSelectedImageIndex(index)}
                         className={boxClass}
                       >
-                        {previewSrc && !isHeicIndexed ? (
+                        {momentUploadKind(file) === 'video' && (videoMeta.get(file)?.url || uploadedS3Urls[index]) ? (
+                          <MomentVideoThumb src={uploadedS3Urls[index] || videoMeta.get(file)?.url || ''} poster={videoMeta.get(file)?.poster || videoPosterUrl(uploadedS3Urls[index]) || undefined} label={file.name} />
+                        ) : previewSrc && (!isHeicIndexed || uploadedS3Urls[index]) ? (
                           <img
                             src={previewSrc}
                             alt={`Preview ${index + 1}`}
@@ -1549,13 +1813,26 @@ export function AddMomentModal({
                     );
                   })}
                 </div>
+                {(() => {
+                  // "+" → Video's note (P5) for a picked video longer than 30 s; named when more than one file is picked.
+                  const long = formData.files.filter((f) => momentUploadKind(f) === 'video' && momentVideoNote(videoMeta.get(f)?.duration));
+                  if (!long.length) return null;
+                  const note = momentVideoNote(videoMeta.get(long[0])?.duration);
+                  return (
+                    <p className="mt-2 text-xs text-gray-500" data-testid="add-moment-video-note">
+                      {totalImagesCount > 1 ? `${long.map((f) => f.name).join(', ')}: ${note}` : note}
+                    </p>
+                  );
+                })()}
 
               </div>
             )}
           </div>
 
-          {/* Memory Hierarchy Section */}
-          {!libraryMode && memoryId && memoryTitle && (
+          {campaignsFirst ? null : campaignsBlock}
+
+          {/* Memory Hierarchy Section ("Choose a Moment"): not in Add Media (Chris, 26 Nov 2026) */}
+          {showMomentPicker && !libraryMode && memoryId && memoryTitle && (
             <div>
               <label className="flex items-center gap-2 text-[14px] md:text-sm font-medium text-gray-700 mb-2">
                 <FileText className="w-4 h-4" />
@@ -1763,7 +2040,7 @@ export function AddMomentModal({
                     [selectedImageIndex]: {
                       ...prev[selectedImageIndex],
                       description: prev[selectedImageIndex]?.description || '',
-                      date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0],
+                      date: prev[selectedImageIndex]?.date || localDateISO(),
                       location: prev[selectedImageIndex]?.location || memoryLocation || '',
                       showTitleInput: e.target.checked,
                       title: e.target.checked ? (prev[selectedImageIndex]?.title || '') : undefined
@@ -1786,7 +2063,7 @@ export function AddMomentModal({
                   [selectedImageIndex]: {
                     ...prev[selectedImageIndex],
                     description: prev[selectedImageIndex]?.description || '',
-                    date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0],
+                    date: prev[selectedImageIndex]?.date || localDateISO(),
                     location: prev[selectedImageIndex]?.location || memoryLocation || '',
                     showTitleInput: true,
                     title: e.target.value
@@ -1841,7 +2118,7 @@ export function AddMomentModal({
                 [selectedImageIndex]: {
                   ...prev[selectedImageIndex],
                   description: e.target.value,
-                  date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0],
+                  date: prev[selectedImageIndex]?.date || localDateISO(),
                   location: prev[selectedImageIndex]?.location || memoryLocation || ''
                 }
               }))}
@@ -1914,7 +2191,7 @@ export function AddMomentModal({
                 [selectedImageIndex]: {
                   ...prev[selectedImageIndex],
                   description: prev[selectedImageIndex]?.description || '',
-                  date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0],
+                  date: prev[selectedImageIndex]?.date || localDateISO(),
                   location: value
                 }
               }))}
@@ -1953,7 +2230,7 @@ export function AddMomentModal({
                     return matches.length > 0 ? (
                       <div className="absolute top-full left-0 right-0 z-50 bg-white border border-gray-200 rounded-lg shadow-md mt-1 overflow-hidden">
                         {matches.slice(0, 5).map(tag => (
-                          <button key={tag} type="button" onMouseDown={(e) => { e.preventDefault(); const newTags = tag.split(',').map(t => t.trim()).filter(t => t && !currentTags.includes(t)); if (newTags.length > 0) { setImageDetails(prev => ({ ...prev, [selectedImageIndex]: { ...prev[selectedImageIndex], description: prev[selectedImageIndex]?.description || '', date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0], location: prev[selectedImageIndex]?.location || memoryLocation || '', tags: [...currentTags, ...newTags] } })); } setNewTag(''); }} className="w-full text-left px-3 py-2 text-xs text-gray-900 hover:bg-gray-50 flex items-center gap-2">
+                          <button key={tag} type="button" onMouseDown={(e) => { e.preventDefault(); const newTags = tag.split(',').map(t => t.trim()).filter(t => t && !currentTags.includes(t)); if (newTags.length > 0) { setImageDetails(prev => ({ ...prev, [selectedImageIndex]: { ...prev[selectedImageIndex], description: prev[selectedImageIndex]?.description || '', date: prev[selectedImageIndex]?.date || localDateISO(), location: prev[selectedImageIndex]?.location || memoryLocation || '', tags: [...currentTags, ...newTags] } })); } setNewTag(''); }} className="w-full text-left px-3 py-2 text-xs text-gray-900 hover:bg-gray-50 flex items-center gap-2">
                             <Tag className="w-3 h-3 text-gray-400 flex-shrink-0" />{tag}
                           </button>
                         ))}
@@ -1976,7 +2253,7 @@ export function AddMomentModal({
                   {(imageDetails[selectedImageIndex]?.tags || []).map((tag) => (
                     <span
                       key={tag}
-                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 bg-gray-200 text-gray-900 text-[13px] font-normal rounded-full border border-gray-300"
+                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 bg-gray-200 text-gray-900 text-[14px] font-normal rounded-full border border-gray-300"
                     >
                       <span className="leading-none">{tag}</span>
                       <button
@@ -1999,7 +2276,7 @@ export function AddMomentModal({
                     <p className="text-xs text-gray-400 mb-1.5">Suggested</p>
                     <div className="flex flex-wrap gap-1.5">
                       {suggestions.map(tag => (
-                        <button key={tag} type="button" onClick={() => { if (!currentTags.includes(tag)) { setImageDetails(prev => ({ ...prev, [selectedImageIndex]: { ...prev[selectedImageIndex], description: prev[selectedImageIndex]?.description || '', date: prev[selectedImageIndex]?.date || new Date().toISOString().split('T')[0], location: prev[selectedImageIndex]?.location || memoryLocation || '', tags: [...currentTags, tag] } })); } }} className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] bg-gray-100 text-gray-700 rounded-full border border-gray-200 hover:bg-gray-200 transition-colors">
+                        <button key={tag} type="button" onClick={() => { if (!currentTags.includes(tag)) { setImageDetails(prev => ({ ...prev, [selectedImageIndex]: { ...prev[selectedImageIndex], description: prev[selectedImageIndex]?.description || '', date: prev[selectedImageIndex]?.date || localDateISO(), location: prev[selectedImageIndex]?.location || memoryLocation || '', tags: [...currentTags, tag] } })); } }} className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[14px] bg-gray-100 text-gray-700 rounded-full border border-gray-200 hover:bg-gray-200 transition-colors">
                           {tag}<span className="text-gray-400 font-medium">+</span>
                         </button>
                       ))}
@@ -2009,6 +2286,7 @@ export function AddMomentModal({
               })()}
             </div>
           </div>
+          </>)}
         </div>
 
         {/* Footer */}
@@ -2058,7 +2336,7 @@ export function AddMomentModal({
               ) : (
                 <>
                   <Save className="w-4 h-4 mr-2" />
-                  Add all ({totalImagesCount})
+                  Add all ({totalImagesCount + pickCount})
                 </>
               )}
             </Button>

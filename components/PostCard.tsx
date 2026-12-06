@@ -6,7 +6,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 import GooglePlacesInput from "./ui/google-places-input";
-import { MapPin, Calendar, FileText, Eye, MessageSquare, MoreHorizontal, Edit, Save, X, Trash2, MoreVertical, Linkedin, Facebook, Mail, ChevronLeft, ChevronRight, Heart, Share2, UserCheck, ExternalLink } from "lucide-react";
+import { MapPin, Calendar, FileText, Eye, MessageSquare, MoreHorizontal, Edit, Save, X, Trash2, MoreVertical, Linkedin, Facebook, Mail, ChevronLeft, ChevronRight, Heart, Share2, UserCheck, ExternalLink, Play } from "lucide-react";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
 import { MockPost } from "../data/mockPosts";
 import { dashboardAPI, userUtils, userDisplayUtils } from "../utils/authUtils";
@@ -15,6 +15,15 @@ import ToneSelectionModal from "./ToneSelectionModal";
 import { EditMediaItemPopover } from "./EditMediaItemPopover";
 import { aiCreditsAPI } from "../services/aiCreditsAPI";
 import { recheckMemoryLimit } from "../hooks/useMemoryLimit";
+import { isProductPost, splitProductCaption } from "../utils/productMoment";
+import { ProductPriceBadge } from "./ProductMomentParts";
+import { UserFallbackAvatar as BrandCover, VideoThumbnail } from "./MemoryCard";
+
+/** A video file by its extension (the media URL of a video moment). */
+const VIDEO_FILE = /\.(mp4|mov|m4v|webm)(?:[?#]|$)/i;
+
+/** The bottom-right extra-photos badge (clock icon + count) on a moment photo. Hidden for now — Chris 20 Nov 2026. */
+const SHOW_SUB_IMAGE_COUNT_BADGE = false;
 
 // User Avatar Component with Profile Image and Initials Fallback
 function UserFallbackAvatar({
@@ -89,6 +98,50 @@ interface MemoryImage {
   subImages?: MemoryImage[];
 }
 
+/**
+ * Permission rules for a post card's own ⋮ menu (Edit Caption / Edit Moment /
+ * Delete Moment / Add description). Exported so the campaign page's timeline
+ * sidebar menu only offers actions the card itself would allow.
+ */
+export function getPostPermissions(
+  post: MockPost,
+  memoryOwnerId: string | undefined,
+  activeCollaborators: Collaborator[] = [],
+) {
+  // Get current logged-in user to check post ownership
+  const currentUser = userUtils.getStoredUser();
+
+  // Use external_user_id as the actual user ID (id field is admin_id)
+  const currentUserId = currentUser?.external_user_id || currentUser?.id;
+
+  // Check if current user is the post author
+  const isPostAuthor = !!(currentUser && post.author && (
+    (post.author.id && currentUserId && String(currentUserId) === String(post.author.id)) ||
+    (post.author.email && currentUser.email && post.author.email === currentUser.email) ||
+    (post.author.name && currentUser.name && post.author.name === currentUser.name)
+  ));
+
+  // Check if current user is the memory owner
+  const isMemoryOwner = !!(currentUser && memoryOwnerId && String(currentUserId) === String(memoryOwnerId));
+
+  // Check if current user is a collaborator with edit/admin permissions
+  const currentUserCollaborator = activeCollaborators.find(collab =>
+    (collab.userId && String(collab.userId) === String(currentUserId)) ||
+    (collab.id && String(collab.id) === String(currentUserId)) ||
+    (currentUser?.email && collab.email === currentUser.email)
+  );
+  const hasEditPermission = currentUserCollaborator?.role === 'edit' || currentUserCollaborator?.role === 'admin' || currentUserCollaborator?.role === 'contributor';
+
+  return {
+    isPostAuthor,
+    isMemoryOwner,
+    // Add descriptions: memory owner OR collaborator with edit/admin/contributor role
+    canAddDescription: isMemoryOwner || hasEditPermission,
+    canEdit: isPostAuthor || isMemoryOwner, // Post author OR memory owner can edit
+    canDelete: isPostAuthor || isMemoryOwner, // Delete own posts OR memory owner can delete any
+  };
+}
+
 interface PostCardProps {
   post: MockPost;
   variant?: 'card' | 'thumbnail';
@@ -103,6 +156,7 @@ interface PostCardProps {
   memoryTitle?: string;
   memoryThumbnail?: string;
   memoryCreatedDate?: string;
+  memoryDateLabel?: string; // "Choose a Moment": the campaign's dates (Chris, 19 Nov 2026)
   memoryImages?: MemoryImage[];
   onRefresh?: () => void; // Callback to refresh memory data after description updates
   memoryPublished?: number; // Memory published status: 1 = public, 2 = view only, 3 = private
@@ -113,6 +167,10 @@ interface PostCardProps {
   onInsufficientCredits?: (availableCredits: number) => void; // Callback when credits are insufficient
   onMoveUp?: () => void;
   onMoveDown?: () => void;
+  carSpec?: string; // Car spec line ("STK# … / … km / … engine"), shown under the location for car cards
+  cardButton?: React.ReactNode; // A product's "View on website" button, inside the card under its details (Chris, 8 Nov 2026)
+  /** Bump this number to open this card's caption editor from outside (the campaign page's timeline sidebar "Edit text"). */
+  editCaptionRequest?: number;
   docusignDocument?: {
     envelope_id: string;
     document_name: string;
@@ -121,7 +179,7 @@ interface PostCardProps {
   };
 }
 
-export default function PostCard({ post, variant = 'thumbnail', onContentUpdate, onImageClick, memoryOwnerId, onPostDelete, onUpdateItem, activeCollaborators = [], subImageCount = 0, subImages = [], memoryTitle, memoryThumbnail, memoryCreatedDate, memoryImages = [], onRefresh, memoryPublished, memoryId, memorySlug, searchHighlight, storyTags = [], onInsufficientCredits, docusignDocument, onMoveUp, onMoveDown }: PostCardProps) {
+export default function PostCard({ post, variant = 'thumbnail', onContentUpdate, onImageClick, memoryOwnerId, onPostDelete, onUpdateItem, activeCollaborators = [], subImageCount = 0, subImages = [], memoryTitle, memoryThumbnail, memoryCreatedDate, memoryDateLabel, memoryImages = [], onRefresh, memoryPublished, memoryId, memorySlug, searchHighlight, storyTags = [], onInsufficientCredits, docusignDocument, onMoveUp, onMoveDown, carSpec, editCaptionRequest, cardButton }: PostCardProps) {
   // Debug log to check title in PostCard
   console.log(`📝 PostCard received post ${post.id}: title="${post.title}", name="${post.name}"`);
 
@@ -333,6 +391,15 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
   const currentImageTitle = currentImageData?.title || post.title;
   const currentImageLocation = currentImageData?.location || post.location;
   const currentImageDate = currentImageData?.dateTaken || currentImageData?.date || post.date;
+  // Car detail views (memoryId marker `cars_detail:<id>`) synthesize post dates only to
+  // keep photo sort order — they aren't real capture dates, so hide the date on car cards.
+  // Website Catalogue product pages (`catalog_item:<id>`) and Shopify product pages (`shopify_product:<id>`) are built the same way.
+  // A Products page product (`product:<id>`, Chris 17 Nov 2026) is the same page again.
+  const isCatalogPost = typeof memoryId === 'string' && (memoryId.startsWith('catalog_item:') || memoryId.startsWith('shopify_product:') || memoryId.startsWith('product:'));
+  const isCarPost = (typeof memoryId === 'string' && memoryId.startsWith('cars_detail:')) || isCatalogPost;
+  // A moment made from a product (type_id catalog_…, Chris 21 Nov 2026, P3): its price shows as the product page's badge
+  // and its caption without the "Price: …" line, as on the published page. Editing the caption still edits it whole.
+  const productMoment = isProductPost(post as any);
 
   const newDescriptionTextareaRef = useRef<HTMLTextAreaElement>(null);
   
@@ -343,41 +410,18 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
     content: post.content || ""
   });
 
-  // Get current logged-in user to check post ownership
-  const currentUser = userUtils.getStoredUser();
-
-  // Use external_user_id as the actual user ID (id field is admin_id)
-  const currentUserId = currentUser?.external_user_id || currentUser?.id;
-
-  // Check if current user is the post author
-  const isPostAuthor = currentUser ? (
-    (post.author.id && currentUserId && String(currentUserId) === String(post.author.id)) ||
-    (post.author.email && currentUser.email && post.author.email === currentUser.email) ||
-    (post.author.name && currentUser.name && post.author.name === currentUser.name)
-  ) : false;
-
-  // Check if current user is the memory owner
-  const isMemoryOwner = currentUser && memoryOwnerId && String(currentUserId) === String(memoryOwnerId);
-
-  // Check if current user is a collaborator with edit/admin permissions
-  const currentUserCollaborator = activeCollaborators.find(collab =>
-    (collab.userId && String(collab.userId) === String(currentUserId)) ||
-    (collab.id && String(collab.id) === String(currentUserId)) ||
-    (currentUser?.email && collab.email === currentUser.email)
-  );
-  const hasEditPermission = currentUserCollaborator?.role === 'edit' || currentUserCollaborator?.role === 'admin' || currentUserCollaborator?.role === 'contributor';
-
-  // Check if user can add descriptions (memory owner OR collaborator with edit/admin/contributor role)
-  const canAddDescription = isMemoryOwner || hasEditPermission;
+  // Who may edit/delete this post — shared with the campaign page's timeline
+  // sidebar via getPostPermissions() so both menus offer the same actions.
+  const { isPostAuthor, canAddDescription, canEdit, canDelete } = getPostPermissions(post, memoryOwnerId, activeCollaborators);
 
   // Menu visibility logic:
   // - Memory owner sees menu on ALL posts (can edit and delete any post)
   // - Post author sees menu on their own posts (can edit and delete)
   // - Other users see menu on posts by others (to claim the moment)
   // Result: Menu shows on ALL posts for everyone
-  const shouldShowMenu = true; // Always show menu - different options based on permissions
-  const canEdit = isPostAuthor || isMemoryOwner; // Post author OR memory owner can edit
-  const canDelete = isPostAuthor || isMemoryOwner; // Delete own posts OR memory owner can delete any
+  // Except on car-detail and catalogue-product photos: they aren't memory images (their post ids
+  // are prefixed, e.g. `car_image_5`), so there's nothing to edit, delete or claim.
+  const shouldShowMenu = !isCarPost; // Always show menu - different options based on permissions
 
   // Check if post is already claimed - handle multiple data types
   const isAlreadyClaimed = (
@@ -986,6 +1030,25 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
     setIsTimelineMenuOpen(false);
   };
 
+  // "Edit text" from the campaign page's timeline sidebar: open the same caption
+  // editor this card's own menu opens (Edit Caption), or the Add description
+  // editor when there is no caption yet. Only a request made while this card is
+  // mounted counts — a card remounted after a data refresh must not reopen it.
+  const handledEditCaptionRequest = useRef(editCaptionRequest);
+  useEffect(() => {
+    if (!editCaptionRequest || editCaptionRequest === handledEditCaptionRequest.current) return;
+    handledEditCaptionRequest.current = editCaptionRequest;
+    if (currentContent && canEdit) {
+      handleEditDescription();
+    } else if (!currentContent && canAddDescription) {
+      setIsAddingDescription(true);
+    } else {
+      toast.error("You don't have permission to edit this caption");
+    }
+    // Only react to a new request, not to content/permission changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editCaptionRequest]);
+
   const handleSaveEditedDescription = async () => {
     if (editedDescription.trim()) {
       setIsEditingDescriptionLoading(true);
@@ -1197,7 +1260,16 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
             }
           }}
         >
-          {cropData && cropData.imageWidth && cropData.imageHeight ? (
+          {VIDEO_FILE.test(currentImageData?.src || post.image || '') ? (
+            // A video file as the moment's media (a product's video, Chris 21 Nov 2026 P11): its first frame and a play
+            // mark, as campaign cards draw a video cover (MemoryCard VideoThumbnail); a click opens it as before.
+            <div className="relative w-full h-full" data-testid="post-card-video">
+              <VideoThumbnail poster src={currentImageData?.src || post.image || ''} className="w-full h-full object-cover" />
+              <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
+                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm"><Play className="ml-0.5 h-5 w-5 text-white" /></span>
+              </span>
+            </div>
+          ) : cropData && cropData.imageWidth && cropData.imageHeight ? (
             // Precise crop display - show only the cropped area
             <div
               className="w-full h-full overflow-hidden"
@@ -1318,8 +1390,9 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
             </>
           )}
 
-          {/* Sub-image count badge (bottom right) */}
-          {subImageCount > 0 && (
+          {/* Sub-image count badge (bottom right). Hidden (Chris 20 Nov 2026 — the clock icon read as "views"; views come
+              later on the campaign level). The "1 / 3" counter above already shows the photo count. */}
+          {SHOW_SUB_IMAGE_COUNT_BADGE && subImageCount > 0 && (
             <div className="absolute bottom-2 right-2 bg-black/70 text-white text-xs font-medium px-2 py-1 rounded-full flex items-center gap-1.5">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" fill="none"/>
@@ -1353,28 +1426,40 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
         </div>
       )}
 
+      {/* A product moment with no photo (Chris 21 Nov 2026, P7): the campaign's brand, as on the published page. */}
+      {!post.image && productMoment && (
+        <div
+          data-testid="post-card-brand"
+          className="relative aspect-[4/3] overflow-hidden cursor-pointer"
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); onImageClick?.(post.author.avatar || '', 'Post content', post.title, `${post.author.name} • ${post.date}`, post.id); }}
+        >
+          <BrandCover user={{ name: post.author.name, avatar: post.author.avatar || undefined, profile_color: (post.author as any).profile_color || undefined }} scrim={false} />
+        </div>
+      )}
+
       {/* Content Section */}
       <div className={`${
         variant === 'card'
           ? 'space-y-3 p-[22px] lg:p-6' // Timeline view: 22px on mobile (matches SVG), lg:p-6
           : 'space-y-2 p-4' // Thumbnail view: Original padding
       }`}>
-        {/* User Info */}
-        <div className="flex items-center gap-3">
+        {/* User Info — on desktop the counts wrap under the author when the card is narrow (the campaign page's right
+            column is 300–381px below 1536px), so the name keeps a few characters (Chris 9 Nov, review R2). Phone: as before. */}
+        <div className="flex items-center gap-3 lg:flex-wrap lg:gap-y-2">
           <Avatar className="h-[30px] w-[30px]">
             <AvatarImage src={post.author.avatar} className="object-cover" />
             <AvatarFallback className="bg-gradient-to-br from-[#6C60FF] to-purple-600 text-white text-sm">
               {post.author.name.split(' ').map((n: string) => n[0]).join('')}
             </AvatarFallback>
           </Avatar>
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0 lg:min-w-[4.5rem]">
             <p className={`font-medium truncate ${variant === 'card' ? 'text-[#364153] text-lg md:text-base' : 'text-sm text-gray-900'}`}>{post.author.name}</p>
           </div>
           
           {/* Conditional: More button for thumbnail, Interaction icons + menu for card */}
           {variant === 'card' ? (
             // Heart, Comment, Share icons + three-dot menu for Timeline View
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 lg:ml-auto">
               {/* Heart Icon + Like Count */}
               <div
                 className="flex items-center gap-1 text-[15px] md:text-sm text-gray-600 cursor-pointer hover:text-red-500 transition-colors"
@@ -1959,6 +2044,8 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
           // Card view: Location left, Date right (justified)
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[15px] md:text-sm text-[#6A7282]">
+              {/* Catalogue products have no location — no empty pin */}
+              {!isCatalogPost && (
               <div className="flex items-center gap-1.5 min-w-0 flex-1 max-w-[65%]">
                 <MapPin className="h-5 w-5 md:h-4 md:w-4 flex-shrink-0 text-[#6A7282]" />
                 <span
@@ -1969,11 +2056,18 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
                   {currentImageLocation}
                 </span>
               </div>
+              )}
+              {!isCarPost && (
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 <Calendar className="h-5 w-5 md:h-4 md:w-4 flex-shrink-0 text-[#6A7282]" />
                 <span className="whitespace-nowrap">{currentImageDate ? new Date(currentImageDate).toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' }) : currentImageDate}</span>
               </div>
+              )}
             </div>
+            {/* Car spec line, under the location */}
+            {isCarPost && carSpec && (
+              <div className="text-[15px] md:text-sm text-[#6A7282]">{carSpec}</div>
+            )}
             {/* Title - shown below location if exists and is different from name */}
             {currentImageTitle && currentImageTitle.trim() !== '' && currentImageTitle !== post.name && currentImageTitle !== currentImageData?.name && (
               <p
@@ -1992,7 +2086,7 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
           </div>
         ) : (
           // Thumbnail view: All on separate lines
-          <div className="space-y-1 text-[13px] md:text-xs text-gray-500">
+          <div className="space-y-1 text-[14px] md:text-xs text-gray-500">
             {/* Title (if exists) */}
             {post.title && (
               <div className="flex items-center gap-1">
@@ -2004,12 +2098,15 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
             )}
 
             {/* Date */}
+            {!isCarPost && (
             <div className="flex items-center gap-1">
               <Calendar className="h-3.5 w-3.5 md:h-3 md:w-3 flex-shrink-0" />
               <span>{currentImageDate ? new Date(currentImageDate).toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' }) : currentImageDate}</span>
             </div>
+            )}
 
-            {/* Location */}
+            {/* Location (catalogue products have none) */}
+            {!isCatalogPost && (
             <div className="flex items-center gap-1">
               <MapPin className="h-3.5 w-3.5 md:h-3 md:w-3 flex-shrink-0" />
               <span
@@ -2020,6 +2117,12 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
                 {currentImageLocation}
               </span>
             </div>
+            )}
+
+            {/* Car spec line, under the location */}
+            {isCarPost && carSpec && (
+              <div className="truncate" title={carSpec}>{carSpec}</div>
+            )}
 
             {/* Comments */}
             <div
@@ -2048,7 +2151,19 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
         {/* Content/Description */}
         {!isAddingDescription && !isEditingDescription ? (
           <div className={`${variant === 'card' ? 'text-[#101828] text-[17px] md:text-base' : 'text-gray-700 text-sm'}`}>
-            {currentContent ? (
+            {currentContent && productMoment ? (() => {
+              const split = splitProductCaption(currentContent, currentImageTitle || post.title);
+              return (
+                <>
+                  {split.price ? <div className={split.caption && !isCaptionHidden ? 'mb-2' : ''}><ProductPriceBadge price={split.price} /></div> : null}
+                  {split.caption && !isCaptionHidden ? (
+                    <p className="whitespace-pre-line" data-testid="post-card-product-caption">
+                      {searchHighlight ? highlightText(split.caption, searchHighlight) : renderDescriptionWithMentions(split.caption)}
+                    </p>
+                  ) : null}
+                </>
+              );
+            })() : currentContent ? (
               !isCaptionHidden && (
                 <p>
                   {searchHighlight
@@ -2059,7 +2174,8 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
               )
             ) : canAddDescription ? (
               // Show "Add description" and "AI suggest" buttons when content is empty and user has edit permission (memory owner or collaborator with edit/admin role)
-              <div className="flex items-center gap-4">
+              // They wrap onto two lines rather than run off a narrow card (review R2).
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -2298,7 +2414,7 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
           </div>
         ) : null}
 
-
+        {cardButton}
 
 
       </div>
@@ -2379,6 +2495,7 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
               memoryTitle={memoryTitle}
               memoryThumbnail={memoryThumbnail}
               memoryCreatedDate={memoryCreatedDate}
+              memoryDateLabel={memoryDateLabel}
               memoryImages={memoryImages}
               storyTags={storyTags}
             />

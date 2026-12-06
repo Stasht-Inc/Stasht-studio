@@ -1,10 +1,16 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { clearNewsletterBackups } from '../utils/newsletterBackups';
+import { claimAccountConveniences } from '../utils/accountState';
 import { authAPI, tokenUtils, userUtils, dashboardAPI } from '../utils/authUtils';
 import { initializeAccountCreation } from '../utils/passwordSecurityStorage';
 import SessionValidator from '../utils/sessionValidator';
 import { resetMediaCache } from '../services/mediaAPI';
 import { crossTabAuth } from '../utils/crossTabAuth';
 import StashtLogo from '../components/StashtLogo';
+import { webPushLogin, webPushLogout } from '../utils/webPush';
+import { toast } from 'sonner';
+import { isDifferentAccount, markTabStale, rememberSwitchNotice, STALE_TAB_MESSAGE } from '../utils/accountSwitch';
+import { friendlyCodeMessage } from '../utils/verificationCodeWording';
 
 // Module-level guard: survives React StrictMode's double-invoke (and any remount)
 // in the same page load, so a single-use SSO code is exchanged exactly once.
@@ -116,6 +122,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
             // 60-second logout-protection window (same as login).
             localStorage.setItem('last_successful_login_timestamp', String(Date.now()));
 
+            claimAccountConveniences(localStorage, res.user);
             setUser(res.user as User);
             dashboardAPI.autoMarkImagesSeen().catch(() => {});
             setIsLoading(false);
@@ -182,6 +189,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
           try {
             const parsedUser = JSON.parse(storedUser);
             console.log('✅ User authenticated from localStorage:', parsedUser.email || parsedUser.phone_number);
+            // Before anything renders for this account: another account's conveniences go (utils/accountState).
+            claimAccountConveniences(localStorage, parsedUser);
             setUser(parsedUser);
             dashboardAPI.autoMarkImagesSeen().catch(() => {});
           } catch (parseError) {
@@ -231,6 +240,20 @@ export function AuthProvider({ children }: AuthProviderProps) {
             performCrossTabLogout();
           }
         }
+      }
+
+      // Another tab switched business (Profile menu) or account: this tab still shows the old one while every
+      // request now carries the new token, so reload it into the account that is really signed in.
+      if (e.key === 'stasht_user' && isDifferentAccount(e.oldValue, e.newValue)) {
+        // Block saving first: the reload can be held up by a "Leave site?" prompt the person cancels.
+        markTabStale();
+        rememberSwitchNotice(e.newValue);
+        toast.error(STALE_TAB_MESSAGE, {
+          duration: Infinity,
+          action: { label: 'Reload', onClick: () => window.location.reload() },
+        });
+        window.location.reload();
+        return;
       }
 
       // Handle direct token/user changes for immediate logout
@@ -285,6 +308,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         localStorage.setItem('stasht_user', JSON.stringify(oauthUser));
         localStorage.setItem('stasht_token', oauthToken);
 
+        claimAccountConveniences(localStorage, oauthUser);
         setUser(oauthUser);
 
         console.log('✅ OAuth Token saved:', oauthToken.substring(0, 20) + '...');
@@ -301,7 +325,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       // Check if account needs activation - DON'T throw, just check requiresActivation flag
       if (response.requiresActivation === true) {
         console.log('🎯 AuthContext: Account needs activation - throwing error for LoginPage to catch');
-        const errorMessage = response.message || response.error || 'Please activate your account before logging in. Check your email or phone for the activation link/OTP.';
+        const errorMessage = friendlyCodeMessage(response.message || response.error) || 'Please activate your account before logging in. Check your email or phone for the activation link or verification code.';
         throw new Error(errorMessage);
       }
 
@@ -323,6 +347,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         localStorage.setItem('stasht_user', JSON.stringify(response.user));
         localStorage.setItem('stasht_token', response.token);
 
+        claimAccountConveniences(localStorage, response.user);
         setUser(response.user);
         dashboardAPI.autoMarkImagesSeen().catch(() => {});
 
@@ -388,6 +413,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
           localStorage.setItem('stasht_user', JSON.stringify(response.user));
           localStorage.setItem('stasht_token', response.token);
 
+          claimAccountConveniences(localStorage, response.user);
           setUser(response.user);
 
           return { success: true, collaborators: collaborators };
@@ -423,6 +449,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const logout = async () => {
     console.log('AuthContext: Logging out user');
 
+    // Detach this browser from the user's desktop (web push) alerts.
+    webPushLogout();
+
     // Call the logout API endpoint
     try {
       await authAPI.logout();
@@ -432,6 +461,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     // Clear authentication data
     userUtils.clearAuthData();
+    // The person chose to log out: newsletter drafts kept in this browser go too. (Not on a token expiry or a 401,
+    // which also clear the auth data: that is exactly when the kept copy is needed after logging back in.)
+    clearNewsletterBackups();
     resetMediaCache();
 
     // Force a hard page reload BEFORE setting user to null
@@ -460,6 +492,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
   };
 
   const isAuthenticated = !!user;
+
+  // Desktop (web) push: sign this browser in to OneSignal as the user, under the
+  // same external id the mobile app uses, so lead alerts reach it. No-op where web
+  // push isn't set up (localhost without a dev app, unsupported browsers).
+  const pushUserId = (user as any)?.external_user_id;
+  useEffect(() => {
+    if (pushUserId) webPushLogin(pushUserId);
+  }, [pushUserId]);
   
   // Debug logging for authentication state changes
   useEffect(() => {

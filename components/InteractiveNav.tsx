@@ -1,14 +1,22 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { takeOpenAlvinFromUrl } from "./alvin/useAlvinEnabled"; // ?alvin=1, the app's "Ask Alvin"
 import svgPaths from "../imports/svg-nf2tpvishn";
 import imgFemaleAvatar from "figma:asset/4028506cbe6fbc605e7fd310ec471c44bcf1a98a.png";
 import { imgFemaleAvatar1 } from "../imports/svg-bahio";
 import ProfileDdwn, { ProfileDropdownMenu } from "../imports/ProfileDdwn";
 import EnhancedSearch from "./EnhancedSearch";
 import { NotificationDropdown } from "./NotificationDropdown";
-import { Upload } from "lucide-react";
+import AlvinButton from "./alvin/AlvinButton";
+import AlvinPanel from "./alvin/AlvinPanel";
+import type { AlvinSuggestion } from "./alvin/askAlvinSuggestions";
+import { ALVIN_LEAVE_LAYERS_EVENT, setAlvinPanelOpen, useAlvinStatus, type AlvinContext, type AlvinOpenDetail } from "./alvin/useAlvinEnabled";
+import AlvinIntroPopover, { introSeen, markSeen, visibleAlvinButton } from "./alvin/AlvinIntroPopover";
+import { ACCOUNT_STATE_CLEARED_EVENT, newAccountFlagged } from "../utils/accountState";
+import { RefreshCw } from "lucide-react";
 import { useProperty } from "../contexts/PropertyContext";
+import { onRefreshCancelled, refreshToLatest } from "./AppUpdatePrompt";
 
 function Layer1() {
   return (
@@ -72,7 +80,7 @@ function Layer1() {
 
 function Stasht() {
   return (
-    <div className="h-20 relative shrink-0 cursor-pointer hover:opacity-80 transition-opacity flex items-end px-4" data-name="Stasht">
+    <div className="h-20 relative shrink-0 cursor-pointer hover:opacity-80 transition-opacity flex items-end pl-3 pr-1 min-[400px]:px-4" data-name="Stasht">
       <div className="h-20 relative w-32 md:w-40">
         <Layer1 />
       </div>
@@ -80,48 +88,6 @@ function Stasht() {
         Studio 1.5
       </div>
     </div>
-  );
-}
-
-function UploadMediaButton({ onClick }: { onClick?: (files: File[]) => void }) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const handleClick = () => {
-    console.log('🎯 Upload Media button clicked');
-    // Trigger the file input
-    if (fileInputRef.current) {
-      fileInputRef.current.click();
-    }
-  };
-
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    console.log('🎯 Files selected:', files.length);
-
-    if (files.length > 0 && onClick) {
-      // Pass the files to the handler
-      onClick(files);
-    }
-  };
-
-  return (
-    <>
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        accept="image/*,video/*"
-        onChange={handleFileSelect}
-        style={{ display: 'none' }}
-      />
-      <button
-        onClick={handleClick}
-        className="flex items-center gap-2 px-4 py-2 border border-[#6C60FF] text-[#6C60FF] rounded-lg hover:bg-[#6C60FF]/10 transition-all duration-200"
-      >
-        <Upload className="w-4 h-4" />
-        <span className="font-medium text-sm">Upload Media</span>
-      </button>
-    </>
   );
 }
 
@@ -177,10 +143,39 @@ function Badge({ count, onClick }: { count: number; onClick: () => void }) {
       data-name="Badge"
       onClick={onClick}
     >
-      <div className="relative shrink-0 text-white text-[10px] font-semibold text-center text-nowrap">
+      <div className="relative shrink-0 text-white text-[12px] font-semibold text-center text-nowrap">
         <p className="block leading-[14px] whitespace-pre">{count}</p>
       </div>
     </div>
+  );
+}
+
+// Lets users on the PWA/installed app (where a hard refresh isn't available)
+// force-update to the latest deployed build, instead of only picking it up
+// whenever the service worker happens to check in the background.
+function RefreshAppButton() {
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // A reload cancelled by a page's "unsaved changes" prompt (Stay) leaves this page running: stop the spinner.
+  useEffect(() => onRefreshCancelled(() => setIsRefreshing(false)), []);
+
+  // Waits for a newer service worker (if any) to take over before the one reload, so one click is enough.
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    await refreshToLatest();
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleRefresh}
+      disabled={isRefreshing}
+      title="Refresh to get the latest version"
+      aria-label="Refresh to get the latest version"
+      className="flex items-center justify-center size-6 min-[576px]:size-8 md:size-6 text-gray-700 hover:opacity-70 transition-opacity disabled:opacity-40"
+    >
+      <RefreshCw className={`size-4 min-[576px]:size-5 md:size-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+    </button>
   );
 }
 
@@ -205,11 +200,12 @@ function Frame223({ notificationCount, onNotificationClick }: {
   );
 }
 
-function NotifBttn({ notificationCount, onNotificationClick, onMemorySelect, onOpenConversation }: {
+function NotifBttn({ notificationCount, onNotificationClick, onMemorySelect, onOpenConversation, onOpenLead }: {
   notificationCount: number;
   onNotificationClick: () => void;
   onMemorySelect?: (memoryId: string, options?: any) => void;
   onOpenConversation?: (leadId: number) => void;
+  onOpenLead?: (leadId: number, hint?: string | null) => void;
 }) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [dynamicNotificationCount, setDynamicNotificationCount] = useState(notificationCount);
@@ -263,6 +259,7 @@ function NotifBttn({ notificationCount, onNotificationClick, onMemorySelect, onO
         onNotificationCountChange={handleNotificationCountChange}
         onMemorySelect={onMemorySelect}
         onOpenConversation={onOpenConversation}
+        onOpenLead={onOpenLead}
         onMarkAllAsReadRef={(fn) => { markAllAsReadRef.current = fn; }}
       />
     </div>
@@ -395,27 +392,111 @@ export default function InteractiveNav({
   onNotificationsClear,
   onMemorySelect,
   onOpenConversation,
+  onOpenLead,
   onShowProfileSettings,
   onShowBillingPayment,
   user,
   onOpenMobileSidebar,
   hideMemoryDetailsIcons = false,
-  onUploadMedia,
-  isPropertyOwner = true
+  currentPage
 }: {
   notificationCount?: number;
   onNotificationsClear?: () => void;
   onMemorySelect?: (memoryId: string, options?: any) => void;
   onOpenConversation?: (leadId: number) => void;
+  onOpenLead?: (leadId: number, hint?: string | null) => void;
   onShowProfileSettings?: () => void;
   onShowBillingPayment?: () => void;
   user?: any;
   onOpenMobileSidebar?: () => void;
   hideMemoryDetailsIcons?: boolean;
-  onUploadMedia?: (files: File[]) => void;
-  isPropertyOwner?: boolean;
+  currentPage?: string;
 }) {
   const [searchQuery, setSearchQuery] = useState("");
+  const [alvinOpen, setAlvinOpen] = useState(false);
+  // Opened from a full-window layer (newsletter composer, Create Campaign): the panel shows above that layer.
+  const [alvinOverLayer, setAlvinOverLayer] = useState(false);
+  const alvinStatus = useAlvinStatus();
+  const alvinEnabled = alvinStatus.enabled;
+  // Layers under Alvin read this (focus trap, Escape).
+  useEffect(() => {
+    setAlvinPanelOpen(alvinEnabled && alvinOpen);
+    if (!alvinOpen) { setAlvinOverLayer(false); setAlvinSuggestions(null); }
+  }, [alvinEnabled, alvinOpen]);
+  useEffect(() => () => setAlvinPanelOpen(false), []);
+  // A question to ask as Alvin opens (e.g. from the Get Started checklist).
+  const [alvinAsk, setAlvinAsk] = useState<string | null>(null);
+  // Chips for the screen an "Ask Alvin" button was pressed on (nothing is asked until one is tapped).
+  const [alvinSuggestions, setAlvinSuggestions] = useState<AlvinSuggestion[] | null>(null);
+  // The campaign / newsletter / product Alvin was opened on (Alvin v2 page context); the panel can clear it.
+  const [alvinContext, setAlvinContext] = useState<AlvinContext | null>(null);
+  // Another Studio page: what Alvin was working on belongs to the page it was opened from.
+  useEffect(() => {
+    setAlvinContext(null);
+  }, [currentPage]);
+  const [introDone, setIntroDone] = useState(false);
+  // Not before a new account has chosen its plan (Chris, 5 Nov 2026: "Meet Alvin" showed on top of the plan picker):
+  // is_new_user is set until the plan picker is done (App).
+  const [awaitingPlan, setAwaitingPlan] = useState(() => {
+    return newAccountFlagged();
+  });
+  useEffect(() => {
+    const done = () => setAwaitingPlan(false);
+    window.addEventListener('is_new_user_removed', done);
+    window.addEventListener(ACCOUNT_STATE_CLEARED_EVENT, done);
+    return () => {
+      window.removeEventListener('is_new_user_removed', done);
+      window.removeEventListener(ACCOUNT_STATE_CLEARED_EVENT, done);
+    };
+  }, []);
+  const showIntro = alvinEnabled && !alvinStatus.hasUsed && !introDone && !alvinOpen && !awaitingPlan && !introSeen(user);
+  // Opening Alvin any way counts as having seen the explainer.
+  useEffect(() => {
+    if (alvinOpen && !introDone) {
+      markSeen(user);
+      setIntroDone(true);
+    }
+  }, [alvinOpen, introDone, user]);
+
+  // Opened with ?alvin=1 (the app's "Ask Alvin"): open Alvin once its status is known. Ignored when Alvin
+  // is off for the account or for partial admins (their status is always off); the parameter goes either way.
+  useEffect(() => {
+    if (alvinStatus.ready && takeOpenAlvinFromUrl() && alvinEnabled) setAlvinOpen(true);
+  }, [alvinStatus.ready, alvinEnabled]);
+
+  // The account menu's "Alvin AI" item, the Media panel's Alvin AI button, "Ask Alvin to …" links: open the panel,
+  // optionally asking something and pointed at a campaign / newsletter / product (a new context replaces the old one).
+  useEffect(() => {
+    const open = (e: Event) => {
+      const detail = (e as CustomEvent<AlvinOpenDetail | undefined>).detail;
+      // Opened without an item (Get Started, "Ask Alvin to …", the account menu): an old one doesn't carry over.
+      setAlvinContext(detail?.context ?? null);
+      if (detail?.ask) setAlvinAsk(detail.ask);
+      setAlvinSuggestions(detail?.suggestions?.length ? detail.suggestions : null);
+      setAlvinOverLayer(Boolean(detail?.overLayer));
+      setAlvinOpen(true);
+    };
+    // Alvin showed another page: the layer it was opened over has closed, so it goes back to its usual level.
+    const leftLayers = () => setAlvinOverLayer(false);
+    // The item's page went away or switched to another item (MemoryDetailsPage): drop the context if it was that item.
+    const clear = (e: Event) => {
+      const gone = (e as CustomEvent<{ type: string; id: number | string } | undefined>).detail;
+      setAlvinContext((cur) => (cur && gone && cur.type === gone.type && String(cur.id) === String(gone.id) ? null : cur));
+    };
+    window.addEventListener('alvin-open', open);
+    window.addEventListener('alvin-context-clear', clear);
+    window.addEventListener(ALVIN_LEAVE_LAYERS_EVENT, leftLayers);
+    return () => {
+      window.removeEventListener('alvin-open', open);
+      window.removeEventListener('alvin-context-clear', clear);
+      window.removeEventListener(ALVIN_LEAVE_LAYERS_EVENT, leftLayers);
+    };
+  }, []);
+  // The header's Alvin button opens Alvin on no particular item: a context from an earlier page doesn't carry over.
+  const toggleAlvinFromHeader = () => {
+    if (!alvinOpen) { setAlvinContext(null); setAlvinSuggestions(null); }
+    setAlvinOpen(!alvinOpen);
+  };
   const [showMobileSearch, setShowMobileSearch] = useState(false);
   const { viewType, currentProperty, switchToPersonal } = useProperty();
 
@@ -486,14 +567,15 @@ export default function InteractiveNav({
         />
       </div>
 
-      {/* Right side icons */}
-      <div className="flex items-center gap-8 min-[576px]:gap-9 md:gap-0">
-        {/* Upload Media Button - before notifications - Only show for property owners */}
-        {onUploadMedia && isPropertyOwner && (
-          <div className="hidden md:block mr-4">
-            <UploadMediaButton onClick={onUploadMedia} />
-          </div>
-        )}
+      {/* Right side icons. Phones (Chris, ClickUp wdy2xh2a35): Search · Notifications · Alvin · avatar, no
+          Refresh. The phone row is spaced by this gap alone, small enough to fit 360px: a top bar wider than
+          the viewport made iOS Safari zoom/pan the page and float the fixed bottom nav (S4). */}
+      <div className="flex items-center gap-1.5 min-[400px]:gap-3 min-[576px]:gap-6 md:gap-0">
+        {/* Refresh — tablet and desktop, including the installed PWA, where there's no hard-refresh
+            keyboard shortcut. Not on phones: Chris asked for it to go from the phone top bar. */}
+        <div className="hidden md:block md:mr-6">
+          <RefreshAppButton />
+        </div>
         {/* Mobile Sidebar Icon - visible only on mobile, disabled on memory details page */}
         {onOpenMobileSidebar && (
           <div className="md:hidden">
@@ -515,10 +597,21 @@ export default function InteractiveNav({
           <SearchIcon onClick={handleMobileSearchClick} />
         </div>
 
+        {/* Alvin AI help centre (ClickUp wdy2xh1r0r) - before notifications, as in Chris's design. Tablet and up. */}
+        {alvinEnabled && <div className="hidden md:block md:mr-2.5">
+          <AlvinButton open={alvinOpen} onClick={toggleAlvinFromHeader} />
+        </div>}
+
         {/* Notification Button - modified for mobile */}
         <div className="md:border-l md:border-gray-100">
-          <NotifBttn notificationCount={notificationCount} onNotificationClick={handleNotificationClick} onMemorySelect={onMemorySelect} onOpenConversation={onOpenConversation} />
+          <NotifBttn notificationCount={notificationCount} onNotificationClick={handleNotificationClick} onMemorySelect={onMemorySelect} onOpenConversation={onOpenConversation} onOpenLead={onOpenLead} />
         </div>
+
+        {/* Phones: Alvin AI just left of the avatar (Chris, ClickUp wdy2xh2a35). Same on/off and partial-admin
+            rules as the desktop button. */}
+        {alvinEnabled && <div className="md:hidden">
+          <AlvinButton compact open={alvinOpen} onClick={toggleAlvinFromHeader} />
+        </div>}
 
         {/* Profile Section - desktop version */}
         <div className={`hidden md:block ${hideMemoryDetailsIcons ? 'ml-8' : ''}`}>
@@ -526,10 +619,40 @@ export default function InteractiveNav({
         </div>
 
         {/* Mobile Profile Avatar - visible only on mobile */}
-        <div className={`md:hidden pr-2 min-[576px]:pr-4 ${hideMemoryDetailsIcons ? 'ml-3 min-[576px]:ml-6' : 'ml-4'}`}>
+        <div className="md:hidden pr-3 min-[400px]:pr-4">
           <MobileProfileAvatar user={user} onShowProfileSettings={onShowProfileSettings} onShowBillingPayment={onShowBillingPayment} viewType={viewType} currentProperty={currentProperty} switchToPersonal={switchToPersonal} />
         </div>
       </div>
+
+      {showIntro && (
+        <AlvinIntroPopover
+          user={user}
+          onTry={() => {
+            setIntroDone(true);
+            setAlvinOpen(true);
+          }}
+          onDone={() => setIntroDone(true)}
+        />
+      )}
+
+      {alvinEnabled && <AlvinPanel
+        open={alvinOpen}
+        overLayer={alvinOverLayer}
+        viewSuggestions={alvinSuggestions}
+        onViewSuggestionsUsed={() => setAlvinSuggestions(null)}
+        ask={alvinAsk}
+        onAsked={() => setAlvinAsk(null)}
+        context={alvinContext}
+        onContextChange={setAlvinContext}
+        setup={alvinStatus.setup}
+        onClose={() => {
+          setAlvinOpen(false);
+          // Hand keyboard focus back to the button that opened Alvin (the desktop or the phone one).
+          visibleAlvinButton()?.focus();
+        }}
+        currentPage={currentPage}
+        user={user}
+      />}
 
       {/* Mobile Search Overlay */}
       {showMobileSearch && (

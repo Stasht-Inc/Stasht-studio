@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Users, AlertCircle, Send, Paperclip, Smile, Sparkles, Lightbulb, RefreshCw, MessageSquare, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, FileText } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
-import { LeadGroup, LeadMessageAttachment, leadsAPI } from '../services/leadsAPI';
+import { LeadGroup, LeadGroupMember, LeadMessageAttachment, leadsAPI } from '../services/leadsAPI';
+import { groupMemberName, initialsOf } from '../utils/leadNames';
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
+import { useDialogBehavior } from '../hooks/useDialogBehavior';
 import { toast } from 'sonner';
+import { smsSegmentInfo, SMS_MAX_BODY } from '../utils/smsSegments';
 
 // AI Suggest actions (same 7 as the lead drawer / create modal).
 const AI_ACTIONS: { key: string; icon: typeof Heart; title: string; desc: string }[] = [
@@ -44,9 +47,9 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-function getInitials(name: string): string {
-  return name.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2);
-}
+// Null-safe (review, batch 3): a lead with no account can have no user block, or a user block with no name.
+const getInitials = initialsOf;
+const memberName = (m: LeadGroupMember) => groupMemberName({ name: m.user?.name, email: m.user?.email, phone: m.user?.phone_number });
 
 function formatDateTime(s: string): string {
   if (!s) return '';
@@ -101,7 +104,7 @@ function MessageAttachments({ attachments }: { attachments: LeadMessageAttachmen
             </span>
             <span className="min-w-0">
               <span className="block text-xs font-medium text-gray-700 truncate">{att.filename}</span>
-              {att.size ? <span className="block text-[11px] text-gray-400">{formatFileSize(att.size)}</span> : null}
+              {att.size ? <span className="block text-[12px] text-gray-600">{formatFileSize(att.size)}</span> : null}
             </span>
           </a>
         );
@@ -134,6 +137,19 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
   useEffect(() => { setAiCredits(limitData.ai_connects ?? 0); }, [limitData.ai_connects]);
   // Guards against StrictMode's dev double-invoke fetching the same group twice.
   const fetchedIdRef = useRef<number | null>(null);
+  // Idempotency key for the broadcast compose — regenerated only after a
+  // confirmed send, reused on failure/retry so a duplicate request dedupes
+  // server-side (Task B3).
+  const idemKeyRef = useRef<string>(crypto.randomUUID());
+
+  // UsersPage only mounts this drawer while the right-hand panel is open
+  // (see pages/UsersPage.tsx ~:2739), so `open` is always true here — the
+  // hook's open/close transition is this component's own mount/unmount.
+  const { panelRef, dialogProps } = useDialogBehavior({
+    open: true,
+    onClose,
+    labelledBy: 'group-drawer-title',
+  });
 
   const handleAiAction = async (action: string, noCredit = false) => {
     if (!group || generatingAction) return;
@@ -165,6 +181,8 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
       setLastAiAction(null);
       setShowEmojiPicker(false);
       setAttachments([]);
+      // Fresh compose session for this group — new idempotency key.
+      idemKeyRef.current = crypto.randomUUID();
       if (fetchedIdRef.current !== groupId) {
         fetchedIdRef.current = groupId;
         setGroup(null);
@@ -214,6 +232,7 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
   const canSend = !!message.trim() || attachments.length > 0;
 
   const handleSend = async () => {
+    if (isSending) return; // handler-level guard against double-send races
     const body = message.trim();
     if (!group || !canSend) return;
     setIsSending(true);
@@ -222,8 +241,10 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
       const encoded = await Promise.all(
         attachments.map(async (f) => ({ filename: f.name, data: await fileToDataUrl(f) })),
       );
-      const res = await leadsAPI.broadcastToGroup(group.id, body, encoded);
+      const key = idemKeyRef.current;
+      const res = await leadsAPI.broadcastToGroup(group.id, body, encoded, key);
       if (res.success) {
+        idemKeyRef.current = crypto.randomUUID(); // confirmed success → fresh key for the next compose
         const sent = res.data?.summary?.sent ?? 0;
         const skipped = res.data?.summary?.skipped ?? 0;
         toast.success(`Message sent to ${sent} member${sent === 1 ? '' : 's'}${skipped ? `, ${skipped} skipped (no contact)` : ''}.`);
@@ -235,6 +256,7 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
         fetchGroup(group.id, true);
       } else {
         toast.error('Failed to send message.');
+        // failure → key intentionally kept for retry
       }
     } finally {
       setIsSending(false);
@@ -292,7 +314,7 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-white">
+    <div ref={panelRef} {...dialogProps} className="h-full flex flex-col overflow-hidden bg-white">
       {/* Scrollable body */}
       <div className="flex-1 overflow-y-auto">
         {/* Profile header */}
@@ -304,13 +326,14 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
             <div className="flex-1 min-w-0">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-base font-bold text-gray-900 leading-tight truncate">{group?.name ?? 'Group'}</p>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <h2 id="group-drawer-title" className="text-base font-bold text-gray-900 leading-tight truncate">{group?.name ?? 'Group'}</h2>
+                  <p className="text-xs text-gray-600 mt-1">
                     {group ? `${group.member_count} member${group.member_count === 1 ? '' : 's'}` : ' '}
                   </p>
                 </div>
                 <button
                   onClick={onClose}
+                  aria-label="Close"
                   className="p-1 rounded-md hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors shrink-0"
                 >
                   <X className="w-4 h-4" />
@@ -322,12 +345,12 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
                 <div className="flex items-center mt-3">
                   {group.members.slice(0, 6).map((m, i) => (
                     <Avatar key={m.lead_id} className={`h-7 w-7 border-2 border-white ${i > 0 ? '-ml-2' : ''}`}>
-                      <AvatarImage src={m.user.profile_image} alt={m.user.name} />
-                      <AvatarFallback className="bg-[#6C60FF] text-white text-[9px] font-medium">{getInitials(m.user.name)}</AvatarFallback>
+                      <AvatarImage src={m.user?.profile_image ?? undefined} alt={memberName(m)} />
+                      <AvatarFallback className="bg-[#6C60FF] text-white text-[12px] font-medium">{getInitials(memberName(m))}</AvatarFallback>
                     </Avatar>
                   ))}
                   {group.member_count > 6 && (
-                    <span className="-ml-2 h-7 w-7 rounded-full border-2 border-white bg-gray-100 text-gray-600 text-[10px] font-semibold flex items-center justify-center">
+                    <span className="-ml-2 h-7 w-7 rounded-full border-2 border-white bg-gray-100 text-gray-600 text-[12px] font-semibold flex items-center justify-center">
                       +{group.member_count - 6}
                     </span>
                   )}
@@ -341,34 +364,38 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
         {isLoading ? (
           <div className="flex items-center justify-center gap-2 py-12">
             <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-[#6C60FF]" />
-            <span className="text-sm text-gray-500">Loading group...</span>
+            <span className="text-sm text-gray-600">Loading group...</span>
           </div>
         ) : group ? (
           <div>
-            <p className="px-5 pt-4 pb-2 text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Members</p>
+            <p className="px-5 pt-4 pb-2 text-[12px] font-semibold text-gray-600 uppercase tracking-wider">Members</p>
             <div className="divide-y divide-gray-100">
               {group.members.map((m) => (
                 <div key={m.lead_id} className="flex items-center gap-3 px-5 py-3">
                   <Avatar className="h-9 w-9 shrink-0">
-                    <AvatarImage src={m.user.profile_image} alt={m.user.name} />
-                    <AvatarFallback className="bg-[#6C60FF] text-white text-xs font-medium">{getInitials(m.user.name)}</AvatarFallback>
+                    <AvatarImage src={m.user?.profile_image ?? undefined} alt={memberName(m)} />
+                    <AvatarFallback className="bg-[#6C60FF] text-white text-xs font-medium">{getInitials(memberName(m))}</AvatarFallback>
                   </Avatar>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold text-gray-900 truncate">{m.user.name}</div>
-                    <div className="text-xs text-gray-500 truncate">
-                      {m.has_email ? m.user.email : m.has_phone ? m.user.phone_number : <span className="text-red-500">No contact info</span>}
+                    <div className="text-sm font-semibold text-gray-900 truncate">{memberName(m)}</div>
+                    <div className="text-xs text-gray-600 truncate">
+                      {m.has_email ? m.user?.email : m.has_phone ? m.user?.phone_number : <span className="text-red-500">No contact info</span>}
                     </div>
                   </div>
                   {!m.has_email && !m.has_phone && (
-                    <span className="flex items-center gap-1 px-2 h-6 rounded-md bg-red-50 text-red-500 border border-red-200 text-[11px] font-medium shrink-0">
+                    <span className="flex items-center gap-1 px-2 h-6 rounded-md bg-red-50 text-red-500 border border-red-200 text-[12px] font-medium shrink-0">
                       <AlertCircle className="w-3 h-3" /> No contact
                     </span>
                   )}
                   {m.status && (
-                    <span className={`flex items-center justify-center h-6 w-7 rounded-md border shrink-0 ${STATUS_STYLES[m.status]}`}>
-                      {m.status === 'hot' && <img src="/hot-icon.svg" className="w-3 h-3.5" />}
-                      {m.status === 'warm' && <img src="/warm-icon.svg" className="w-2 h-3.5" />}
-                      {m.status === 'cold' && <img src="/cold-icon.svg" className="w-3.5 h-3.5" />}
+                    <span
+                      role="img"
+                      aria-label={`${m.status.charAt(0).toUpperCase()}${m.status.slice(1)} lead`}
+                      className={`flex items-center justify-center h-6 w-7 rounded-md border shrink-0 ${STATUS_STYLES[m.status]}`}
+                    >
+                      {m.status === 'hot' && <img src="/hot-icon.svg" className="w-3 h-3.5" alt="" />}
+                      {m.status === 'warm' && <img src="/warm-icon.svg" className="w-2 h-3.5" alt="" />}
+                      {m.status === 'cold' && <img src="/cold-icon.svg" className="w-3.5 h-3.5" alt="" />}
                     </span>
                   )}
                 </div>
@@ -379,12 +406,12 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
             {group.messages && group.messages.length > 0 && (
               <div className="border-t border-gray-100 mt-2">
                 <div className="flex items-center justify-between px-5 pt-4 pb-2">
-                  <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Broadcasts</p>
+                  <p className="text-[12px] font-semibold text-gray-600 uppercase tracking-wider">Broadcasts</p>
                   <button
                     onClick={handleRefreshBroadcasts}
                     disabled={isRefreshingBroadcasts}
                     title="Refresh broadcasts"
-                    className="flex items-center gap-1.5 h-6 px-2.5 rounded-md border border-gray-200 text-[11px] font-medium text-gray-600 hover:text-[#6C60FF] hover:border-[#6C60FF] disabled:opacity-40 transition-colors"
+                    className="flex items-center gap-1.5 h-6 px-2.5 rounded-md border border-gray-200 text-[12px] font-medium text-gray-600 hover:text-[#6C60FF] hover:border-[#6C60FF] disabled:opacity-40 transition-colors"
                   >
                     <RefreshCw className={`w-3 h-3 ${isRefreshingBroadcasts ? 'animate-spin' : ''}`} />
                     {isRefreshingBroadcasts ? 'Refreshing...' : 'Refresh'}
@@ -404,8 +431,8 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
                         {m.attachments && m.attachments.length > 0 && (
                           <MessageAttachments attachments={m.attachments} />
                         )}
-                        <div className="flex items-center flex-wrap justify-end gap-x-1.5 gap-y-0.5 mt-1 text-[11px] text-gray-400">
-                          <span className="text-gray-500">{m.channels.map(channelLabel).join(', ')}</span>
+                        <div className="flex items-center flex-wrap justify-end gap-x-1.5 gap-y-0.5 mt-1 text-[12px] text-gray-600">
+                          <span className="text-gray-600">{m.channels.map(channelLabel).join(', ')}</span>
                           <span>· {m.recipient_count} recipient{m.recipient_count === 1 ? '' : 's'}</span>
                           <span>· {formatDateTime(m.sent_at)}</span>
                         </div>
@@ -416,7 +443,7 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
             )}
           </div>
         ) : (
-          <p className="text-sm text-gray-400 text-center py-12">Group not found.</p>
+          <p className="text-sm text-gray-600 text-center py-12">Group not found.</p>
         )}
       </div>
 
@@ -430,9 +457,24 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
             onKeyDown={handleKeyDown}
             placeholder={group ? `Send a message to ${group.name}...` : 'Send a message to the group...'}
             rows={3}
+            maxLength={SMS_MAX_BODY}
             disabled={!group}
-            className="w-full text-sm text-gray-700 placeholder:text-gray-400 resize-none border-none outline-none bg-transparent leading-relaxed disabled:opacity-50"
+            className="w-full text-sm text-gray-700 placeholder:text-gray-400 resize-none border-none outline-none bg-transparent leading-relaxed disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#6C60FF] focus-visible:ring-offset-1"
           />
+
+          {/* SMS character counter — broadcasts can go as SMS */}
+          {group && (() => {
+            const info = smsSegmentInfo(message);
+            const isOverLimit = info.chars > SMS_MAX_BODY;
+            const isAmber = info.segments > 3;
+            const textColor = isOverLimit ? 'text-red-500' : isAmber ? 'text-amber-500' : 'text-gray-600';
+            const segmentLabel = info.segments === 1 ? 'SMS segment' : 'SMS segments';
+            return (
+              <p className={`text-xs ${textColor} mt-1.5`}>
+                {info.chars}/{SMS_MAX_BODY} · ~{info.segments} {segmentLabel}
+              </p>
+            );
+          })()}
 
           {/* Attachment chips */}
           {attachments.length > 0 && (
@@ -444,11 +486,12 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
                 >
                   <Paperclip className="w-3 h-3 shrink-0 text-gray-400" />
                   <span className="truncate">{f.name}</span>
-                  <span className="text-gray-400 shrink-0">{Math.ceil(f.size / 1024)} KB</span>
+                  <span className="text-gray-600 shrink-0">{Math.ceil(f.size / 1024)} KB</span>
                   <button
                     onClick={() => removeAttachment(i)}
                     className="text-gray-400 hover:text-gray-600 shrink-0"
                     title="Remove attachment"
+                    aria-label="Remove attachment"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -467,11 +510,14 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
             onChange={handleFilesSelected}
           />
 
-          <div className="flex items-center gap-2 mt-2">
+          {/* Wraps (review, batch 3): in a narrow drawer (about 280 px at 1280 beside App's sidebar) "Send to N" was
+              squeezed onto two lines and pushed past the card's edge; now it drops to its own row, right-aligned. */}
+          <div className="flex flex-wrap items-center gap-2 mt-2">
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={!group}
               title="Attach image or PDF (max 2 MB)"
+              aria-label="Attach file"
               className="p-1.5 text-gray-400 hover:text-gray-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Paperclip className="w-4 h-4" />
@@ -482,6 +528,7 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
                 onClick={() => setShowEmojiPicker((v) => !v)}
                 disabled={!group}
                 title="Insert emoji"
+                aria-label="Insert emoji"
                 className={`p-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${showEmojiPicker ? 'text-[#6C60FF]' : 'text-gray-400 hover:text-gray-600'}`}
               >
                 <Smile className="w-4 h-4" />
@@ -529,10 +576,10 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
                     <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-gray-100">
                       <div className="flex items-center gap-1.5">
                         <Lightbulb className="w-3.5 h-3.5 text-[#6C60FF]" />
-                        <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider">Suggested Actions</p>
+                        <p className="text-[12px] font-semibold text-gray-600 uppercase tracking-wider">Suggested Actions</p>
                       </div>
                       {aiCredits > 0 && (
-                        <span className="flex items-center gap-1 px-2 h-6 rounded-full bg-purple-100 text-[#6C60FF] text-[11px] font-semibold shrink-0">
+                        <span className="flex items-center gap-1 px-2 h-6 rounded-full bg-purple-100 text-[#6C60FF] text-[12px] font-semibold shrink-0">
                           <Sparkles className="w-3 h-3" /> 1 credit
                         </span>
                       )}
@@ -555,7 +602,7 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
                             )}
                             <div className="min-w-0">
                               <p className="text-sm font-semibold text-gray-900">{a.title}</p>
-                              <p className="text-xs text-gray-400">{isGenerating ? 'Generating…' : a.desc}</p>
+                              <p className="text-xs text-gray-600">{isGenerating ? 'Generating…' : a.desc}</p>
                             </div>
                           </button>
                         );
@@ -586,7 +633,7 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
             <button
               onClick={handleSend}
               disabled={!group || !canSend || isSending}
-              className="ml-auto flex items-center gap-2 h-10 px-5 rounded-xl bg-[#6C60FF] hover:bg-[#5A4FE5] text-white text-sm font-medium disabled:opacity-50 transition-colors"
+              className="ml-auto flex shrink-0 items-center gap-2 h-10 px-5 rounded-xl bg-[#6C60FF] hover:bg-[#5A4FE5] text-white text-sm font-medium whitespace-nowrap disabled:opacity-50 transition-colors"
             >
               <Send className="w-4 h-4" />
               {isSending ? 'Sending...' : `Send to ${reachableCount}`}

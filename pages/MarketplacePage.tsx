@@ -1,62 +1,23 @@
-import { useState, useEffect } from 'react';
-import { Check, X, ExternalLink, Info, CheckCircle2, Loader2, Unplug } from 'lucide-react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { X, ExternalLink, Info, CheckCircle2, Loader2, RefreshCw, Unplug } from 'lucide-react';
 import { toast } from 'sonner';
 import { dashboardAPI } from '../utils/authUtils';
-
-interface Widget {
-  id: string;
-  name: string;
-  category: string;
-  description: string;
-  features: string[];
-  bannerLogo?: string;
-  iconImage?: string;
-  iconFill?: boolean;
-}
-
-const widgets: Widget[] = [
-  {
-    id: 'shopify',
-    name: 'Shopify',
-    category: 'E-commerce Platform',
-    description: 'Sync your Shopify product images and customer photos directly to Stasht. Organize product photography and create stunning photobooks from your e-commerce content.',
-    features: ['Auto-sync product images', 'Organize by collection', 'Create product catalogs'],
-    bannerLogo: 'https://upload.wikimedia.org/wikipedia/commons/0/0e/Shopify_logo_2018.svg',
-    iconImage: 'https://cdn.simpleicons.org/shopify/ffffff',
-  },
-  {
-    id: 'docusign',
-    name: 'DocuSign',
-    category: 'Digital Signatures',
-    description: 'Add documents to your campaigns that can be opened and signed with DocuSign. Perfect for important agreements, contracts, and legal documents that are part of your campaign.',
-    features: ['Attach signable documents', 'Track signature status', 'Secure document storage'],
-    bannerLogo: '/docusign-logo.png',
-    iconImage: '/docusign-icon.png',
-    iconFill: true,
-  },
-  {
-    id: 'autotrader',
-    name: 'AutoTrader',
-    category: 'Vehicle Marketplace',
-    description: 'Create campaigns from your vehicle listings and automotive adventures. Track your car collection journey, document restoration projects, and share memorable road trips with rich photo galleries.',
-    features: ['Import vehicle photos', 'Import specifications', 'Create product catalogs'],
-    bannerLogo: '/autotrader-logo.png',
-    iconImage: '/autotrader-icon.png',
-    iconFill: true,
-  },
-];
-
-const brandColors: Record<string, string> = {
-  shopify: 'linear-gradient(145deg, #95BF47, #5E8E3E)',
-  docusign: '#ffffff',
-  autotrader: '#ffffff',
-};
-
-const brandInitials: Record<string, string> = {
-  shopify: 'S',
-  docusign: 'D',
-  autotrader: 'AT',
-};
+import { widgetsAPI } from '../services/widgetsAPI';
+import type { ContactWidget } from '../services/widgetsAPI';
+import { ContactWidgetManager } from '../components/widgets/ContactWidgetManager';
+import { CONNECTORS, OFFERED_CONNECTORS, CONNECTORS_COUNT_EVENT } from '../components/connectors/catalog';
+import type { ConnectorDef, ConnectorId } from '../components/connectors/catalog';
+import { ConnectorCard } from '../components/connectors/ConnectorCard';
+import { useIsStarterPlan } from '../hooks/usePlan';
+import { requestUpgrade } from '../utils/planEvents';
+import { useProperty } from '../contexts/PropertyContext';
+import { catalogueAPI, type CatalogueOverview } from '../services/catalogueAPI';
+import { formatRelative, openBillingUpgrade, websiteCatalogueCard } from '../components/connectors/websiteCatalogue';
+import { shopifyItemsAPI, type ShopifyStatus } from '../services/shopifyItemsAPI';
+import { contactWidgetCard } from '../components/connectors/contactWidget';
+import { DOCUSIGN_ENABLED } from '../constants/features.ts';
+import { WebsiteCatalogueConnectModal } from '../components/connectors/WebsiteCatalogueConnectModal';
+import { WebsiteCatalogueManageModal } from '../components/connectors/WebsiteCatalogueManageModal';
 
 const shopifyOAuthSteps = [
   'Enter your Shopify store domain below',
@@ -89,15 +50,47 @@ function ShopifyConnectModal({
   shopDomain,
   connectedAt,
   onDisconnect,
+  onStatus,
 }: {
   onClose: () => void;
   isConnected: boolean;
   shopDomain: string | null;
   connectedAt: string | null;
   onDisconnect: () => void;
+  // A fresh status (after Sync now), so the card's line updates too.
+  onStatus?: (status: ShopifyStatus) => void;
 }) {
   const [store, setStore] = useState('');
   const [loading, setLoading] = useState(false);
+  // Product count + last sync (ticket wdy2xh1320), read fresh on open — like the Website Catalogue's manage modal.
+  const [status, setStatus] = useState<ShopifyStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncResult, setSyncResult] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isConnected) return undefined;
+    let cancelled = false;
+    shopifyItemsAPI.getStatus(true).then((res) => { if (!cancelled && res.ok && res.data) setStatus(res.data); });
+    return () => { cancelled = true; };
+  }, [isConnected]);
+
+  const handleSyncNow = async () => {
+    setSyncing(true);
+    setSyncResult(null);
+    setSyncError(null);
+    const res = await shopifyItemsAPI.syncNow();
+    if (res.ok && res.data) {
+      const { added, updated, total } = res.data;
+      setSyncResult(`Synced ${plural(Number(total) || 0, 'product')}: ${Number(added) || 0} added, ${Number(updated) || 0} updated.`);
+      const fresh = await shopifyItemsAPI.getStatus(true);
+      if (fresh.ok && fresh.data) { setStatus(fresh.data); onStatus?.(fresh.data); }
+    } else {
+      // The server's sentence, shown as is (at the bottom of the card).
+      setSyncError(res.error || 'Could not sync your store. Please try again.');
+    }
+    setSyncing(false);
+  };
 
   const handleConnect = async () => {
     const shop = normalizeShopDomain(store);
@@ -178,6 +171,27 @@ function ShopifyConnectModal({
                   Connected on {new Date(connectedAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
                 </p>
               )}
+              {status?.available && (
+                <p className="text-green-600 text-sm" data-testid="shopify-sync-status">
+                  {plural(Number(status.item_count) || 0, 'product')} · {status.last_synced_at && formatRelative(status.last_synced_at) ? `Last synced ${formatRelative(status.last_synced_at)}` : 'Not synced yet'}
+                </p>
+              )}
+              {status?.available && (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleSyncNow}
+                    disabled={syncing || loading}
+                    data-testid="shopify-sync-now"
+                    className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-white border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400"
+                  >
+                    {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                    {syncing ? 'Syncing…' : 'Sync now'}
+                  </button>
+                  {syncResult && <p className="text-sm text-green-700" aria-live="polite">{syncResult}</p>}
+                </div>
+              )}
+              {syncError && <p className="mt-2 text-sm text-red-600" role="alert">{syncError}</p>}
             </div>
           ) : (
             <>
@@ -219,7 +233,7 @@ function ShopifyConnectModal({
                     </li>
                     <li>Look at the address bar — it looks like this:</li>
                   </ol>
-                  <div className="mt-1.5 bg-white border border-gray-200 rounded-lg px-3 py-2 font-mono text-[11px] text-gray-500 overflow-x-auto">
+                  <div className="mt-1.5 bg-white border border-gray-200 rounded-lg px-3 py-2 font-mono text-[12px] text-gray-500 overflow-x-auto">
                     admin.shopify.com/store/<span className="text-[#6C60FF] font-semibold">yourstore</span>
                   </div>
                   <p className="text-xs text-gray-600 mt-1.5">
@@ -625,18 +639,51 @@ function AutoTraderConnectModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+const connectorById = (id: ConnectorId) => CONNECTORS.find((c) => c.id === id)!;
+
+function since(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return `since ${d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}`;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+interface ActiveConnector {
+  connector: ConnectorDef;
+  status: string;
+}
+
 export default function MarketplacePage() {
-  const [activeModal, setActiveModal] = useState<string | null>(null);
+  const [activeModal, setActiveModal] = useState<ConnectorId | null>(null);
   const [docusignConnected, setDocusignConnected] = useState(false);
   const [docusignConnectedAt, setDocusignConnectedAt] = useState<string | null>(null);
   const [shopifyConnected, setShopifyConnected] = useState(false);
   const [shopifyShopDomain, setShopifyShopDomain] = useState<string | null>(null);
   const [shopifyConnectedAt, setShopifyConnectedAt] = useState<string | null>(null);
+  // Products held + last sync for the card's line (only when the store is usable: connected on a paid plan).
+  const [shopifySync, setShopifySync] = useState<{ count: number; lastSyncedAt: string | null } | null>(null);
+  const [contactWidgets, setContactWidgets] = useState<ContactWidget[]>([]);
+  // The Contact Us widget is Business only (5 Nov 2026): GET /widgets says whether this account may create / change one.
+  const [widgetBusinessRequired, setWidgetBusinessRequired] = useState<boolean | null>(null);
+  // Website Catalogue (spec 2026-09-30 §8.1): GET /website-catalogue answers every account.
+  const [catalogue, setCatalogue] = useState<CatalogueOverview | null>(null);
+  // Which dialog the card opened, fixed at click time so a Disconnect inside Manage can't flip it into the connect flow.
+  const [catalogueView, setCatalogueView] = useState<'connect' | 'manage'>('connect');
+  // Until all three status checks settle we can't tell whether to show the catalog or the active list.
+  const [loaded, setLoaded] = useState(false);
+
+  // Property view (Chris, 2026-09-28): only the property's Contact Us widget is offered there.
+  const { viewType, currentProperty } = useProperty();
+  const propertyId = viewType === 'property' && currentProperty ? currentProperty.id : null;
+  const [propertyError, setPropertyError] = useState('');
 
   useEffect(() => {
     // Handle OAuth callback result from URL params
     const params = new URLSearchParams(window.location.search);
-    const docusignParam = params.get('docusign');
+    // DocuSign hidden (FEATURES.docusign off, constants/features.ts): its OAuth callback is ignored.
+    const docusignParam = DOCUSIGN_ENABLED ? params.get('docusign') : null;
     if (docusignParam === 'connected') {
       toast.success('DocuSign connected successfully');
       setActiveModal('docusign');
@@ -669,9 +716,40 @@ export default function MarketplacePage() {
       window.history.replaceState({}, '', url.toString());
     }
 
-    // Fetch DocuSign connection status
-    dashboardAPI.docuSignGetStatus()
+    // The page can stay mounted across a personal ↔ property switch: start each load clean.
+    let cancelled = false;
+    setLoaded(false);
+    setPropertyError('');
+    setContactWidgets([]);
+    setWidgetBusinessRequired(null);
+
+    if (propertyId) {
+      // DocuSign and Shopify are personal-account connectors; never show them in property view.
+      setDocusignConnected(false);
+      setDocusignConnectedAt(null);
+      setShopifyConnected(false);
+      setShopifyShopDomain(null);
+      setShopifyConnectedAt(null);
+      setShopifySync(null);
+      setCatalogue(null); // a personal-account connector, like DocuSign and Shopify
+
+      widgetsAPI.listWithTeams({ propertyId })
+        .then(res => {
+          if (cancelled) return;
+          if (res.ok && res.data) {
+            setContactWidgets(res.data.widgets);
+            setWidgetBusinessRequired(res.data.businessPlanRequired);
+          } else setPropertyError(res.error || "Only the property's owner and admins can manage its widgets.");
+        })
+        .catch(() => {})
+        .finally(() => { if (!cancelled) setLoaded(true); });
+      return () => { cancelled = true; };
+    }
+
+    // DocuSign hidden (FEATURES.docusign off): its status endpoint is not called.
+    const docusign = !DOCUSIGN_ENABLED ? Promise.resolve() : dashboardAPI.docuSignGetStatus()
       .then(res => {
+        if (cancelled) return;
         if (res.success && res.data) {
           setDocusignConnected(res.data.connected);
           setDocusignConnectedAt(res.data.connected_at || null);
@@ -679,122 +757,200 @@ export default function MarketplacePage() {
       })
       .catch(() => {});
 
-    // Fetch Shopify connection status
-    dashboardAPI.shopifyGetStatus()
+    const shopify = dashboardAPI.shopifyGetStatus()
       .then(res => {
+        if (cancelled) return;
         if (res.success && res.data) {
           setShopifyConnected(res.data.connected);
           setShopifyShopDomain(res.data.shop_domain || null);
           setShopifyConnectedAt(res.data.connected_at || null);
+          // Same route: newer APIs add available / item_count / last_synced_at (ticket wdy2xh1320).
+          const extra = res.data as { available?: boolean; item_count?: number; last_synced_at?: string | null };
+          setShopifySync(extra.available ? { count: Number(extra.item_count) || 0, lastSyncedAt: extra.last_synced_at ?? null } : null);
         }
       })
       .catch(() => {});
+
+    const widgets = widgetsAPI.listWithTeams()
+      .then(res => {
+        if (cancelled) return;
+        if (res.ok && res.data) {
+          setContactWidgets(res.data.widgets);
+          setWidgetBusinessRequired(res.data.businessPlanRequired);
+        }
+      })
+      .catch(() => {});
+
+    setCatalogue(null);
+    // A failed load leaves `catalogue` null: no Website Catalogue card (and nothing in the badge) rather than an error card.
+    const catalogueLoad = catalogueAPI.getOverview()
+      .then(res => { if (!cancelled && res.ok && res.data) setCatalogue(res.data); })
+      .catch(() => {});
+
+    Promise.all([docusign, shopify, widgets, catalogueLoad]).then(() => { if (!cancelled) setLoaded(true); });
+    return () => { cancelled = true; };
+  }, [propertyId]);
+
+  // Status line per connected connector, shown on its card.
+  const activeConnectors = useMemo<ActiveConnector[]>(() => {
+    const items: ActiveConnector[] = [];
+    if (shopifyConnected) {
+      items.push({
+        connector: connectorById('shopify'),
+        status: [
+          'Connected',
+          shopifyShopDomain,
+          since(shopifyConnectedAt),
+          shopifySync ? plural(shopifySync.count, 'product') : null,
+          shopifySync ? (formatRelative(shopifySync.lastSyncedAt) ? `last synced ${formatRelative(shopifySync.lastSyncedAt)}` : 'not synced yet') : null,
+        ].filter(Boolean).join(' · '),
+      });
+    }
+    if (DOCUSIGN_ENABLED && docusignConnected) {
+      items.push({
+        connector: connectorById('docusign'),
+        status: ['Connected', since(docusignConnectedAt)].filter(Boolean).join(' · '),
+      });
+    }
+    if (contactWidgets.length > 0) {
+      const live = contactWidgets.filter((w) => w.status === 'live').length;
+      const leads = contactWidgets.reduce((n, w) => n + (w.leads_count ?? 0), 0);
+      const sites = new Set(contactWidgets.flatMap((w) => (w.installs || []).map((i) => i.host))).size;
+      items.push({
+        connector: connectorById('contact-widget'),
+        status: [
+          plural(contactWidgets.length, 'widget'),
+          `${live} live`,
+          sites > 0 ? `on ${plural(sites, 'website')}` : 'not installed yet',
+          plural(leads, 'lead'),
+        ].join(' · '),
+      });
+    }
+    return items;
+  }, [shopifyConnected, shopifyShopDomain, shopifyConnectedAt, shopifySync, docusignConnected, docusignConnectedAt, contactWidgets]);
+
+  const offered = useMemo(
+    () => (propertyId ? OFFERED_CONNECTORS.filter((c) => c.id === 'contact-widget') : OFFERED_CONNECTORS),
+    [propertyId],
+  );
+  const statusById = useMemo(
+    () => new Map(activeConnectors.map((a) => [a.connector.id, a.status])),
+    [activeConnectors],
+  );
+
+  const closeModal = useCallback(() => setActiveModal(null), []);
+
+  // Connectors are shown on every plan, but on the free (Starter) plan using one opens the
+  // upgrade plans instead (Chris, 2026-09-28). The API refuses free accounts as well.
+  const { isStarter } = useIsStarterPlan();
+  const openConnector = useCallback((id: ConnectorId) => {
+    if (isStarter) requestUpgrade();
+    else setActiveModal(id);
+  }, [isStarter]);
+
+  // Contact Us Widget card: Starter gate, Teams "Available on the Business plan." (or its existing widgets), else usual.
+  const widgetCard = useMemo(
+    () => contactWidgetCard({ isStarter, businessPlanRequired: widgetBusinessRequired, status: statusById.get('contact-widget') }),
+    [isStarter, widgetBusinessRequired, statusById],
+  );
+  const openWidgetCard = useCallback(() => {
+    if (widgetCard.action === 'upgrade') requestUpgrade();
+    else if (widgetCard.action === 'billing') openBillingUpgrade();
+    else setActiveModal('contact-widget');
+  }, [widgetCard.action]);
+
+  // Website Catalogue card: hidden outside the pilot, Starter gate, Teams upsell, connect flow or Manage.
+  // Personal view only. No answer (loading or failed) means no card; a background refresh that fails keeps the last good state.
+  const catalogueCard = useMemo(() => websiteCatalogueCard(catalogue, isStarter), [catalogue, isStarter]);
+  // A late answer must not repopulate `catalogue` once the view has switched to a property.
+  const propertyIdRef = useRef(propertyId);
+  propertyIdRef.current = propertyId;
+  const reloadCatalogue = useCallback(() => {
+    if (propertyIdRef.current) return;
+    catalogueAPI.getOverview()
+      .then(res => { if (!propertyIdRef.current && res.ok && res.data) setCatalogue(res.data); })
+      .catch(() => {});
   }, []);
+  const openCatalogue = useCallback(() => {
+    if (catalogueCard.action === 'upgrade') requestUpgrade();
+    else if (catalogueCard.action === 'billing') openBillingUpgrade();
+    else {
+      setCatalogueView(catalogueCard.action === 'manage' ? 'manage' : 'connect');
+      setActiveModal('website-catalogue');
+    }
+  }, [catalogueCard.action]);
+
+  // While an analysis or an import runs with the dialog closed, keep the card's "Analysing…" line (or the
+  // import's progress) current. The Manage dialog polls on its own while it's open.
+  const catalogueBusy = !!catalogue?.scan?.in_progress || !!catalogue?.source?.sync;
+  useEffect(() => {
+    if (activeModal !== null || !catalogueBusy) return undefined;
+    const timer = window.setInterval(reloadCatalogue, 10000);
+    return () => window.clearInterval(timer);
+  }, [activeModal, catalogueBusy, reloadCatalogue]);
+
+  // Keep the sidebar's Connectors badge in step with what this page shows. A website the plan has
+  // paused (Starter / Teams) is not counted: catalogueCard.connected is false for it.
+  const connectedCount = activeConnectors.length + (!propertyId && catalogueCard.connected ? 1 : 0);
+  useEffect(() => {
+    if (!loaded) return;
+    window.dispatchEvent(new CustomEvent(CONNECTORS_COUNT_EVENT, { detail: { count: connectedCount } }));
+  }, [loaded, connectedCount]);
 
   return (
     <div className="p-6 sm:p-10 max-w-7xl">
       {/* Header */}
-      <div className="mb-10">
-        <h1 className="text-3xl sm:text-4xl font-bold text-gray-900">Connectors</h1>
-        <p className="text-gray-500 mt-2 text-base">Connect your favorite services and extend Stasht functionality</p>
+      <div className="mb-10 flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-3xl sm:text-4xl font-bold text-gray-900">Connectors</h1>
+          <p className="text-gray-500 mt-2 text-base">Connect your favorite services and extend Stasht functionality</p>
+        </div>
       </div>
 
-      {/* Widget Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-        {widgets.map(widget => (
-          <div key={widget.id} className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
-            {/* Logo Banner */}
-            <div className="h-44 bg-white flex items-center justify-center border-b border-gray-100 px-8">
-              {widget.bannerLogo ? (
-                <img
-                  src={widget.bannerLogo}
-                  alt={widget.name}
-                  className={`max-w-full object-contain ${widget.id === 'autotrader' ? 'max-h-32' : 'max-h-20'}`}
-                />
-              ) : (
-                <div
-                  className="w-24 h-24 rounded-2xl flex items-center justify-center text-white text-3xl font-bold"
-                  style={{ background: brandColors[widget.id] }}
-                >
-                  {brandInitials[widget.id]}
-                </div>
-              )}
-            </div>
-
-            {/* Card Body */}
-            <div className="p-6 flex flex-col flex-1">
-              {/* Name + Category + Connected badge */}
-              <div className="flex items-center gap-4 mb-4">
-                {widget.iconImage ? (
-                  <div
-                    className={`w-11 h-11 rounded-xl flex-shrink-0 overflow-hidden border border-gray-100 ${widget.iconFill ? '' : 'flex items-center justify-center'}`}
-                    style={{ background: brandColors[widget.id] }}
-                  >
-                    <img
-                      src={widget.iconImage}
-                      alt={widget.name}
-                      className={widget.iconFill ? 'w-full h-full object-cover' : 'w-8 h-8 object-contain'}
-                    />
-                  </div>
-                ) : (
-                  <div
-                    className="w-11 h-11 rounded-xl flex items-center justify-center text-white text-base font-bold flex-shrink-0"
-                    style={{ background: brandColors[widget.id] }}
-                  >
-                    {brandInitials[widget.id]}
-                  </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-xl font-bold text-gray-900">{widget.name}</h3>
-                    {((widget.id === 'docusign' && docusignConnected) || (widget.id === 'shopify' && shopifyConnected)) && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green-100 text-green-700 text-xs font-semibold">
-                        <Check className="w-3 h-3" /> Connected
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-sm text-gray-500">{widget.category}</p>
-                </div>
-              </div>
-
-              {/* Description */}
-              <p className="text-base text-gray-600 leading-relaxed mb-5">{widget.description}</p>
-
-              {/* Features */}
-              <ul className="space-y-3 mb-6 flex-1">
-                {widget.features.map(feature => (
-                  <li key={feature} className="flex items-center gap-2.5 text-base text-gray-700">
-                    <Check className="w-4 h-4 text-green-500 flex-shrink-0" />
-                    {feature}
-                  </li>
-                ))}
-              </ul>
-
-              {/* Button */}
-              {(() => {
-                const connected = (widget.id === 'docusign' && docusignConnected) || (widget.id === 'shopify' && shopifyConnected);
-                return (
-                  <button
-                    onClick={() => setActiveModal(widget.id)}
-                    className={`w-full py-3 rounded-xl text-base font-semibold transition-colors ${
-                      connected
-                        ? 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200'
-                        : 'bg-[#6C60FF] hover:bg-[#5A4FFF] text-white'
-                    }`}
-                  >
-                    {connected ? 'Manage' : 'Get Widget'}
-                  </button>
-                );
-              })()}
-            </div>
-          </div>
-        ))}
-      </div>
+      {!loaded ? (
+        <div className="space-y-3" role="status" aria-label="Loading connectors">
+          {[0, 1].map((i) => <div key={i} className="h-20 rounded-2xl bg-gray-100 animate-pulse" />)}
+        </div>
+      ) : propertyError ? (
+        <p className="text-base text-gray-600">{propertyError}</p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+          {offered.map((connector) => (connector.id === 'website-catalogue' ? (
+            !propertyId && !catalogueCard.hidden && (
+              <ConnectorCard
+                key={connector.id}
+                connector={connector}
+                status={catalogueCard.status}
+                disabled={catalogueCard.disabled}
+                override={catalogueCard.override}
+                onSelect={openCatalogue}
+              />
+            )
+          ) : connector.id === 'contact-widget' ? (
+            <ConnectorCard
+              key={connector.id}
+              connector={connector}
+              status={statusById.get(connector.id)}
+              disabled={widgetCard.disabled}
+              override={widgetCard.override}
+              onSelect={openWidgetCard}
+            />
+          ) : (
+            <ConnectorCard
+              key={connector.id}
+              connector={connector}
+              status={statusById.get(connector.id)}
+              disabled={isStarter}
+              onSelect={() => openConnector(connector.id)}
+            />
+          )))}
+        </div>
+      )}
 
       {/* Shopify Connect Modal */}
       {activeModal === 'shopify' && (
         <ShopifyConnectModal
-          onClose={() => setActiveModal(null)}
+          onClose={closeModal}
           isConnected={shopifyConnected}
           shopDomain={shopifyShopDomain}
           connectedAt={shopifyConnectedAt}
@@ -802,14 +958,16 @@ export default function MarketplacePage() {
             setShopifyConnected(false);
             setShopifyShopDomain(null);
             setShopifyConnectedAt(null);
+            setShopifySync(null);
           }}
+          onStatus={(st) => setShopifySync(st.available ? { count: Number(st.item_count) || 0, lastSyncedAt: st.last_synced_at ?? null } : null)}
         />
       )}
 
       {/* DocuSign Connect Modal */}
-      {activeModal === 'docusign' && (
+      {DOCUSIGN_ENABLED && activeModal === 'docusign' && (
         <DocuSignConnectModal
-          onClose={() => setActiveModal(null)}
+          onClose={closeModal}
           isConnected={docusignConnected}
           connectedAt={docusignConnectedAt}
           onConnected={() => {
@@ -823,9 +981,32 @@ export default function MarketplacePage() {
         />
       )}
 
+      {/* Contact Us Widget manager */}
+      {activeModal === 'contact-widget' && (
+        <ContactWidgetManager
+          onClose={closeModal}
+          onWidgetsChange={setContactWidgets}
+          propertyId={propertyId ?? undefined}
+          propertyName={currentProperty?.name}
+        />
+      )}
+
+      {/* Website Catalogue: Manage once a website is connected, else the connect flow. Rendered only while open, because closing it stops its polling. */}
+      {activeModal === 'website-catalogue' && catalogue && (catalogueView === 'manage' ? (
+        <WebsiteCatalogueManageModal overview={catalogue} onClose={() => { closeModal(); reloadCatalogue(); }} onChanged={setCatalogue} />
+      ) : (
+        <WebsiteCatalogueConnectModal
+          initialScan={catalogue.scan}
+          itemLimit={catalogue.limits?.item_limit}
+          onClose={() => { closeModal(); reloadCatalogue(); }}
+          onScanChanged={reloadCatalogue}
+          onConnected={() => { closeModal(); reloadCatalogue(); }}
+        />
+      ))}
+
       {/* AutoTrader Connect Modal */}
       {activeModal === 'autotrader' && (
-        <AutoTraderConnectModal onClose={() => setActiveModal(null)} />
+        <AutoTraderConnectModal onClose={closeModal} />
       )}
     </div>
   );

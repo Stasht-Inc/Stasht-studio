@@ -1,5 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { X, Upload, Image as ImageIcon, CheckCircle2 } from 'lucide-react';
+import { categoryDisplayName } from '../utils/products';
+import { MEDIA_ACCEPT } from '../utils/uploadFiles';
 
 interface Memory {
   id: string;
@@ -82,8 +84,8 @@ export default function AddMediaToMemoryModal({
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 bg-[#6C60FF]">
           <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-semibold text-white truncate">Add to {categoryName}</h3>
-            <p className="text-[11px] text-white/90 mt-0.5">Upload & select campaign</p>
+            <h3 className="text-sm font-semibold text-white truncate">Add to {categoryDisplayName(categoryName)}</h3>
+            <p className="text-[12px] text-white/90 mt-0.5">Upload & select campaign</p>
           </div>
           <button
             onClick={onClose}
@@ -105,7 +107,7 @@ export default function AddMediaToMemoryModal({
                 multiple
                 onChange={handleFileSelect}
                 className="hidden"
-                accept="image/*,video/*"
+                accept={MEDIA_ACCEPT}
               />
               <Upload className="w-8 h-8 text-[#6C60FF] mx-auto mb-1.5" />
               <p className="text-xs text-gray-600 mb-2">Drop files or click to browse</p>
@@ -156,7 +158,7 @@ export default function AddMediaToMemoryModal({
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-xs font-medium text-gray-900 truncate">{memory.title}</div>
-                      <div className="text-[10px] text-gray-500">{memory.images.length} images</div>
+                      <div className="text-[12px] text-gray-500">{memory.images.length} images</div>
                     </div>
                     {selectedMemoryId === memory.id && <CheckCircle2 className="w-4 h-4 text-[#6C60FF]" />}
                   </div>
@@ -164,7 +166,7 @@ export default function AddMediaToMemoryModal({
                   {/* Images Grid */}
                   {selectedMemoryId === memory.id && memory.images.length > 0 && (
                     <div className="p-2 bg-gray-50 border-t border-gray-200">
-                      <p className="text-[10px] text-gray-600 mb-1.5">Click image to add as sub-image (optional)</p>
+                      <p className="text-[12px] text-gray-600 mb-1.5">Click image to add as sub-image (optional)</p>
                       <div className="grid grid-cols-4 gap-1.5">
                         {memory.images.slice(0, 8).map((image) => (
                           <div
@@ -184,7 +186,7 @@ export default function AddMediaToMemoryModal({
                         ))}
                       </div>
                       {memory.images.length > 8 && (
-                        <p className="text-[10px] text-gray-500 mt-1">+{memory.images.length - 8} more</p>
+                        <p className="text-[12px] text-gray-500 mt-1">+{memory.images.length - 8} more</p>
                       )}
                     </div>
                   )}

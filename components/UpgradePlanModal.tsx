@@ -1,11 +1,17 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Check, Zap, Crown, Loader2, Award, Lock } from 'lucide-react';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements } from '@stripe/react-stripe-js';
 import PaymentMethodModal from './PaymentMethodModal';
 import StripePaymentForm from './StripePaymentForm';
 import { stripeApi } from '../utils/stripeApi';
+import { announcePlanChange } from '../utils/planEvents';
 import { toast } from 'sonner';
+import { planKey } from '../utils/effectivePlan';
+import { accountTrialOf, defaultPickerPlan, hasActiveSubscription, isCurrentPlan, pickerButton, pickerCurrentPlan } from '../utils/planPicker';
+import { dashboardAPI } from '../utils/authUtils';
+import { PLAN_DESCRIPTIONS, PLAN_FEATURES, PLAN_PRICING, POPULAR_PLAN, priceLabel, yearlyMonthlyPrice } from '../utils/planPricing';
 
 // Initialize Stripe
 const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY);
@@ -30,73 +36,56 @@ interface UpgradePlanModalProps {
   onSuccess?: () => void;
   canClose?: boolean;
   hideStarter?: boolean;
+  /** Shown under the lock line when the picker can't be closed: the way out (sign out / back to the main account). */
+  exitActions?: React.ReactNode;
+  /** One line under the title saying why the picker opened (e.g. the Trial Ended picker). */
+  notice?: string;
 }
 
+// Chris, 16 Nov 2026: "Studio is wrong. Website is right." Names stay Studio's (Teams / Business, as Billing, the
+// sidebar and the API's plan names show them); prices, descriptions, Popular and every line come from utils/planPricing,
+// which lists exactly the website's lines. storage stays for Billing's "Plan Includes" (the cards no longer show it).
 export const plans: Plan[] = [
   {
     id: 'starter',
     name: 'Starter',
-    subtitle: 'Power users',
+    subtitle: PLAN_DESCRIPTIONS.starter,
     price: 0,
     yearlyPrice: 0,
     storage: '1 GB storage',
     icon: <Award className="w-5 h-5 text-white" />,
-    features: [
-      'AI Credits\n(5 credits/mo)',
-      'All Accounts Sync',
-      '1 Admin Role',
-      'Unlimited Collaborators',
-      'All Publishing Features'
-    ]
+    features: PLAN_FEATURES.starter,
   },
   {
     id: 'intermediate',
     name: 'Teams',
-    subtitle: 'Power users',
-    price: 9,
-    yearlyPrice: 7.47, // ~17% savings
+    subtitle: PLAN_DESCRIPTIONS.intermediate,
+    price: PLAN_PRICING.intermediate.monthly,
+    yearlyPrice: yearlyMonthlyPrice(PLAN_PRICING.intermediate.monthly), // ~17% savings
     storage: '500 GB storage',
+    isPopular: POPULAR_PLAN === 'intermediate',
     icon: <Zap className="w-5 h-5 text-white" />,
-    features: [
-      'Everything in Starter',
-      'AI Credits\n(50 credits/mo)',
-      'All Accounts Sync',
-      '3 Admin Roles',
-      'Unlimited Collaborators',
-      'All Publishing Features',
-      'Property Accounts'
-    ]
+    features: PLAN_FEATURES.intermediate,
   },
   {
     id: 'professional',
     name: 'Business',
-    subtitle: 'Teams & orgs',
-    price: 19,
-    yearlyPrice: 15.77, // ~17% savings
+    subtitle: PLAN_DESCRIPTIONS.professional,
+    price: PLAN_PRICING.professional.monthly,
+    yearlyPrice: yearlyMonthlyPrice(PLAN_PRICING.professional.monthly), // ~17% savings
     storage: '1 TB storage',
-    isPopular: true,
+    isPopular: POPULAR_PLAN === 'professional',
     icon: <Crown className="w-5 h-5 text-white" />,
-    features: [
-      'Everything in Teams',
-      'AI Credits\n(150 credits/mo)',
-      'All Account Sync',
-      '5 Admin Roles',
-      'Unlimited Collaborators',
-      'All Publishing Features',
-      'Moments Moderation',
-      'Property Accounts'
-    ]
+    features: PLAN_FEATURES.professional,
   }
 ];
 
+// Either name family ("Teams" / "intermediate", "Business" / "professional"): utils/planPicker.
 function getDefaultPlan(currentPlan?: string): string {
-  const plan = currentPlan?.toLowerCase();
-  if (plan === 'intermediate') return 'professional';
-  if (plan === 'professional') return 'professional';
-  return 'intermediate'; // starter or unknown → intermediate
+  return defaultPickerPlan(currentPlan);
 }
 
-export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSuccess, canClose = true, hideStarter = false }: UpgradePlanModalProps) {
+export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSuccess, canClose = true, hideStarter = false, exitActions, notice }: UpgradePlanModalProps) {
   const [isYearly, setIsYearly] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<string>(() => getDefaultPlan(currentPlan));
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -111,6 +100,26 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
     toast.info('Please select a plan to access the Stasht portal.');
   };
 
+  // Whether the account's paid plan is really its own (utils/planPicker pickerCurrentPlan): on an Admin Portal trial
+  // without a Stripe subscription it can still buy it. Asked each time the picker opens on a paid plan.
+  const [ownership, setOwnership] = useState<{ known: boolean; accountTrial: unknown; activeSubscription: boolean }>({ known: false, accountTrial: null, activeSubscription: false });
+  useEffect(() => {
+    const paid = planKey(currentPlan);
+    setOwnership({ known: false, accountTrial: null, activeSubscription: false });
+    if (!isOpen || (paid !== 'intermediate' && paid !== 'professional')) return undefined;
+    let cancelled = false;
+    Promise.all([dashboardAPI.getProperties().catch(() => null), stripeApi.getCurrentSubscription().catch(() => null)])
+      .then(([properties, subscription]) => {
+        const active = hasActiveSubscription(subscription);
+        if (cancelled || !properties?.success || active === null) return; // unknown: the plan stays current
+        setOwnership({ known: true, accountTrial: accountTrialOf(properties), activeSubscription: active });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, currentPlan]);
+  const ownPlan = pickerCurrentPlan(currentPlan, ownership);
+
   // Reset selected plan based on currentPlan whenever modal opens
   useEffect(() => {
     if (isOpen) {
@@ -121,6 +130,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
   if (!isOpen && !isPaymentModalOpen && !isStripeFormOpen) return null;
 
   const selectedPlanData = plans.find(p => p.id === selectedPlan);
+  const selectedButton = pickerButton(ownPlan, selectedPlan, selectedPlanData?.name ?? '');
   const currentPrice = isYearly
     ? selectedPlanData?.yearlyPrice.toFixed(2)
     : selectedPlanData?.price.toFixed(2);
@@ -134,6 +144,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
       const response = await stripeApi.cancelSubscription();
       if (response.success) {
         toast.success(response.message || 'Plan downgraded to Starter successfully!', { id: toastId });
+        announcePlanChange();
         if (onSuccess) onSuccess();
         handleClose();
       } else {
@@ -158,6 +169,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
           ? 'Your Starter plan is activated. Access the Stasht portal!'
           : (response.message || 'You are now on the Starter plan!');
         toast.success(message, { id: toastId });
+        announcePlanChange();
         if (onSuccess) onSuccess();
         handleClose();
       } else {
@@ -171,6 +183,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
   };
 
   const handleUpgradeClick = async () => {
+    if (selectedButton.disabled) return; // the account's own plan (utils/planPicker)
     // Starter (FREE) plan selected
     if (selectedPlan === 'starter') {
       try {
@@ -200,7 +213,8 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
 
       if (currentSubscriptionResponse.success && currentSubscriptionResponse.active_subscriptions && currentSubscriptionResponse.active_subscriptions.length > 0) {
         const currentSubscription = currentSubscriptionResponse.active_subscriptions[0];
-        const currentPlan = currentSubscription.plan_name;
+        // Either name family (the Stripe code or the plans row name): utils/effectivePlan planKey.
+        const currentPlan = planKey(currentSubscription.plan_name) ?? currentSubscription.plan_name;
         const currentBillingPeriod = currentSubscription.billing_period;
         const selectedBillingPeriod = isYearly ? 'yearly' : 'monthly';
 
@@ -328,6 +342,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
         // Show success message from API response
         const successMessage = response.message || `Successfully subscribed to ${selectedPlanData.name} plan!`;
         toast.success(successMessage, { id: toastId, duration: 5000 });
+        announcePlanChange();
 
         // Call the upgrade callback if provided
         if (onUpgrade) {
@@ -377,7 +392,10 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
     if (canClose) onClose();
   };
 
-  return (
+  // Portalled to <body> like Studio's Radix dialogs and the Products editor (ProductEditor.tsx): rendered inside a page
+  // (Billing) it sat under the phone bottom bar (nav.phone-bottom-bar-pin, z-50, later in the DOM), so Upgrade / Cancel
+  // couldn't be tapped at 390 (Chris 16 Nov E2E). From <body> it comes after the bar and outside any page stacking context.
+  return createPortal(
     <>
       {/* Downgrade Confirmation Dialog */}
       {showDowngradeConfirm && (
@@ -420,7 +438,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
       {/* Plan Selection Modal - Only show when other modals are NOT open */}
       {isOpen && !isPaymentModalOpen && !isStripeFormOpen && (
         <div
-          className="fixed inset-0 bg-gray-900/85 z-50 flex flex-col items-center justify-center p-4 gap-3"
+          className="fixed inset-0 bg-gray-900/85 z-50 flex flex-col items-center justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))] gap-3"
           onClick={canClose ? handleClose : triggerMustSelectWarning}
         >
           {/* Lock indicator above modal — only when non-closeable */}
@@ -433,21 +451,29 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
               <span className="text-sm font-medium tracking-wide">Select a plan to unlock the Stasht portal</span>
             </div>
           )}
+          {!canClose && exitActions && (
+            <div onClick={(e) => e.stopPropagation()}>{exitActions}</div>
+          )}
 
           {/* Modal */}
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="upgrade-plan-title"
             className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full relative max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
           {/* Header */}
           <div className="p-6 pb-0">
-            <div className="flex items-start justify-between">
+            {/* Phones: title on its own line, the Monthly / Yearly toggle under it (it squeezed the title one word per line). */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <h2 className="text-2xl font-bold text-gray-900">Upgrade Your Plan</h2>
+                <h2 id="upgrade-plan-title" className="text-2xl font-bold text-gray-900">Upgrade Your Plan</h2>
                 <p className="text-gray-600 mt-1">Choose the perfect plan for your needs</p>
+                {notice && <p className="text-sm font-medium text-amber-700 mt-2">{notice}</p>}
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 self-start">
                 {/* Billing Toggle */}
                 <div className="flex items-center bg-gray-100 rounded-full p-1">
                   <button
@@ -497,6 +523,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
                 {plans.filter(p => !(hideStarter && p.id === 'starter')).map((plan) => (
                   <div
                     key={plan.id}
+                    data-plan-card={plan.id}
                     onClick={() => setSelectedPlan(plan.id)}
                     className={`flex-1 border-2 rounded-2xl p-5 cursor-pointer transition-all duration-200 relative ${
                       selectedPlan === plan.id
@@ -508,18 +535,20 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
                         : 'border-gray-200 hover:border-gray-300 hover:shadow-md'
                     }`}
                   >
-                    {/* Selected Badge */}
-                    {selectedPlan === plan.id && (
-                      <div className={`absolute -top-3 left-4 text-white text-xs px-3 py-1 rounded-full font-medium ${
-                        plan.id === 'starter' ? 'bg-[#4A9CF5]' : plan.id === 'intermediate' ? 'bg-[#f6339A]' : 'bg-[#6C60FF]'
+                    {/* Selected / Current plan badge (the account's own plan can't be bought again: utils/planPicker) */}
+                    {(selectedPlan === plan.id || isCurrentPlan(ownPlan, plan.id)) && (
+                      <div className={`absolute -top-3 left-4 text-xs px-3 py-1 rounded-full font-medium ${
+                        isCurrentPlan(ownPlan, plan.id)
+                          ? 'bg-gray-900 text-white'
+                          : `text-white ${plan.id === 'starter' ? 'bg-[#4A9CF5]' : plan.id === 'intermediate' ? 'bg-[#f6339A]' : 'bg-[#6C60FF]'}`
                       }`}>
-                        Selected
+                        {isCurrentPlan(ownPlan, plan.id) ? 'Current plan' : 'Selected'}
                       </div>
                     )}
 
                     {/* Popular Badge */}
                     {plan.isPopular && (
-                      <div className={`absolute -top-3 ${selectedPlan === plan.id ? 'right-4' : 'left-4'} bg-[#6C60FF] text-white text-xs px-3 py-1 rounded-full font-medium`}>
+                      <div className={`absolute -top-3 ${selectedPlan === plan.id || isCurrentPlan(ownPlan, plan.id) ? 'right-4' : 'left-4'} bg-[#6C60FF] text-white text-xs px-3 py-1 rounded-full font-medium`}>
                         Popular
                       </div>
                     )}
@@ -538,7 +567,6 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
                         </div>
                         <div>
                           <h3 className="font-semibold text-gray-900">{plan.name}</h3>
-                          <p className="text-xs text-gray-500">{plan.subtitle}</p>
                         </div>
                       </div>
 
@@ -549,12 +577,11 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
                         ) : (
                           <div className="flex items-baseline gap-0.5 justify-end">
                             <span className="text-xl font-bold text-gray-900">
-                              ${isYearly ? plan.yearlyPrice.toFixed(2) : plan.price}
+                              ${priceLabel(plan.price, isYearly)}
                             </span>
                             <span className="text-gray-500 text-xs">/mo</span>
                           </div>
                         )}
-                        <p className="text-xs text-gray-500">{plan.storage}</p>
                       </div>
                     </div>
 
@@ -566,14 +593,16 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
                         ) : (
                           <>
                             <span className="text-3xl font-bold text-gray-900">
-                              ${isYearly ? plan.yearlyPrice.toFixed(2) : plan.price}
+                              ${priceLabel(plan.price, isYearly)}
                             </span>
                             <span className="text-gray-500">/mo</span>
                           </>
                         )}
                       </div>
-                      <p className="text-sm text-gray-600 mt-1">{plan.storage}</p>
                     </div>
+
+                    {/* The website's description line (Chris, 16 Nov 2026), full width under the price */}
+                    <p className="text-xs sm:text-sm text-gray-600 mb-3 leading-snug" data-plan-description>{plan.subtitle}</p>
 
                     {/* Features — 2-col grid on mobile, 1-col on desktop */}
                     <ul className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-1 sm:gap-y-0 sm:space-y-2.5">
@@ -590,69 +619,10 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
                 ))}
               </div>
 
-              {/* Order Summary */}
-              <div className="w-full bg-gray-50 rounded-2xl p-4">
-                <h3 className="font-semibold text-gray-900 mb-4">Order Summary</h3>
-
-                <div className="space-y-3 mb-6">
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-600">
-                      {selectedPlanData?.name} ({selectedPlan === 'starter' ? 'free' : isYearly ? 'yearly' : 'monthly'})
-                    </span>
-                    <span className="text-gray-900 font-medium">{selectedPlan === 'starter' ? 'FREE' : `$${currentPrice}`}</span>
-                  </div>
-
-                  <div className="border-t pt-3">
-                    <div className="flex justify-between">
-                      <span className="font-medium text-gray-900">Total</span>
-                      <span className="font-bold text-gray-900">{selectedPlan === 'starter' ? 'FREE' : `$${currentPrice}/month`}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Upgrade Button */}
-                <button
-                  onClick={handleUpgradeClick}
-                  className={`w-full text-white py-3 px-4 rounded-xl font-medium transition-colors flex items-center justify-center gap-2 ${
-                    selectedPlan === 'starter'
-                      ? 'bg-[#4A9CF5] hover:bg-[#2878D6]'
-                      : selectedPlan === 'intermediate'
-                      ? 'bg-[#f6339A] hover:bg-[#d42982]'
-                      : 'bg-[#6C60FF] hover:bg-[#5A4FFF]'
-                  }`}
-                >
-                  {selectedPlan === 'starter' ? 'Get Started' : (() => {
-                    const hierarchy: Record<string, number> = { starter: 1, intermediate: 2, professional: 3 };
-                    const currentLevel = hierarchy[currentPlan?.toLowerCase() ?? ''] ?? 0;
-                    const selectedLevel = hierarchy[selectedPlan] ?? 0;
-                    const action = selectedLevel < currentLevel ? 'Downgrade' : 'Upgrade';
-                    return `${action} to ${selectedPlanData?.name}`;
-                  })()}
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                  </svg>
-                </button>
-
-                {/* Cancel Button */}
-                {canClose && (
-                  <button
-                    onClick={handleClose}
-                    className="w-full mt-3 bg-white border border-gray-200 text-gray-700 py-3 px-4 rounded-xl font-medium hover:bg-gray-50 transition-colors"
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
             </div>
 
             {/* Footer */}
             <div className="mt-6 pt-4 border-t border-gray-200">
-              {error && (
-                <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-                  <p className="text-sm text-red-600">{error}</p>
-                </div>
-              )}
-
               <p className="text-center text-sm text-gray-500 flex items-center justify-center gap-2">
                 No setup fees • Cancel anytime
               </p>
@@ -662,6 +632,45 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
                 <span className="font-medium">Enterprise Accounts Available</span> – Pricing ranging from $49.99 and up including set up fees.{' '}
                 <a href="https://stasht.com/#contact" target="_blank" rel="noopener noreferrer" className="text-[#6C60FF] hover:underline">Contact us</a> for more information.
               </p>
+            </div>
+          </div>
+
+          {/* Chris, 16 Nov: the actions stay in view at the bottom of the modal on desktop and phones (sticky footer, as
+              InviteToMemoryModal); the Order Summary is on the checkout page, not here. Errors sit above the buttons. */}
+          <div data-upgrade-actions className="sticky bottom-0 z-10 border-t border-gray-200 bg-white px-6 py-4 rounded-b-2xl">
+            {error && (
+              <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-lg">
+                <p className="text-sm text-red-600">{error}</p>
+              </div>
+            )}
+            <div className="flex flex-col gap-3 sm:flex-row-reverse sm:justify-start">
+              {/* Upgrade Button */}
+              <button
+                onClick={handleUpgradeClick}
+                disabled={selectedButton.disabled}
+                className={`w-full sm:w-auto text-white py-3 px-4 rounded-xl font-medium transition-colors flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:!bg-gray-300 ${
+                  selectedPlan === 'starter'
+                    ? 'bg-[#4A9CF5] hover:bg-[#2878D6]'
+                    : selectedPlan === 'intermediate'
+                    ? 'bg-[#f6339A] hover:bg-[#d42982]'
+                    : 'bg-[#6C60FF] hover:bg-[#5A4FFF]'
+                }`}
+              >
+                {selectedButton.label}
+                {!selectedButton.disabled && <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                </svg>}
+              </button>
+
+              {/* Cancel Button */}
+              {canClose && (
+                <button
+                  onClick={handleClose}
+                  className="w-full sm:w-auto bg-white border border-gray-200 text-gray-700 py-3 px-4 rounded-xl font-medium hover:bg-gray-50 transition-colors"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -694,7 +703,8 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
           />
         </Elements>
       )}
-    </>
+    </>,
+    document.body,
   );
 }
 

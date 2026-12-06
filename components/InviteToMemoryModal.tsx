@@ -3,6 +3,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
+import CountrySelect from './CountrySelect';
 import {
   Dialog,
   DialogContent,
@@ -25,6 +26,10 @@ import { dashboardAPI } from '../utils/authUtils';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
 import { useMemoryLimit } from '../hooks/useMemoryLimit';
+import PartialAdminCampaignPicker, { fetchPickerCampaigns, fetchPickerCategories, PickerCampaign } from './PartialAdminCampaignPicker';
+import useCanSelfUpgrade from '../hooks/useCanSelfUpgrade';
+import { CONTACT_SALES_URL } from '../utils/effectivePlan';
+import { categoryDisplayName } from '../utils/products';
 
 interface Memory {
   id: string;
@@ -92,7 +97,7 @@ const MemoryThumbnail = ({ thumbnail, title, profileImage, name, size }: {
         <img src={src} alt={title} className="w-full h-full object-cover" onError={handleError} />
       ) : (
         <div className="w-full h-full bg-gradient-to-br from-blue-400 to-purple-500 flex items-center justify-center">
-          <span className={`text-white font-semibold ${size === 'md' ? 'text-xs' : 'text-[10px]'}`}>{generateInitials(name)}</span>
+          <span className={`text-white font-semibold ${size === 'md' ? 'text-xs' : 'text-[12px]'}`}>{generateInitials(name)}</span>
         </div>
       )}
     </div>
@@ -132,11 +137,14 @@ const getRoleColor = (role: string) => {
 export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }: InviteToMemoryModalProps) {
   const { user } = useAuth();
   const { adminLimitData, isAdminLimitExceeded } = useMemoryLimit();
+  // An Enterprise / top-plan account can't buy more admin seats itself: it contacts sales (Chris, 10 Nov 2026).
+  const canUpgrade = useCanSelfUpgrade();
   const [memories, setMemories] = useState<Memory[]>([]);
   const [selectedMemories, setSelectedMemories] = useState<Memory[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [phoneInput, setPhoneInput] = useState('');
+  const [phoneCountryCode, setPhoneCountryCode] = useState('+1');
   const [selectedCollaborators, setSelectedCollaborators] = useState<User[]>([]);
   const [recentCollaborators, setRecentCollaborators] = useState<User[]>([]);
   const [selectedRole, setSelectedRole] = useState('Contributor');
@@ -151,8 +159,12 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
   const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [selectedPartialMemories, setSelectedPartialMemories] = useState<Set<string>>(new Set());
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
   const [availableCategories, setAvailableCategories] = useState<{ name: string; color: string }[]>([]);
+  // Every campaign of the account (GET /memories/campaign-picker) — the Partial Admin picker and the
+  // un-searched list both read it (Chris 10 Nov 2026: /existing-memories only gave the first 20).
+  const [pickerCampaigns, setPickerCampaigns] = useState<PickerCampaign[]>([]);
+  const [isLoadingPicker, setIsLoadingPicker] = useState(false);
+  const [listLimit, setListLimit] = useState(100);
 
   // Auto-switch from Admin/Partial Admin role if limit is exceeded
   useEffect(() => {
@@ -168,20 +180,9 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
       fetchMemories(); // This will fetch all memories by default
       fetchRecentCollaborators();
       // Fetch categories
-      dashboardAPI.getUserCategories().then((res: any) => {
-        const responseData = res?.data?.data || res?.data;
-        const cats: any[] = responseData?.categories || responseData || [];
-        const items = (Array.isArray(cats) ? cats : [])
-          .filter((c: any) => {
-            const name = c.name || c;
-            return name && name !== 'Shared With' && name !== 'Published';
-          })
-          .map((c: any) => ({ name: c.name || c, color: c.color || '#6C60FF' }));
-        setAvailableCategories(items);
-      }).catch(() => {});
+      fetchPickerCategories().then(setAvailableCategories).catch(() => {});
     } else {
       setSelectedPartialMemories(new Set());
-      setExpandedCategories(new Set());
     }
   }, [isOpen]);
 
@@ -341,20 +342,26 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
       image_count: memory.images_count || memory.image_count || memory.photos?.count || memory.images?.length || 0
     }));
 
-  // Fetch all memories using getExistingMemories (returns thumbnails via posts[0].image_link)
+  // Fetch ALL campaigns of the account (own + shared with it) for the list and the Partial Admin picker.
   const fetchMemories = useCallback(async () => {
     setIsSearching(true);
+    setIsLoadingPicker(true);
+    setListLimit(100);
     try {
-      const response = await dashboardAPI.getExistingMemories();
-      if (response.success && response.data) {
-        const raw = response.data.memories || response.data.data?.memories || response.data.data || response.data;
-        const memoriesData: any[] = Array.isArray(raw) ? raw : [];
-        setMemories(transformMemoriesData(memoriesData));
-      }
+      const all = await fetchPickerCampaigns();
+      setPickerCampaigns(all);
+      setMemories(all.map((m) => ({
+        id: m.id,
+        title: m.title,
+        category: m.category,
+        thumbnail: m.thumbnail || undefined,
+        image_count: m.imageCount,
+      })));
     } catch (error) {
       console.error('Error fetching memories:', error);
     } finally {
       setIsSearching(false);
+      setIsLoadingPicker(false);
     }
   }, []);
 
@@ -394,25 +401,11 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
         const collaborators = response.data.data?.collaborators || response.data.collaborators || [];
         setRecentCollaborators(collaborators.slice(0, 4)); // Show top 4 recent collaborators
       } else {
-        // Fallback mock data for demo
-        const mockCollaborators = [
-          { id: '1', name: 'Sarah Johnson', email: 'sarah.johnson@email.com' },
-          { id: '2', name: 'Mike Chen', email: 'mike.chen@email.com' },
-          { id: '3', name: 'Emily Rodriguez', email: 'emily.rodriguez@email.com' },
-          { id: '4', name: 'David Thompson', email: 'david.thompson@email.com' }
-        ];
-        setRecentCollaborators(mockCollaborators);
+        setRecentCollaborators([]);
       }
     } catch (error) {
       console.error('Error fetching collaborators:', error);
-      // Fallback mock data for demo
-      const mockCollaborators = [
-        { id: '1', name: 'Sarah Johnson', email: 'sarah.johnson@email.com' },
-        { id: '2', name: 'Mike Chen', email: 'mike.chen@email.com' },
-        { id: '3', name: 'Emily Rodriguez', email: 'emily.rodriguez@email.com' },
-        { id: '4', name: 'David Thompson', email: 'david.thompson@email.com' }
-      ];
-      setRecentCollaborators(mockCollaborators);
+      setRecentCollaborators([]);
     }
   };
 
@@ -470,13 +463,6 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
 
   const handleAddPhone = async () => {
     if (phoneInput.trim()) {
-      // Check if phone is already added
-      const existingCollaborator = selectedCollaborators.find(c => c.phone_number === phoneInput.trim());
-      if (existingCollaborator) {
-        toast.error('This phone number is already added');
-        return;
-      }
-
       // Validate phone format (basic validation - at least 7 digits)
       const digitsOnly = phoneInput.trim().replace(/[^0-9]/g, '');
       if (digitsOnly.length < 7) {
@@ -484,15 +470,25 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
         return;
       }
 
+      // Full number = selected country/area code + the entered national digits.
+      const fullPhone = `${phoneCountryCode}${digitsOnly}`;
+
+      // Check if phone is already added
+      const existingCollaborator = selectedCollaborators.find(c => c.phone_number === fullPhone);
+      if (existingCollaborator) {
+        toast.error('This phone number is already added');
+        return;
+      }
+
       const newUser: User = {
         id: `phone-${Date.now()}`,
-        name: phoneInput ? phoneInput.trim() : 'User',
+        name: fullPhone,
         email: '',
-        phone_number: phoneInput.trim()
+        phone_number: fullPhone
       };
       setSelectedCollaborators([...selectedCollaborators, newUser]);
       setPhoneInput('');
-      toast.success(`${phoneInput.trim()} added as user`);
+      toast.success(`${fullPhone} added as user`);
     }
   };
 
@@ -559,10 +555,6 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
   };
 
   const handleSendInvite = async () => {
-    if (selectedRole === 'Partial Admin' && selectedPartialMemories.size === 0) {
-      toast.error('Please select at least one campaign');
-      return;
-    }
     if (selectedRole !== 'Admin' && selectedRole !== 'Partial Admin' && selectedMemories.length === 0) {
       toast.error('Please select at least one campaign');
       return;
@@ -664,7 +656,9 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
         if (response.success) {
           const totalInvited = emails.length + phoneNumbers.length;
           toast.success(
-            `Successfully invited ${totalInvited} collaborator${totalInvited > 1 ? 's' : ''} with partial admin access to ${memoryIds.length} campaign${memoryIds.length > 1 ? 's' : ''}!`
+            memoryIds.length === 0
+              ? `Successfully invited ${totalInvited} collaborator${totalInvited > 1 ? 's' : ''} as Partial Admin (no campaigns yet)!`
+              : `Successfully invited ${totalInvited} collaborator${totalInvited > 1 ? 's' : ''} with partial admin access to ${memoryIds.length} campaign${memoryIds.length > 1 ? 's' : ''}!`
           );
           if (onInviteSuccess) onInviteSuccess();
           handleClose();
@@ -754,9 +748,15 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
     });
   };
 
+  // Only real recent collaborators (has a name, email, or phone) — filters out the
+  // empty placeholder entries so the "Recent users" section is hidden when there are none.
+  const validRecentUsers = recentCollaborators.filter(
+    (u) => (u.name && u.name.trim()) || u.email || u.phone_number
+  );
+
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-lg bg-white rounded-xl shadow-xl border-0 p-0 overflow-hidden max-h-[90vh] focus:outline-none [&>button]:hidden">
+      <DialogContent className="flex flex-col gap-0 w-screen h-[100dvh] max-w-none max-h-[100dvh] top-0 left-0 translate-x-0 translate-y-0 rounded-none sm:top-[50%] sm:left-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-full sm:max-w-lg sm:h-auto sm:max-h-[90vh] sm:rounded-xl bg-white shadow-xl border-0 p-0 overflow-hidden focus:outline-none [&>button]:hidden">
         {/* Header */}
         <DialogHeader className="px-6 pt-6 pb-2">
           <div className="flex items-center justify-between">
@@ -784,13 +784,14 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
           </div>
         </DialogHeader>
 
-        <div className="px-6 space-y-4 overflow-y-auto max-h-[calc(90vh-140px)]">
+        <div className="px-6 space-y-4 overflow-y-auto flex-1 min-h-0 sm:flex-none sm:max-h-[calc(90vh-140px)]">
           {/* Admin Limit Warning */}
           {isAdminLimitExceeded && (
             <div className="bg-yellow-50 border border-yellow-300 rounded-lg p-3 flex items-start gap-2">
               <svg className="w-4 h-4 text-yellow-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 15.5c-.77.833.192 2.5 1.732 2.5z" />
               </svg>
+              {canUpgrade ? (
               <p className="text-sm text-yellow-800">
                 <span className="font-semibold">Admin Limit Reached</span> — To add admin{' '}
                 <button
@@ -800,6 +801,20 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
                   Please upgrade your account
                 </button>
               </p>
+              ) : (
+              <p className="text-sm text-yellow-800" data-name="AdminLimitContactSales">
+                <span className="font-semibold">Admin limit reached</span> —{' '}
+                <a
+                  href={CONTACT_SALES_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold underline text-yellow-800 hover:text-yellow-900"
+                >
+                  contact sales
+                </a>{' '}
+                to add more admins
+              </p>
+              )}
             </div>
           )}
 
@@ -903,97 +918,17 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
                   {selectedPartialMemories.size} selected
                 </span>
               </div>
-              {availableCategories.length === 0 ? (
-                <p className="text-xs text-gray-400">No categories available</p>
-              ) : (
-                <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
-                  {availableCategories.map((cat) => {
-                    const catMemories = memories.filter(m => m.category === cat.name);
-                    const selectedInCat = catMemories.filter(m => selectedPartialMemories.has(m.id));
-                    const allSelected = catMemories.length > 0 && selectedInCat.length === catMemories.length;
-                    const someSelected = selectedInCat.length > 0 && !allSelected;
-                    const isExpanded = expandedCategories.has(cat.name);
-                    return (
-                      <div key={cat.name} className="border border-gray-200 rounded-lg overflow-hidden">
-                        {/* Category header row */}
-                        <div className={`flex items-center gap-2.5 px-3 py-2.5 transition-colors ${allSelected ? 'bg-[#6C60FF]/5' : someSelected ? 'bg-gray-50' : 'bg-white hover:bg-gray-50'}`}>
-                          {/* Expand/collapse chevron */}
-                          <button
-                            type="button"
-                            onClick={() => setExpandedCategories(prev => {
-                              const next = new Set(prev);
-                              if (next.has(cat.name)) next.delete(cat.name); else next.add(cat.name);
-                              return next;
-                            })}
-                            className="text-gray-400 hover:text-gray-600 flex-shrink-0"
-                          >
-                            {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                          </button>
-                          {/* Category checkbox */}
-                          <input
-                            type="checkbox"
-                            checked={allSelected}
-                            ref={(el) => { if (el) el.indeterminate = someSelected; }}
-                            onChange={() => {
-                              setSelectedPartialMemories(prev => {
-                                const next = new Set(prev);
-                                if (allSelected) {
-                                  catMemories.forEach(m => next.delete(m.id));
-                                } else {
-                                  catMemories.forEach(m => next.add(m.id));
-                                }
-                                return next;
-                              });
-                            }}
-                            className="w-4 h-4 rounded border-gray-300 accent-[#6C60FF] cursor-pointer flex-shrink-0"
-                          />
-                          <Folder className="w-4 h-4 flex-shrink-0" style={{ color: cat.color }} />
-                          <span className="text-sm font-medium text-gray-900 flex-1">{cat.name}</span>
-                          <span className="text-xs text-gray-500 flex-shrink-0">
-                            {selectedInCat.length}/{catMemories.length} {catMemories.length === 1 ? 'campaign' : 'campaigns'}
-                          </span>
-                        </div>
-                        {/* Memory list (expanded) */}
-                        {isExpanded && (
-                          <div className="border-t border-gray-100">
-                            {catMemories.length === 0 ? (
-                              <div className="px-10 py-3 text-xs text-gray-400 text-center">No campaigns in this category</div>
-                            ) : (
-                              <div className="divide-y divide-gray-50">
-                                {catMemories.map(memory => {
-                                  const isMemSelected = selectedPartialMemories.has(memory.id);
-                                  return (
-                                    <div
-                                      key={memory.id}
-                                      onClick={() => {
-                                        setSelectedPartialMemories(prev => {
-                                          const next = new Set(prev);
-                                          if (next.has(memory.id)) next.delete(memory.id); else next.add(memory.id);
-                                          return next;
-                                        });
-                                      }}
-                                      className={`flex items-center gap-3 pl-10 pr-3 py-2 cursor-pointer transition-colors ${isMemSelected ? 'bg-[#6C60FF]/5' : 'hover:bg-gray-50'}`}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={isMemSelected}
-                                        onChange={() => {}}
-                                        className="w-4 h-4 rounded border-gray-300 accent-[#6C60FF] cursor-pointer flex-shrink-0 pointer-events-none"
-                                      />
-                                      <MemoryThumbnail thumbnail={memory.thumbnail} title={memory.title} profileImage={user?.profile_image} name={user?.name} size="sm" />
-                                      <span className="text-sm text-gray-800 flex-1 truncate">{memory.title}</span>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <PartialAdminCampaignPicker
+                campaigns={pickerCampaigns.filter(m => m.owned)}
+                categories={availableCategories}
+                selected={selectedPartialMemories}
+                onChange={setSelectedPartialMemories}
+                loading={isLoadingPicker}
+                maxHeightClass="max-h-[420px]"
+                renderThumb={(memory) => (
+                  <MemoryThumbnail thumbnail={memory.thumbnail || undefined} title={memory.title} profileImage={user?.profile_image} name={user?.name} size="sm" />
+                )}
+              />
             </div>
           )}
 
@@ -1072,7 +1007,7 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
                   </div>
                 </div>
               ) : (
-                filteredMemories.map((memory) => {
+                filteredMemories.slice(0, listLimit).map((memory) => {
                   const isSelected = selectedMemories.some(m => m.id === memory.id);
                   return (
                 <div
@@ -1099,13 +1034,22 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
                     <div className="flex-1 min-w-0">
                       <h4 className="font-medium text-gray-900 text-sm truncate">{memory.title}</h4>
                       <p className="text-xs text-gray-500">
-                        {memory.category} • {memory.image_count || 0} images
+                        {categoryDisplayName(memory.category)} • {memory.image_count || 0} images
                       </p>
                     </div>
                   </div>
                 </div>
                   );
                 })
+              )}
+              {!isSearching && filteredMemories.length > listLimit && (
+                <button
+                  type="button"
+                  onClick={() => setListLimit(n => n + 100)}
+                  className="w-full py-2 text-xs font-medium text-[#6C60FF] hover:bg-gray-50 rounded-lg"
+                >
+                  Show {Math.min(100, filteredMemories.length - listLimit)} more of {filteredMemories.length - listLimit}
+                </button>
               )}
             </div>
           </div>
@@ -1151,7 +1095,7 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
               <div className="mb-3 relative">
                 <div className="flex gap-2">
                   <Input
-                    placeholder="Add by email address"
+                    placeholder="name@example.com"
                     value={emailInput}
                     onChange={(e) => {
                       setEmailInput(e.target.value);
@@ -1225,8 +1169,14 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
             {activeTab === 'phone' && (
               <div className="mb-3 relative">
                 <div className="flex gap-2">
+                  <CountrySelect
+                    value={phoneCountryCode}
+                    onChange={setPhoneCountryCode}
+                    className="w-28 h-9 flex-shrink-0 border border-gray-300 rounded-md bg-gray-50 text-sm focus:outline-none focus:border-gray-400"
+                  />
                   <Input
-                    placeholder="Add by phone number"
+                    placeholder="1235555555"
+                    inputMode="tel"
                     value={phoneInput}
                     onChange={(e) => {
                       setPhoneInput(e.target.value);
@@ -1329,55 +1279,15 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
               </div>
             )}
 
-            {/* Frequent Collaborators Section */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-medium text-gray-700">Frequent users</h4>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setIsExpanded(!isExpanded)}
-                  className="h-6 p-0 text-gray-400 hover:text-gray-600"
-                >
-                  {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                </Button>
-              </div>
-
-              {/* Show frequent collaborators in grid format like recent collaborators */}
-              {isExpanded && recentCollaborators.length > 0 && (
-                <div className="grid grid-cols-2 gap-2">
-                  {recentCollaborators.slice(0, 4).map((user) => (
-                    <div
-                      key={user.id}
-                      onClick={() => handleAddCollaborator(user)}
-                      className="p-2 border border-gray-200 rounded-lg hover:border-gray-300 hover:bg-gray-50 cursor-pointer transition-all"
-                    >
-                      <div className="flex items-center space-x-2">
-                        <Avatar className="h-7 w-7">
-                          {user.profile_image ? (
-                            <AvatarImage src={user.profile_image} />
-                          ) : null}
-                          <AvatarFallback className="text-xs bg-gray-100 text-gray-600">
-                            {generateInitials(user.name)}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs font-medium text-gray-900 truncate">{user.name}</p>
-                          <p className="text-xs text-gray-500 truncate">{user.email || user.phone_number}</p>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            {/* Frequent users section removed per request. */}
           </div>
 
-          {/* Recent Collaborators Grid */}
+          {/* Recent Collaborators Grid — only shown when there are valid recent users */}
+          {validRecentUsers.length > 0 && (
           <div>
             <h4 className="text-sm font-medium text-gray-700 mb-3">Recent users</h4>
             <div className="grid grid-cols-2 gap-3">
-              {recentCollaborators.slice(0, 4).map((user) => (
+              {validRecentUsers.slice(0, 4).map((user) => (
                 <div
                   key={user.id}
                   onClick={() => handleAddCollaborator(user)}
@@ -1401,6 +1311,7 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
               ))}
             </div>
           </div>
+          )}
 
           {/* Personal Message */}
           <div>
@@ -1439,7 +1350,6 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
               onClick={handleSendInvite}
               disabled={
                 selectedCollaborators.length === 0 || isLoading ||
-                (selectedRole === 'Partial Admin' && selectedPartialMemories.size === 0) ||
                 (selectedRole !== 'Admin' && selectedRole !== 'Partial Admin' && selectedMemories.length === 0)
               }
               className="flex-1 h-10 bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white text-sm font-medium shadow-sm hover:shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-purple-300"

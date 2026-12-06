@@ -1,5 +1,5 @@
 ﻿import React, { useState, useEffect, useRef } from "react";
-import { Plus, ChevronLeft, Folder, FolderOpen, Menu, ChevronRight, ChevronDown, Image, X, Trash2, Pencil, ChevronUp } from "lucide-react";
+import { Plus, ChevronLeft, Folder, FolderOpen, Menu, ChevronRight, ChevronDown, Image, X, Trash2, Pencil, ChevronUp, Palette } from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -17,19 +17,36 @@ import {
 } from "./ui/alert-dialog";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
 import ImageHoverPopover from "./ImageHoverPopover";
-import ShopifyCatalogNav from "./ShopifyCatalogNav";
 import CarsCatalogNav from "./CarsCatalogNav";
+import WebsiteCatalogNav, { ShopifyProductsNav } from "./WebsiteCatalogNav";
 import { getCategoryColor } from "../constants/mediaConstants";
 import { dashboardAPI, userDisplayUtils } from "../utils/authUtils";
 import { useAuth } from "../contexts/AuthContext";
 import { toast } from "sonner";
-import { updateCategoryColor } from "../utils/categoryColorManager";
+import { CATEGORY_PICKER_COLORS, categoryInkColor, getCustomCategoryColor, setCustomCategoryColor, updateCategoryColor } from "../utils/categoryColorManager";
+import { SwatchGroup } from "./newsletters/ColorSwatches";
+import CustomColorPicker from "./newsletters/CustomColorPicker";
+import { campaignsWillAppear, categoryDisplayName, isEmptyCatalogueCategory, noCampaignsTitle } from "../utils/products";
+import { inviteRevealMarker } from "../utils/campaignInvites";
+
+/** Sections the web API builds itself (pending invites, shared campaigns, published pages): no rename, colour or delete
+ *  (Chris 18 Nov 2026: "Invites should not be editable"). */
+const SYSTEM_SECTIONS = ['Invites', 'Shared With', 'Published'];
+const isSystemSection = (name: string | null | undefined): boolean => SYSTEM_SECTIONS.includes(String(name ?? ''));
 import { triggerMemoryCountsRefresh } from '../hooks/useMemoryCounts';
 
 // ── Video / YouTube thumbnail helpers ─────────────────────────────────────────
 const isVideoUrl = (url?: string): boolean => {
   if (!url) return false;
-  const exts = ['.mp4', '.mov', '.avi', '.webm', '.mkv', '.m4v'];
+  // Includes the raw-MIME-subtype extensions (.quicktime, .x-msvideo, etc.) that
+  // some iPhone/.mov uploads still carry from a since-fixed backend naming bug
+  // (ClickUp wdy2xgympv) — without these, those files render as a plain image
+  // with no play button. Keep this list in sync with the mobile app's
+  // _isVideoFile() in stasht-app-2026/lib/new_development/stories/story_detail_cover.dart.
+  const exts = [
+    '.mp4', '.mov', '.avi', '.mkv', '.flv', '.wmv', '.webm', '.3gp', '.m4v',
+    '.mts', '.m2ts', '.quicktime', '.x-msvideo', '.x-matroska', '.x-ms-wmv', '.3gpp',
+  ];
   const lower = url.toLowerCase();
   return exts.some(ext => lower.includes(ext));
 };
@@ -61,10 +78,10 @@ function SidebarVideoThumbnail({ src, className }: { src: string; className?: st
         preload="metadata"
         muted
         playsInline
-        onLoadedData={() => {
-          if (videoRef.current && videoRef.current.currentTime === 0) videoRef.current.currentTime = 0.1;
-          setFrameReady(true);
-        }}
+        // Seek once the metadata is in so the first frame loads even where preload="metadata" stops there (Safari):
+        // the same fix as MemoryCard's VideoThumbnail (Chris 18 Nov 2026).
+        onLoadedMetadata={() => { try { if (videoRef.current) videoRef.current.currentTime = 0.1; } catch { /* not seekable yet */ } }}
+        onLoadedData={() => setFrameReady(true)}
         onSeeked={() => setFrameReady(true)}
       />
       {!frameReady && <div className="absolute inset-0 bg-gray-200" />}
@@ -254,9 +271,9 @@ function CategoryCard({ name, count, isActive = false, onClick, hasMemories = fa
             ) : (
               <Folder className="w-4 h-4 text-muted-foreground" />
             )}
-            <span className={`text-sm ${isActive ? 'font-bold' : 'font-medium'} text-foreground`}>{name}</span>
+            <span className={`text-sm ${isActive ? 'font-bold' : 'font-medium'} text-foreground`}>{categoryDisplayName(name)}</span>
             {/* Edit button for user-created categories only - visible on hover only */}
-            {onEdit && name !== 'Published' && name !== 'Shared With' && (
+            {onEdit && !isSystemSection(name) && (
               <button
                 onClick={(e) => {
                   console.log('🖊️ Pencil clicked for:', name, 'onEdit:', !!onEdit);
@@ -264,7 +281,7 @@ function CategoryCard({ name, count, isActive = false, onClick, hasMemories = fa
                   onEdit && onEdit(name);
                 }}
                 className="ml-1 p-1 rounded hover:bg-gray-200 transition-all opacity-0 group-hover:opacity-100"
-                title={`Edit ${name}`}
+                title={`Edit ${categoryDisplayName(name)}`}
               >
                 <Pencil className="w-3 h-3 text-gray-500 hover:text-gray-700" />
               </button>
@@ -290,6 +307,86 @@ function CategoryCard({ name, count, isActive = false, onClick, hasMemories = fa
   );
 }
 
+/**
+ * The colour picker next to a category's pencil, on hover (Chris, 17 Nov 2026: "a color selector next to pencil icon
+ * … 5 or 6 colors"). Saved on the web API, so it follows the owner to every device; the card, the campaign badges and
+ * the folders change straight away and go back if the save fails.
+ */
+function CategoryColorPicker({ categoryId, name, color }: { categoryId: string; name: string; color: string }) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const label = categoryDisplayName(name);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // The colour before "Custom" started changing it (put back if the save fails).
+  const beforeCustom = useRef<string | null | undefined>(undefined);
+
+  const show = (next: string | null) => {
+    setCustomCategoryColor(name, next);
+    window.dispatchEvent(new CustomEvent('category-colors-changed'));
+  };
+
+  const save = async (next: string, before: string | null) => {
+    setSaving(true);
+    try {
+      const res = await dashboardAPI.setCategoryColor(categoryId, next);
+      if (!res.success) throw new Error(res.message || res.error || '');
+    } catch (e) {
+      show(before);
+      toast.error((e instanceof Error && e.message) || `Couldn't change the colour of ${label}. Please try again.`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const pick = async (next: string) => {
+    if (saving) return;
+    const before = getCustomCategoryColor(name);
+    show(next);
+    setOpen(false);
+    await save(next, before);
+  };
+
+  // Chris, 26 Nov 2026: "Custom" to match their brand, any colour (a light one gets black badge text). The colour shows
+  // on the badges while it is being picked and is saved once, when the picker closes.
+  const isPreset = CATEGORY_PICKER_COLORS.some((s) => s.value.toLowerCase() === color.toLowerCase());
+  const previewCustom = (next: string) => {
+    if (beforeCustom.current === undefined) beforeCustom.current = getCustomCategoryColor(name);
+    show(next);
+  };
+  const closeCustom = (end: string | null) => {
+    const before = beforeCustom.current;
+    beforeCustom.current = undefined;
+    if (end && before !== undefined) void save(end, before);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          onClick={(e) => e.stopPropagation()}
+          className={`p-1 rounded hover:bg-gray-200 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40 focus-visible:opacity-100 ${open ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+          aria-label={`Colour of ${label}`}
+          title={`Colour of ${label}`}
+          data-testid="category-color-button"
+        >
+          <Palette className="w-3 h-3 text-gray-500 hover:text-gray-700" aria-hidden="true" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" sideOffset={6} className="w-auto max-w-[calc(100vw-1.5rem)] rounded-lg border border-gray-200 bg-white p-3 shadow-lg" onClick={(e) => e.stopPropagation()} data-testid="category-color-picker">
+        <div ref={panelRef}>
+          <p className="mb-2 text-xs font-medium text-gray-700" id={`cat-color-${categoryId}`}>Colour</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <SwatchGroup list={CATEGORY_PICKER_COLORS} value={color} onChange={(v) => void pick(v)} labelledBy={`cat-color-${categoryId}`} />
+            <CustomColorPicker label={`Colour of ${label}`} value={color} active={!isPreset} container={panelRef}
+              onChange={previewCustom} onClose={closeCustom} />
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function EditableCategoryCard({
   name,
   count,
@@ -311,6 +408,8 @@ function EditableCategoryCard({
   // owner OR explicitly cannot add a story to it.
   const cannotAddCampaign = isOwner === false || canAddStory === false;
   const categoryColor = isLabel ? '#eab308' : getCategoryColor(name, categories);
+  // Only an own-account category the web API offers a colour for (it sent custom_color).
+  const pickerCategory = categories?.find((c) => c.name === name && c.can_pick_color);
   
   // Inline editing state
   const [isEditing, setIsEditing] = useState(false);
@@ -321,8 +420,9 @@ function EditableCategoryCard({
   
   // Debug logging for delete button visibility
   // Suggested categories cannot be deleted or edited
-  const canDelete = onDelete && count === 0 && !suggested;
-  const canEdit = onEdit && !suggested;
+  // Chris 18 Nov 2026: "Invites should not be editable" — nor Published / Shared With (system sections, utils below).
+  const canDelete = onDelete && count === 0 && !suggested && !isSystemSection(name);
+  const canEdit = onEdit && !suggested && !isSystemSection(name);
   console.log(`EditableCategoryCard "${name}": admin_id=${admin_id} (${typeof admin_id}), suggested=${suggested}, onDelete=${!!onDelete}, count=${count}, canDelete=${canDelete}`);
 
   // Focus input when editing starts
@@ -514,18 +614,22 @@ function EditableCategoryCard({
                 }}
               />
             ) : (
-              <span className={`text-sm ${isActive ? 'font-bold' : 'font-medium'} text-foreground`}>{name}</span>
+              <span className={`text-sm ${isActive ? 'font-bold' : 'font-medium'} text-foreground`}>{categoryDisplayName(name)}</span>
             )}
             {/* Edit button for user-created categories only - visible on hover only, not for suggested categories */}
             {/* Hidden when the category is locked (not owner / cannot add story) */}
-            {onEdit && !isEditing && !suggested && name !== 'Published' && name !== 'Shared With' && !cannotAddCampaign && (
+            {onEdit && !isEditing && !suggested && !isSystemSection(name) && !cannotAddCampaign && (
               <button
                 onClick={handleEditClick}
                 className="ml-1 p-1 rounded hover:bg-gray-200 transition-all opacity-0 group-hover:opacity-100"
-                title={`Edit ${name}`}
+                title={`Edit ${categoryDisplayName(name)}`}
               >
                 <Pencil className="w-3 h-3 text-gray-500 hover:text-gray-700" />
               </button>
+            )}
+            {/* The colour picker sits next to the pencil, on hover, wherever the pencil is offered (Chris, 17 Nov 2026). */}
+            {!isLabel && !isEditing && !suggested && !isSystemSection(name) && !cannotAddCampaign && pickerCategory?.id && (
+              <CategoryColorPicker categoryId={pickerCategory.id} name={name} color={categoryColor} />
             )}
           </div>
           <div className="relative flex-shrink-0">
@@ -587,7 +691,7 @@ function EditableCategoryCard({
             } : {
               backgroundColor: `${categoryColor}0D`,
               borderColor: categoryColor,
-              color: categoryColor
+              color: categoryInkColor(categoryColor)
             }}
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -611,6 +715,8 @@ export interface Category {
   suggested?: boolean;
   is_owner?: boolean;
   can_add_story?: boolean;
+  // The web API sent custom_color for it: an own-account category the owner may colour (Chris, 17 Nov 2026).
+  can_pick_color?: boolean;
 }
 
 export interface Label {
@@ -621,7 +727,9 @@ export interface Label {
   admin_id?: string | null;
 }
 
-function AddCategoryPopover({ 
+// Exported for the Products page's categories (Chris, 16 Nov: the same create / rename UI as Campaigns). The optional
+// subtitle, error (the server's answer, under the field) and busy props default to Campaigns' behaviour.
+export function AddCategoryPopover({ 
   value, 
   onChange, 
   onSave, 
@@ -629,19 +737,25 @@ function AddCategoryPopover({
   onKeyPress,
   existingCategories,
   title = "New Category",
-  buttonText = "Create"
+  buttonText = "Create",
+  subtitle,
+  error,
+  busy = false
 }: { 
   value: string; 
   onChange: (value: string) => void; 
   onSave: () => void; 
   onCancel: () => void; 
   onKeyPress?: (e: React.KeyboardEvent) => void;
-  existingCategories: Category[];
+  existingCategories: Array<Pick<Category, 'name'>>;
   title?: string;
   buttonText?: string;
+  subtitle?: string;
+  error?: string | null;
+  busy?: boolean;
 }) {
   const isDuplicate = existingCategories.some(cat => cat.name.toLowerCase() === value.trim().toLowerCase());
-  const isValid = value.trim().length > 0 && !isDuplicate;
+  const isValid = value.trim().length > 0 && !isDuplicate && !busy;
 
   return (
     <div className="w-72 p-3 space-y-3 bg-white rounded-xl">
@@ -651,7 +765,7 @@ function AddCategoryPopover({
         </div>
         <div>
           <h3 className="text-sm font-medium text-gray-900">{title}</h3>
-          <p className="text-xs text-gray-500">{title === "Edit Category" ? "Rename your category" : "Create a category to organize campaigns"}</p>
+          <p className="text-xs text-gray-500">{subtitle ?? (title === "Edit Category" ? "Rename your category" : "Create a category to organize campaigns")}</p>
         </div>
       </div>
 
@@ -677,6 +791,12 @@ function AddCategoryPopover({
           <p className="text-xs text-red-600 flex items-center gap-1">
             <X className="w-3 h-3" />
             Category already exists
+          </p>
+        )}
+        {error && !isDuplicate && (
+          <p role="alert" className="text-xs text-red-600 flex items-center gap-1">
+            <X className="w-3 h-3" />
+            {error}
           </p>
         )}
       </div>
@@ -924,8 +1044,9 @@ function MemoryTreeItem({
     e.preventDefault();
     e.stopPropagation();
     
-    // Prevent clicking for Invites category memories
+    // A pending invite can't be opened before it's accepted: show its card (Accept / Deny) on All Campaigns (Chris 18 Nov).
     if (categoryName === 'Invites') {
+      onMemorySelect?.(inviteRevealMarker(memory.id));
       return;
     }
     
@@ -968,8 +1089,9 @@ function MemoryTreeItem({
               e.preventDefault();
               e.stopPropagation();
 
-              // Prevent clicking for Invites category memories
+              // A pending invite: show its card on All Campaigns (Chris 18 Nov).
               if (categoryName === 'Invites') {
+                onMemorySelect?.(inviteRevealMarker(memory.id));
                 return;
               }
 
@@ -987,7 +1109,7 @@ function MemoryTreeItem({
                 }
               }
             }}
-            title={`Open ${memory.title}`}
+            title={categoryName === 'Invites' ? `Show ${memory.title}` : `Open ${memory.title}`}
           >
             {memory.thumbnail ? (
               <SidebarMemoryThumbnail
@@ -1018,7 +1140,7 @@ function MemoryTreeItem({
                   onMouseLeave={(e) => {
                     e.currentTarget.style.color = '';
                   }}
-                  title={`${memory.isExpanded ? 'Collapse' : 'Expand'} ${memory.title}`}
+                  title={categoryName === 'Invites' ? `Show ${memory.title}` : `${memory.isExpanded ? 'Collapse' : 'Expand'} ${memory.title}`}
                 >
                   {memory.title}
                 </button>
@@ -1043,7 +1165,7 @@ function MemoryTreeItem({
               
               <div className="flex items-center gap-2 mt-1">
                 <div className="bg-gray-100 border border-gray-200 rounded px-1.5 py-0.5">
-                  <div className="text-gray-600 text-[10px] font-medium">
+                  <div className="text-gray-600 text-[12px] font-medium">
                     {memory.imageCount || 0} item{(memory.imageCount || 0) !== 1 ? 's' : ''}
                   </div>
                 </div>
@@ -1126,8 +1248,9 @@ function MemoryTreeView({
             e.preventDefault();
             e.stopPropagation();
             
-            // Prevent clicking for Invites category memories
+            // A pending invite: show its card on All Campaigns (Chris 18 Nov).
             if (categoryName === 'Invites') {
+              onMemorySelect?.(inviteRevealMarker(memory.id));
               return;
             }
             
@@ -1361,13 +1484,13 @@ function MemoryTreeView({
           </svg>
         </div>
         <h4 className="text-sm font-medium text-gray-900 mb-1">
-          No {categoryName.toLowerCase()} campaigns
+          {noCampaignsTitle(categoryName)}
         </h4>
         <p className="text-xs text-gray-500 leading-relaxed">
           {categoryName === 'Published' ? 'Campaigns you\'ve published publicly will appear here.' :
            categoryName === 'Personal' ? 'Your private campaigns will appear here.' :
            categoryName === 'Shared With' ? 'Campaigns shared with you will appear here.' :
-           `Campaigns in ${categoryName} category will appear here.`}
+           campaignsWillAppear(categoryName, 'in')}
         </p>
       </div>
     );
@@ -1812,6 +1935,10 @@ export default function CategoryNav({
     });
   }
   
+  // Chris 18 Nov 2026: no separate "Product campaigns" section — an empty leftover "Website Catalogue" category is left
+  // out; one that still holds campaigns shows them until the web API's SQL moves them to the default category.
+  const visibleCategories = categories.filter((c) => !isEmptyCatalogueCategory(c.name, Math.max(Number(c.count) || 0, organizedMemories[c.name]?.length || 0)));
+
   // Use API data for labels if available
   if (apiMemoriesData && apiMemoriesData.data?.sidebar?.labels?.items) {
     // Use API labels with their embedded memories
@@ -1897,43 +2024,6 @@ export default function CategoryNav({
     });
   }
 
-  // Color palette for user-created categories
-  const colorPalette = [
-    '#FF6B6B', // Coral Red
-    '#4ECDC4', // Teal
-    '#45B7D1', // Sky Blue
-    '#96CEB4', // Mint Green
-    '#FFEAA7', // Warm Yellow
-    '#DDA0DD', // Plum
-    '#98D8C8', // Seafoam
-    '#F7DC6F', // Golden Yellow
-    '#BB8FCE', // Lavender
-    '#85C1E9', // Light Blue
-    '#F8C471', // Peach
-    '#82E0AA', // Light Green
-    '#F1948A', // Salmon
-    '#AED6F1', // Powder Blue
-    '#D7BDE2', // Light Purple
-    '#A9DFBF', // Sage Green
-    '#F9E79F', // Cream Yellow
-    '#D5A6BD', // Dusty Rose
-  ];
-
-  const getRandomColor = (): string => {
-    // Get colors already used by user-created categories
-    const usedColors = categories
-      .filter(cat => cat.isUserCreated && cat.color)
-      .map(cat => cat.color);
-    
-    // Get available colors (not yet used)
-    const availableColors = colorPalette.filter(color => !usedColors.includes(color));
-    
-    // If all colors are used, pick a random one from the full palette
-    const colorsToChooseFrom = availableColors.length > 0 ? availableColors : colorPalette;
-    
-    return colorsToChooseFrom[Math.floor(Math.random() * colorsToChooseFrom.length)];
-  };
-
   const handleCreateCategory = async () => {
     const trimmedName = newCategoryName.trim();
     
@@ -1960,7 +2050,9 @@ export default function CategoryNav({
           name: trimmedName,
           count: 0,
           isUserCreated: true,
-          color: getRandomColor(),
+          // Chris, 29 Nov 2026: never random. The web API saves the new category's one colour and returns it; without
+          // one the shared colour manager assigns it, and the refetch below brings the stored one.
+          color: /^#[0-9A-Fa-f]{6}$/.test(String(response.data?.color ?? '')) ? String(response.data.color).toUpperCase() : undefined,
           // The user just created this category, so they own it and can add campaigns to it.
           // Without these flags the optimistic entry fails isAddableOwnCategory (is_owner === true)
           // in MemoriesPage, so the "Create a Campaign" gate keeps saying "create one first" and
@@ -2065,6 +2157,7 @@ export default function CategoryNav({
 
   const handleEditCategoryClick = (categoryName: string) => {
     console.log('🖊️ Edit category clicked:', categoryName);
+    if (isSystemSection(categoryName)) return; // Invites / Shared With / Published are never renamed (Chris 18 Nov)
     const category = categories.find(cat => cat.name === categoryName);
     console.log('Found category:', category);
     
@@ -2535,7 +2628,7 @@ export default function CategoryNav({
             className={`flex flex-col items-center py-2 px-1 transition-all duration-200 rounded-lg group ${
               activeSection === "categories" ? 'bg-[#6C60FF]/10' : ''
             }`}
-            title={`Categories (${categories.length} items)`}
+            title={`Categories (${visibleCategories.length} items)`}
           >
             <div className={`w-8 h-8 rounded-md flex items-center justify-center transition-all duration-200 ${
               activeSection === "categories" ? 'bg-[#6C60FF]/20' : 'bg-gray-100'
@@ -2545,7 +2638,7 @@ export default function CategoryNav({
             <span className={`text-xs mt-1 text-center leading-tight transition-colors font-medium ${
               activeSection === "categories" ? 'text-[#6C60FF]' : 'text-gray-600'
             }`}>
-              {categories.length}
+              {visibleCategories.length}
             </span>
           </button>
           
@@ -2575,7 +2668,7 @@ export default function CategoryNav({
         {activeSection === "categories" && (
           <div className="space-y-2">
             
-            {categories
+            {visibleCategories
               .filter(category => selectedFilter === "all" || category.name === selectedFilter)
               .map((category) => {
                 // Check if category should be expanded based on user's manual toggle state
@@ -2607,7 +2700,7 @@ export default function CategoryNav({
                         }
                       }}
                       onClick={() => handleCategoryClick(category.name)}
-                      title={`${category.name} (${categoryMemories.length} items}`}
+                      title={`${categoryDisplayName(category.name)} (${categoryMemories.length} items}`}
                     >
                       <div 
                         className="w-8 h-8 rounded-md flex items-center justify-center transition-all duration-200"
@@ -2625,14 +2718,14 @@ export default function CategoryNav({
                       <span 
                         className="text-xs mt-1 text-center leading-tight transition-colors font-medium"
                         style={{
-                          color: isExpanded ? getCategoryColor(category.name, categories) : ''
+                          color: isExpanded ? categoryInkColor(getCategoryColor(category.name, categories)) : ''
                         }}
                       >
                         {categoryMemories.length}
                       </span>
                       {/* Edit button for user-created categories - Only show for property owners */}
                       {/* Hidden when the category is locked (not owner / cannot add story) */}
-                      {(category.admin_id !== null && category.admin_id !== undefined && isPropertyOwner) && !(category.is_owner === false || category.can_add_story === false) && (
+                      {(category.admin_id !== null && category.admin_id !== undefined && isPropertyOwner) && !isSystemSection(category.name) && !(category.is_owner === false || category.can_add_story === false) && (
                         <button
                           onClick={(e) => {
                             console.log('🖊️ Stacked view pencil clicked for:', category.name);
@@ -2640,7 +2733,7 @@ export default function CategoryNav({
                             handleEditCategoryClick(category.name);
                           }}
                           className="absolute top-1 right-1 p-0.5 rounded hover:bg-gray-200/70 transition-colors opacity-0 group-hover:opacity-100"
-                          title={`Edit ${category.name}`}
+                          title={`Edit ${categoryDisplayName(category.name)}`}
                           style={{
                             opacity: isExpanded ? 1 : undefined
                           }}
@@ -2695,13 +2788,13 @@ export default function CategoryNav({
                               </svg>
                             </div>
                             <h4 className="text-sm font-medium text-gray-900 mb-1">
-                              No {category.name.toLowerCase()} campaigns
+                              {noCampaignsTitle(category.name)}
                             </h4>
                             <p className="text-xs text-gray-500 leading-relaxed">
                               {category.name === 'Published' ? 'Campaigns you\'ve published publicly will appear here.' :
                                category.name === 'Personal' ? 'Your private campaigns will appear here.' :
                                category.name === 'Shared With' ? 'Campaigns shared with you will appear here.' :
-                               `Campaigns in ${category.name} category will appear here.`}
+                               campaignsWillAppear(category.name, 'in')}
                             </p>
                           </div>
                         )}
@@ -2729,7 +2822,7 @@ export default function CategoryNav({
                           } : {
                             backgroundColor: `${getCategoryColor(category.name, categories)}0D`,
                             borderColor: getCategoryColor(category.name, categories),
-                            color: getCategoryColor(category.name, categories)
+                            color: categoryInkColor(getCategoryColor(category.name, categories))
                           }}
                         >
                           <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2856,7 +2949,7 @@ export default function CategoryNav({
             <span className={`text-xs px-1 py-0.5 rounded-full transition-all duration-200 text-black flex-shrink-0 ${
               activeSection === "categories" ? 'bg-[#6C60FF]/20' : 'bg-gray-200'
             }`}>
-              {categories.length}
+              {visibleCategories.length}
             </span>
           </button>
           
@@ -2909,9 +3002,9 @@ export default function CategoryNav({
                         Unassigned
                       </SelectItem>
                     )}
-                    {categories.map((category) => (
+                    {visibleCategories.map((category) => (
                       <SelectItem key={category.name} value={category.name} className="cursor-pointer hover:bg-gray-100 focus:bg-gray-100 focus:text-gray-900 focus:outline-none">
-                        {category.name}
+                        {categoryDisplayName(category.name)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -2983,9 +3076,19 @@ export default function CategoryNav({
             </div>
 
             <div className="p-4 space-y-3">
-              
+
+              {/* Cars first — dealers' main inventory. Read-only feed from GET /cars; renders nothing without cars. */}
+              {selectedFilter === "all" && <CarsCatalogNav />}
+
+              {/* The connected website's catalogue (spec 2026-09-30 §9.1). Renders nothing without items. */}
+              {selectedFilter === "all" && <WebsiteCatalogNav onMemorySelect={onMemorySelect} />}
+
+              {/* The connected Shopify store's products, the same box as the catalogue's (ticket wdy2xh1320;
+                  replaced the collection-based ShopifyCatalogNav). Renders nothing unless connected on a paid plan. */}
+              {selectedFilter === "all" && <ShopifyProductsNav onMemorySelect={onMemorySelect} />}
+
               {/* Regular Categories */}
-              {categories
+              {visibleCategories
                 .filter(category => selectedFilter === "all" || category.name === selectedFilter)
                 .map((category) => {
                   // Check if category should be expanded based on user's manual toggle state
@@ -3031,19 +3134,6 @@ export default function CategoryNav({
                     </EditableCategoryCard>
                   );
                 })}
-
-              {/* Read-only Shopify catalog box — self-contained, only renders when a
-                  Shopify store is connected. Collection = campaign, product = moment. */}
-              {selectedFilter === "all" && (
-                <ShopifyCatalogNav
-                  onCollectionSelect={(collectionId) =>
-                    onMemorySelect?.(`shopify_collection:${collectionId}`)
-                  }
-                />
-              )}
-
-              {/* Read-only Cars catalog box — self-contained, flat inventory feed from GET /cars. */}
-              {selectedFilter === "all" && <CarsCatalogNav />}
             </div>
           </>
         )}

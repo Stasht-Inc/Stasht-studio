@@ -1,5 +1,7 @@
 ﻿import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { useRegisterSW } from 'virtual:pwa-register/react';
+import { clearNewsletterBackups } from './utils/newsletterBackups';
+import { installLaunchConsumer } from './utils/appLaunch';
+import AppUpdatePrompt from './components/AppUpdatePrompt';
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { useProperty } from "./contexts/PropertyContext";
 import InteractiveNav from "./components/InteractiveNav";
@@ -9,6 +11,7 @@ import MediaNav from "./components/MediaNav";
 import ProfileSettingsNav from "./components/ProfileSettingsNav";
 import BillingNav from "./components/BillingNav";
 import Dashboard from "./components/Dashboard";
+import TrialBanner from "./components/TrialBanner";
 import MemoriesPage from "./pages/MemoriesPage";
 import MediaPage from "./pages/MediaPage";
 import MemoryDetailsPage from "./pages/MemoryDetailsPage";
@@ -17,42 +20,87 @@ import SignupPage from "./pages/SignupPage";
 import ProfileSettingsPage from "./pages/ProfileSettingsPage";
 import BillingPage from "./pages/BillingPage";
 import UsersPage from "./pages/UsersPage";
+import LeadsPage from "./pages/LeadsPage";
+import StoreelReportPage from "./pages/StoreelReportPage";
 import LibraryPage from "./pages/LibraryPage";
 import AccountActivationPage from "./pages/AccountActivationPage";
 import AppsPage from "./pages/AppsPage";
 import MarketplacePage from "./pages/MarketplacePage";
 import CsvUploadPage from "./pages/CsvUploadPage";
 import { useAppNavigation } from "./hooks/useAppNavigation";
+import { useIosFixedBarRecovery } from "./hooks/useIosFixedBarRecovery";
+import { usePhoneBottomBarPin } from './hooks/usePhoneBottomBarPin';
 import { categoriesData, labelsData } from "./constants/appData";
-import { dashboardAPI, authAPI, userUtils, isPartialAdmin, getPartialAdminEmail } from './utils/authUtils';
+import { dashboardAPI, authAPI, userUtils, isPartialAdmin, getPartialAdminEmail, API_BASE_URL } from './utils/authUtils';
 import { googleAuthAPI } from './utils/googleAuthAPI';
 import { openGooglePhotosPicker, retryPickerWithSession } from './utils/googlePhotosPickerUtils';
 import { PopupBlockedGuideModal } from './components/PopupBlockedGuideModal';
 import UpgradePlanModal from './components/UpgradePlanModal';
+import PlanGateExits from './components/PlanGateExits';
+import { useIsStarterPlan } from './hooks/usePlan';
+import { landingAfterSignIn, LANDING_PAGE } from './utils/landing';
+import { newAccountPlanPicker, phoneBarShowsAccountTools, showsAccountTools } from './utils/planGate';
+import { clearNewAccountFlag, newAccountFlagged, propertyViewIsStale } from './utils/accountState';
 import { mediaAPI, mediaTransformers, resetMediaCache } from './services/mediaAPI';
-import { initializeCategoryColors } from './utils/categoryColorManager';
+import { autoColorsToSave, canPickCategoryColor, getPersistentCategoryColor, initializeCategoryColors, setCustomCategoryColor, syncCustomCategoryColors } from './utils/categoryColorManager';
 import { useMemoriesRefreshProvider } from './hooks/useMemoriesRefresh';
 import { useInviteFlow } from './hooks/useInviteFlow';
 import { useQrInviteFlow } from './hooks/useQrInviteFlow';
 import { CollaboratorInviteModal } from './components/CollaboratorInviteModal';
 import { isCorrectCollaborator } from './utils/inviteUtils';
 import { useMemoryLimit } from './hooks/useMemoryLimit';
+import { usePresenceHeartbeat } from './hooks/usePresenceHeartbeat';
+import { UPGRADE_REQUIRED_EVENT } from './utils/planEvents';
+import { OPEN_CAMPAIGN_EVENT } from './components/storeel/lib/openCampaign';
+import { OPEN_LEAD_EVENT } from './components/storeel/lib/openLead';
+import { canManagePropertyWidgets } from './utils/propertyAccess';
 import { memoryCountsManager } from './hooks/useMemoryCounts';
 import ErrorBoundary from './components/ErrorBoundary';
+import { CatalogueSyncWatcher } from './components/CatalogueSyncWatcher';
 import { Toaster, toast } from 'sonner';
+import { maybeAskForDesktopAlerts } from './components/leads/desktopAlertsPrompt';
 import { UploadProgressProvider } from './contexts/UploadProgressContext';
 import { SyncProgressProvider } from './contexts/SyncProgressContext';
 import { GoogleOAuthProvider } from '@react-oauth/google';
-import { LayoutDashboard, FolderOpen, Camera, Users, Grid3x3, Plus, BookOpen, ScanLine, X as XIcon, Clock } from 'lucide-react';
+import { LayoutDashboard, FolderOpen, Camera, Users, Plus, BookOpen, ScanLine, X as XIcon, Clock, Target, MessageSquarePlus, Package } from 'lucide-react';
+import ProductsPage from "./pages/ProductsPage";
+import { useProductsStatus } from './hooks/useProductsStatus';
+import { productPageId, productPageIdOf, showsProductsNav } from './utils/products';
+import { openNewsletterEditor, writeCampaignsView } from './components/newsletters/lib/campaignsView';
+import { parseInviteRevealMarker } from './utils/campaignInvites';
+import { inventoryViewPropertyId } from './utils/inventoryView';
 import { CameraInterface } from './components/CameraInterface';
 import { AddMomentModal } from './components/AddMomentModal';
 import exifr from 'exifr';
+import { takeSwitchNotice } from './utils/accountSwitch';
+import { allPropertyRows, externalOnlyPropertyRow, propertyViewHasLeads, resolvePendingPropertySwitch } from './utils/salespersonLanding';
+import { featurePlanKey, skipsPlanPicker, storageOverviewOf } from './utils/effectivePlan';
+import { usersTabForReport } from './utils/propertyRows';
+import { cameraRollSession } from './utils/cameraRoll';
 
 // CAPTURE EMAIL PARAMETER IMMEDIATELY (before React even starts)
 // This runs as soon as the file is loaded, before any component mounts
 console.log('🔗🔗🔗 [MagicLink GLOBAL] Capturing email param IMMEDIATELY on file load...');
 console.log('🔗 [MagicLink GLOBAL] window.location.href:', window.location.href);
 console.log('🔗 [MagicLink GLOBAL] window.location.search:', window.location.search);
+
+// Chris, 26 Nov 2026 ("Combine is red on my phone, green on my desktop"): automatic category colours are picked per
+// browser, so devices disagreed. Each own-account category with no saved colour gets this browser's automatic colour saved
+// on the web API (the 17 Nov colour picker's endpoint), so every device then reads it from custom_color. Once per category
+// per session, fire-and-forget: never blocks the page, failures are ignored (it is tried again next session).
+const autoColorsSaved = new Set<string>();
+function saveAutoCategoryColors(items: unknown[]): void {
+  try {
+    for (const { id, name, color } of autoColorsToSave(items, getPersistentCategoryColor, autoColorsSaved)) {
+      autoColorsSaved.add(id);
+      dashboardAPI.setCategoryColor(id, color)
+        .then((res) => { if (res?.success) setCustomCategoryColor(name, color); })
+        .catch(() => { /* ignored: the automatic colour still shows here */ });
+    }
+  } catch {
+    // never let this break loading the campaigns
+  }
+}
 
 const urlParams = new URLSearchParams(window.location.search);
 const emailParam = urlParams.get('collaborator');
@@ -81,6 +129,7 @@ if (propertyToken && propertyParam === '1') {
   if (currentToken) {
     console.log('🏠 [PropertyLink GLOBAL] User is logged in, logging out before registration...');
     localStorage.removeItem('stasht_token');
+    clearNewsletterBackups();
     localStorage.removeItem('stasht_user');
     localStorage.removeItem('admin_switch_data');
     localStorage.removeItem('selected_property');
@@ -244,8 +293,12 @@ function MainApp() {
   }
 
   const { isAuthenticated, isLoading, login, register, user } = useAuth();
+  // Dashboard / Apps for a self sign-up (role 3) once its plan is paid (utils/planGate; Chris 5 Nov, TheBodyPolitik).
+  const accountPlan = useIsStarterPlan();
+  const showsDashboardAndApps = showsAccountTools(user?.role, accountPlan);
+  usePresenceHeartbeat(isAuthenticated);
   const { limitData, checkLimit } = useMemoryLimit();
-  const { viewType, currentProperty, switchToProperty: switchToPropertyCtx, isPendingPropertySwitch } = useProperty();
+  const { viewType, currentProperty, switchToProperty: switchToPropertyCtx, switchToPersonal: switchToPersonalCtx, isPendingPropertySwitch, cancelPendingPropertySwitch } = useProperty();
 
   // Check if user is property owner (admin) or visitor (read-only)
   const isPropertyOwner = useMemo(() => {
@@ -260,6 +313,16 @@ function MainApp() {
     console.log('📍 App.tsx: User state changed from AuthContext:', user);
     console.log('📍 App.tsx: User location:', user?.location);
     console.log('📍 App.tsx: User email:', user?.email);
+  }, [user]);
+
+  // After another tab switched account, this tab reloaded into the new one: say so once (utils/accountSwitch).
+  // Waits for the signed-in app (the Toaster only exists then).
+  useEffect(() => {
+    if (!user) return undefined;
+    const notice = takeSwitchNotice();
+    // No cleanup: the notice is read once, so a quick user refresh must not cancel it.
+    if (notice) window.setTimeout(() => toast.info(notice, { duration: 8000 }), 500);
+    return undefined;
   }, [user]);
   const [showSignup, setShowSignup] = useState(() => {
     // Check if login=0 in URL or force_show_signup flag is set
@@ -290,27 +353,83 @@ function MainApp() {
   const [showNewUserUpgradeModal, setShowNewUserUpgradeModal] = useState(false);
   const [newUserHasProperties, setNewUserHasProperties] = useState(false);
 
+  // The new-account plan picker (utils/planGate, Chris 5 Nov 2026): only for a just-created account (is_new_user) that
+  // has no plan yet, in its own view. An account already on a paid plan — its own or covered by its main account — or
+  // a property view (it works on its owner's plan) never gets it.
   useEffect(() => {
-    if (isAuthenticated && localStorage.getItem('is_new_user') === 'true') {
-      // Check if account has any properties before showing the modal
-      // If yes → hide Starter (show only Intermediate + Professional)
-      dashboardAPI.getProperties()
-        .then(res => {
-          if (res.success && res.data) {
-            const d = res.data.data || res.data;
-            const owned = d.owned_properties || d.properties || [];
-            setNewUserHasProperties(Array.isArray(owned) && owned.length > 0);
-          }
-        })
-        .catch(() => {
-          // On error fall back to false (show all plans)
-          setNewUserHasProperties(false);
-        })
-        .finally(() => {
-          setShowNewUserUpgradeModal(true);
-        });
-    }
-  }, [isAuthenticated]);
+    if (!isAuthenticated || !newAccountFlagged()) return undefined;
+    let cancelled = false;
+    dashboardAPI.getStorageOverview()
+      .catch(() => null)
+      .then((storage) => {
+        if (cancelled) return;
+        const decision = newAccountPlanPicker({ flagged: true, viewType, storageOverview: storageOverviewOf(storage) });
+        if (decision === 'clear') {
+          clearNewAccountFlag();
+          window.dispatchEvent(new Event('is_new_user_removed'));
+          setShowNewUserUpgradeModal(false);
+          return;
+        }
+        if (decision === 'later') {
+          setShowNewUserUpgradeModal(false);
+          return;
+        }
+        // An account that owns properties is offered the paid plans only (as before); a new account gets Starter too.
+        dashboardAPI.getProperties()
+          .then(res => {
+            if (res.success && res.data) {
+              const d = res.data.data || res.data;
+              const owned = d.owned_properties || d.properties || [];
+              if (!cancelled) setNewUserHasProperties(Array.isArray(owned) && owned.length > 0);
+            }
+          })
+          .catch(() => {
+            // On error fall back to false (show all plans)
+            if (!cancelled) setNewUserHasProperties(false);
+          })
+          .finally(() => {
+            if (!cancelled) setShowNewUserUpgradeModal(true);
+          });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, viewType]);
+
+  // A property view restored from storage must be one of this account's properties (utils/accountState): a view left
+  // behind by another sign-in (Chris, 5 Nov: a new account opened in Pedalheads' "Point Grey") goes back to the
+  // account view. Waits while a pending property switch is being resolved.
+  useEffect(() => {
+    if (!isAuthenticated || viewType !== 'property' || !currentProperty || isPendingPropertySwitch) return undefined;
+    let cancelled = false;
+    dashboardAPI.getProperties()
+      .then((response) => {
+        if (cancelled || !response?.success) return;
+        if (propertyViewIsStale('property', currentProperty, allPropertyRows(response))) switchToPersonalCtx();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, user?.id, viewType, currentProperty?.id, isPendingPropertySwitch]);
+
+  // An account created for an external property has no Personal account (Chris/Deepak 13 Nov 2026): whenever it is in
+  // the account (personal) view — a sign-in that didn't open the External view, a stale stored view, an old tab — it
+  // goes to its External view. Joined / linked accounts are never external-only and keep their Personal account.
+  useEffect(() => {
+    if (!isAuthenticated || viewType !== 'personal' || isPendingPropertySwitch) return undefined;
+    let cancelled = false;
+    dashboardAPI.getProperties()
+      .then((response) => {
+        if (cancelled || !response?.success) return;
+        const own = externalOnlyPropertyRow(allPropertyRows(response), user);
+        if (own) switchToPropertyCtx(own);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, user?.id, viewType, isPendingPropertySwitch]);
 
   // Handle pending property switch immediately when authenticated — prevents personal account flash
   useEffect(() => {
@@ -322,20 +441,14 @@ function MainApp() {
       try {
         const response = await dashboardAPI.getProperties();
         if (response.success && response.data) {
-          const d = response.data.data || response.data;
-          const allProperties = [
-            ...(d.owned_properties || []),
-            ...(d.shared_properties || []),
-            ...(d.all_properties || d.properties || [])
-          ];
-
-          const target = pendingId === 'first'
-            ? allProperties[0]
-            : allProperties.find((p: any) => String(p.id) === String(pendingId));
-
-          if (target) {
-            switchToPropertyCtx(target);
+          // Nothing to open → stay in the account (utils/salespersonLanding — the flag would otherwise keep the
+          // loading screen up for good).
+          const next = resolvePendingPropertySwitch(pendingId, allPropertyRows(response));
+          if (next.action === 'switch') {
+            switchToPropertyCtx(next.property);
             localStorage.removeItem('pending_property_switch');
+          } else if (next.action === 'clear') {
+            cancelPendingPropertySwitch();
           }
         }
       } catch (e) {
@@ -370,6 +483,7 @@ function MainApp() {
       if (urlParams.get('email')) {
         localStorage.removeItem('stasht_user');
         localStorage.removeItem('stasht_token');
+        clearNewsletterBackups();
         sessionStorage.removeItem('stasht_session');
         window.location.reload();
       }
@@ -483,6 +597,7 @@ function MainApp() {
 
             // Clear session (use userUtils.clearAuthData for a thorough clear)
             userUtils.clearAuthData();
+            clearNewsletterBackups(); // another account takes over this browser
 
             toast.warning('Please sign up with the invited email address');
 
@@ -652,6 +767,7 @@ function MainApp() {
         // Clear user session
         localStorage.removeItem('stasht_user');
         localStorage.removeItem('stasht_token');
+        clearNewsletterBackups();
         sessionStorage.removeItem('stasht_session');
 
         // Show toast
@@ -776,6 +892,7 @@ function MainApp() {
         // Logout current user
         localStorage.removeItem('stasht_user');
         localStorage.removeItem('stasht_token');
+        clearNewsletterBackups();
         sessionStorage.removeItem('stasht_session');
 
         // Store email for prefill
@@ -833,6 +950,7 @@ function MainApp() {
         // Logout current user
         localStorage.removeItem('stasht_user');
         localStorage.removeItem('stasht_token');
+        clearNewsletterBackups();
         sessionStorage.removeItem('stasht_session');
 
         // Store email for prefill
@@ -1099,23 +1217,148 @@ function MainApp() {
     handleNavigation,
     handleMemorySelect,
     handleLinkedMemorySelect,
+    handleProductSelect,
     handleBackFromMemory,
     toggleSubSidebarExpansion,
   } = useAppNavigation();
 
+  // Products shows only when /products/status says it is available for this account / view.
+  const { status: productsStatus } = useProductsStatus();
+  // A product's page has its own address, /products/<id> (Chris 20 Nov 2026: reload shows the same product); the
+  // Products page is /products again once it closes. Only while the address is a Products one.
+  useEffect(() => {
+    if (currentPage !== 'products') return undefined;
+    const id = selectedMemoryId ? productPageIdOf(selectedMemoryId) : null;
+    const want = id ? `/products/${id}` : '/products';
+    const sync = () => {
+      const path = window.location.pathname;
+      if ((path === '/products' || path.startsWith('/products/')) && path !== want) window.history.replaceState(window.history.state, '', want);
+    };
+    sync();
+    // The product editor closes with history.back() (useBackToClose), which can land on the entry before: sync again.
+    const onPop = () => setTimeout(sync, 0);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [currentPage, selectedMemoryId]);
+  const productsNavShown = showsProductsNav(productsStatus, viewType, inventoryViewPropertyId(viewType, currentProperty, user) !== null);
+  // With Products the phone bar has a 7th item: smaller labels so none clips or collides at 320-390px. Other accounts keep text-xs.
+  const phoneItemClass = productsNavShown ? 'flex-auto min-w-0 py-2 px-0' : 'flex-1 min-w-0 py-2 px-0.5';
+  const phoneLabelClass = productsNavShown ? 'text-[10px] min-[360px]:text-[11px] font-medium tracking-tighter whitespace-nowrap' : 'text-xs font-medium';
+
+  // Paid-plan-only features (Connectors) stay visible on the free plan; using one opens the
+  // upgrade plans right where the user is (Chris, 2026-09-28). Asked for by the Connectors page
+  // and by apiRequest whenever the API answers 403 plan_required.
+  const [planUpgradeOpen, setPlanUpgradeOpen] = useState(false);
+  // The account's real plan, so a Teams account is offered Business, never "Upgrade to Teams" (review of 5 Nov 2026).
+  const [planUpgradeFrom, setPlanUpgradeFrom] = useState('starter');
+  useEffect(() => {
+    const onUpgradeRequired = (e: Event) => {
+      const message = (e as CustomEvent<{ message?: string }>).detail?.message;
+      toast(message || 'Connectors are available on the Teams and Business plans.', { id: 'plan-required' });
+      setPlanUpgradeOpen(true);
+      dashboardAPI.getStorageOverview()
+        .then((res: any) => setPlanUpgradeFrom(featurePlanKey(storageOverviewOf(res)?.plan_name) ?? 'starter'))
+        .catch(() => {});
+    };
+    window.addEventListener(UPGRADE_REQUIRED_EVENT, onUpgradeRequired);
+    return () => window.removeEventListener(UPGRADE_REQUIRED_EVENT, onUpgradeRequired);
+  }, []);
+
+  // The Storeel flow's Moments step: "Add moments on the campaign page" (Chris, 4 Nov 2026, point 9).
+  useEffect(() => {
+    const onOpenCampaign = (e: Event) => {
+      const id = Number((e as CustomEvent<{ memoryId?: number }>).detail?.memoryId);
+      if (Number.isInteger(id) && id > 0) handleMemorySelect(String(id));
+    };
+    window.addEventListener(OPEN_CAMPAIGN_EVENT, onOpenCampaign);
+    return () => window.removeEventListener(OPEN_CAMPAIGN_EVENT, onOpenCampaign);
+  }, [handleMemorySelect]);
+
   // Deep-link target for opening a "My Conversations" thread from a
-  // lead_message notification. Consumed (and cleared) by UsersPage.
+  // lead_message notification. Consumed (and cleared) by LeadsPage.
   const [pendingConversationLeadId, setPendingConversationLeadId] = useState<number | null>(null);
+  // Deep-link target for a lead_unassigned / lead_assigned notification: opens
+  // that lead in the Leads list. Consumed (and cleared) by LeadsPage.
+  const [pendingLeadId, setPendingLeadId] = useState<number | null>(null);
+  // Shown if that lead turns out not to be visible any more (e.g. "accepted by Sam").
+  const [pendingLeadHint, setPendingLeadHint] = useState<string | null>(null);
+  const handleOpenLead = useCallback((leadId: number, hint?: string | null) => {
+    setPendingLeadId(leadId);
+    setPendingLeadHint(hint ?? null);
+    handleNavigation('leads');
+  }, [handleNavigation]);
+  // A Storeel sent to a Single person: Create Campaign asks to show that lead on the Leads list, its row flashing
+  // yellow as just added (Chris, 30 Nov 2026; it opened the conversation before). Consumed (and cleared) by LeadsPage.
+  const [pendingFlashLeadId, setPendingFlashLeadId] = useState<number | null>(null);
+  useEffect(() => {
+    const onOpenLeadRequest = (e: Event) => {
+      const id = Number((e as CustomEvent<{ leadId?: number }>).detail?.leadId);
+      if (Number.isInteger(id) && id > 0) {
+        setPendingFlashLeadId(id);
+        handleNavigation('leads');
+      }
+    };
+    window.addEventListener(OPEN_LEAD_EVENT, onOpenLeadRequest);
+    return () => window.removeEventListener(OPEN_LEAD_EVENT, onOpenLeadRequest);
+  }, [handleNavigation]);
+  // Phone "+" menu → Send Message: opens the Leads page's Send Message dialog.
+  // Consumed (and cleared) by LeadsPage, like pendingLeadId above.
+  const [pendingSendMessage, setPendingSendMessage] = useState(false);
+  const handleOpenSendMessage = useCallback(() => {
+    setPendingSendMessage(true);
+    handleNavigation('leads');
+  }, [handleNavigation]);
   const handleOpenConversation = useCallback((leadId: number) => {
     setPendingConversationLeadId(leadId);
-    handleNavigation('users');
+    handleNavigation('leads');
   }, [handleNavigation]);
+  // A link opened into the already-open installed app (Chrome/Edge PWA, manifest launch_handler focus-existing):
+  // the window is not reloaded, so route to the lead here (utils/appLaunch). Signed out → kept for after sign-in.
+  const handleOpenLeadRef = useRef(handleOpenLead);
+  handleOpenLeadRef.current = handleOpenLead;
+  useEffect(() => {
+    installLaunchConsumer({
+      onLead: (leadId) => {
+        if (!localStorage.getItem('stasht_token')) sessionStorage.setItem('pending_lead_link', String(leadId));
+        handleOpenLeadRef.current(leadId);
+        window.history.replaceState({}, '', '/leads');
+      },
+      onUrl: (url) => window.location.assign(url),
+    });
+  }, []);
+
+  // Storeel report target — set right before navigating to "storeel-report"
+  // (mirrors pendingConversationLeadId above). Explicit property id/name from
+  // the launch point, not PropertyContext — see UsersPage's "Storeel Report"
+  // property-row action.
+  // tab: the Users page tab the report was opened from ('external' | 'properties'), where Back returns.
+  const [storeelReportProperty, setStoreelReportProperty] = useState<{ id: number | string; name: string; tab?: 'external' | 'properties' } | null>(null);
+  // propertyId/propertyName are omitted when opened from the Leads tab (no
+  // property context there) — StoreelReportPage then opens on the
+  // account-wide "All leads" report, with a selector for each property.
+  //
+  // Opens in a NEW browser tab rather than in-app (Deepak, 2026-09-22) — the
+  // report is a "check on this, come back later" screen, not a step in the
+  // Leads flow. The new tab lands on /leads-report, shares the same origin
+  // (and so the same localStorage auth token), and the mount-time URL
+  // detection below restores the property from the query string.
+  const handleViewStoreelReport = useCallback((propertyId?: number | string, propertyName?: string, fromTab?: 'external' | 'properties') => {
+    const params = new URLSearchParams();
+    if (propertyId !== undefined) {
+      params.set('property_id', String(propertyId));
+      if (propertyName) params.set('property_name', propertyName);
+      if (fromTab === 'external') params.set('from', 'external');
+    }
+    const url = '/leads-report' + (params.toString() ? `?${params.toString()}` : '');
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }, []);
 
   // State variables (moved up to fix dependency order)
   const [selectedMemoryCategory, setSelectedMemoryCategory] = useState<string | null>(null);
-  const [createMemoryTrigger, setCreateMemoryTrigger] = useState<{ category?: string; timestamp: number } | null>(null);
+  const [createMemoryTrigger, setCreateMemoryTrigger] = useState<{ category?: string; timestamp: number; photos?: File[] } | null>(null);
   const [createCategorySignal, setCreateCategorySignal] = useState(0); // bump to open the sidebar's "New Category" popover
   const [openPublishedEntrySignal, setOpenPublishedEntrySignal] = useState<{ entry: any; nonce: number } | null>(null); // set to open a published-author entry from the desktop sidebar
+  const [revealInviteSignal, setRevealInviteSignal] = useState<{ memoryId: string; nonce: number } | null>(null); // a pending invite clicked in the desktop sidebar (Chris 18 Nov)
   const [showPlusPopover, setShowPlusPopover] = useState(false);
   const [showAddMomentModal, setShowAddMomentModal] = useState(false);
   const [showBottomNavCamera, setShowBottomNavCamera] = useState(false);
@@ -1166,6 +1409,31 @@ function MainApp() {
   const [isSidebarMinimized, setIsSidebarMinimized] = useState(false);
   const [timePeriod, setTimePeriod] = useState("weekly");
   const [categories, setCategories] = useState<Category[]>(categoriesData);
+  // A category colour was picked in the sidebar (Chris, 17 Nov 2026): new objects so every card, badge and folder
+  // that reads the colour by name draws again.
+  useEffect(() => {
+    const redraw = () => setCategories((prev) => prev.map((c) => ({ ...c })));
+    window.addEventListener('category-colors-changed', redraw);
+    return () => window.removeEventListener('category-colors-changed', redraw);
+  }, []);
+  // Alvin's result button on a done card (Alvin v2): open what it made with Studio's own navigation.
+  useEffect(() => {
+    const openResult = (e: Event) => {
+      const r = (e as CustomEvent<{ kind?: string; id?: number }>).detail;
+      if (!r?.kind) return;
+      if (r.kind === 'campaign' && r.id) handleMemorySelect(String(r.id));
+      else if (r.kind === 'product' && r.id) {
+        handleNavigation('products');
+        handleProductSelect(productPageId(r.id));
+      } else if (r.kind === 'newsletter' && r.id) openNewsletterEditor(r.id);
+      else if (r.kind === 'campaigns') {
+        writeCampaignsView('storeels');
+        handleNavigation('memories');
+      }
+    };
+    window.addEventListener('alvin-open-result', openResult);
+    return () => window.removeEventListener('alvin-open-result', openResult);
+  }, [handleMemorySelect, handleNavigation, handleProductSelect]);
   const [labels, setLabels] = useState<Label[]>(labelsData);
 
   // AI Processing state for background processing
@@ -1273,6 +1541,7 @@ function MainApp() {
 
           // Don't clear pendingDeepLink - keep it for after re-login
           userUtils.clearAuthData();
+          clearNewsletterBackups(); // another account takes over this browser
           resetMediaCache();
           window.location.href = '/login';
         }
@@ -1381,6 +1650,17 @@ function MainApp() {
     const pathname = window.location.pathname;
     console.log('🔍 Initial URL pathname detection:', pathname);
 
+    // A lead link opened while signed out (the lead email's "Open conversation") was kept through sign-in (below):
+    // open that lead now, switching into its account when needed (LeadsTab, utils/leadLink).
+    const keptLeadLink = Number(sessionStorage.getItem('pending_lead_link'));
+    if (keptLeadLink > 0 && localStorage.getItem('stasht_token')) {
+      sessionStorage.removeItem('pending_lead_link');
+      handleNavigation('leads');
+      setPendingLeadId(keptLeadLink);
+      window.history.replaceState({}, '', '/leads');
+      return;
+    }
+
     // Only set initial page if we're on a recognized route
     // This runs ONCE on mount to sync URL with currentPage state
     if (pathname === '/media' || pathname.startsWith('/media/')) {
@@ -1441,20 +1721,55 @@ function MainApp() {
       } else {
         handleNavigation('memories');
       }
+    } else if (pathname === '/billing') {
+      // /billing?credits=1 — from the app: open Billing with Purchase AI Credits showing.
+      setOpenCreditsOnLoad(new URLSearchParams(window.location.search).get('credits') === '1');
+      window.history.replaceState({}, '', '/');
+      handleNavigation('billing');
     } else if (pathname === '/profile' || pathname.startsWith('/profile')) {
       console.log('🔍 Detected /profile URL - setting currentPage to profile');
       handleNavigation('profile');
+    } else if (pathname === '/leads-report') {
+      // Must be checked BEFORE the '/leads' branch below — '/leads-report'.startsWith('/leads')
+      // is true, so that broader check was matching first and this one never ran.
+      console.log('🔍 Detected /leads-report URL - setting currentPage to storeel-report');
+      const searchParams = new URLSearchParams(window.location.search);
+      const propertyId = searchParams.get('property_id');
+      const propertyName = searchParams.get('property_name');
+      setStoreelReportProperty(propertyId ? { id: propertyId, name: propertyName ?? '', tab: usersTabForReport(searchParams.get('from')) } : null);
+      handleNavigation('storeel-report');
+    } else if (pathname === '/leads' || pathname.startsWith('/leads')) {
+      console.log('🔍 Detected /leads URL - setting currentPage to leads');
+      // /leads?lead=123 — a desktop (web push) notification click opens that lead.
+      const leadParam = Number(new URLSearchParams(window.location.search).get('lead'));
+      handleNavigation('leads');
+      if (leadParam > 0) {
+        // Signed out: keep it for after sign-in (the sign-in page reloads the app).
+        if (!localStorage.getItem('stasht_token')) sessionStorage.setItem('pending_lead_link', String(leadParam));
+        setPendingLeadId(leadParam);
+        window.history.replaceState({}, '', '/leads');
+      }
     } else if (pathname === '/users' || pathname.startsWith('/users')) {
       console.log('🔍 Detected /users URL - setting currentPage to users');
       handleNavigation('users');
     } else if (pathname === '/csv-upload') {
       console.log('🔍 Detected /csv-upload URL - setting currentPage to csv-upload');
       handleNavigation('csv-upload');
+    } else if (pathname === '/products' || pathname.startsWith('/products/')) {
+      handleNavigation('products');
+      // A product's page keeps its address (/products/<id>, Chris 20 Nov 2026): a reload opens it again.
+      const productId = Number(/^\/products\/(\d+)\/?$/.exec(pathname)?.[1]);
+      if (productId > 0) {
+        handleProductSelect(productPageId(productId));
+        // handleNavigation just set the address to /products: put the product's back (this check can run twice).
+        window.history.replaceState(window.history.state, '', pathname);
+      }
     } else if (pathname === '/marketplace' || pathname.startsWith('/marketplace/')) {
       console.log('🔍 Detected /marketplace URL - setting currentPage to marketplace');
       handleNavigation('marketplace');
     }
-    // If pathname is '/' or '/dashboard', do nothing - let default 'dashboard' stay
+    // '/', '/dashboard' and unknown paths: nothing to do — useAppNavigation already started on Campaigns, or on Stats for
+    // /dashboard (utils/landing initialPage; Deepak, 24 Nov 2026)
   }, []); // Run only once on mount
 
   // Media page navigation - activeServiceTab is now automatically preserved via sessionStorage
@@ -1517,6 +1832,8 @@ function MainApp() {
               ).length;
               setNotificationCount(unreadCount);
               console.log('📊 Initial notification count:', unreadCount);
+              // First lead alert → offer desktop alerts once (they start off).
+              maybeAskForDesktopAlerts(notificationsData);
             }
           }
         } catch (error) {
@@ -1526,6 +1843,21 @@ function MainApp() {
     };
 
     fetchInitialNotificationCount();
+
+    // Keep the bell live (ClickUp wdy2xh18d8): new-lead / assigned / reply alerts
+    // used to appear only after a full reload. Refresh every 30s while the tab is
+    // visible, when it becomes visible again, and whenever something reads
+    // notifications (e.g. opening a lead) fires 'notifications-count-refresh'.
+    if (!isAuthenticated || isLoading) return;
+    const onVisible = () => { if (document.visibilityState === 'visible') fetchInitialNotificationCount(); };
+    const timer = window.setInterval(onVisible, 30000);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('notifications-count-refresh', fetchInitialNotificationCount);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('notifications-count-refresh', fetchInitialNotificationCount);
+    };
   }, [isAuthenticated, isLoading]);
 
   // Check for pending redirect after login (from published memory page)
@@ -1698,39 +2030,23 @@ function MainApp() {
       currentPage
     });
 
-    // Only run this check once when the user first authenticates
-    // Don't run if hasInitialRedirectHappened is already true
-    if (isAuthenticated && user && !isLoading && !hasInitialRedirectHappened && currentPage === 'dashboard') {
-      // Check if user just completed an invite login - redirect to /stories instead of dashboard
-      const urlParams = new URLSearchParams(window.location.search);
-      const fromInviteLogin = urlParams.get('from_invite_login') === '1';
-      const inviteLoginCompleted = sessionStorage.getItem('invite_login_completed') || localStorage.getItem('invite_login_completed');
-      const inviteRedirectFlag = sessionStorage.getItem('invite_redirect_to_stories');
-
-      if (fromInviteLogin || inviteLoginCompleted || inviteRedirectFlag) {
-        console.log('🎯 Invite login detected - redirecting to /stories instead of dashboard');
-        sessionStorage.removeItem('invite_redirect_to_stories');
-        setHasInitialRedirectHappened(true);
-        handleNavigation('memories');
-        return;
-      }
-
-      const userRole = user.role;
-      console.log('🔍 Checking user role for initial redirect:', userRole, typeof userRole);
-
-      // Check if user has role 3 or 4 (handle both string and number types)
-      const roleValue = typeof userRole === 'string' ? userRole : String(userRole);
-      if (roleValue === '3' || roleValue === '4') {
-        console.log('🚀 User has role', roleValue, '- redirecting to memories page (one-time)');
-        handleNavigation('memories');
-        // Mark that initial redirect has happened immediately
-        setHasInitialRedirectHappened(true);
-      } else {
-        console.log('👤 User has role', roleValue, '- staying on dashboard');
-        // Also mark as happened so we don't check again
-        setHasInitialRedirectHappened(true);
-      }
-    }
+    // Decided ONCE, when the sign-in is ready, on the page the app opened on (utils/landing). Opened on another page it
+    // is simply done — it used to stay pending and fire on the person's first Dashboard click (release E2E, 5 Nov).
+    const urlParams = new URLSearchParams(window.location.search);
+    const inviteLanding = urlParams.get('from_invite_login') === '1'
+      || !!(sessionStorage.getItem('invite_login_completed') || localStorage.getItem('invite_login_completed'))
+      || !!sessionStorage.getItem('invite_redirect_to_stories');
+    const landing = landingAfterSignIn({
+      authReady: !!(isAuthenticated && user && !isLoading),
+      done: hasInitialRedirectHappened,
+      currentPage,
+      role: user?.role,
+      inviteLanding,
+    });
+    if (landing === 'wait') return;
+    if (inviteLanding) sessionStorage.removeItem('invite_redirect_to_stories');
+    setHasInitialRedirectHappened(true);
+    if (landing === 'campaigns') handleNavigation('memories');
   }, [isAuthenticated, user?.id, isLoading, hasInitialRedirectHappened, currentPage, handleNavigation]);
 
   // Debug: Log auth state and URL on every render
@@ -1874,55 +2190,9 @@ function MainApp() {
     }
   }, [aiProcessing?.status, aiProcessing?.memoryId, aiProcessing?.startTime, handleMemorySelect]);
 
-  // Check for password change requirement after login
-  useEffect(() => {
-    if (isAuthenticated && !isLoading) {
-      // Check sessionStorage flag (set during login)
-      const requirePasswordChange = sessionStorage.getItem('require_password_change');
-
-      // Also check the actual user object's change_password field
-      const storedUser = localStorage.getItem('stasht_user');
-      let userNeedsPasswordChange = false;
-
-      if (storedUser) {
-        try {
-          const user = JSON.parse(storedUser);
-          userNeedsPasswordChange = user.change_password === 1;
-          console.log('🔑 User change_password flag:', user.change_password);
-        } catch (e) {
-          console.error('Failed to parse user object:', e);
-        }
-      }
-
-      if (requirePasswordChange === 'true' || userNeedsPasswordChange) {
-        console.log('🔑 Password change required, redirecting to profile settings');
-        handleNavigation('profile-settings');
-        // Remove the sessionStorage flag so it doesn't redirect again
-        sessionStorage.removeItem('require_password_change');
-        // Note: The change_password flag in user object will be cleared after successful password change
-      }
-    }
-  }, [isAuthenticated, isLoading, handleNavigation]);
-
-  // Block navigation away from profile-settings if user needs to change password
-  useEffect(() => {
-    if (isAuthenticated && !isLoading && currentPage !== 'profile-settings') {
-      // Check if user needs to change password
-      const storedUser = localStorage.getItem('stasht_user');
-      if (storedUser) {
-        try {
-          const user = JSON.parse(storedUser);
-          if (user.change_password === 1) {
-            console.log('🚫 Navigation blocked - user must change password first');
-            console.log('🚫 Attempted to navigate to:', currentPage, '- forcing back to profile-settings');
-            handleNavigation('profile-settings');
-          }
-        } catch (e) {
-          console.error('Failed to parse user object:', e);
-        }
-      }
-    }
-  }, [currentPage, isAuthenticated, isLoading, handleNavigation]);
+  // Chris 23 Nov 2026: sign-in is by verification code only and Settings has no Account Security card any more, so
+  // a change_password flag (left by the old forgot-password temporary password) no longer sends people to Settings
+  // or holds them there.
 
   // Handle invite flow after login
   useEffect(() => {
@@ -2060,8 +2330,8 @@ function MainApp() {
     setCategories(categoriesData);
     setLabels(labelsData);
     
-    // Reset navigation state
-    handleNavigation('dashboard');
+    // Reset navigation state: back to the landing page, Campaigns (Deepak, 24 Nov 2026; was Dashboard)
+    handleNavigation(LANDING_PAGE);
 
     // Reset initial redirect flag for next login
     setHasInitialRedirectHappened(false);
@@ -2312,9 +2582,9 @@ function MainApp() {
     setExpandedMemoryCategories(expandedCategories);
   };
 
-  const handleCreateMemoryRequest = (categoryName?: string) => {
+  const handleCreateMemoryRequest = (categoryName?: string, photos?: File[]) => {
     console.log('🎯 Create memory requested for category:', categoryName);
-    setCreateMemoryTrigger({ category: categoryName, timestamp: Date.now() });
+    setCreateMemoryTrigger({ category: categoryName, timestamp: Date.now(), ...(Array.isArray(photos) && photos.length ? { photos } : {}) });
   };
 
   const handleClearCreateMemoryTrigger = () => {
@@ -2361,6 +2631,7 @@ function MainApp() {
 
     if (successCount > 0) {
       toast.success(successCount > 1 ? `${successCount} photos saved to Media Library` : 'Photo saved to Media Library');
+      cameraRollSession.openMediaTabNext(); // open on the Media tab, where they are
       handleNavigationWithReset('media');
     }
     if (failCount > 0) {
@@ -2430,14 +2701,6 @@ function MainApp() {
     handleNavigation('billing');
   };
 
-  const handleUploadMedia = (files: File[]) => {
-    console.log('🎯 Upload Media - Files received:', files.length);
-    // Store the files
-    setPendingUploadFiles(files);
-    // Navigate to media page
-    handleNavigation('media');
-  };
-
   // Login handler
   const handleLogin = async (email: string, password: string, phone_number?: string): Promise<boolean> => {
     try {
@@ -2480,7 +2743,7 @@ function MainApp() {
     if (redirectUrl) {
       // Handle frontend route navigation
       if (redirectUrl === '/dashboard') {
-        handleNavigation('dashboard');
+        handleNavigation('dashboard'); // Stats (was Dashboard): an explicit /dashboard still opens it
       } else if (redirectUrl === '/stories') {
         handleNavigation('memories');
       } else if (redirectUrl === '/media') {
@@ -2492,12 +2755,12 @@ function MainApp() {
         console.log('Redirecting to login page');
         return; // Exit early, login page will show
       } else {
-        // Default to dashboard for any other route
-        handleNavigation('dashboard');
+        // Any other route: the landing page, Campaigns (Deepak, 24 Nov 2026; was Dashboard)
+        handleNavigation(LANDING_PAGE);
       }
     } else {
-      // Default: go to dashboard
-      handleNavigation('dashboard');
+      // Default: the landing page, Campaigns (was Dashboard)
+      handleNavigation(LANDING_PAGE);
     }
   };
 
@@ -3151,13 +3414,19 @@ function MainApp() {
               // accounts. The properties API provides these; personal API does not, so they are
               // simply undefined for personal accounts (unchanged behavior).
               is_owner: cat.is_owner,
-              can_add_story: cat.can_add_story
+              can_add_story: cat.can_add_story,
+              // Chris 17 Nov 2026: the colour picker; offered only where the web API sends custom_color.
+              can_pick_color: canPickCategoryColor(cat)
             }));
 
+          syncCustomCategoryColors(actualData.sidebar.categories.items);
+          // Chris, 29 Nov 2026: the web API's colours are stable now, so they replace any this browser stored earlier.
           initializeCategoryColors(apiCategories.map(cat => ({
             name: cat.name,
             color: cat.color
-          })));
+          })), true);
+          // Chris, 26 Nov 2026: the same category colour on every device — save this browser's automatic colours once.
+          if (!isPropertyFetch && !isPartialAdmin()) saveAutoCategoryColors(actualData.sidebar.categories.items);
 
           setCategories(apiCategories);
 
@@ -3534,13 +3803,12 @@ function MainApp() {
       console.log('🚨🚨🚨 About to call fetchExistingMemories...');
       fetchExistingMemories();
 
-      // Only fetch memories here if NOT in property view.
-      // Use viewTypeRef (not closure viewType) to get the actual current value.
-      // Property view fetching is handled by the viewType useEffect.
-      if (viewTypeRef.current !== 'property') {
-        console.log('🚨🚨🚨 About to call fetchMemoriesData...');
-        fetchMemoriesData();
-      }
+      // NOTE: memories are NOT fetched here. The viewType useEffect below is the
+      // single source of truth for fetching /memories — it also runs on the initial
+      // authenticated mount (isAuthenticated is one of its deps) and covers both
+      // personal and property views. Fetching here as well caused a redundant
+      // double-fetch of /memories on every dashboard load
+      // (see PERFORMANCE_OPTIMIZATION_PLAN.md #3).
     } else {
       console.log('🚨 AUTH CHECK: Not authenticated or still loading', { isAuthenticated, isLoading });
     }
@@ -3568,7 +3836,15 @@ function MainApp() {
       setApiMemoriesData(null);
       setHasApiData(false);
 
-      if (viewType === 'property' && currentPage !== 'memories' && currentPage !== 'media') {
+      if (
+        viewType === 'property' &&
+        currentPage !== 'memories' &&
+        currentPage !== 'media' &&
+        !(currentPage === 'marketplace' && canManagePropertyWidgets(currentProperty, user)) &&
+        !(currentPage === 'products' && inventoryViewPropertyId(viewType, currentProperty, user) !== null) &&
+        // A salesperson's own External account has Leads too (utils/salespersonLanding).
+        !(currentPage === 'leads' && propertyViewHasLeads(currentProperty, user))
+      ) {
         handleNavigation('memories');
       }
 
@@ -3670,6 +3946,7 @@ function MainApp() {
         // Logout immediately (without redirect)
         localStorage.removeItem('stasht_user');
         localStorage.removeItem('stasht_token');
+        clearNewsletterBackups();
         sessionStorage.removeItem('stasht_session');
 
         // Force reload to show login page
@@ -3772,6 +4049,9 @@ function MainApp() {
     }
   }
 
+  // Pages that pad themselves (main adds no vertical padding for them).
+  const mainHasOwnPadding = currentPage === "users" || currentPage === "leads" || currentPage === "apps" || currentPage === "library" || currentPage === "Media" || currentPage === "Dashboard" || currentPage === "memories" || currentPage === "marketplace" || currentPage === "products";
+
   const renderMainContent = () => {
     if (currentPage === "dashboard") {
       return (
@@ -3810,15 +4090,39 @@ function MainApp() {
           createMemoryTrigger={createMemoryTrigger}
           onClearCreateMemoryTrigger={handleClearCreateMemoryTrigger}
           onPublishedEntryViewChange={setIsViewingPublishedEntry}
-          onAIWizardProgress={(progress) => setAiProcessing(prev => prev ? { ...prev, progress } : { memoryId: 'wizard', status: 'processing', startTime: Date.now(), progress })}
-          onAIWizardDone={() => setAiProcessing(null)}
           createCategorySignal={createCategorySignal}
           onRequestCreateCategory={() => setCreateCategorySignal((c) => c + 1)}
           openPublishedEntrySignal={openPublishedEntrySignal}
+          revealInviteSignal={revealInviteSignal}
         />
       );
     }
 
+
+    // Products (Chris 17 Nov 2026): a product opens the same page as a Serpa car / catalogue item (`product:<id>`), and
+    // the Products page stays mounted (hidden) behind it, so Back returns to its search, filters, page and scroll.
+    // Any other page opened from here (a notification's campaign) renders as before, below.
+    if (currentPage === "products" && (!selectedMemoryId || productPageIdOf(selectedMemoryId) !== null)) {
+      return (
+        <>
+          <div hidden={Boolean(selectedMemoryId)}>
+            <ProductsPage onNavigate={handleNavigation} onOpenProduct={(id) => handleProductSelect(productPageId(id))}
+              detailOpen={Boolean(selectedMemoryId)} onCloseDetail={handleBackFromMemory} />
+          </div>
+          {selectedMemoryId && (
+            <MemoryDetailsPage
+              key={selectedMemoryId}
+              memoryId={selectedMemoryId}
+              onBack={handleBackFromMemory}
+              categories={categories}
+              onNavigate={handleNavigation}
+              onMemorySelect={handleLinkedMemorySelect}
+              onOpenProduct={(id) => handleProductSelect(productPageId(id))}
+            />
+          )}
+        </>
+      );
+    }
 
     if (selectedMemoryId) {
       console.log('🔍 App.tsx - Rendering MemoryDetailsPage with selectedMemoryId:', selectedMemoryId);
@@ -3906,6 +4210,11 @@ function MainApp() {
           onToggleMobileSidebar={() => setShowMediaMobileSidebar(prev => !prev)}
           onNewMediaPending={(ids) => setPendingNewMediaIds(ids)}
           dismissedNewMediaIds={dismissedNewMediaIds}
+          // Camera Roll tab's Next (Chris, 9 Nov 2026): Create campaign with the picks, as Scan Photo does.
+          onCreateCampaignFromPhotos={(files) => {
+            handleNavigation("memories");
+            handleCreateMemoryRequest(undefined, files);
+          }}
         />
       );
     }
@@ -3915,11 +4224,24 @@ function MainApp() {
     }
 
     if (currentPage === "billing") {
-      return <BillingPage onNavigateToMemory={handleMemorySelect} />;
+      return <BillingPage onNavigateToMemory={handleMemorySelect} openCredits={openCreditsOnLoad} />;
+    }
+
+    if (currentPage === "leads") {
+      return <LeadsPage openConversationLeadId={pendingConversationLeadId} onConversationOpened={() => setPendingConversationLeadId(null)} openLeadId={pendingLeadId} openLeadHint={pendingLeadHint} onLeadOpened={() => setPendingLeadId(null)} openSendMessage={pendingSendMessage} onSendMessageOpened={() => setPendingSendMessage(false)} flashLeadId={pendingFlashLeadId} onFlashLeadHandled={() => setPendingFlashLeadId(null)} onNavigate={handleNavigation} onViewStoreelReport={handleViewStoreelReport} />;
     }
 
     if (currentPage === "users") {
-      return <UsersPage openConversationLeadId={pendingConversationLeadId} onConversationOpened={() => setPendingConversationLeadId(null)} />;
+      return <UsersPage onNavigate={handleNavigation} onViewStoreelReport={handleViewStoreelReport} />;
+    }
+
+    if (currentPage === "storeel-report") {
+      // Opened from a property row (Users → Properties) it carries that property, and
+      // goes back there; opened from the Leads page it carries none, and goes back to Leads.
+      return <StoreelReportPage property={storeelReportProperty} onBack={() => {
+        if (storeelReportProperty) sessionStorage.setItem('users_open_tab', storeelReportProperty.tab ?? 'properties');
+        handleNavigation(storeelReportProperty ? 'users' : 'leads');
+      }} />;
     }
 
     if (currentPage === "library") {
@@ -4012,7 +4334,12 @@ function MainApp() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
+    // overflow-x-clip is only a safety net (real overflow is fixed at the source): if anything still pokes past
+    // the right edge, iOS Safari must not let the page pan/zoom sideways, which misplaces the fixed bottom nav.
+    // clip (not hidden) keeps this from becoming a scroll container, so the sticky header keeps working.
+    <div className="min-h-screen bg-gray-50 flex flex-col overflow-x-clip">
+      {/* Website Catalogue import progress in the sidebar's sync bar: a personal-account connector, so personal view only. */}
+      <CatalogueSyncWatcher enabled={isAuthenticated && !!user && viewType === 'personal'} />
       {/* PWA Install Banner */}
       {showInstallBanner && (
         <div className="sticky top-0 z-[9999] flex items-center justify-between gap-3 px-4 py-3 bg-[#6C60FF] text-white">
@@ -4072,13 +4399,13 @@ function MainApp() {
           onNotificationsClear={clearNotifications}
           onMemorySelect={handleMemorySelect}
           onOpenConversation={handleOpenConversation}
+          onOpenLead={handleOpenLead}
           onShowProfileSettings={handleShowProfileSettings}
           onShowBillingPayment={handleShowBillingPayment}
-          user={user ? { ...user, credits: limitData.ai_connects || 0 } : undefined}
+          user={user ? { ...user, credits: limitData.ai_connects } : undefined}
           onOpenMobileSidebar={currentPage === 'memories' ? () => setShowMemoriesMobileSidebar(true) : currentPage === 'media' ? () => setShowMediaMobileSidebar(true) : undefined}
           hideMemoryDetailsIcons={!!selectedMemoryId}
-          onUploadMedia={handleUploadMedia}
-          isPropertyOwner={isPropertyOwner}
+          currentPage={currentPage}
         />
       </header>
       
@@ -4233,7 +4560,8 @@ function MainApp() {
                           suggested: cat.suggested || false,
                           // is_owner === true means the category belongs to the logged-in user.
                           is_owner: cat.is_owner,
-                          can_add_story: cat.can_add_story
+                          can_add_story: cat.can_add_story,
+                          can_pick_color: canPickCategoryColor(cat)
                         }));
 
                       // Filter out Suggested category if count is 0
@@ -4276,6 +4604,14 @@ function MainApp() {
                     ) : mediaMemories}
                     apiMemoriesData={apiMemoriesData}
                     onMemorySelect={(memoryId, options) => {
+                      // A pending invite (Chris 18 Nov 2026): All Campaigns, scrolled to its card with Accept / Deny.
+                      const inviteId = parseInviteRevealMarker(memoryId);
+                      if (inviteId) {
+                        if (selectedMemoryId) handleBackFromMemory(); // from a campaign page: back to the grid first
+                        setSelectedMemoryCategory(null);
+                        setRevealInviteSignal({ memoryId: inviteId, nonce: Date.now() });
+                        return;
+                      }
                       // Published-author entries carry a `pa-<index>` id — route them to the
                       // MemoriesPage published-entry viewer (same as the main-grid card) instead
                       // of the normal memory open. Resolve the entry here and pass it through so
@@ -4356,14 +4692,19 @@ function MainApp() {
           </aside>
 
         {/* Main Content */}
-<main className={`flex-1 bg-white min-h-[calc(100dvh-5rem)] relative mx-4 md:mx-0 ${
-          currentPage === "users" || currentPage === "apps" || currentPage === "library" || currentPage === "Media" || currentPage === "Dashboard" || currentPage === "memories" || currentPage === "marketplace" ? "" : "py-5 md:py-6"
+<main className={`flex-1 min-w-0 bg-white min-h-[calc(100dvh-5rem)] relative mx-4 md:mx-0 ${
+          mainHasOwnPadding ? "" : "py-5 md:py-6"
         } ${shouldShowSubSidebar && !isViewingPublishedEntry
           ? (isSubSidebarExpanded
               ? (isSidebarMinimized ? 'md:ml-[23rem]' : 'md:ml-[39.5rem]')
               : (isSidebarMinimized ? 'md:ml-[10rem]' : 'md:ml-[26.5rem]'))
           : (isSidebarMinimized ? 'md:ml-[5rem]' : 'md:ml-[21.5rem]')
         }`}>
+          {/* The free-trial banner above every signed-in page (c26, Chris 26 Nov 2026), not over a campaign / product page
+              (its phone cover is full screen) or a published entry. */}
+          {!selectedMemoryId && !isViewingPublishedEntry && (
+            <TrialBanner className={currentPage === 'memories' ? 'pt-4 md:pr-4 md:pt-6' : mainHasOwnPadding ? 'pt-4 md:px-4 md:pt-6' : 'pb-4 md:px-4'} />
+          )}
           {renderMainContent()}
         </main>
       </div>
@@ -4382,7 +4723,8 @@ function MainApp() {
               const files = Array.from(e.target.files || []);
               if (files.length > 0) {
                 handleNavigation("memories");
-                handleCreateMemoryRequest();
+                // The photo goes along: Create Campaign opens on Storeel with it ready to add.
+                handleCreateMemoryRequest(undefined, files);
               }
               e.target.value = '';
             }}
@@ -4398,7 +4740,26 @@ function MainApp() {
 
           {/* Plus Popover Card */}
           {showPlusPopover && (
-            <div className="md:hidden fixed bottom-[163px] left-1/2 -translate-x-1/2 z-[9999] bg-gray-100/75 backdrop-blur-2xl rounded-3xl shadow-2xl border border-white/60 w-72 overflow-hidden">
+            <div className="phone-bar-follow md:hidden fixed bottom-[calc(163px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[9999] bg-gray-100/75 backdrop-blur-2xl rounded-3xl shadow-2xl border border-white/60 w-72 overflow-hidden">
+              {/* Send Message — moved here from the Leads header on phones (Chris) */}
+              <button
+                className="flex items-center gap-4 w-full px-4 py-4 hover:bg-white/40 active:bg-white/60 transition-colors"
+                onClick={() => {
+                  setShowPlusPopover(false);
+                  handleOpenSendMessage();
+                }}
+              >
+                <div className="w-11 h-11 rounded-xl bg-[#6C60FF]/15 flex items-center justify-center flex-shrink-0">
+                  <MessageSquarePlus className="w-6 h-6 text-[#6C60FF]" />
+                </div>
+                <div className="text-left">
+                  <p className="text-sm font-semibold text-gray-900">Send Message</p>
+                  <p className="text-xs text-gray-500">Text or email anyone</p>
+                </div>
+              </button>
+
+              <div className="h-px bg-white mx-4" />
+
               {/* Create a Campaign */}
               <button
                 className="flex items-center gap-4 w-full px-4 py-4 hover:bg-white/40 active:bg-white/60 transition-colors"
@@ -4446,7 +4807,13 @@ function MainApp() {
             libraryMode={true}
           />
 
-          <nav className="md:hidden sticky bottom-0 left-0 right-0 bg-white border-t border-gray-200 z-50 safe-area-inset-bottom overflow-visible relative">
+          {/* Keeps the page's last content clear of the fixed bar below: its 6rem row + 1px top border + the iPhone home-indicator inset. */}
+          <div aria-hidden="true" className="md:hidden shrink-0 h-[calc(6rem+1px+env(safe-area-inset-bottom))]" />
+
+          {/* Fixed to the viewport, not sticky in the page flow: iOS Safari let the sticky bar ride up
+              into the middle of the screen while scrolling (Chris, S4). It must stay a direct child of the
+              app shell: a transform/filter on any ancestor would turn position:fixed into page-relative. */}
+          <nav className="phone-bottom-bar-pin md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-gray-200 z-50 pb-[env(safe-area-inset-bottom)] overflow-visible">
             {/* Center FAB — protrudes above the nav bar */}
             <div className="absolute left-1/2 -translate-x-1/2 -top-20 z-[10000]">
               <button
@@ -4457,48 +4824,79 @@ function MainApp() {
               </button>
             </div>
 
-            <div className="flex items-center justify-around h-24">
-              {/* Only show Dashboard if user role is NOT 3 */}
-              {user?.role !== '3' && user?.role !== 3 && (
-                <button
-                  onClick={() => {
-                    handleNavigation("dashboard");
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`flex flex-col items-center justify-center flex-1 py-2 px-3 rounded-lg transition-colors ${
-                    currentPage === "dashboard" ? "text-[#6C60FF] bg-[#6C60FF]/10" : "text-gray-500"
-                  }`}
-                >
-                  <LayoutDashboard className="w-8 h-8 mb-1" />
-                  <span className="text-xs font-medium">Dashboard</span>
-                </button>
-              )}
-
+                        <div className={`flex items-center justify-around h-24`}>
               <button
                 onClick={() => {
                   handleNavigation("memories");
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className={`flex flex-col items-center justify-center flex-1 py-2 px-3 rounded-lg transition-colors ${
+                className={`flex flex-col items-center justify-center ${phoneItemClass} rounded-lg transition-colors ${
                   currentPage === "memories" ? "text-[#6C60FF] bg-[#6C60FF]/10" : "text-gray-500"
                 }`}
               >
-                <FolderOpen className="w-8 h-8 mb-1" />
-                <span className="text-xs font-medium">Campaigns</span>
+                <FolderOpen className="w-7 h-7 mb-1" />
+                <span className={phoneLabelClass}>Campaigns</span>
               </button>
+
+              {/* Leads tab - visible for all roles (was reachable through Users on mobile) */}
+              <button
+                onClick={() => {
+                  handleNavigation("leads");
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`flex flex-col items-center justify-center ${phoneItemClass} rounded-lg transition-colors ${
+                  currentPage === "leads" ? "text-[#6C60FF] bg-[#6C60FF]/10" : "text-gray-500"
+                }`}
+              >
+                <Target className="w-7 h-7 mb-1" />
+                <span className={phoneLabelClass}>Leads</span>
+              </button>
+
+              {/* Stats (was Dashboard; after Leads, Deepak 24 Nov 2026): every role but 3, and role 3 on a paid plan; never in a property view, as the sidebar (utils/planGate) */}
+              {phoneBarShowsAccountTools(viewType, showsDashboardAndApps) && (
+                <button
+                  data-testid="phone-bar-stats"
+                  onClick={() => {
+                    handleNavigation("dashboard");
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className={`flex flex-col items-center justify-center ${phoneItemClass} rounded-lg transition-colors ${
+                    currentPage === "dashboard" ? "text-[#6C60FF] bg-[#6C60FF]/10" : "text-gray-500"
+                  }`}
+                >
+                  <LayoutDashboard className="w-7 h-7 mb-1" />
+                  <span className={phoneLabelClass}>Stats</span>
+                </button>
+              )}
 
               <button
                 onClick={() => {
                   handleNavigationWithReset("media");
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className={`flex flex-col items-center justify-center flex-1 py-2 px-3 rounded-lg transition-colors ${
+                className={`flex flex-col items-center justify-center ${phoneItemClass} rounded-lg transition-colors ${
                   currentPage === "media" ? "text-[#6C60FF] bg-[#6C60FF]/10" : "text-gray-500"
                 }`}
               >
-                <Camera className="w-8 h-8 mb-1" />
-                <span className="text-xs font-medium">Media</span>
+                <Camera className="w-7 h-7 mb-1" />
+                <span className={phoneLabelClass}>Media</span>
               </button>
+
+              {productsNavShown && (
+                <button
+                  data-testid="phone-bar-products"
+                  onClick={() => {
+                    handleNavigation("products");
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className={`flex flex-col items-center justify-center ${phoneItemClass} rounded-lg transition-colors ${
+                    currentPage === "products" ? "text-[#6C60FF] bg-[#6C60FF]/10" : "text-gray-500"
+                  }`}
+                >
+                  <Package className="w-7 h-7 mb-1" />
+                  <span className={phoneLabelClass}>Products</span>
+                </button>
+              )}
 
               {/* Users tab - visible for all roles */}
               <button
@@ -4506,29 +4904,15 @@ function MainApp() {
                   handleNavigation("users");
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className={`flex flex-col items-center justify-center flex-1 py-2 px-3 rounded-lg transition-colors ${
+                className={`flex flex-col items-center justify-center ${phoneItemClass} rounded-lg transition-colors ${
                   currentPage === "users" ? "text-[#6C60FF] bg-[#6C60FF]/10" : "text-gray-500"
                 }`}
               >
-                <Users className="w-8 h-8 mb-1" />
-                <span className="text-xs font-medium">Users</span>
+                <Users className="w-7 h-7 mb-1" />
+                <span className={phoneLabelClass}>Users</span>
               </button>
 
-              {/* Only show Apps if user role is NOT 3 */}
-              {user?.role !== '3' && user?.role !== 3 && (
-                <button
-                  onClick={() => {
-                    handleNavigation("apps");
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`flex flex-col items-center justify-center flex-1 py-2 px-3 rounded-lg transition-colors ${
-                    currentPage === "apps" ? "text-[#6C60FF] bg-[#6C60FF]/10" : "text-gray-500"
-                  }`}
-                >
-                  <Grid3x3 className="w-8 h-8 mb-1" />
-                  <span className="text-xs font-medium">Apps</span>
-                </button>
-              )}
+              {/* No Apps on the phone (Chris 24 Nov): API keys are a desktop task; the sidebar keeps Apps. */}
             </div>
           </nav>
 
@@ -4593,11 +4977,26 @@ function MainApp() {
         isOpen={showNewUserUpgradeModal}
         onClose={() => {}}
         canClose={false}
-        hideStarter={newUserHasProperties || !!currentProperty}
+        // Starter is offered to a new account; only an account that owns properties gets the paid plans alone. (A
+        // property view never opens this picker: utils/planGate. The stale property view of a previous sign-in hid
+        // Starter here for brand-new accounts — Chris, 5 Nov.)
+        hideStarter={newUserHasProperties}
+        exitActions={<PlanGateExits />}
         onSuccess={() => {
-          localStorage.removeItem('is_new_user');
+          clearNewAccountFlag();
           window.dispatchEvent(new Event('is_new_user_removed'));
           setShowNewUserUpgradeModal(false);
+          checkLimit();
+        }}
+      />
+
+      {/* Upgrade plans for a paid-plan-only feature used on the free plan (see UPGRADE_REQUIRED_EVENT) */}
+      <UpgradePlanModal
+        isOpen={planUpgradeOpen}
+        onClose={() => setPlanUpgradeOpen(false)}
+        currentPlan={planUpgradeFrom}
+        onSuccess={() => {
+          setPlanUpgradeOpen(false);
           checkLimit();
         }}
       />
@@ -4649,27 +5048,44 @@ function MainApp() {
 }
 
 // App wrapper (providers are now in main.tsx)
-function PWAUpdatePrompt() {
-  const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW();
-
-  useEffect(() => {
-    if (!needRefresh) return;
-    const id = setTimeout(() => {
-      if (window.confirm('A new version of Stasht is available. Reload now to get the latest updates?')) {
-        updateServiceWorker(true);
-      }
-    }, 1000);
-    return () => clearTimeout(id);
-  }, [needRefresh, updateServiceWorker]);
-
-  return null;
-}
-
 export default function App() {
+  // Open Billing with Purchase AI Credits showing (from the app's "Add credits").
+  const [openCreditsOnLoad, setOpenCreditsOnLoad] = useState(false);
+  // Sign-in handoff from the app: exchange its one-time code for a session, then open Billing with credits.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('sso');
+    if (!code) return;
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/alvin/app-session`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+        const json = await res.json().catch(() => null);
+        const token = json?.data?.token;
+        if (token) {
+          localStorage.setItem('stasht_token', token);
+          window.location.replace('/billing?credits=1');
+          return;
+        }
+      } catch {
+        // Fall through to the home page.
+      }
+      window.location.replace('/');
+    })();
+  }, []);
+  // Phone bottom bars: let iOS re-place fixed elements after the keyboard closes (Chris, 9 Nov 2026, point 2).
+  useIosFixedBarRecovery();
+  // ...and keep them on the screen's real bottom edge when iOS draws them mid-screen (Chris, 14 Nov 2026, point 2).
+  usePhoneBottomBarPin();
+  // The update prompt sits outside the ErrorBoundary so a crash screen can still offer Refresh.
   return (
-    <ErrorBoundary>
-      <PWAUpdatePrompt />
-      <MainApp />
-    </ErrorBoundary>
+    <>
+      <AppUpdatePrompt />
+      <ErrorBoundary>
+        <MainApp />
+      </ErrorBoundary>
+    </>
   );
 }

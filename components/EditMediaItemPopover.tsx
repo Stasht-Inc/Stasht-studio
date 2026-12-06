@@ -14,6 +14,8 @@ import GooglePlacesInput from "./ui/google-places-input";
 import ToneSelectionModal from "./ToneSelectionModal";
 import { useAuth } from "../contexts/AuthContext";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
+import { IMAGE_ACCEPT, isImageFile, toUploadableImage } from "../utils/uploadFiles";
+import { chooseMomentTargets } from "../utils/campaignMoments";
 
 interface MediaItem {
   id: string;
@@ -62,9 +64,13 @@ interface EditMediaItemPopoverProps {
   memoryTitle?: string;
   memoryThumbnail?: string;
   memoryCreatedDate?: string;
+  memoryDateLabel?: string; // the campaign's dates as the page header shows them (Chris, 19 Nov 2026)
   memoryImages?: MemoryImage[];
   storyTags?: string[];
 }
+
+// A video campaign cover (.mp4 / .mov …) shows its first frame instead of failing as an <img> (Chris, 19 Nov 2026).
+const isVideoUrl = (url?: string): boolean => !!url && /\.(mp4|mov|m4v|webm|3gp|quicktime)(\?|#|$)/i.test(url);
 
 export function EditMediaItemPopover({
   item,
@@ -78,9 +84,12 @@ export function EditMediaItemPopover({
   memoryTitle,
   memoryThumbnail,
   memoryCreatedDate,
-  memoryImages = [],
+  memoryDateLabel,
+  memoryImages: allMemoryImages = [],
   storyTags = []
 }: EditMediaItemPopoverProps) {
+  // "Choose a Moment" never offers the photo's own moment (Chris, 19 Nov 2026, point 13a).
+  const memoryImages = chooseMomentTargets(allMemoryImages, item.id);
   const { user } = useAuth();
   const [isMobile, setIsMobile] = useState(false);
 
@@ -348,14 +357,17 @@ export function EditMediaItemPopover({
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const picked = e.target.files?.[0];
+    if (!picked) return;
 
-    // Validate file type
-    if (!file.type.startsWith('image/')) {
+    // Validate file type (a HEIC can come with an empty type: its extension counts)
+    if (!isImageFile(picked)) {
       alert('Please select a valid image file.');
       return;
     }
+    // iPhone / Mac HEIC → JPEG, so the preview shows and the upload works (Chris 19 Nov 2026)
+    const file = await toUploadableImage(picked, (m) => alert(m));
+    if (!file) return;
 
     // Validate file size (max 10MB)
     if (file.size > 10 * 1024 * 1024) {
@@ -546,7 +558,7 @@ export function EditMediaItemPopover({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept={IMAGE_ACCEPT}
                   onChange={handleFileChange}
                   className="hidden"
                 />
@@ -587,8 +599,11 @@ export function EditMediaItemPopover({
                                   </div>
                                 }
                               />
+                            ) : memoryThumbnail && isVideoUrl(memoryThumbnail) ? (
+                              <video src={memoryThumbnail} muted playsInline preload="metadata" className="w-full h-full object-cover" data-testid="choose-moment-cover" />
                             ) : memoryThumbnail ? (
                               <ImageWithFallback
+                                data-testid="choose-moment-cover"
                                 src={memoryThumbnail}
                                 alt={memoryTitle}
                                 className="w-full h-full object-cover"
@@ -621,14 +636,14 @@ export function EditMediaItemPopover({
                                 </h3>
                                 <div className="flex items-center gap-2 mt-0.5">
                                   <p className="text-xs text-gray-500">
-                                    {memoryCreatedDate ? new Date(memoryCreatedDate).toLocaleDateString('en-US', {
+                                    {memoryDateLabel || (memoryCreatedDate ? new Date(memoryCreatedDate).toLocaleDateString('en-US', {
                                       month: 'short',
                                       year: 'numeric'
-                                    }) : 'No date'}
+                                    }) : 'No date')}
                                   </p>
                                   <span className="text-xs text-gray-400">•</span>
                                   <span className="text-xs text-gray-500">
-                                    {memoryImages.reduce((total, img) => total + 1 + (img.subImages?.length || 0), 0)} images
+                                    {allMemoryImages.reduce((total, img) => total + 1 + (img.subImages?.length || 0), 0)} images
                                   </span>
                                 </div>
                               </>
@@ -978,7 +993,7 @@ export function EditMediaItemPopover({
                     {formData.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 bg-gray-200 text-gray-900 text-[13px] font-normal rounded-full border border-gray-300"
+                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 bg-gray-200 text-gray-900 text-[14px] font-normal rounded-full border border-gray-300"
                       >
                         <span className="leading-none">{tag}</span>
                         <button
@@ -1001,7 +1016,7 @@ export function EditMediaItemPopover({
                       <p className="text-xs text-gray-400 mb-1.5">Suggested</p>
                       <div className="flex flex-wrap gap-1.5">
                         {suggestions.map(tag => (
-                          <button key={tag} type="button" onClick={() => { if (!formData.tags.includes(tag)) setFormData(prev => ({ ...prev, tags: [...prev.tags, tag] })); }} className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[13px] bg-gray-100 text-gray-700 rounded-full border border-gray-200 hover:bg-gray-200 transition-colors">
+                          <button key={tag} type="button" onClick={() => { if (!formData.tags.includes(tag)) setFormData(prev => ({ ...prev, tags: [...prev.tags, tag] })); }} className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[14px] bg-gray-100 text-gray-700 rounded-full border border-gray-200 hover:bg-gray-200 transition-colors">
                             {tag}<span className="text-gray-400 font-medium">+</span>
                           </button>
                         ))}
@@ -1015,7 +1030,7 @@ export function EditMediaItemPopover({
 
           {/* Footer */}
           <div className="flex-shrink-0 flex items-center justify-start md:justify-between px-5 md:px-3 py-3 pb-[50px] md:pb-3 sm:p-4 sm:pb-4 border-t border-gray-200 bg-gray-50">
-            <div className="text-[10px] sm:text-xs text-gray-500 hidden md:block">
+            <div className="text-[12px] sm:text-xs text-gray-500 hidden md:block">
               <span className="hidden sm:inline">{hasChanges() ? 'You have unsaved changes' : 'No changes made'}</span>
               <span className="sm:hidden">{hasChanges() ? 'Unsaved' : 'No changes'}</span>
             </div>

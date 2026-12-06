@@ -92,3 +92,24 @@ export function sanitizeAiCreatorText(html?: string | null): string {
     return `<${tag}>`;
   });
 }
+// A "car campaign" is one where dates are meaningless and should be hidden:
+// either the campaign's own category is "Cars", or it is a car showcase whose
+// content is entirely car listings (e.g. "CB Cars" — no category, only cars).
+export const isCarCampaign = (mem: any): boolean => {
+  if (!mem) return false;
+  // A single car's detail view is marked with is_car (its category is the car's
+  // condition, e.g. "Preowned", not "Cars") — treat it as a car so dates are hidden
+  // the same way as a car campaign / showcase.
+  if (mem.is_car) return true;
+  // A Website Catalogue product page (is_catalog_item) is read-only inventory like a car:
+  // its post dates are synthesized for ordering only, so hide them the same way.
+  if (mem.is_catalog_item) return true;
+  const catName = (mem.category?.name ?? mem.category ?? '').toString().toLowerCase();
+  if (catName === 'cars') return true;
+  const linked: any[] = Array.isArray(mem.linked_memories) ? mem.linked_memories
+    : (Array.isArray(mem.cars) ? mem.cars : []);
+  const posts: any[] = Array.isArray(mem.posts) ? mem.posts : [];
+  const carCount = linked.filter((l) => l?.is_car).length;
+  const nonCarLinked = linked.length - carCount;
+  return carCount > 0 && nonCarLinked === 0 && posts.length === 0;
+};

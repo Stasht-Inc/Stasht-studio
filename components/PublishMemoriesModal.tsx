@@ -4,6 +4,8 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Checkbox } from './ui/checkbox';
 import { userDisplayUtils } from '../utils/authUtils';
+import { categoryDisplayName } from '../utils/products';
+import { IMAGE_ACCEPT, isImageFile, toUploadableImage } from '../utils/uploadFiles';
 
 interface Memory {
   id: number;
@@ -52,7 +54,15 @@ const VISIBILITY_OPTIONS = [
   },
 ];
 
-const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.avi', '.webm', '.mkv', '.m4v'];
+// Includes the raw-MIME-subtype extensions (.quicktime, .x-msvideo, etc.) that
+// some iPhone/.mov uploads still carry from a since-fixed backend naming bug
+// (ClickUp wdy2xgympv) — without these, those files render as a plain image
+// with no play button. Keep this list in sync with the mobile app's
+// _isVideoFile() in stasht-app-2026/lib/new_development/stories/story_detail_cover.dart.
+const VIDEO_EXTENSIONS = [
+  '.mp4', '.mov', '.avi', '.mkv', '.flv', '.wmv', '.webm', '.3gp', '.m4v',
+  '.mts', '.m2ts', '.quicktime', '.x-msvideo', '.x-matroska', '.x-ms-wmv', '.3gpp',
+];
 const isVideoUrl = (url: string) => {
   const lower = url.toLowerCase();
   return VIDEO_EXTENSIONS.some(ext => lower.includes(ext));
@@ -240,8 +250,10 @@ export default function PublishMemoriesModal({
     }
   };
 
-  const handleWallpaperFile = (file: File) => {
-    if (!file.type.startsWith('image/')) return;
+  const handleWallpaperFile = async (picked: File) => {
+    if (!isImageFile(picked)) return;
+    const file = await toUploadableImage(picked); // iPhone / Mac HEIC → JPEG (Chris 19 Nov 2026)
+    if (!file) return;
     setWallpaperPreview(URL.createObjectURL(file));
     const reader = new FileReader();
     reader.onload = (e) => setWallpaperBase64(e.target?.result as string);
@@ -368,7 +380,7 @@ export default function PublishMemoriesModal({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept={IMAGE_ACCEPT}
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -496,7 +508,7 @@ export default function PublishMemoriesModal({
                           onClick={() => { setSelectedCategory(cat.name === 'All Categories' ? 'all' : cat.name); setIsCategoryOpen(false); }}
                           className="flex items-center justify-between px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 cursor-pointer"
                         >
-                          {cat.name}
+                          {categoryDisplayName(cat.name)}
                           {(selectedCategory === 'all' ? cat.name === 'All Categories' : selectedCategory === cat.name) && (
                             <svg className="w-4 h-4 text-gray-700 ml-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />

@@ -79,9 +79,25 @@ export interface UsageHistoryResponse {
   };
 }
 
+// operation_type values the usage history names (ai_credit_usage_logs); any other shows as stored.
+// 'alvin' is a filter only (Billing's "Alvin AI"): the web API matches both Alvin types for it.
+export type UsageOperationType = 'ai_captions' | 'ai_memory_wizard' | 'ai_widget_reply' | 'ai_alvin_file' | 'ai_alvin_action' | 'alvin';
+
+export const OPERATION_TYPE_LABELS: Record<string, string> = {
+  ai_captions: 'AI Captions',
+  ai_memory_wizard: 'Campaign Wizard', // old rows keep their label (Alvin v2 replaced the wizard with Alvin AI actions)
+  ai_widget_reply: 'Front Desk AI reply', // the website widget's after-hours AI (spec 2026-09-29 part 2 §4.4)
+  ai_alvin_file: 'Alvin AI · file', // Alvin read files dropped into the chat
+  ai_alvin_action: 'Alvin AI action', // Alvin did something after the person confirmed it (2 credits)
+};
+
+export function operationTypeLabel(type: string): string {
+  return OPERATION_TYPE_LABELS[type] || type;
+}
+
 export interface UsageItem {
   id: number;
-  operation_type: 'ai_captions' | 'ai_memory_wizard';
+  operation_type: UsageOperationType;
   credits_consumed: number;
   memory_id: number | null;
   image_id: number | null;
@@ -140,7 +156,7 @@ export const aiCreditsAPI = {
   async getUsageHistory(params?: {
     from_date?: string;
     to_date?: string;
-    operation_type?: 'ai_captions' | 'ai_memory_wizard';
+    operation_type?: UsageOperationType;
     page?: number;
     per_page?: number;
   }): Promise<UsageHistoryResponse> {

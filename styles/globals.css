@@ -6,7 +6,7 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --font-size: 14px;
+  --font-size: 16px; /* was 14px: made Tailwind's text-xs 10.5px / text-sm 12.25px — too small for our 35–55 audience (Chris, 2026-09-21) */
   --background: #ffffff;
   --foreground: oklch(0.145 0 0);
   --card: #ffffff;
@@ -589,8 +589,10 @@ input[type="date"]::-webkit-calendar-picker-indicator:focus {
   border-radius: 4px !important;
 }
 
-/* Today's date indicator */
-[aria-label*="today" i],
+/* Today's date indicator. Calendar cells only: a bare [aria-label*="today"] also boxed anything NAMED "today" in
+   purple, e.g. the lead name "Mark Smith - Today's Vehicles" in Contact Details (Chris 27 Nov 2026). */
+[role="grid"] [aria-label*="today" i],
+[role="gridcell"][aria-label*="today" i],
 .ui-state-today {
   border: 2px solid #7B68EE !important;
   border-radius: 4px !important;
@@ -673,4 +675,110 @@ input[type="date"] ~ * [aria-selected="true"] {
 [data-sonner-toast][data-type="success"] [data-title] {
   color: #15803d !important;
   font-weight: 500 !important;
+}
+
+/* Phone bottom bars in the home-screen app (Chris, 9 Nov 2026, point 2): pin the bar's bottom edge to the screen
+   height (100dvh from the top) instead of `bottom: 0`, so a viewport iOS left keyboard-sized after the keyboard
+   closed can't lift it into the middle of the screen. Same place as bottom: 0 otherwise; Safari tabs and wider
+   screens keep bottom: 0 (100dvh changes with Safari's toolbars there).
+   NB: the transform makes each nav the containing block for any position: fixed element inside it — keep fixed
+   popovers/sheets OUTSIDE the nav (today: FAB / camera button are absolute, the "+" popover is a sibling). */
+@media (display-mode: standalone) and (max-width: 767.98px) {
+  @supports (height: 100dvh) {
+    .phone-bottom-bar-pin {
+      top: 100dvh;
+      bottom: auto;
+      transform: translateY(-100%);
+    }
+  }
+}
+
+/* Phone bottom bars, Chris 14 Nov 2026 (point 2, "still"): hooks/usePhoneBottomBarPin measures the bar after layout and
+   sets --phone-bar-shift when iOS has drawn it above the real bottom of the screen (stale viewport, WebKit bug 297779).
+   `translate` composes with the transform above / Tailwind's, so nothing else moves. The "+" popover follows the bar. */
+@media (max-width: 767.98px) {
+  .phone-bottom-bar-pin,
+  .phone-bar-follow {
+    translate: 0 var(--phone-bar-shift, 0px);
+  }
+}
+
+/* Leads filter dropdowns (All Status / All Time; Chris 11 Nov 2026 (d)): selected, hover and active = Studio's darker
+   gray, never the global purple [aria-selected="true"] above (Radix marks the focused selected option with it). */
+.leads-filter-menu [role="option"]:focus,
+.leads-filter-menu [role="option"][data-highlighted],
+.leads-filter-menu [role="option"][aria-selected="true"] {
+  background-color: #f3f4f6 !important;
+  color: #111827 !important;
+}
+.leads-filter-menu [role="option"][data-state="checked"] {
+  font-weight: 500;
+}
+
+/* Newsletter Schedule calendar (Chris, 16 Nov): Studio's Calendar, with the selected day / today / hover in Studio's
+   darker gray instead of the global purple calendar rules above (same idea as .leads-filter-menu). */
+.nl-schedule-calendar [role="gridcell"],
+.nl-schedule-calendar [role="gridcell"][tabindex="0"],
+.nl-schedule-calendar [role="gridcell"]:focus {
+  background-color: transparent !important;
+  color: #111827 !important;
+}
+.nl-schedule-calendar [role="gridcell"]:hover:not([disabled]):not([aria-selected="true"]) {
+  background-color: #f3f4f6 !important;
+}
+.nl-schedule-calendar [role="gridcell"][disabled] {
+  color: #d1d5db !important;
+}
+.nl-schedule-calendar .day-today {
+  border: 1px solid #9ca3af !important;
+}
+.nl-schedule-calendar [role="gridcell"][aria-selected="true"] {
+  background-color: #1f2937 !important;
+  color: #ffffff !important;
+}
+
+/* Storeel page (Chris 29 Nov 2026, point 2): pressing Save / Send while a reason stops it takes you to the field and
+   flashes it for a moment (components/storeel/lib/jumpToField.ts) — the newsletter HTML box's ring (ring-4, brand
+   purple at 30%). */
+[data-st-flash] {
+  box-shadow: 0 0 0 4px rgba(108, 96, 255, 0.3) !important;
+  transition: box-shadow 300ms;
+}
+
+/* Alvin "Thinking" steps (components/alvin/AlvinThinking.tsx): grey shimmer lines before the first step, and the
+   current step's text shimmering. No motion when the person asks for reduced motion. */
+@keyframes alvinShimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.alvin-shimmer-bar {
+  background: linear-gradient(90deg, #ececef 0%, #ececef 35%, #f7f7f9 50%, #ececef 65%, #ececef 100%);
+  background-size: 200% 100%;
+  animation: alvinShimmer 1.6s linear infinite;
+}
+
+.alvin-shimmer-text {
+  background: linear-gradient(90deg, #364153 0%, #364153 35%, #b4bac4 50%, #364153 65%, #364153 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: alvinShimmer 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alvin-shimmer-bar {
+    animation: none;
+    background: #ececef;
+  }
+  .alvin-shimmer-text {
+    animation: none;
+    background: none;
+    color: #364153;
+  }
 }

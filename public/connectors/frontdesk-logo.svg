@@ -1,0 +1,48 @@
+<svg width="95" height="95" viewBox="0 0 95 95" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="95" height="95" fill="#E3E3E3"/>
+<g id="Connectors Page">
+<rect width="1728" height="1080" transform="translate(-525.833 -273)" fill="white"/>
+<rect width="1728" height="1080" transform="translate(-525.833 -273)" fill="#F9FAFB"/>
+<g id="Background">
+<rect width="1728" height="1000" transform="translate(-525.833 -193)" fill="white"/>
+<g id="Main">
+<rect width="1384" height="1000" transform="translate(-181.833 -193)" fill="white"/>
+<g id="Container">
+<g id="Container_2">
+<g id="Background+Border+Shadow" filter="url(#filter0_d_10646_13938)">
+<mask id="path-1-inside-1_10646_13938" fill="white">
+<path d="M-141.833 -25C-141.833 -33.8365 -134.67 -41 -125.833 -41H220.833C229.67 -41 236.833 -33.8366 236.833 -25V549C236.833 557.837 229.67 565 220.833 565H-125.833C-134.67 565 -141.833 557.837 -141.833 549V-25Z"/>
+</mask>
+<path d="M-141.833 -25C-141.833 -33.8365 -134.67 -41 -125.833 -41H220.833C229.67 -41 236.833 -33.8366 236.833 -25V549C236.833 557.837 229.67 565 220.833 565H-125.833C-134.67 565 -141.833 557.837 -141.833 549V-25Z" fill="white"/>
+<path d="M-125.833 -41V-40H220.833V-41V-42H-125.833V-41ZM236.833 -25H235.833V549H236.833H237.833V-25H236.833ZM220.833 565V564H-125.833V565V566H220.833V565ZM-141.833 549H-140.833V-25H-141.833H-142.833V549H-141.833ZM-125.833 565V564C-134.118 564 -140.833 557.284 -140.833 549H-141.833H-142.833C-142.833 558.389 -135.222 566 -125.833 566V565ZM236.833 549H235.833C235.833 557.284 229.118 564 220.833 564V565V566C230.222 566 237.833 558.389 237.833 549H236.833ZM220.833 -41V-40C229.118 -40 235.833 -33.2843 235.833 -25H236.833H237.833C237.833 -34.3888 230.222 -42 220.833 -42V-41ZM-125.833 -41V-42C-135.222 -42 -142.833 -34.3888 -142.833 -25H-141.833H-140.833C-140.833 -33.2843 -134.118 -40 -125.833 -40V-41Z" fill="#E5E7EB" mask="url(#path-1-inside-1_10646_13938)"/>
+<g id="Background+HorizontalBorder">
+<path d="M-140.833 -40H235.833V136H-140.833V-40Z" fill="white"/>
+<g id="Front Desk">
+<rect id="Rectangle 553" width="95" height="95" rx="32" fill="black"/>
+<path id="Union" d="M79.4316 46.7451L59.6299 57.5049V53.4756H24.4697V40.0156H59.6299V35.9854L79.4316 46.7451Z" fill="url(#paint0_linear_10646_13938)"/>
+<path id="Union_2" d="M67.9551 17.9922V31.667H48.3086V77.0078H34.8486V17.9922H67.9551Z" fill="white"/>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+</g>
+<defs>
+<filter id="filter0_d_10646_13938" x="-143.833" y="-42" width="382.667" height="610" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset dy="1"/>
+<feGaussianBlur stdDeviation="1"/>
+<feComposite in2="hardAlpha" operator="out"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.05 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_10646_13938"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_10646_13938" result="shape"/>
+</filter>
+<linearGradient id="paint0_linear_10646_13938" x1="25.968" y1="49.5544" x2="65.6708" y2="49.1645" gradientUnits="userSpaceOnUse">
+<stop stop-color="#D9D9D9"/>
+<stop offset="1" stop-color="#6C60FF"/>
+</linearGradient>
+</defs>
+</svg>

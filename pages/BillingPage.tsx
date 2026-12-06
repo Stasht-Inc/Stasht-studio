@@ -1,11 +1,15 @@
 ﻿import { useState, useEffect } from 'react';
 import { CreditCard, Download, Plus, Info, Check, Crown, TrendingUp, Calendar, DollarSign, Loader2, AlertTriangle, Clock, X, Zap, ChevronLeft, ChevronRight } from 'lucide-react';
 import UpgradePlanModal, { plans as allPlans } from '../components/UpgradePlanModal';
+import { billedByStasht, coveredByNote, featurePlanKey, MANAGED_BY_STASHT, offersUpgrade, packageName, planCoveredBy, planKey, planLabel } from '../utils/effectivePlan';
+import { creditsLeftLabel } from '../utils/planPicker';
+import { unlockedFeatures } from '../utils/planPricing';
 import AddPaymentMethodModal from '../components/AddPaymentMethodModal';
+import { clearPaymentMethodsCache } from '../utils/paymentMethodsCache';
 import { PurchaseCreditsModal } from '../components/PurchaseCreditsModal';
 import { stripeApi, BillingHistoryItem, PaymentMethod, SubscriptionItem, ScheduledChange } from '../utils/stripeApi';
 import { authAPI, dashboardAPI } from '../utils/authUtils';
-import { aiCreditsAPI, UsageHistoryResponse, CreditPackage, CreditBalance } from '../services/aiCreditsAPI';
+import { aiCreditsAPI, UsageHistoryResponse, CreditPackage, CreditBalance, UsageOperationType, operationTypeLabel } from '../services/aiCreditsAPI';
 import { useMemoryLimit } from '../hooks/useMemoryLimit';
 import { toast } from 'sonner';
 
@@ -15,6 +19,8 @@ interface StorageOverview {
   labels_count: number;
   plan_id: number;
   plan_name: string;
+  // The main account whose plan this is (a covered external account), or null (web API 1 Nov 2026).
+  plan_covered_by?: { id: number; name: string | null } | null;
   created_on: string;
   is_unlimited: boolean;
   memories_storage_gb: number;
@@ -35,9 +41,11 @@ interface StorageOverview {
 
 interface BillingPageProps {
   onNavigateToMemory?: (memoryId: string) => void;
+  /** Open the Purchase AI Credits screen straight away (from the app's "Add credits"). */
+  openCredits?: boolean;
 }
 
-export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {}) {
+export default function BillingPage({ onNavigateToMemory, openCredits = false }: BillingPageProps = {}) {
   const { limitData, isAICreditsExceeded, checkLimit } = useMemoryLimit();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [billingHistory, setBillingHistory] = useState<BillingHistoryItem[]>([]);
@@ -48,6 +56,9 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
   const [paymentMethodToDelete, setPaymentMethodToDelete] = useState<string | null>(null);
   const [showPurchaseCreditsModal, setShowPurchaseCreditsModal] = useState(false);
+  useEffect(() => {
+    if (openCredits) setShowPurchaseCreditsModal(true);
+  }, [openCredits]);
   const [creditPackages, setCreditPackages] = useState<CreditPackage[]>([]);
 
   // Subscription data
@@ -65,7 +76,7 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
   const [usageHistory, setUsageHistory] = useState<UsageHistoryResponse | null>(null);
   const [isLoadingUsageHistory, setIsLoadingUsageHistory] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
-  const [filterOperationType, setFilterOperationType] = useState<'ai_captions' | 'ai_memory_wizard' | undefined>(undefined);
+  const [filterOperationType, setFilterOperationType] = useState<UsageOperationType | undefined>(undefined);
 
   // AI Credit Balance data
   const [creditBalance, setCreditBalance] = useState<CreditBalance | null>(null);
@@ -162,11 +173,15 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
 
         setUpcomingSubscriptions(upcomingList);
       } else {
-        toast.error(response.error || 'Failed to load subscription data');
+        // Non-critical background data (page renders fine without it) —
+        // fail silently like fetchStorageOverview/fetchCreditBalance below,
+        // instead of surfacing the Stripe service's raw "Network Error".
+        console.error('Failed to load subscription data:', response.error);
+        setCurrentSubscription(null);
       }
     } catch (error: any) {
       console.error('Error fetching subscription:', error);
-      toast.error('Failed to load subscription data');
+      setCurrentSubscription(null);
     } finally {
       setIsLoadingSubscription(false);
     }
@@ -180,11 +195,14 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
       if (response.success && response.billing_history) {
         setBillingHistory(response.billing_history);
       } else {
-        toast.error(response.error || 'Failed to load billing history');
+        // Non-critical background data — fail silently, same convention as
+        // fetchStorageOverview/fetchCreditBalance below.
+        console.error('Failed to load billing history:', response.error);
+        setBillingHistory([]);
       }
     } catch (error: any) {
       console.error('Error fetching billing history:', error);
-      toast.error('Failed to load billing history');
+      setBillingHistory([]);
     } finally {
       setIsLoadingHistory(false);
     }
@@ -198,11 +216,14 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
       if (response.success && response.payment_methods) {
         setPaymentMethods(response.payment_methods);
       } else {
-        toast.error(response.error || 'Failed to load payment methods');
+        // Non-critical background data — fail silently, same convention as
+        // fetchStorageOverview/fetchCreditBalance below.
+        console.error('Failed to load payment methods:', response.error);
+        setPaymentMethods([]);
       }
     } catch (error: any) {
       console.error('Error fetching payment methods:', error);
-      toast.error('Failed to load payment methods');
+      setPaymentMethods([]);
     } finally {
       setIsLoadingPaymentMethods(false);
     }
@@ -302,8 +323,13 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
 
   // Helper function to format plan display name for billing history
   const formatPlanDisplay = (planName: string, paymentDate: string) => {
-    // Capitalize first letter of plan name
-    const formattedPlan = planName.charAt(0).toUpperCase() + planName.slice(1);
+    // The name Studio sells it under (Starter / Teams / Business), else the name capitalised.
+    const formattedPlan = capitalizePlan(planName);
+    if (/^enterprise package/i.test(planName || '')) {
+      // Enterprise package invoices (Admin Portal): "Enterprise package - November 2026".
+      const d = new Date(paymentDate);
+      return `Enterprise package - ${d.toLocaleDateString('en-US', { month: 'long' })} ${d.getFullYear()}`;
+    }
 
     // Get month and year from payment date
     const date = new Date(paymentDate);
@@ -313,10 +339,11 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
     return `${formattedPlan} Plan - ${month} ${year}`;
   };
 
-  // Helper function to capitalize plan name
-  const capitalizePlan = (planName: string) => {
-    return planName.charAt(0).toUpperCase() + planName.slice(1);
-  };
+  // A plan's display name: Starter / Teams / Business (utils/effectivePlan planLabel, so "professional" reads Business
+  // as on the badges), else the name capitalised.
+  function capitalizePlan(planName: string) {
+    return planLabel(planName) || (planName ? planName.charAt(0).toUpperCase() + planName.slice(1) : '');
+  }
 
   // Helper function to format member since date (Month Year)
   const formatMemberSince = (dateString: string) => {
@@ -347,13 +374,7 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
   };
 
   // Helper function to format operation type
-  const formatOperationType = (type: 'ai_captions' | 'ai_memory_wizard') => {
-    const typeMap = {
-      'ai_captions': 'AI Captions',
-      'ai_memory_wizard': 'Campaign Wizard'
-    };
-    return typeMap[type] || type;
-  };
+  const formatOperationType = (type: string) => operationTypeLabel(type);
 
   // Helper function to format usage date/time
   const formatUsageDateTime = (dateTimeString: string) => {
@@ -395,6 +416,7 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
       const response = await stripeApi.deletePaymentMethod(paymentMethodToDelete);
 
       if (response.success) {
+        clearPaymentMethodsCache(); // the Dashboard trial banner's card check asks again
         toast.success(response.message || 'Payment method removed successfully', { id: toastId });
         // Refresh payment methods list
         fetchPaymentMethods();
@@ -501,6 +523,13 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
               <Zap className="w-5 h-5" />
               Buy more Credits
             </button>
+            {/* Not when the main account already covers Business (utils/effectivePlan). */}
+            {/* Only once the plan is known (no flash before storage-overview answers), and not when the main account
+                already covers Business (utils/effectivePlan). */}
+            {!isLoadingStorage && billedByStasht(storageData) && (
+              <span className="text-sm text-gray-600 self-center" data-testid="billing-managed-by-stasht">{MANAGED_BY_STASHT}</span>
+            )}
+            {!isLoadingStorage && offersUpgrade(storageData?.plan_name, planCoveredBy(storageData), billedByStasht(storageData) ? 'stasht' : null) && (
             <button
               onClick={() => setShowUpgradeModal(true)}
               className="bg-[#f6339A] hover:bg-[#d42982] text-white px-4 sm:px-6 py-2.5 rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
@@ -508,6 +537,7 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
               <Crown className="w-5 h-5" />
               Upgrade Plan
             </button>
+            )}
           </div>
         </div>
 
@@ -529,15 +559,23 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-6">
                         <h2 className="text-lg sm:text-xl font-semibold text-gray-900">Current Plan</h2>
-                        <span className={`px-2 sm:px-3 py-1 rounded-full text-xs sm:text-sm font-medium ${
-                          storageData?.plan_name?.toLowerCase() === 'professional'
-                            ? 'bg-purple-100 text-purple-700'
-                            : storageData?.plan_name?.toLowerCase() === 'intermediate'
-                            ? 'bg-pink-100 text-pink-700'
-                            : 'bg-blue-100 text-blue-700'
-                        }`}>
-                          {storageData?.plan_name ? capitalizePlan(storageData.plan_name) : 'Starter'}
-                        </span>
+                        {/* The effective plan: a covered external account sees its main account's plan and who covers
+                            it, never its own Starter (utils/effectivePlan; Deepak, 1 Nov 2026). */}
+                        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                          {coveredByNote(planCoveredBy(storageData)) && (
+                            <span className="text-xs text-gray-500" data-testid="billing-plan-covered">{coveredByNote(planCoveredBy(storageData))}</span>
+                          )}
+                          <span data-testid="billing-plan-badge" className={`px-2 sm:px-3 py-1 rounded-full text-xs sm:text-sm font-medium ${
+                            packageName(storageData) || planKey(storageData?.plan_name) === 'professional'
+                              ? 'bg-purple-100 text-purple-700'
+                              : planKey(storageData?.plan_name) === 'intermediate'
+                              ? 'bg-pink-100 text-pink-700'
+                              : 'bg-blue-100 text-blue-700'
+                          }`}>
+                            {/* An Enterprise package shows its own name (Admin Portal packages, 11 Nov 2026). */}
+                            {packageName(storageData) || planLabel(storageData?.plan_name) || (storageData?.plan_name ? capitalizePlan(storageData.plan_name) : 'Starter')}
+                          </span>
+                        </div>
                       </div>
 
                       {/* Subscription Period Info */}
@@ -597,14 +635,15 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 mb-2">
                       <span className="text-sm sm:text-base font-medium text-gray-700">AI Credits</span>
                       <span className="text-xs sm:text-base text-gray-600">
-                        {storageData?.used_token || 0} / {storageData?.ai_connects || 0} Credits
+                        {creditsLeftLabel(storageData?.used_token, storageData?.ai_connects)}
                       </span>
                     </div>
                     <div className="w-full bg-gray-200 rounded-full h-2">
                       <div
                         className="bg-green-500 h-2 rounded-full transition-all"
                         style={{
-                          width: `${storageData?.ai_connects ? ((storageData?.used_token || 0) / storageData.ai_connects) * 100 : 0}%`
+                          // The green bar is what is left, matching "N of M credits left".
+                          width: `${storageData?.ai_connects ? Math.max(0, Math.min(100, ((storageData.ai_connects - (storageData?.used_token || 0)) / storageData.ai_connects) * 100)) : 0}%`
                         }}
                       />
                     </div>
@@ -686,17 +725,16 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
 
                   {/* Plan Includes - dynamic from plans data */}
                   {(() => {
-                    const activePlanName = (currentSubscription?.plan_name || storageData?.plan_name || 'starter').toLowerCase();
+                    // As UpgradePlanModal's ids: a plans row named "Business" is professional (utils/effectivePlan).
+                    // An Enterprise package lists Business's features (featurePlanKey), never Starter's.
+                    const activePlanName = planKey(currentSubscription?.plan_name) || featurePlanKey(storageData?.plan_name) || 'starter';
                     const currentPlanData = allPlans.find(p => p.id === activePlanName) || allPlans[0];
                     const currentPlanIndex = allPlans.findIndex(p => p.id === activePlanName);
                     const nextPlanData = currentPlanIndex < allPlans.length - 1 ? allPlans[currentPlanIndex + 1] : null;
-                    const storageLabel = storageData
-                      ? (storageData.is_unlimited ? 'Unlimited storage' : `${currentPlanData.storage}`)
-                      : currentPlanData.storage;
-                    const includesFeatures = [storageLabel, ...currentPlanData.features];
-                    const upgradeFeatures = nextPlanData
-                      ? [nextPlanData.storage, ...nextPlanData.features.filter(f => !f.startsWith('Everything in'))]
-                      : [];
+                    // The plan cards' lines (the website's, Chris 16 Nov 2026): no storage line any more; the storage bar
+                    // above shows the account's real storage. Upgrade to Unlock lists only what the next plan adds.
+                    const includesFeatures = currentPlanData.features;
+                    const upgradeFeatures = nextPlanData ? unlockedFeatures(currentPlanData.features, nextPlanData.features) : [];
                     return (
                       <>
                         <div className="border-t border-gray-200 pt-6">
@@ -788,9 +826,9 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
                                   </div>
                                   <div>
                                     <span className={`px-2 sm:px-3 py-1 rounded-full text-xs sm:text-sm font-medium ${
-                                      change.new_plan_name === 'professional'
+                                      planKey(change.new_plan_name) === 'professional'
                                         ? 'bg-purple-100 text-purple-700'
-                                        : change.new_plan_name === 'intermediate'
+                                        : planKey(change.new_plan_name) === 'intermediate'
                                         ? 'bg-pink-100 text-pink-700'
                                         : 'bg-blue-100 text-blue-700'
                                     }`}>
@@ -1136,6 +1174,26 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
                         >
                           Campaign Wizard
                         </button>
+                        <button
+                          onClick={() => setFilterOperationType('ai_widget_reply')}
+                          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                            filterOperationType === 'ai_widget_reply'
+                              ? 'bg-purple-600 text-white'
+                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                          }`}
+                        >
+                          Front Desk AI reply
+                        </button>
+                        <button
+                          onClick={() => setFilterOperationType('alvin')}
+                          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                            filterOperationType === 'alvin'
+                              ? 'bg-purple-600 text-white'
+                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                          }`}
+                        >
+                          Alvin AI
+                        </button>
                       </div>
                     </div>
 
@@ -1178,7 +1236,11 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
                                     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
                                       item.operation_type === 'ai_captions'
                                         ? 'bg-blue-100 text-blue-700'
-                                        : 'bg-pink-100 text-pink-700'
+                                        : item.operation_type === 'ai_widget_reply'
+                                          ? 'bg-emerald-100 text-emerald-700'
+                                          : item.operation_type === 'ai_alvin_file' || item.operation_type === 'ai_alvin_action'
+                                            ? 'bg-violet-100 text-violet-700'
+                                            : 'bg-pink-100 text-pink-700'
                                     }`}>
                                       {formatOperationType(item.operation_type)}
                                     </span>
@@ -1315,7 +1377,7 @@ export default function BillingPage({ onNavigateToMemory }: BillingPageProps = {
       <UpgradePlanModal
         isOpen={showUpgradeModal}
         onClose={() => setShowUpgradeModal(false)}
-        currentPlan={storageData?.plan_name}
+        currentPlan={planKey(storageData?.plan_name) || storageData?.plan_name}
         onSuccess={handleSubscriptionUpdate}
       />
 

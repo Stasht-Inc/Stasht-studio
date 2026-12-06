@@ -1,5 +1,7 @@
 // Media API service functions
-import { apiRequest } from '../utils/authUtils';
+import { apiRequest, fetchWithRateLimitRetry, clearApiCache } from '../utils/authUtils';
+import { localDateISO } from '../utils/localDate';
+import { prepareImageForUpload } from '../utils/uploadFiles';
 
 // Cache buster for media API to prevent stale data
 let mediaCacheBuster = Date.now();
@@ -432,6 +434,8 @@ export const mediaAPI = {
     mediaLibraryImages?: Array<{
       image_url: string;
       media_id: string;
+      /** The library photo's own name (the API keeps the source row's name anyway). */
+      name?: string;
       title: string;
       description: string;
       capture_date: string;
@@ -441,6 +445,8 @@ export const mediaAPI = {
     userRole?: 'contributor' | 'viewer' | 'admin' | undefined;
     parentImageId?: string;
     afterPostId?: string;
+    /** The "+" at the very top of the timeline (Chris, 19 Nov 2026): the new moment goes first. */
+    insertAtStart?: boolean;
     s3Urls?: { [index: number]: string };
     sizes?: { [index: number]: number };
     isProperty?: boolean;
@@ -467,6 +473,8 @@ export const mediaAPI = {
       if (params.afterPostId != null && params.afterPostId !== '') {
         formData.append('after_post_id', String(params.afterPostId));
         console.log('🎯 mediaAPI.addMoment: Inserting after post_id:', params.afterPostId);
+      } else if (params.insertAtStart && !params.parentImageId) {
+        formData.append('insert_at_start', '1');
       }
 
       // Add user role if provided (for contributor review flow)
@@ -476,8 +484,11 @@ export const mediaAPI = {
 
       let currentIndex = 0;
 
+      // iPhone / Mac HEIC → JPEG for any file sent from here (one already on S3 goes by its URL) — Chris 19 Nov 2026
+      const files = (await Promise.all(params.files.map((f, i) => (params.s3Urls?.[i] ? f : prepareImageForUpload(f))))) as File[];
+
       // Process desktop files according to API specification
-      params.files.forEach((file, index) => {
+      files.forEach((file, index) => {
         const imageDetail = params.imageDetails[index];
 
         if (currentIndex === 0) {
@@ -487,7 +498,7 @@ export const mediaAPI = {
           formData.append('name', file.name.split('.')[0] || 'Image'); // File name without extension
           if (params.sizes?.[index] != null) formData.append('size', String(params.sizes[index]));
           formData.append('location', imageDetail?.location || '');
-          formData.append('capture_date', imageDetail?.date || new Date().toISOString().split('T')[0]);
+          formData.append('capture_date', imageDetail?.date || localDateISO());
           formData.append('description', imageDetail?.description || '');
           // Add title as separate field if provided
           if (imageDetail?.title) {
@@ -507,7 +518,7 @@ export const mediaAPI = {
           formData.append(`name_${currentIndex}`, file.name.split('.')[0] || `Image ${currentIndex + 1}`); // File name without extension
           if (params.sizes?.[index] != null) formData.append(`size_${currentIndex}`, String(params.sizes[index]));
           formData.append(`location_${currentIndex}`, imageDetail?.location || '');
-          formData.append(`capture_date_${currentIndex}`, imageDetail?.date || new Date().toISOString().split('T')[0]);
+          formData.append(`capture_date_${currentIndex}`, imageDetail?.date || localDateISO());
           formData.append(`description_${currentIndex}`, imageDetail?.description || '');
           // Add title as separate field if provided
           if (imageDetail?.title) {
@@ -531,7 +542,7 @@ export const mediaAPI = {
         const imageDetail = params.imageDetails[0] || {} as { description?: string; date?: string; location?: string; title?: string; tags?: string[] };
         formData.append('name', imageDetail.title || 'Moment');
         formData.append('description', imageDetail.description || '');
-        formData.append('capture_date', imageDetail.date || new Date().toISOString().split('T')[0]);
+        formData.append('capture_date', imageDetail.date || localDateISO());
         formData.append('location', imageDetail.location || '');
         if (imageDetail.title) {
           formData.append('title', imageDetail.title);
@@ -550,9 +561,9 @@ export const mediaAPI = {
             // First image uses base keys
             formData.append('media_id', mlImage.media_id);
             formData.append('image_url', mlImage.image_url);
-            formData.append('name', 'Media Library Image'); // Default name
+            formData.append('name', mlImage.name || 'Media Library Image');
             formData.append('location', mlImage.location || '');
-            formData.append('capture_date', mlImage.capture_date || new Date().toISOString().split('T')[0]);
+            formData.append('capture_date', mlImage.capture_date || localDateISO());
             formData.append('description', mlImage.description || '');
             // Add title as separate field if provided
             if (mlImage.title) {
@@ -569,9 +580,9 @@ export const mediaAPI = {
             // Subsequent images use indexed keys
             formData.append(`media_id_${currentIndex}`, mlImage.media_id);
             formData.append(`image_url_${currentIndex}`, mlImage.image_url);
-            formData.append(`name_${currentIndex}`, `Media Library Image ${currentIndex + 1}`); // Default name
+            formData.append(`name_${currentIndex}`, mlImage.name || `Media Library Image ${currentIndex + 1}`);
             formData.append(`location_${currentIndex}`, mlImage.location || '');
-            formData.append(`capture_date_${currentIndex}`, mlImage.capture_date || new Date().toISOString().split('T')[0]);
+            formData.append(`capture_date_${currentIndex}`, mlImage.capture_date || localDateISO());
             formData.append(`description_${currentIndex}`, mlImage.description || '');
             // Add title as separate field if provided
             if (mlImage.title) {
@@ -612,7 +623,13 @@ export const mediaAPI = {
       }
       // Note: Don't set Content-Type for FormData, browser will set it automatically with boundary
 
-      const response = await fetch(`${import.meta.env.VITE_API_BASE_URL || '/api/react'}${endpoint}`, {
+      // Goes through fetchWithRateLimitRetry, not a plain fetch: this raw call
+      // bypasses apiRequest (needed here for multipart FormData), so without it
+      // a transient 429 from the throttle:api middleware — e.g. from having
+      // another tab logged into the same account also polling in the background,
+      // since the limit is shared per user, not per session — would fail the
+      // whole "add moment" submission outright instead of retrying.
+      const response = await fetchWithRateLimitRetry(`${import.meta.env.VITE_API_BASE_URL || '/api/react'}${endpoint}`, {
         method: 'POST',
         headers,
         body: formData
@@ -622,6 +639,9 @@ export const mediaAPI = {
       console.log('🚀 mediaAPI.addMoment: Response received:', data);
 
       if (response.ok && (data.success || data.status)) {
+        // A raw fetch (multipart) skips apiRequest's "every write clears the GET cache": without this the campaign
+        // re-read right after Add served the 15-second cached copy, without the new moment (Chris, 19 Nov 2026).
+        clearApiCache();
         return {
           success: true,
           data: data.data,
@@ -887,11 +907,13 @@ export const mediaAPI = {
   },
 
   // Delete single image by ID
-  deleteImage: async (imageId: string | number): Promise<{success: boolean; data?: any; error?: string}> => {
+  deleteImage: async (imageId: string | number, isCar: boolean = false): Promise<{success: boolean; data?: any; error?: string}> => {
     try {
-      console.log('🗑️ Deleting single image with ID:', imageId);
-      
-      const endpoint = `/memory-images/${imageId}`;
+      console.log('🗑️ Deleting single image with ID:', imageId, 'isCar:', isCar);
+
+      // Car-campaign photos live in the `car_images` table, not `memory_images`;
+      // flag them so the backend deletes from the right table.
+      const endpoint = `/memory-images/${imageId}${isCar ? '?is_car=1' : ''}`;
       
       const response = await apiRequest<any>(endpoint, {
         method: 'DELETE'

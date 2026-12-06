@@ -4,14 +4,35 @@ import Frame732 from "../imports/Frame732";
 import Frame189 from "../imports/Frame189";
 import TimePeriodSelector from "./TimePeriodSelector";
 import { Alert, AlertTitle, AlertDescription } from "./ui/alert";
-import { AlertTriangle, CheckCircle, Circle, ChevronRight, Upload, FileText, UserPlus } from "lucide-react";
+import { AlertTriangle, CheckCircle, Circle, ChevronRight, FileText, UserPlus, UserCircle } from "lucide-react";
+import { profileComplete } from "./Sidebar";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { useState, useEffect } from 'react';
 import { dashboardAPI } from '../utils/authUtils';
 import { useAuth } from '../contexts/AuthContext';
 import { useProperty } from '../contexts/PropertyContext';
+import { allPropertyRows, resolvePendingPropertySwitch } from '../utils/salespersonLanding';
 import { useMemoryLimit } from '../hooks/useMemoryLimit';
 import { useMemoryCounts } from '../hooks/useMemoryCounts';
+import useAlvinEnabled, { openAlvin } from './alvin/useAlvinEnabled';
+
+/** The "User Activity Metrics" / "Published Stories: Viewed vs Unopened" row. Hidden for now — Chris 20 Nov 2026. */
+const SHOW_ACTIVITY_METRICS_ROW = false;
+
+
+// Recent Activity row text (Chris 21 Nov 2026: each row must name its campaign). The card is narrow beside the chart,
+// so the campaign's title leads (up to two lines) and the second line says what happened and who did it:
+// "November Specials" / "Created by Christian Beckermann". An older web API only sends `action`: shown as before.
+const activityLines = (activity: any): { main: string; sub: string; named: boolean } => {
+  const by = activity?.user === 'System' ? 'System' : `by ${activity?.user ?? ''}`.trim();
+  const title = typeof activity?.memory_title === 'string' && activity.memory_title.trim() ? activity.memory_title.trim() : 'Untitled campaign';
+  if (activity?.type === 'campaign_created') return { main: title, sub: `Created ${by}`, named: true };
+  if (activity?.type === 'media_uploaded') {
+    const n = Number(activity.count) || 1;
+    return { main: title, sub: `${n} ${n === 1 ? 'file' : 'files'} added ${by}`, named: true };
+  }
+  return { main: String(activity?.action ?? ''), sub: activity?.user === 'System' ? 'System' : by, named: false };
+};
 
 interface DashboardProps {
   timePeriod: string;
@@ -25,7 +46,7 @@ const getActivityColor = (action: string): string => {
   const actionLower = action.toLowerCase();
   
   // Memories Created - #4AD991 (green)
-  if (actionLower.includes('memory created') || actionLower.includes('memory added')) {
+  if (actionLower.includes('memory created') || actionLower.includes('memory added') || actionLower.includes('campaign created')) {
     return 'bg-[#4AD991]';
   }
   
@@ -134,7 +155,8 @@ function TaskItem({
   subtitle,
   completed,
   actionText,
-  onClick
+  onClick,
+  onAskAlvin
 }: {
   icon: React.ReactNode;
   title: string;
@@ -142,6 +164,7 @@ function TaskItem({
   completed: boolean;
   actionText?: string;
   onClick?: () => void;
+  onAskAlvin?: () => void;
 }) {
   return (
     <div className={`flex items-start gap-3 p-3 rounded-lg ${
@@ -163,14 +186,29 @@ function TaskItem({
         }`}>
           {subtitle}
         </p>
-        {actionText && onClick && (
-          <button
-            onClick={onClick}
-            className="text-xs text-[#6C60FF] hover:text-[#5A4FE5] font-medium mt-2 flex items-center gap-1"
-          >
-            {actionText}
-            <ChevronRight className="w-3 h-3" />
-          </button>
+        {((actionText && onClick) || (onAskAlvin && !completed)) && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {actionText && onClick && (
+              <button
+                onClick={onClick}
+                className="text-xs text-[#6C60FF] hover:text-[#5A4FE5] font-medium flex items-center gap-1"
+              >
+                {actionText}
+                <ChevronRight className="w-3 h-3" />
+              </button>
+            )}
+            {/* Ask Alvin (Chris, ClickUp wdy2xh2azv): the same pill as the desktop sidebar's Get Started. */}
+            {onAskAlvin && !completed && (
+              <button
+                type="button"
+                onClick={onAskAlvin}
+                className="px-3 py-1 text-[12px] font-medium text-gray-700 bg-white border border-gray-300 rounded-full hover:bg-gray-50 transition-colors flex items-center gap-0.5 whitespace-nowrap"
+              >
+                Ask Alvin
+                <ChevronRight className="w-2.5 h-2.5 flex-shrink-0" />
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -183,17 +221,14 @@ export default function Dashboard({
   onNavigate,
   onMemorySelect
 }: DashboardProps) {
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { switchToProperty } = useProperty();
+  const { isAuthenticated, isLoading: authLoading, user } = useAuth();
+  const { switchToProperty, cancelPendingPropertySwitch } = useProperty();
   const { limitData, isLimitExceeded, isAICreditsExceeded } = useMemoryLimit();
   const { memoryCounts } = useMemoryCounts();
+  const alvinOn = useAlvinEnabled();
 
-  const [recentActivity, setRecentActivity] = useState<any[]>(
-    activityData.map(activity => ({
-      ...activity,
-      color: getActivityColor(activity.action)
-    }))
-  );
+  // Real activity only — the panel used to start with (and fall back to) a made-up list.
+  const [recentActivity, setRecentActivity] = useState<any[]>([]);
   const [isLoadingActivity, setIsLoadingActivity] = useState(false);
 
   // Get actual memory count from the centralized hook
@@ -217,46 +252,15 @@ export default function Dashboard({
           console.log('🏠 Dashboard: Properties API response:', propertiesResponse);
 
           if (propertiesResponse.success && propertiesResponse.data) {
-            const d = propertiesResponse.data.data || propertiesResponse.data;
-            const allProperties = [
-              ...(d.owned_properties || []),
-              ...(d.shared_properties || []),
-              ...(d.all_properties || d.properties || [])
-            ];
-            console.log('🏠 Dashboard: All properties count:', allProperties.length);
-            console.log('🏠 Dashboard: All properties:', allProperties);
-
-            if (pendingPropertySwitch === 'first') {
-              // Switch to the FIRST property from the list
-              console.log('🏠 Dashboard: Property mode enabled, switching to first property...');
-
-              if (allProperties.length > 0) {
-                const firstProperty = allProperties[0];
-                console.log('🏠 Dashboard: First property:', firstProperty);
-                console.log('🏠 Dashboard: Switching to property:', firstProperty.name);
-
-                switchToProperty(firstProperty);
-
-                // Clear the pending flag
-                localStorage.removeItem('pending_property_switch');
-                console.log('🏠 Dashboard: Property switch completed and flag cleared');
-              } else {
-                console.error('🏠 Dashboard: No properties found for this user');
-                console.error('🏠 Dashboard: User might not have access to any properties yet');
-                // Don't clear the flag - maybe retry later
-              }
-            } else {
-              // Legacy support: if it's a specific property ID
-              const selectedProperty = allProperties.find((prop: any) => String(prop.id) === String(pendingPropertySwitch));
-
-              if (selectedProperty) {
-                console.log('🏠 Dashboard: Switching to property ID:', pendingPropertySwitch);
-                switchToProperty(selectedProperty);
-                localStorage.removeItem('pending_property_switch');
-                console.log('🏠 Dashboard: Property switch completed and flag cleared');
-              } else {
-                console.error('🏠 Dashboard: Property ID', pendingPropertySwitch, 'not found');
-              }
+            // Nothing to open → stay in the account and drop the flag (utils/salespersonLanding).
+            const next = resolvePendingPropertySwitch(pendingPropertySwitch, allPropertyRows(propertiesResponse));
+            if (next.action === 'switch') {
+              console.log('🏠 Dashboard: Switching to property:', next.property?.name);
+              switchToProperty(next.property);
+              localStorage.removeItem('pending_property_switch');
+            } else if (next.action === 'clear') {
+              console.log('🏠 Dashboard: No property to open for', pendingPropertySwitch, '- staying in the account');
+              cancelPendingPropertySwitch();
             }
           } else {
             console.error('🏠 Dashboard: Failed to fetch properties:', propertiesResponse);
@@ -282,21 +286,27 @@ export default function Dashboard({
 
   // Get Started tasks based on real user activity
   const getStartedTasks = [
+    // "Complete your Profile" (Chris, ClickUp wdy2xh2b03; was Upload Media), as in the desktop sidebar.
     {
-      icon: <Upload className="w-5 h-5" />,
-      title: "Upload Media",
-      subtitle: "Add your first photos and videos",
-      completed: (memoryCounts?.total_memory_images || 0) > 0,
+      icon: <UserCircle className="w-5 h-5" />,
+      title: "Complete your Profile",
+      alvinQuestion: "Help me complete my profile.",
+      subtitle: "Add your photo and a short bio",
+      completed: profileComplete(user),
+      actionText: profileComplete(user) ? undefined : "Complete Now",
+      onClick: profileComplete(user) ? undefined : () => onNavigate('profile-settings')
     },
     {
       icon: <FileText className="w-5 h-5" />,
       title: "Create Campaign",
+      alvinQuestion: "Help me create my first campaign.",
       subtitle: "Organize your media into campaigns",
       completed: (memoryCounts?.total_memories || 0) > 0,
     },
     {
       icon: <UserPlus className="w-5 h-5" />,
       title: "Invite Collaborators",
+      alvinQuestion: "Help me invite a team member.",
       subtitle: "Share campaigns with friends and family",
       completed: (memoryCounts?.active_collaborators || 0) > 0,
       actionText: (memoryCounts?.active_collaborators || 0) > 0 ? undefined : "Find Campaigns",
@@ -314,6 +324,7 @@ export default function Dashboard({
         </svg>
       ),
       title: "Publish Campaign",
+      alvinQuestion: "How do I publish and share a campaign?",
       subtitle: "Make a campaign publicly available",
       completed: (memoryCounts?.published_memories || 0) > 0,
       actionText: (memoryCounts?.published_memories || 0) > 0 ? undefined : "View Campaigns",
@@ -335,27 +346,21 @@ export default function Dashboard({
         // Handle double nesting: apiRequest wraps the API response
         const actualData = response.data.data || response.data;
         // Apply consistent color mapping to API data
+        // "New memory created" from an older web API reads "New campaign created" (Chris 19 Nov 2026).
         const colorMappedData = actualData.map((activity: any) => ({
           ...activity,
+          action: typeof activity.action === 'string' ? activity.action.replace(/\bmemory created\b/i, 'campaign created') : activity.action,
           color: getActivityColor(activity.action)
         }));
         setRecentActivity(colorMappedData);
       } else {
         // Fallback to mock data with consistent colors
-        const colorMappedMockData = activityData.map(activity => ({
-          ...activity,
-          color: getActivityColor(activity.action)
-        }));
-        setRecentActivity(colorMappedMockData);
+        setRecentActivity([]);
       }
     } catch (error) {
       console.error('Error fetching recent activity:', error);
       // Fallback to mock data with consistent colors
-      const colorMappedMockData = activityData.map(activity => ({
-        ...activity,
-        color: getActivityColor(activity.action)
-      }));
-      setRecentActivity(colorMappedMockData);
+      setRecentActivity([]);
     } finally {
       setIsLoadingActivity(false);
     }
@@ -371,9 +376,10 @@ export default function Dashboard({
 
   return (
     <div className="w-full space-y-4 md:space-y-8">
+      {/* The trial banner moved to components/TrialBanner, shown above every page by App (c26, Chris 26 Nov 2026). */}
       {/* Page Header */}
       <div className="flex items-center justify-between gap-3 px-0 md:px-4">
-        <h1 className="text-xl md:text-2xl font-bold text-gray-900">Dashboard</h1>
+        <h1 className="text-xl md:text-2xl font-bold text-gray-900">Stats</h1>
         <div className="flex items-center gap-3 md:gap-6">
           <div className="hidden md:block text-sm text-gray-500 italic">
             [Last updated: {new Date().toLocaleTimeString()}]
@@ -425,7 +431,8 @@ export default function Dashboard({
         <Frame192 timePeriod={timePeriod} />
       </div>
 
-      {/* Get Started Section - Mobile Only - Hide when all tasks are completed */}
+      {/* Get Started Section - Mobile Only - Hide when all tasks are completed. With Alvin on, each step
+          left to do has "Ask Alvin" (Chris, ClickUp wdy2xh2azv; this replaces S2's hiding the card). */}
       {remainingTasks > 0 && (
         <div className="md:hidden bg-white rounded-xl border border-gray-100 p-4 sm:p-6 shadow-sm">
           <div className="mb-4">
@@ -456,6 +463,7 @@ export default function Dashboard({
                 completed={task.completed}
                 actionText={task.actionText}
                 onClick={task.onClick}
+                onAskAlvin={alvinOn ? () => openAlvin(task.alvinQuestion) : undefined}
               />
             ))}
           </div>
@@ -491,39 +499,62 @@ export default function Dashboard({
                   </div>
                 ))
               ) : (
-                recentActivity.map((activity, index) => (
-                  <div key={index} className="flex items-start gap-3">
-                    <div className={`w-2 h-2 ${activity.color} rounded-full flex-shrink-0 mt-3`}></div>
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                      <Avatar className="w-7 h-7 flex-shrink-0">
-                        {activity.avatar ? (
-                          <AvatarImage src={activity.avatar} alt={activity.user} />
-                        ) : null}
-                        <AvatarFallback className="text-xs bg-gray-100 text-gray-600">
-                          {activity.initials}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-medium text-gray-900 truncate">
-                          {activity.action}
-                        </div>
-                        <div className="text-xs text-gray-500 mt-0.5">
-                          {activity.user === "System" ? "System" : `by ${activity.user}`}
+                recentActivity.map((activity, index) => {
+                  const line = activityLines(activity);
+                  const memoryId = activity.memory_id;
+                  const row = (
+                    <>
+                      <div className={`w-2 h-2 ${activity.color} rounded-full flex-shrink-0 mt-3`}></div>
+                      <div className="flex items-center gap-3 flex-1 min-w-0">
+                        <Avatar className="w-7 h-7 flex-shrink-0">
+                          {activity.avatar ? (
+                            <AvatarImage src={activity.avatar} alt={activity.user} />
+                          ) : null}
+                          <AvatarFallback className="text-xs bg-gray-100 text-gray-600">
+                            {activity.initials}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-gray-900 line-clamp-2 break-words" title={line.main} data-testid={line.named ? 'recent-activity-title' : undefined}>
+                            {line.main}
+                          </div>
+                          <div className="text-xs text-gray-500 mt-0.5 truncate">
+                            {line.sub}
+                          </div>
                         </div>
                       </div>
+                    </>
+                  );
+                  // A row that names a campaign opens it (Chris 21 Nov 2026).
+                  return memoryId ? (
+                    <button
+                      key={index}
+                      type="button"
+                      onClick={() => onMemorySelect(String(memoryId))}
+                      className="w-full flex items-start gap-3 text-left rounded-lg hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+                      data-testid="recent-activity-row"
+                    >
+                      {row}
+                    </button>
+                  ) : (
+                    <div key={index} className="flex items-start gap-3" data-testid="recent-activity-row">
+                      {row}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* User Activity Metrics Section */}
-      <div className="w-full">
-        <Frame732 timePeriod={timePeriod} />
-      </div>
+      {/* User Activity Metrics + Published Stories: Viewed vs Unopened — HIDDEN (Chris, 20 Nov 2026; not deleted: set
+          SHOW_ACTIVITY_METRICS_ROW to bring it back). Not rendered, so its two API calls aren't made either. */}
+      {SHOW_ACTIVITY_METRICS_ROW && (
+        <div className="w-full">
+          <Frame732 timePeriod={timePeriod} />
+        </div>
+      )}
 
       {/* Memories Section */}
       <div className="w-full">

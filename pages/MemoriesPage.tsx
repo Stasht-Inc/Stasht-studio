@@ -1,10 +1,11 @@
 ﻿"use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { flushSync } from "react-dom";
-import { ChevronDown, ChevronUp, MoreHorizontal, MoreVertical, Search, Filter, ArrowUpDown, Plus, Grid3X3, List, X, Image as ImageIcon, Globe, Pencil, Tag, Copy, GitMerge, Trash2, Sparkles, Calendar, ChevronLeft, BookOpen, ArrowLeft, Share2, QrCode, Mail, Facebook, Linkedin, Instagram, Zap, Code } from "lucide-react";
+import { ChevronDown, ChevronUp, MoreHorizontal, MoreVertical, Search, Filter, ArrowUpDown, Plus, Grid3X3, List, X, Image as ImageIcon, Globe, Pencil, Tag, Copy, GitMerge, Trash2, Calendar, ChevronLeft, BookOpen, ArrowLeft, Share2, QrCode, Mail, Facebook, Linkedin, Instagram, Code } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { toast as sonnerToast } from "sonner";
+import { IMAGE_ACCEPT, isImageFile, toUploadableImage } from "../utils/uploadFiles";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
@@ -14,26 +15,50 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import MemoryCard from "../components/MemoryCard";
 import CreateMemory, { CreateMemoryHandle } from "../components/CreateMemory";
 import { dashboardAPI, isPartialAdmin, apiRequest } from '../utils/authUtils';
-import { aiCreditsAPI } from '../services/aiCreditsAPI';
+import { RemoveCollaborationModal } from '../components/RemoveCollaborationModal';
 import { mediaAPI } from '../services/mediaAPI';
 import { useAuth } from '../contexts/AuthContext';
 import { useProperty } from '../contexts/PropertyContext';
+import { allPropertyRows, carOwnerAuthor, inventoryOwnerAuthor, resolvePendingPropertySwitch } from '../utils/salespersonLanding';
+import { planCoveredBy } from '../utils/effectivePlan';
+import { trialEndedPicker } from '../utils/planGate';
+import PlanGateExits from '../components/PlanGateExits';
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
 import EmptyMemoriesState from "../components/EmptyMemoriesState";
 import AllMemoriesEmptyState from "../components/AllMemoriesEmptyState";
 import MemoryActionMenu from "../components/MemoryActionMenu";
-import { MemoryLimitDialog } from "../components/MemoryLimitDialog";
 import { useNotificationsRefresh } from '../hooks/useNotificationsRefresh';
 import CategoryNav from "../components/CategoryNav";
-import { SHOPIFY_COLOR, CARS_COLOR } from "../utils/categoryColorManager";
-import { memoryCountsManager, setCatalogItemsCount } from '../hooks/useMemoryCounts';
+import QrCodePopover from "../components/qr-codes/QrCodePopover";
+import { canManageQrCodes } from "../utils/qrCodes";
+import { campaignCardCover } from "../utils/campaignCover";
+import { SHOPIFY_COLOR, CARS_COLOR, WEBSITE_CATALOG_COLOR, canPickCategoryColor } from "../utils/categoryColorManager";
+import { loadCatalogueForBrowsing, type CatalogueItemSummary } from "../services/catalogueAPI";
+import { memoryCountsManager } from '../hooks/useMemoryCounts';
+import { loadShopifyForBrowsing, SHOPIFY_PRODUCT_MARKER } from "../services/shopifyItemsAPI";
 import PublishMemoriesModal from "../components/PublishMemoriesModal";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import AddTagsModal from "../components/AddTagsModal";
 import MergeStoriesModal from "../components/MergeStoriesModal";
 import { UpgradePlanModal } from "../components/UpgradePlanModal";
 import { mapLimit } from "../utils/requestLimit";
+import { runWhenIdle } from "../utils/deferIdle";
+import { hiddenByCollapsedCategory } from "../utils/campaignGridFilter";
+import { useInventoryViewKey } from "../hooks/useInventoryViewKey";
+import { useProductsStatus } from '../hooks/useProductsStatus';
+import { campaignGridHidesCatalogue } from '../utils/products';
+import NewslettersView from "../components/newsletters/NewslettersView";
+import SegmentedSwitch from "../components/newsletters/SegmentedSwitch";
+import { useNewsletterCount } from "../components/newsletters/hooks/useNewsletterCount";
+import { CAMPAIGNS_VIEW_OPTIONS, OPEN_NEWSLETTER_DRAFT_EVENT, OPEN_NEWSLETTER_EDITOR_EVENT, OPEN_NEWSLETTER_RESULTS_EVENT, campaignsViewForPlan, readCampaignsView, takePendingNewsletterEditor, takePendingNewsletterHighlight, takePendingNewsletterResults, writeCampaignsView, type CampaignsView } from "../components/newsletters/lib/campaignsView";
+import { campaignTypeForView, initialCampaignType, needsCategoryFirst, type CampaignType } from "../components/newsletters/lib/campaignType";
+import { useIsStarterPlan } from "../hooks/usePlan";
+import useCanSelfUpgrade from "../hooks/useCanSelfUpgrade";
+import { CONTACT_SALES_URL } from "../utils/effectivePlan";
+import { cameraRollSession } from "../utils/cameraRoll";
+import { categoryDisplayName } from "../utils/products";
+import { invitesFirst, isPendingInvite, parseInviteRevealMarker } from "../utils/campaignInvites";
 const imgSunnyBeach = 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=400&h=300&fit=crop';
 
 interface ApiMemory {
@@ -276,14 +301,13 @@ interface MemoriesPageProps {
   showMobileSidebar?: boolean;
   onCloseMobileSidebar?: () => void;
   onToggleMobileSidebar?: () => void;
-  createMemoryTrigger?: { category?: string; timestamp: number } | null;
+  createMemoryTrigger?: { category?: string; timestamp: number; photos?: File[] } | null;
   onClearCreateMemoryTrigger?: () => void;
   onPublishedEntryViewChange?: (isViewing: boolean) => void;
-  onAIWizardProgress?: (progress: number) => void;
-  onAIWizardDone?: () => void;
   onRequestCreateCategory?: () => void; // Ask the sidebar to open its "New Category" popover
   createCategorySignal?: number; // Forwarded to the mobile-drawer CategoryNav to open its popover
   openPublishedEntrySignal?: { entry: any; nonce: number } | null; // Desktop sidebar asks to open a published-author entry
+  revealInviteSignal?: { memoryId: string; nonce: number } | null; // Desktop sidebar clicked a pending invite: show its card
 }
 
 function MemoriesPageContent({
@@ -303,14 +327,15 @@ function MemoriesPageContent({
   createMemoryTrigger,
   onClearCreateMemoryTrigger,
   onPublishedEntryViewChange,
-  onAIWizardProgress,
-  onAIWizardDone,
   onRequestCreateCategory,
   createCategorySignal,
   openPublishedEntrySignal,
+  revealInviteSignal,
 }: MemoriesPageProps) {
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
-  const { viewType, currentProperty, switchToProperty } = useProperty();
+  const { viewType, currentProperty, switchToProperty, cancelPendingPropertySwitch } = useProperty();
+  // An Enterprise / top-plan account can't buy more admin seats itself: it contacts sales (Chris, 10 Nov 2026).
+  const canSelfUpgradePlan = useCanSelfUpgrade();
   const { isLimitExceeded, isAdminLimitExceeded, isServiceSyncLimitExceeded, isAICreditsExceeded, limitData, adminLimitData, serviceSyncLimitData, pendingPropertiesCount, checkLimit } = useMemoryLimit();
   const triggerNotificationsRefresh = useNotificationsRefresh();
 
@@ -318,29 +343,31 @@ function MemoriesPageContent({
   const [showTrialEndedModal, setShowTrialEndedModal] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     const checkTrialAndPlan = async () => {
       try {
         const [propertiesRes, storageRes] = await Promise.all([
           dashboardAPI.getProperties(),
           dashboardAPI.getStorageOverview(),
         ]);
+        if (cancelled) return; // the view changed meanwhile: the newer check decides
 
         const d = propertiesRes?.data?.data || propertiesRes?.data || {};
         const owned: any[] = d.owned_properties || [];
         const now = new Date();
         const userRole = String(user?.role ?? '');
 
-        const storageOverview = storageRes?.data?.data?.storage_overview || storageRes?.data?.storage_overview;
-        const planName = (storageOverview?.plan_name || 'starter').toLowerCase();
-        const isStarterPlan = planName === 'starter';
+        const storageOverview = storageRes?.success ? (storageRes?.data?.data?.storage_overview || storageRes?.data?.storage_overview) : null;
 
-        // Show upgrade modal if:
-        // 1. role === "3" (main account) + has owned properties + still on starter plan
-        // 2. OR any owned property trial has ended + still on starter plan
-        const isMainAccountWithProperties = userRole === '3' && owned.length > 0;
-        const trialEnded = owned.some(p => p.trial_ended === true);
-        if (isStarterPlan && (isMainAccountWithProperties || trialEnded)) {
-          setShowTrialEndedModal(true);
+        // Show the upgrade modal on the Starter plan when the account (role 3) owns properties or an owned property's
+        // trial ended — never in a property view, never for a covered account, and never when the plan is unknown
+        // (storage-overview failed, e.g. 429): utils/planGate (Chris 5 Nov, review).
+        setShowTrialEndedModal(trialEndedPicker({ storageOverview, viewType, role: userRole, ownedProperties: owned }));
+        // Covered by its main account (a salesperson): no trial warnings or upgrade nudges, the main account's plan
+        // applies (utils/effectivePlan; Deepak, 1 Nov 2026).
+        if (planCoveredBy(storageOverview)) {
+          setTrialExpiringProperties([]);
+          return;
         }
 
         // Warn for trials expiring within 7 days (not yet ended)
@@ -361,7 +388,10 @@ function MemoriesPageContent({
     };
 
     checkTrialAndPlan();
-  }, [user]);
+    return () => {
+      cancelled = true;
+    };
+  }, [user, viewType]);
 
   // Check if user is property owner (admin) or visitor (read-only)
   const isPropertyOwner = useMemo(() => {
@@ -387,9 +417,108 @@ function MemoriesPageContent({
   const [selectedFilterTab, setSelectedFilterTab] = useState('All Categories');
   const [showCreateMemory, setShowCreateMemory] = useState(false);
   const createMemoryRef = useRef<CreateMemoryHandle>(null);
+  // Campaigns page: Storeels | Newsletters (spec 2026-10-13). Opens on the last choice made on this device
+  // (wdy2xh2t3y). NewslettersView fetches only once the plan is known (every plan has newsletters since 16 Nov 2026;
+  // campaignsViewForPlan only falls back to Storeels when the plan check failed).
+  const [campaignsChoice, setCampaignsChoice] = useState<CampaignsView>(() => readCampaignsView());
+  // True once the person picks a view on this page (a Starter account that picks Newsletters sees the upgrade card).
+  const [campaignsPicked, setCampaignsPicked] = useState(false);
+  const setCampaignsView = useCallback((view: CampaignsView) => {
+    setCampaignsChoice(view);
+    setCampaignsPicked(true);
+    writeCampaignsView(view);
+  }, []);
+  // Save Draft: the saved draft, highlighted at the top of the Newsletters list (a new nonce highlights it again).
+  const [newsletterHighlight, setNewsletterHighlight] = useState<{ id: number; nonce: number } | null>(null);
+  useEffect(() => {
+    const takeRequest = () => {
+      const id = takePendingNewsletterHighlight();
+      if (id === null) return;
+      setCampaignsView('newsletters');
+      setNewsletterHighlight({ id, nonce: Date.now() });
+    };
+    takeRequest();
+    window.addEventListener(OPEN_NEWSLETTER_DRAFT_EVENT, takeRequest);
+    return () => window.removeEventListener(OPEN_NEWSLETTER_DRAFT_EVENT, takeRequest);
+  }, [setCampaignsView]);
+  const [editNewsletterId, setEditNewsletterId] = useState<number | null>(null);
+  // Chris 18 Nov 2026: a pending invite clicked in the sidebar shows its card (Accept / Deny) on the All Campaigns grid,
+  // scrolled to and highlighted for a moment. That one card shows whatever the search / filters / collapsed rows say.
+  const [revealedInviteId, setRevealedInviteId] = useState<string | null>(null);
+  const revealInvite = useCallback((memoryId: string) => {
+    setCampaignsView('storeels');
+    setViewMode('grid');
+    setRevealedInviteId(String(memoryId));
+  }, [setCampaignsView]);
+  const lastRevealInviteNonce = useRef<number | null>(null);
+  useEffect(() => {
+    if (!revealInviteSignal || lastRevealInviteNonce.current === revealInviteSignal.nonce) return;
+    lastRevealInviteNonce.current = revealInviteSignal.nonce;
+    revealInvite(revealInviteSignal.memoryId);
+  }, [revealInviteSignal, revealInvite]);
+  useEffect(() => {
+    if (!revealedInviteId) return undefined;
+    let tries = 0;
+    let scrolled = false;
+    const find = () => document.querySelector(`[data-campaign-card-id="${CSS.escape(revealedInviteId)}"]`);
+    const poll = window.setInterval(() => {
+      const el = find();
+      if (el && !scrolled) { scrolled = true; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      if (scrolled || ++tries > 20) window.clearInterval(poll);
+    }, 100);
+    const done = window.setTimeout(() => setRevealedInviteId(null), 4000);
+    return () => { window.clearInterval(poll); window.clearTimeout(done); };
+  }, [revealedInviteId]);
+  // "View" on the newsletter sent / scheduled toast: Newsletters view, with that newsletter's results open.
+  const [newsletterResultsRequest, setNewsletterResultsRequest] = useState<{ id: number; nonce: number } | null>(null);
+  useEffect(() => {
+    const takeRequest = () => {
+      const id = takePendingNewsletterResults();
+      if (id === null) return;
+      setCampaignsView('newsletters');
+      setNewsletterResultsRequest({ id, nonce: Date.now() });
+    };
+    takeRequest();
+    window.addEventListener(OPEN_NEWSLETTER_RESULTS_EVENT, takeRequest);
+    return () => window.removeEventListener(OPEN_NEWSLETTER_RESULTS_EVENT, takeRequest);
+  }, [setCampaignsView]);
+  const starterPlan = useIsStarterPlan();
+  const campaignsView: CampaignsView = campaignsPicked ? campaignsChoice : campaignsViewForPlan(campaignsChoice, starterPlan);
+  // The tab Create Campaign opens on (Chris, 4 Nov 2026): the view showing when it was opened — "+ Create a Campaign"
+  // on Storeels opened the newsletter composer, because Create Campaign always opened on Newsletter.
+  const [createOpensOn, setCreateOpensOn] = useState<CampaignType | undefined>(undefined);
+  // Every plan once it is known (Starter: email newsletters since 16 Nov 2026).
+  const newslettersTotal = useNewsletterCount(isPropertyOwner && starterPlan.known);
+  // Photos passed in by Scan Photo, handed to the Storeel form.
+  const [photosForCreate, setPhotosForCreate] = useState<File[] | null>(null);
   const proxyInputRef = useRef<HTMLInputElement>(null);
   const [selectedCategoryForCreate, setSelectedCategoryForCreate] = useState<string | undefined>(undefined);
-  const [showLimitDialog, setShowLimitDialog] = useState(false);
+  // Alvin made campaigns (Alvin v2 alvin-action-done): reload the Campaigns grid.
+  const refreshMemoriesRef = useRef(onRefreshMemories);
+  refreshMemoriesRef.current = onRefreshMemories;
+  useEffect(() => {
+    const onDone = (e: Event) => {
+      const kind = (e as CustomEvent<{ result?: { kind?: string } | null }>).detail?.result?.kind;
+      if (kind === 'campaign' || kind === 'campaigns') void refreshMemoriesRef.current?.();
+    };
+    window.addEventListener('alvin-action-done', onDone);
+    return () => window.removeEventListener('alvin-action-done', onDone);
+  }, []);
+  // Alvin's "Open draft" (Alvin v2): Campaigns › Newsletters with that draft open in the composer.
+  useEffect(() => {
+    const takeRequest = () => {
+      const id = takePendingNewsletterEditor();
+      if (id === null) return;
+      setCampaignsView('newsletters');
+      setEditNewsletterId(id);
+      setSelectedCategoryForCreate(undefined);
+      setCreateOpensOn('newsletter');
+      setShowCreateMemory(true);
+    };
+    takeRequest();
+    window.addEventListener(OPEN_NEWSLETTER_EDITOR_EVENT, takeRequest);
+    return () => window.removeEventListener(OPEN_NEWSLETTER_EDITOR_EVENT, takeRequest);
+  }, [setCampaignsView]);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [memoryToDelete, setMemoryToDelete] = useState<any>(null);
   const [showPublishModal, setShowPublishModal] = useState(false);
@@ -413,38 +542,12 @@ function MemoriesPageContent({
   const [showMergeModal, setShowMergeModal] = useState(false);
   const [editActionLoading, setEditActionLoading] = useState(false);
 
-  // AI credits modal state
-  const [showAddCreditsModal, setShowAddCreditsModal] = useState(false);
-  const [availableCredits, setAvailableCredits] = useState(0);
-
-  // AI Campaign Wizard state
-  const [isAIResultsModalOpen, setIsAIResultsModalOpen] = useState(false);
-  const [selectedAnalysisOption, setSelectedAnalysisOption] = useState<number | null>(null);
-  const [aiActiveTab, setAiActiveTab] = useState<'suggestions' | 'prompt'>('suggestions');
-  const [customPrompt, setCustomPrompt] = useState('');
-  const [isGeneratingFromPrompt, setIsGeneratingFromPrompt] = useState(false);
-  const [isApplyingTask, setIsApplyingTask] = useState(false);
-  const [aiWizardProgress, setAiWizardProgress] = useState(0);
-  const [isAIWizardModalOpen, setIsAIWizardModalOpen] = useState(false);
-  const [aiWizardAnimatingOut, setAiWizardAnimatingOut] = useState(false);
-  const [aiWizardMinimized, setAiWizardMinimized] = useState(false);
-
-  // Auto-minimize AI wizard modal after 20 seconds
-  useEffect(() => {
-    if (!isAIWizardModalOpen) {
-      setAiWizardMinimized(false);
-      return;
-    }
-    const timer = setTimeout(() => setAiWizardMinimized(true), 20000);
-    return () => clearTimeout(timer);
-  }, [isAIWizardModalOpen]);
-
-  // Sync progress to sidebar when minimized
-  useEffect(() => {
-    if (aiWizardMinimized && isAIWizardModalOpen) {
-      onAIWizardProgress?.(Math.round(aiWizardProgress));
-    }
-  }, [aiWizardProgress, aiWizardMinimized, isAIWizardModalOpen]);
+  // Dynamic QR Codes window (Campaigns tab header). In a property view the button is for anyone who may manage that
+  // property's codes (its own account, or its creator / admins: the row's can_manage), as the API allows.
+  const canManageQr = useMemo(
+    () => canManageQrCodes(viewType, currentProperty as unknown as Record<string, unknown> | null, user as unknown as Record<string, unknown> | null, isPartialAdmin()),
+    [viewType, currentProperty, user],
+  );
 
   // Media Library states for CreateMemory
   const [isMediaLibraryOpen, setIsMediaLibraryOpen] = useState(false);
@@ -458,6 +561,8 @@ function MemoriesPageContent({
 
   // Loading states for accept/reject actions
   const [loadingMemoryActions, setLoadingMemoryActions] = useState<Record<string, boolean>>({});
+  // Invites just denied: their cards go at once, before the refresh answers (Chris 19 Nov 2026: Deny "doesn't work").
+  const [deniedInviteIds, setDeniedInviteIds] = useState<Set<string>>(() => new Set());
 
   // Toast notification state
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -498,7 +603,7 @@ function MemoriesPageContent({
   useEffect(() => {
     if (createMemoryTrigger) {
       console.log('🎯 Create memory trigger received:', createMemoryTrigger);
-      handleCreateMemory(createMemoryTrigger.category);
+      handleCreateMemory(createMemoryTrigger.category, createMemoryTrigger.photos);
       // Clear the trigger after handling it to prevent re-opening on navigation
       if (onClearCreateMemoryTrigger) {
         onClearCreateMemoryTrigger();
@@ -550,47 +655,15 @@ function MemoriesPageContent({
           console.log('🏠 MemoriesPage: Properties API response:', propertiesResponse);
 
           if (propertiesResponse.success && propertiesResponse.data) {
-            const d = propertiesResponse.data.data || propertiesResponse.data;
-            const allProperties = [
-              ...(d.owned_properties || []),
-              ...(d.shared_properties || []),
-              ...(d.all_properties || d.properties || [])
-            ];
-            console.log('🏠 MemoriesPage: All properties count:', allProperties.length);
-            console.log('🏠 MemoriesPage: All properties:', allProperties);
-
-            if (pendingPropertySwitch === 'first') {
-              // Switch to the FIRST property from the list
-              console.log('🏠 MemoriesPage: Property mode enabled, switching to first property...');
-
-              const validProperties = allProperties.filter((p: any) => p != null);
-              if (validProperties.length > 0) {
-                const firstProperty = validProperties[0];
-                console.log('🏠 MemoriesPage: First property:', firstProperty);
-                console.log('🏠 MemoriesPage: Switching to property:', firstProperty.name);
-
-                switchToProperty(firstProperty);
-
-                // Clear the pending flag
-                localStorage.removeItem('pending_property_switch');
-                console.log('🏠 MemoriesPage: Property switch completed and flag cleared');
-              } else {
-                console.error('🏠 MemoriesPage: No properties found for this user');
-                console.error('🏠 MemoriesPage: User might not have access to any properties yet');
-                // Don't clear the flag - maybe retry later
-              }
-            } else {
-              // Legacy support: if it's a specific property ID
-              const selectedProperty = allProperties.find((prop: any) => String(prop.id) === String(pendingPropertySwitch));
-
-              if (selectedProperty) {
-                console.log('🏠 MemoriesPage: Switching to property ID:', pendingPropertySwitch);
-                switchToProperty(selectedProperty);
-                localStorage.removeItem('pending_property_switch');
-                console.log('🏠 MemoriesPage: Property switch completed and flag cleared');
-              } else {
-                console.error('🏠 MemoriesPage: Property ID', pendingPropertySwitch, 'not found');
-              }
+            // Nothing to open → stay in the account and drop the flag (utils/salespersonLanding).
+            const next = resolvePendingPropertySwitch(pendingPropertySwitch, allPropertyRows(propertiesResponse));
+            if (next.action === 'switch') {
+              console.log('🏠 MemoriesPage: Switching to property:', next.property?.name);
+              switchToProperty(next.property);
+              localStorage.removeItem('pending_property_switch');
+            } else if (next.action === 'clear') {
+              console.log('🏠 MemoriesPage: No property to open for', pendingPropertySwitch, '- staying in the account');
+              cancelPendingPropertySwitch();
             }
           } else {
             console.error('🏠 MemoriesPage: Failed to fetch properties:', propertiesResponse);
@@ -715,71 +788,39 @@ function MemoriesPageContent({
 
   const sidebarData = apiMemoriesData?.sidebar || apiMemoriesData?.data?.sidebar || null;
 
-  // The /memories response carries a `shopify` block ({ count, collections }) when a store is
-  // connected. The backend hasn't settled on its nesting level yet, so accept every path —
-  // same defensive shape as `sidebarData` above and `all_memories` further up.
-  const shopifyData =
-    apiMemoriesData?.shopify ||
-    apiMemoriesData?.data?.shopify ||
-    apiMemoriesData?.sidebar?.shopify ||
-    apiMemoriesData?.data?.sidebar?.shopify ||
-    null;
-
-  // One card per Shopify collection: the collection title is the campaign, its products are the
-  // moments. Shaped like a memory so it flows through the existing grid sort/filter/render
-  // untouched. `isShopify` marks it as read-only — these have no Stasht memory row behind them,
-  // so anything keyed on a real memory id (detail view, publish, edit-select) must skip them.
-  const shopifyCards = useMemo(() => {
-    const collections = shopifyData?.collections;
-    if (!Array.isArray(collections)) return [];
-
-    return collections.map((collection: any, idx: number) => {
-      const products = Array.isArray(collection?.products) ? collection.products : [];
-      const cover = products.find((p: any) => p?.image || p?.images?.[0]);
-
-      return {
-        // Prefixed so a Shopify id can never collide with a Stasht memory id, and so the
-        // source is recoverable from the id alone once the detail endpoint lands.
-        id: `shopify:${collection?.id ?? `uncategorized-${idx}`}`,
-        // Raw collection id (null for the Uncategorized bucket) — used to open the detail
-        // page via /shopify/catalog/{collection_id}.
-        collectionId: collection?.id != null ? String(collection.id) : null,
-        title: collection?.title || 'Untitled collection',
-        category: { name: 'Shopify', color: SHOPIFY_COLOR },
-        // Trust the API's count over products.length — the array may be a partial page.
-        photos: { count: collection?.products_count ?? products.length ?? 0 },
-        last_update_img: cover?.image || cover?.images?.[0] || null,
-        isShopify: true,
-        isShared: false,
-        products,
-      };
-    });
-  }, [shopifyData]);
-
-  // Cars aren't embedded in the /memories response like Shopify — they're a separate
-  // read-only inventory feed (GET /cars), fetched once on mount.
+  // Cars are a separate read-only inventory feed (GET /cars). The car cards already render asynchronously
+  // (grid paints first, cards pop in when this resolves), so the fetch is deferred to
+  // browser-idle time to keep /cars off the initial-load critical path where the core
+  // memories/media data is competing (PERFORMANCE_OPTIMIZATION_PLAN.md #4). Identical
+  // UX to before — just later in the frame budget.
+  // Loaded again when the view switches without a reload (useInventoryViewKey): a salesperson's personal view shows
+  // only their own cars, the External view the main account's too (Deepak, 2 Nov 2026).
+  const inventoryViewKey = useInventoryViewKey();
   const [carsList, setCarsList] = useState<any[]>([]);
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await dashboardAPI.carsGetCatalog();
-        if (cancelled) return;
-        const list = res.data?.data?.cars || (res.data as any)?.cars || [];
-        if (res.success && Array.isArray(list)) setCarsList(list);
-      } catch {
-        // Cars is an optional read-only feed, not core memory data — fail silently.
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+    setCarsList((prev) => (prev.length ? [] : prev)); // never the other view's cars while the new ones load
+    const cancelIdle = runWhenIdle(() => {
+      (async () => {
+        try {
+          const res = await dashboardAPI.carsGetCatalog();
+          if (cancelled) return;
+          const list = res.data?.data?.cars || (res.data as any)?.cars || [];
+          if (res.success && Array.isArray(list)) setCarsList(list);
+        } catch {
+          // Cars is an optional read-only feed, not core memory data — fail silently.
+        }
+      })();
+    });
+    return () => { cancelled = true; cancelIdle(); };
+  }, [inventoryViewKey]);
 
-  // One card per car — each car IS a campaign (unlike Shopify, where the collection is the
-  // campaign and products are nested moments inside it). Its `category` field (e.g.
+  // One card per car — each car IS a campaign. Its `category` field (e.g.
   // preowned/hybrid) becomes the campaign's category, same as any other memory's category.
-  // `isCars` marks it read-only, same role `isShopify` plays for Shopify cards.
+  // `isCars` marks it read-only.
   const carsCards = useMemo(() => {
     return carsList.map((car: any) => {
+      const owner = carOwnerAuthor(car);
       const categoryName = car?.category ? String(car.category).replace(/\b\w/g, (c: string) => c.toUpperCase()) : 'Other';
       const priceNum = typeof car?.price === 'string' ? parseFloat(car.price) : car?.price;
       // Shown as the card's label chip (same slot a memory's sub_category/label uses).
@@ -791,20 +832,115 @@ function MemoriesPageContent({
         category: { name: categoryName, color: CARS_COLOR },
         label: priceLabel,
         photos: { count: car?.images_count || 1 },
+        // Dealer address (from the backend) so the card shows a real location instead of
+        // "Location not specified" — cars have no per-row street address of their own.
+        location: { formatted: car?.location?.formatted || car?.city || '' },
+        // Spec line matching the dealer site: "STK# … / … km / … engine" (computed backend-side).
+        spec_summary: car?.spec_summary || '',
         last_update_img: car?.main_image || null,
         isCars: true,
         isShared: false,
         listingUrl: car?.listing_url || null,
+        // Someone else's car (the main account's, seen by its salesperson) names its owner; own cars keep the
+        // signed-in account as their author, as before (utils/salespersonLanding carOwnerAuthor).
+        ...(owner ? { author: owner, authorIsSomeoneElse: true } : {}),
       };
     });
   }, [carsList]);
 
-  // Cars/Shopify cards aren't real memory records, so the backend memory-counts total never
-  // includes them. Report how many are currently on screen so the sidebar total can add them
-  // in — see setCatalogItemsCount in hooks/useMemoryCounts.
+  // Website Catalogue products are campaign cards too, exactly like cars: one read-only card per
+  // product, opening a page built from the item (MemoryDetailsPage, marker `catalog_item:<id>`).
+  // Same idle-time, fail-silent fetch as /cars; loadCatalogueForBrowsing asks the ungated status
+  // route first, so accounts without the catalogue never hit the Business-only items route.
+  // Products plan (2026-11-09): while the account's Products pilot switch is on, website products live on the Products
+  // page and leave this grid. Off (every other account), exactly as before. Only `catalog:` cards — never Shopify's.
+  const { status: productsStatus, loading: productsStatusLoading } = useProductsStatus();
+  const hideCatalogueCards = campaignGridHidesCatalogue(productsStatus);
+  const [catalogueList, setCatalogueList] = useState<CatalogueItemSummary[]>([]);
   useEffect(() => {
-    setCatalogItemsCount(carsCards.length + shopifyCards.length);
-  }, [carsCards, shopifyCards]);
+    let cancelled = false;
+    setCatalogueList((prev) => (prev.length ? [] : prev)); // as the cars above: again on a view switch
+    if (productsStatusLoading || hideCatalogueCards) return () => { cancelled = true; };
+    const cancelIdle = runWhenIdle(() => {
+      loadCatalogueForBrowsing().then((list) => {
+        if (!cancelled) setCatalogueList(list);
+      });
+    });
+    return () => { cancelled = true; cancelIdle(); };
+  }, [inventoryViewKey, productsStatusLoading, hideCatalogueCards]);
+
+  // `isCatalogItem` gets every read-only treatment `isCars` gets below (no dates, edit mode or
+  // add-media; always shown regardless of the sidebar's expanded categories).
+  const catalogueCards = useMemo(() => {
+    if (hideCatalogueCards) return [];
+    return catalogueList.map((item) => {
+      const owner = inventoryOwnerAuthor(item);
+      return {
+      id: `catalog:${item.id}`,
+      catalogItemId: item.id,
+      title: item.title,
+      category: { name: item.category || 'Products', color: WEBSITE_CATALOG_COLOR },
+      label: item.price_label || '',
+      // The page's real photo count: its gallery, or just the main image when there is no gallery
+      // (MemoryDetailsPage falls back to it). 0 → MemoryCard shows no count badge.
+      photos: { count: item.images_count || (item.main_image ? 1 : 0) },
+      location: { formatted: '' },
+      spec_summary: item.spec_summary || '',
+      last_update_img: item.main_image,
+      isCatalogItem: true,
+      isShared: false,
+      // The main account's product seen by its salesperson names its owner, like cars (Chris, 1 Nov 2026); own
+      // products keep the signed-in account as their author.
+      ...(owner ? { author: owner, authorIsSomeoneElse: true } : {}),
+      };
+    });
+  }, [catalogueList, hideCatalogueCards]);
+
+  // Shopify products are catalogue cards too (ticket wdy2xh1320: "Shopify should follow the Website
+  // Catalogue"): one per product (it was one per collection before), opening `shopify_product:<id>` — the
+  // catalogue's product page fed by shopifyItemsAPI. loadShopifyForBrowsing asks the ungated status route
+  // first, so free or disconnected accounts never hit the paid-only items route. `isCatalogItem` gives them
+  // every catalogue read-only treatment below; `catalogMarker` only changes which page they open. Shown
+  // whatever the Products switch says (the old collection cards were always shown; Shopify products aren't
+  // on the Products page). Real campaigns stored with the "Shopify" category are ordinary memories and unaffected.
+  const [shopifyList, setShopifyList] = useState<CatalogueItemSummary[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    setShopifyList((prev) => (prev.length ? [] : prev));
+    const cancelIdle = runWhenIdle(() => {
+      loadShopifyForBrowsing().then((list) => {
+        if (!cancelled) setShopifyList(list);
+      });
+    });
+    return () => { cancelled = true; cancelIdle(); };
+  }, [inventoryViewKey]);
+
+  const shopifyCards = useMemo(() => {
+    return shopifyList.map((item) => {
+      const owner = inventoryOwnerAuthor(item);
+      return {
+      // `shopify:` so a product id can't collide with a catalogue item's (`catalog:`) or a memory's.
+      id: `shopify:${item.id}`,
+      catalogItemId: item.id,
+      catalogMarker: SHOPIFY_PRODUCT_MARKER,
+      title: item.title,
+      category: { name: item.category || 'Products', color: SHOPIFY_COLOR },
+      label: item.price_label || '',
+      photos: { count: item.images_count || (item.main_image ? 1 : 0) },
+      location: { formatted: '' },
+      spec_summary: item.spec_summary || '',
+      last_update_img: item.main_image,
+      isCatalogItem: true,
+      isShared: false,
+      ...(owner ? { author: owner, authorIsSomeoneElse: true } : {}),
+      };
+    });
+  }, [shopifyList]);
+
+  // Cars, Website Catalogue and Shopify cards aren't real memory records, so their counts are
+  // fetched once on login (fetchCarsCatalogCount / fetchWebsiteCatalogueCount / fetchShopifyCount
+  // in hooks/useMemoryCounts) — never reported from here, where this page's first render (before
+  // its idle fetches resolve) would briefly report 0 and flicker the sidebar total.
 
   // Single source of truth for the category list used by the Create Campaign gate and the
   // dropdowns. The server fetch (sidebarData) and the local `categories` state can briefly
@@ -827,6 +963,12 @@ function MemoriesPageContent({
     return [...serverItems, ...localOnly];
   }, [sidebarData?.categories?.items, categories]);
 
+  // The category rows the sidebar shows: only these can be collapsed to hide their campaigns from the grid.
+  const sidebarCategoryNames = useMemo(
+    () => mergedCategories.map((c: any) => c?.name).filter((n: any): n is string => typeof n === 'string' && n !== ''),
+    [mergedCategories],
+  );
+
   // Stable, ownership-normalized list for the CreateMemory modal. Memoized for the same reason
   // as mergedCategories — a fresh array each render makes the modal's category dropdown blink.
   const createMemoryCategories = useMemo(
@@ -838,6 +980,37 @@ function MemoriesPageContent({
   const [memories, setMemories] = useState<Memory[]>(mockMemories);
   const [isEditMode, setIsEditMode] = useState(false);
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(new Set());
+  // "Leave" a shared-with campaign (remove your own collaboration). The card only
+  // knows the memory id; the leave endpoint needs the Collaborator row id, so we
+  // resolve it from /my-collaboration-associations on confirm.
+  const [leaveTarget, setLeaveTarget] = useState<{ memoryId: string; title: string } | null>(null);
+  const [isLeaving, setIsLeaving] = useState(false);
+  const handleLeaveShared = async () => {
+    if (!leaveTarget) return;
+    setIsLeaving(true);
+    try {
+      const assocResp: any = await dashboardAPI.getMyCollaborationAssociations();
+      const associations = assocResp?.data?.data?.associations || assocResp?.data?.associations || [];
+      const match = associations.find((a: any) => a?.memory_id?.toString() === leaveTarget.memoryId);
+      if (!match?.collaboration_id) {
+        sonnerToast.error('Could not find this shared campaign to leave.');
+        return;
+      }
+      const resp: any = await dashboardAPI.removeCollaborationAssociation(match.collaboration_id);
+      if (resp?.success || resp?.data?.status === 1) {
+        sonnerToast.success(`Left "${leaveTarget.title}"`);
+        setLeaveTarget(null);
+        await onRefreshMemories?.();
+      } else {
+        sonnerToast.error(resp?.error || 'Failed to leave campaign.');
+      }
+    } catch (e) {
+      console.error('Leave shared campaign failed:', e);
+      sonnerToast.error('Failed to leave campaign.');
+    } finally {
+      setIsLeaving(false);
+    }
+  };
   const [filterCategory, setFilterCategory] = useState("All Categories");
   const [selectedAuthor, setSelectedAuthor] = useState("All Authors");
   const [selectedLabel, setSelectedLabel] = useState("All Labels");
@@ -847,11 +1020,27 @@ function MemoriesPageContent({
   const [currentPage, setCurrentPage] = useState(1);
 
   // Extract category names from API data, fallback to props if no API data
-  const categoryNames = sidebarData?.categories?.items
+  const baseCategoryNames = sidebarData?.categories?.items
     ? ["All Categories", ...sidebarData.categories.items.filter((cat: any) => cat != null).map((cat: any) => cat.name)]
     : categories && categories.length > 0
       ? ["All Categories", ...categories.filter(cat => cat != null).map(cat => cat.name)]
       : ["All Categories", "BC", "Alberta", "Ontario"];
+
+  // The sidebar list doesn't always cover every category the loaded cards actually
+  // carry (shared campaigns keep their origin category, e.g. "Cars"), which left the
+  // dropdown offering options that matched nothing while omitting ones that would.
+  // Append any category names present on the cards but missing from the sidebar list.
+  const categoryNames = useMemo(() => {
+    const d: any = (apiMemoriesData as any)?.data ?? apiMemoriesData ?? {};
+    const pick = (x: any) => (Array.isArray(x) ? x : x?.data ?? []);
+    const onCards = new Set<string>();
+    [...pick(d.all_memories), ...pick(d.latest_memories), ...(Array.isArray(d.sharedWith) ? d.sharedWith : [])]
+      .forEach((m: any) => { const n = m?.category?.name; if (n) onCards.add(n); });
+    const known = new Set(baseCategoryNames.map((n: string) => n.toLowerCase()));
+    const extras = [...onCards].filter((n) => !known.has(n.toLowerCase())).sort();
+    return [...baseCategoryNames, ...extras];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiMemoriesData, JSON.stringify(baseCategoryNames)]);
 
   // Extract author names from API data
   const apiAuthors = (apiMemoriesData?.filters?.authors || apiMemoriesData?.data?.filters?.authors)
@@ -988,7 +1177,26 @@ function MemoriesPageContent({
     setSortConfig({ key: null, direction: 'asc' });
   };
 
-  const handleCreateMemory = async (categoryName?: string) => {
+  // A property account with no category of its own makes one first, but only for a Storeel (newsletters have none).
+  const categoryGateBlocks = (): boolean => {
+    const gateCats = Array.isArray(mergedCategories) ? mergedCategories : [];
+    return needsCategoryFirst({ viewType, ownedCategories: gateCats.filter(isAddableOwnCategory).length, opensOn: 'storeel' });
+  };
+  const sendToCreateCategory = () => {
+    sonnerToast.info("You don't have your own category yet. Create one first, then add your campaign.");
+    onRequestCreateCategory?.();
+  };
+
+  /** Close Create Campaign and forget what it was opened with (category, photos, the newsletter being edited). */
+  const closeCreateMemory = () => {
+    setShowCreateMemory(false);
+    setSelectedCategoryForCreate(undefined);
+    setEditNewsletterId(null);
+    setPhotosForCreate(null);
+    setCreateOpensOn(undefined);
+  };
+
+  const handleCreateMemory = async (categoryName?: string, photos?: File[]) => {
     // Main "Create a Campaign" button (no specific category): unlike the left-side
     // CategoryNav create button (which always passes an explicit categoryName), this
     // deliberately does NOT auto-pick a category — per Profile Settings > Categories
@@ -996,6 +1204,8 @@ function MemoriesPageContent({
     // silently pre-picked here. CreateMemory itself still applies a pinned "always
     // visible" preference, if one is set, once its own modal-open effect runs.
     let resolvedCategory = categoryName;
+    // The Storeels | Newsletters view showing (the Storeels grid is all a non-owner sees): Create Campaign opens on it.
+    const viewOpensOn = campaignTypeForView(isPropertyOwner ? campaignsView : 'storeels');
     // The ownership gate is a PROPERTY-account concept (is_owner / can_add_story come from the
     // properties API). Personal accounts don't have these flags and must NOT be gated — they
     // open the modal directly, exactly as before.
@@ -1007,39 +1217,40 @@ function MemoriesPageContent({
       console.log('🟣 CreateCampaign gate — addable own categories:', ownedCats.map((c: any) => c?.name), 'from', gateCats.map((c: any) => `${c?.name}:is_owner=${c?.is_owner},can_add_story=${c?.can_add_story}`));
       // Ownership gate is a PROPERTY-account concept only: if a property owner has no addable
       // category yet, route them to create one. Personal accounts are never gated.
-      if (viewType === 'property' && ownedCats.length === 0) {
-        sonnerToast.info("You don't have your own category yet. Create one first, then add your campaign.");
-        onRequestCreateCategory?.();
+      // The gate only applies when Create Campaign opens on Storeel (newsletters need no category): it follows the
+      // view showing, so from Storeels it applies now; from Newsletters it waits for the Storeel tab (beforeStoreel).
+      const opensOn = initialCampaignType({ photoCount: photos?.length ?? 0, isStarter: starterPlan.known && starterPlan.isStarter, preferred: viewOpensOn });
+      if (needsCategoryFirst({ viewType, ownedCategories: ownedCats.length, opensOn })) {
+        sendToCreateCategory();
         return;
       }
     }
 
     // Open modal + focus synchronously (before any await) — only way to open keyboard on iOS
+    // A new campaign: never the newsletter that was last edited.
+    setEditNewsletterId(null);
+    setCreateOpensOn(viewOpensOn);
     setSelectedCategoryForCreate(resolvedCategory);
+    setPhotosForCreate(photos && photos.length ? photos : null);
     proxyInputRef.current?.focus();
     flushSync(() => setShowCreateMemory(true));
     createMemoryRef.current?.focusTitle();
 
-    // Check limit in background — close modal if exceeded
+    // Refresh the Storeel limit in the background. Create Campaign stays open either way (alignment
+    // decision 6, newsletters 2026-10-13): the Storeel tab shows the limit inline; newsletters are never blocked.
     try {
       await checkLimit();
-      const response = await dashboardAPI.checkMemoryLimit();
-      if (response.success && response.data) {
-        const data = response.data.data || response.data;
-        const limitStatus = data.limit_status || data;
-        if (limitStatus.status === 'limit_exceeded') {
-          setShowCreateMemory(false);
-          setShowLimitDialog(true);
-        }
-      }
     } catch (error) {
       console.error('❌ Error checking memory limit:', error);
-      // Modal stays open on error — better than silently failing
     }
   };
 
   const handleMemoryCreated = async () => {
     console.log('🎯 Memory created from memories page - triggering refresh');
+    // Made from the Media page's Camera Roll picks (Chris, 9 Nov 2026): they're done with.
+    if (cameraRollSession.isHandoff(photosForCreate)) cameraRollSession.clear();
+    // A Storeel was created (Storeel flow v2): its Done lands on the Storeels list with the new campaign in it.
+    setCampaignsView('storeels');
 
     // Refresh memory limit state immediately after creation
     console.log('🔄 Refreshing memory limit state after creation');
@@ -1130,6 +1341,9 @@ function MemoriesPageContent({
 
   const handleAcceptInvite = async (memoryId: string, notificationId?: string | number) => {
     console.log('🤝 Accepting invite for memory:', memoryId, 'notification_id:', notificationId);
+    const key = memoryId.toString();
+    if (loadingMemoryActions[key]) return;
+    setLoadingMemoryActions(prev => ({ ...prev, [key]: true }));
 
     try {
       // Call API to accept invitation (status: 1) with notification_id
@@ -1148,6 +1362,7 @@ function MemoriesPageContent({
         onMemorySelect(memoryId.toString());
       } else {
         console.error('❌ Failed to accept invitation:', response.error);
+        setToast({ message: response.message || response.error || 'The invitation could not be accepted. Please try again.', type: 'error' });
         // Still refresh to check if there were changes
         if (onRefreshMemories) {
           await onRefreshMemories();
@@ -1157,15 +1372,21 @@ function MemoriesPageContent({
       }
     } catch (error) {
       console.error('❌ Error accepting invitation:', error);
+      setToast({ message: 'The invitation could not be accepted. Please try again.', type: 'error' });
       // Still refresh to check if there were changes
       if (onRefreshMemories) {
         await onRefreshMemories();
       }
+    } finally {
+      setLoadingMemoryActions(prev => ({ ...prev, [key]: false }));
     }
   };
 
   const handleRejectInvite = async (memoryId: string, notificationId?: string | number) => {
     console.log('❌ Rejecting invite for memory:', memoryId, 'notification_id:', notificationId);
+    const key = memoryId.toString();
+    if (loadingMemoryActions[key]) return;
+    setLoadingMemoryActions(prev => ({ ...prev, [key]: true }));
 
     try {
       // Call API to reject invitation (status: 0) with notification_id
@@ -1173,6 +1394,7 @@ function MemoriesPageContent({
 
       if (response.success) {
         console.log('✅ Invitation rejected successfully');
+        setDeniedInviteIds(prev => new Set(prev).add(key));
         // Refresh memories to update the UI
         if (onRefreshMemories) {
           await onRefreshMemories();
@@ -1181,6 +1403,7 @@ function MemoriesPageContent({
         triggerNotificationsRefresh();
       } else {
         console.error('❌ Failed to reject invitation:', response.error);
+        setToast({ message: response.message || response.error || 'The invitation could not be denied. Please try again.', type: 'error' });
         // Still refresh to check if there were changes
         if (onRefreshMemories) {
           await onRefreshMemories();
@@ -1190,10 +1413,13 @@ function MemoriesPageContent({
       }
     } catch (error) {
       console.error('❌ Error rejecting invitation:', error);
+      setToast({ message: 'The invitation could not be denied. Please try again.', type: 'error' });
       // Still refresh to check if there were changes
       if (onRefreshMemories) {
         await onRefreshMemories();
       }
+    } finally {
+      setLoadingMemoryActions(prev => ({ ...prev, [key]: false }));
     }
   };
 
@@ -1455,8 +1681,10 @@ function MemoriesPageContent({
 
   // Update the cover (wallpaper) photo of the currently-open published-author page.
   // Shows an instant local preview, then persists via the published-wallpaper API.
-  const handleUpdatePublishedCover = (file: File | null | undefined) => {
-    if (!file || !file.type.startsWith('image/')) return;
+  const handleUpdatePublishedCover = async (picked: File | null | undefined) => {
+    if (!picked || !isImageFile(picked)) return;
+    const file = await toUploadableImage(picked, (m) => sonnerToast.error(m)); // HEIC → JPEG (Chris 19 Nov 2026)
+    if (!file) return;
     const reader = new FileReader();
     reader.onload = async () => {
       const base64 = reader.result as string;
@@ -1631,7 +1859,8 @@ function MemoriesPageContent({
     : filteredCategoryMemories;
 
   // Sorted version of searchFilteredMemories for the table/list view
-  const sortedSearchMemories = [...searchFilteredMemories].sort((a, b) => {
+  // Pending invites (Accept / Deny) first whatever the column sort (Chris 18 Nov 2026: utils/campaignInvites).
+  const sortedSearchMemories = invitesFirst(searchFilteredMemories, (a: any, b: any) => {
     if (!sortConfig.key) return 0;
     const aValue = a[sortConfig.key];
     const bValue = b[sortConfig.key];
@@ -1661,167 +1890,23 @@ function MemoriesPageContent({
       if (memory.isCars || memory.category?.name === 'Cars') return true;
       // In property view show all memories
       if (viewType === 'property') return true;
-      // Then filter memories based on expanded categories in sidebar
-      if (expandedCategories.length === 0) return true;
-      return expandedCategories.includes(memory.category?.name || memory.property_category?.name || '');
+      // Then filter memories based on expanded categories in sidebar (a category with no sidebar row, e.g. a
+      // published campaign's "Published", can't be collapsed — utils/campaignGridFilter.ts)
+      return !hiddenByCollapsedCategory(memory, expandedCategories, sidebarCategoryNames);
     }).length;
-    // Cars/Shopify catalog cards aren't part of `memoriesToCount` (they're merged in
+    // Cars/Shopify/Website Catalogue cards aren't part of `memoriesToCount` (they're merged in
     // separately for rendering), so add them in here too — this label should match the
     // number of cards actually shown in the grid below.
-    return realCount + carsCards.length + shopifyCards.length;
-  }, [allMemories, latestMemories, propMemories, selectedCategory, expandedCategories, viewType, carsCards, shopifyCards]);
+    return realCount + carsCards.length + shopifyCards.length + catalogueCards.length;
+  }, [allMemories, latestMemories, propMemories, selectedCategory, expandedCategories, sidebarCategoryNames, viewType, carsCards, shopifyCards, catalogueCards]);
 
-  const handleOpenAIWizard = async () => {
-    try {
-      const creditCheck = await aiCreditsAPI.checkSufficientCredits('ai_memory_wizard', 2);
-      if (creditCheck && creditCheck.has_sufficient_credits) {
-        setSelectedAnalysisOption(null);
-        setAiActiveTab('prompt');
-        setCustomPrompt('');
-        setIsAIResultsModalOpen(true);
-      } else {
-        setAvailableCredits(creditCheck?.total_available ?? 0);
-        setShowAddCreditsModal(true);
-      }
-    } catch {
-      toast({ message: 'Failed to check credits. Please try again.', type: 'error' });
-    }
-  };
-
-  const handleAIWizardApply = async () => {
-    if (aiActiveTab === 'prompt') {
-      if (!customPrompt.trim()) return;
-      setIsGeneratingFromPrompt(true);
-      setIsAIResultsModalOpen(false);
-      setIsAIWizardModalOpen(true);
-      setAiWizardProgress(0);
-      const promptProgressInterval = setInterval(() => {
-        setAiWizardProgress(prev => prev >= 95 ? 95 : prev + 0.15);
-      }, 100);
-      try {
-        // Step 1: Fetch all memory images
-        const mediaResponse = await mediaAPI.getMemoryImages();
-        let photoUrls: string[] = [];
-
-        if (mediaResponse?.success && mediaResponse.data) {
-          const categoriesMedia = mediaResponse.data.categories_media;
-          if (categoriesMedia && typeof categoriesMedia === 'object') {
-            const excludedCategories = ['sharedwith', 'shared with', 'suggested'];
-            Object.entries(categoriesMedia).forEach(([categoryName, items]: [string, any]) => {
-              if (excludedCategories.includes(categoryName.toLowerCase())) return;
-              if (Array.isArray(items)) {
-                items.forEach((item: any) => {
-                  if (item.media_url) photoUrls.push(item.media_url);
-                });
-              }
-            });
-          }
-        }
-
-        // Step 2: Call detect-labels API (max 100 images)
-        let memoryData: { file: string; labels: string[] }[] = [];
-        const limitedPhotoUrls = photoUrls.slice(0, 100);
-        if (limitedPhotoUrls.length > 0) {
-          const labelsResponse = await dashboardAPI.detectLabels(limitedPhotoUrls);
-          if (labelsResponse.success && labelsResponse.data?.results) {
-            memoryData = labelsResponse.data.results.map((r: any) => ({
-              file: r.file,
-              labels: r.labels || [],
-            }));
-          } else {
-            // Fallback: send URLs with empty labels
-            memoryData = limitedPhotoUrls.map(url => ({ file: url, labels: [] }));
-          }
-        }
-
-        // Step 3: Create memory from sentence
-        const response = await dashboardAPI.createMemoryFromSentence(customPrompt.trim(), memoryData);
-        if (response.success) {
-          const createResponse = await dashboardAPI.createMemoryFromAIResponse(response.data);
-          clearInterval(promptProgressInterval);
-          setAiWizardProgress(100);
-          if (createResponse.success) {
-            setCustomPrompt('');
-            setSelectedAnalysisOption(null);
-            setTimeout(() => {
-              setIsAIWizardModalOpen(false); onAIWizardDone?.();
-              window.location.href = '/stories';
-            }, 800);
-          } else {
-            setIsAIWizardModalOpen(false); onAIWizardDone?.();
-            toast({ message: createResponse.error || 'Failed to create campaign from AI response', type: 'error' });
-          }
-        } else {
-          clearInterval(promptProgressInterval);
-          setIsAIWizardModalOpen(false); onAIWizardDone?.();
-          toast({ message: response.error || 'Failed to process custom prompt', type: 'error' });
-        }
-      } catch {
-        clearInterval(promptProgressInterval);
-        setIsAIWizardModalOpen(false); onAIWizardDone?.();
-        toast({ message: 'Failed to process custom prompt. Please try again.', type: 'error' });
-      } finally {
-        setIsGeneratingFromPrompt(false);
-      }
-      return;
-    }
-
-    if (selectedAnalysisOption === null) return;
-    const summaryItems = [
-      { type: 'faces' },
-      { type: 'moments' },
-      { type: 'objects' },
-    ];
-    const selectedTask = summaryItems[selectedAnalysisOption];
-    if (!selectedTask) return;
-    const type = selectedTask.type as 'faces' | 'moments' | 'objects';
-    setIsApplyingTask(true);
-    setIsAIResultsModalOpen(false);
-    setIsAIWizardModalOpen(true);
-    setAiWizardProgress(0);
-    const progressInterval = setInterval(() => {
-      setAiWizardProgress(prev => prev >= 95 ? 95 : prev + 0.15);
-    }, 100);
-    try {
-      const analysisResponse = await dashboardAPI.analyzeUploadedPhotos([], type, undefined);
-      if (!analysisResponse.success || !analysisResponse.data) {
-        toast({ message: analysisResponse.error || 'AI analysis failed', type: 'error' });
-        clearInterval(progressInterval);
-        setIsAIWizardModalOpen(false); onAIWizardDone?.();
-        setIsApplyingTask(false);
-        return;
-      }
-      let analysisData = analysisResponse.data;
-      if (analysisResponse.data.data?.summary) analysisData = analysisResponse.data.data;
-      const groupData = analysisData?.clusters?.[type];
-      if (!groupData || !Array.isArray(groupData) || groupData.length === 0) {
-        toast({ message: `No ${type} clusters found in the analysis`, type: 'error' });
-        clearInterval(progressInterval);
-        setIsAIWizardModalOpen(false); onAIWizardDone?.();
-        setIsApplyingTask(false);
-        return;
-      }
-      const createResponse = await dashboardAPI.createMemoriesFromGroups(groupData, type);
-      clearInterval(progressInterval);
-      if (createResponse.success) {
-        setAiWizardProgress(100);
-        setSelectedAnalysisOption(null);
-        setTimeout(() => {
-          setIsAIWizardModalOpen(false); onAIWizardDone?.();
-          window.location.reload();
-        }, 1500);
-      } else {
-        toast({ message: createResponse.error || `Failed to create campaigns from ${type}`, type: 'error' });
-        setIsAIWizardModalOpen(false); onAIWizardDone?.();
-      }
-    } catch {
-      clearInterval(progressInterval);
-      toast({ message: 'Something went wrong. Please try again.', type: 'error' });
-      setIsAIWizardModalOpen(false); onAIWizardDone?.();
-    } finally {
-      setIsApplyingTask(false);
-    }
-  };
+  // The Storeels count on the Newsletters | Storeels switch: the cards the Storeels grid shows with no filters (own,
+  // shared with you, cars, Shopify, catalogue). No number while they load.
+  const storeelsTotal = useMemo(() => {
+    if (isLoadingMemories) return null;
+    const memoriesToCount = allMemories.length > 0 ? allMemories : (latestMemories.length > 0 ? latestMemories : propMemories);
+    return memoriesToCount.length + sharedWithMemories.length + carsCards.length + shopifyCards.length + catalogueCards.length;
+  }, [isLoadingMemories, allMemories, latestMemories, propMemories, sharedWithMemories, carsCards, shopifyCards, catalogueCards]);
 
   // Published Entry Detail View — early return, same level as MemoryDetailsPage (no nested wrappers)
   if (publishedEntryData) {
@@ -1856,7 +1941,7 @@ function MemoriesPageContent({
           <input
             ref={publishedCoverInputRef}
             type="file"
-            accept="image/*"
+            accept={IMAGE_ACCEPT}
             className="hidden"
             onChange={(e) => {
               handleUpdatePublishedCover(e.target.files?.[0]);
@@ -1894,7 +1979,7 @@ function MemoriesPageContent({
                     if (coverUpdatedRef.current) { coverUpdatedRef.current = false; onRefreshMemories?.(); }
                   }}
                   className={`bg-gray-200/80 hover:bg-gray-300/80 text-gray-700 rounded-lg backdrop-blur-sm transition-all duration-300 ${
-                    isPublishedHeaderScrolled ? 'text-[11px] sm:text-xs px-2 py-1 h-auto' : 'text-xs sm:text-sm px-2 sm:px-3 py-1.5 sm:py-2'
+                    isPublishedHeaderScrolled ? 'text-[12px] sm:text-xs px-2 py-1 h-auto' : 'text-xs sm:text-sm px-2 sm:px-3 py-1.5 sm:py-2'
                   }`}
                 >
                   <ArrowLeft className={`mr-1 sm:mr-2 transition-all duration-300 ${isPublishedHeaderScrolled ? 'w-3.5 h-3.5' : 'w-6 h-6 sm:w-4 sm:h-4'}`} />
@@ -2070,8 +2155,8 @@ function MemoriesPageContent({
                     <div className="flex items-center gap-2">
                       <Globe className="w-4 h-4 text-[#16a34a] flex-shrink-0" />
                       <span className="text-sm font-semibold text-gray-800">Published Campaign</span>
-                      <span className="text-[11px] font-medium bg-[#dcfce7] text-[#16a34a] border border-[#86efac] px-2 py-0.5 rounded-full">Live</span>
-                      <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${visibilityColor}`}>{visibilityLabel}</span>
+                      <span className="text-[12px] font-medium bg-[#dcfce7] text-[#16a34a] border border-[#86efac] px-2 py-0.5 rounded-full">Live</span>
+                      <span className={`text-[12px] font-medium px-2 py-0.5 rounded-full ${visibilityColor}`}>{visibilityLabel}</span>
                     </div>
                     {/* Row 2: URL + action buttons */}
                     <div className="flex items-center gap-2 min-w-0">
@@ -2242,7 +2327,7 @@ function MemoriesPageContent({
                     <MemoryCard
                       image={thumbnailUrl}
                       title={mem.title}
-                      dateRange={mem.created_at ? new Date(mem.created_at).toLocaleDateString() : 'Date not specified'}
+                      dateRange={(mem.isCars || mem.category?.name === 'Cars') ? '' : (mem.created_at ? new Date(mem.created_at).toLocaleDateString() : 'Date not specified')}
                       location={mem.location || ''}
                       category=""
                       categoryColor="#9333EA"
@@ -2340,12 +2425,22 @@ function MemoriesPageContent({
               </h3>
               <p className="text-sm text-yellow-700">
                 You have reached your admin limit {Math.min(adminLimitData?.current_admins || 0, adminLimitData?.max_allowed || 0)}/{adminLimitData?.max_allowed || 0} for this plan.
+                {canSelfUpgradePlan ? (
                 <button
                   onClick={() => { sessionStorage.setItem('billing_open_upgrade', 'true'); onNavigate?.('billing'); }}
                   className="font-medium text-yellow-800 hover:text-yellow-900 underline ml-1 cursor-pointer bg-transparent border-none p-0"
                 >
                   Please upgrade your account here
                 </button>
+                ) : (
+                <>
+                  {' '}To add more admins,{' '}
+                  <a href={CONTACT_SALES_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-yellow-800 hover:text-yellow-900 underline">
+                    contact sales
+                  </a>
+                  .
+                </>
+                )}
               </p>
             </div>
           </div>
@@ -2454,8 +2549,30 @@ function MemoriesPageContent({
         </div>
       ))}
 
+      {/* Storeels | Newsletters (spec 2026-10-13) */}
+      {isPropertyOwner && (
+        <div className="flex items-center">
+          <SegmentedSwitch
+            label="Campaigns to show"
+            options={CAMPAIGNS_VIEW_OPTIONS.map((o) => ({ ...o, count: o.value === 'newsletters' ? newslettersTotal : storeelsTotal }))}
+            value={campaignsView}
+            onChange={(view) => setCampaignsView(view)}
+          />
+        </div>
+      )}
+
       {/* Conditional Content Based on Category Selection */}
-      {false && selectedCategory ? (
+      {isPropertyOwner && campaignsView === 'newsletters' ? (
+        // "Create a Newsletter" opens Create Campaign directly: the Storeel campaign limit doesn't apply (decision 6).
+        <NewslettersView
+          onCreate={() => { setEditNewsletterId(null); setSelectedCategoryForCreate(undefined); setCreateOpensOn('newsletter'); setShowCreateMemory(true); }}
+          onEdit={(id) => { setEditNewsletterId(id); setSelectedCategoryForCreate(undefined); setCreateOpensOn('newsletter'); setShowCreateMemory(true); }}
+          onToggleMobileSidebar={onToggleMobileSidebar}
+          showMobileSidebar={showMobileSidebar}
+          openResults={newsletterResultsRequest}
+          highlight={newsletterHighlight}
+        />
+      ) : false && selectedCategory ? (
         // Disabled: Show category-filtered memories when a category is selected in filter dropdown
         <div className="space-y-6">
           {/* Filtered Memory Cards */}
@@ -2466,7 +2583,9 @@ function MemoriesPageContent({
                   console.log('Memory data:', memory);
                   console.log('last_update_img:', memory.last_update_img);
                   console.log('preview_images:', memory.photos?.preview_images);
-                  const imageUrl = memory.last_update_img || memory.photos?.preview_images?.[0]?.url || memory.thumbnail || (viewType === 'property' ? currentProperty?.image : undefined);
+                  // No chosen cover → the brand, not the first photo ("Brand everywhere", 4 Nov 2026). utils/campaignCover.ts
+                  const cardCover = campaignCardCover(memory, { propertyImage: viewType === 'property' ? currentProperty?.image : null });
+                  const imageUrl = cardCover.src || undefined;
                   console.log('Final image URL:', imageUrl);
 
                   const categoryName = memory.category?.name || memory.property_category?.name || 'Unknown Category';
@@ -2477,8 +2596,11 @@ function MemoriesPageContent({
                   <div key={memory.id}>
                     <MemoryCard
                       image={imageUrl}
+                      coverIsBrand={cardCover.isBrand}
                       title={memory.title}
                       dateRange={(() => {
+                        // Cars have no meaningful date — hide it (icon + text) on their cards.
+                        if (memory.isCars || memory.category?.name === 'Cars') return '';
                         // Format date range like "Aug 11/25" or "Aug 11 - Aug 15/25"
                         if (memory.starting_date && memory.ending_date) {
                           return `${memory.starting_date} - ${memory.ending_date}`;
@@ -2501,8 +2623,10 @@ function MemoriesPageContent({
                       profileColor={memory.author?.profile_color}
                       tags={Array.isArray(memory.tags) ? memory.tags.map((t: any) => typeof t === 'string' ? t : t.name).filter(Boolean) : []}
                       isEditMode={isEditMode}
+                      isSharedWith={isSharedWithCategory}
                       isSelected={selectedCardIds.has(memory.id.toString())}
                       onSelectToggle={() => setSelectedCardIds(prev => { const next = new Set(prev); next.has(memory.id.toString()) ? next.delete(memory.id.toString()) : next.add(memory.id.toString()); return next; })}
+                      onLeaveShared={isSharedWithCategory ? () => setLeaveTarget({ memoryId: memory.id.toString(), title: memory.title }) : undefined}
                       contributors={memory.collaborators?.map((collab: any) => {
                         // Check if this collaborator is the logged-in user
                         const isCurrentUser = user && (
@@ -2539,7 +2663,7 @@ function MemoriesPageContent({
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
                   </svg>
                 </div>
-                <h3 className="text-lg font-medium text-gray-900 mb-2">No memories {sidebarData?.categories?.items?.some((cat: any) => cat?.name === selectedCategory) || categories.some(cat => cat?.name === selectedCategory) ? 'in' : 'with'} {selectedCategory}</h3>
+                <h3 className="text-lg font-medium text-gray-900 mb-2">No memories {sidebarData?.categories?.items?.some((cat: any) => cat?.name === selectedCategory) || categories.some(cat => cat?.name === selectedCategory) ? 'in' : 'with'} {categoryDisplayName(selectedCategory)}</h3>
                 <p className="text-gray-600 mb-4">{isPropertyOwner ? 'Start creating campaigns' : 'No campaigns available'} {sidebarData?.categories?.items?.some((cat: any) => cat?.name === selectedCategory) || categories.some(cat => cat?.name === selectedCategory) ? 'in this category' : 'with this label'}</p>
                 {isPropertyOwner && (
                   <div className="flex gap-3 justify-center">
@@ -2552,13 +2676,8 @@ function MemoriesPageContent({
                       Publish
                     </Button>
                     <Button
-                      onClick={isLimitExceeded ? undefined : () => handleCreateMemory()}
-                      disabled={isLimitExceeded}
-                      className={isLimitExceeded
-                        ? "bg-gray-300 text-gray-500 hover:bg-gray-300 cursor-not-allowed"
-                        : "bg-[#6C60FF] hover:bg-[#6C60FF]/90 text-white"
-                      }
-                      style={isLimitExceeded ? { backgroundColor: '#EFEFEF', color: '#9CA3AF' } : undefined}
+                      onClick={() => handleCreateMemory()}
+                      className="bg-[#6C60FF] hover:bg-[#6C60FF]/90 text-white"
                     >
                       <Plus className="w-4 h-4 mr-2" />
                       Create a Campaign
@@ -2578,7 +2697,10 @@ function MemoriesPageContent({
             {/* Sticky wrapper — contains header row + edit action bar so both stick together */}
             <div className={`sticky top-20 bg-white z-10${isEditMode ? ' pb-[6px]' : ''}`}>
             {/* Header */}
-               <div className="flex sm:flex-row items-center sm:items-center justify-between gap-3 sm:gap-0 py-4 px-0 lg:px-4">
+               {/* Wraps (review, batch 3): beside App's two sidebars at 1280 px the buttons ran past the right edge
+                   ("Create a Campaign" cut off); now they move under the title when they don't fit. One row as before
+                   wherever they fit. */}
+               <div className="flex flex-wrap sm:flex-row items-center sm:items-center justify-between gap-3 sm:gap-x-0 sm:gap-y-3 py-4 px-0 lg:px-4">
                 {/* Mobile: Icon + Title */}
                 <div className="md:hidden flex items-center gap-3 flex-1">
                   {/* Mobile Menu Icon - Only show on mobile and when sidebar is not visible */}
@@ -2602,34 +2724,29 @@ function MemoriesPageContent({
                 </div>
 
                 {/* Desktop: Title only */}
-                <div className="hidden md:block">
+                <div className="hidden md:block shrink-0 whitespace-nowrap">
                   <h2 className="text-xl font-bold text-gray-900">All Campaigns</h2>
                   <p className="text-gray-600 mt-1">{filteredMemoriesCount} campaigns found</p>
                 </div>
 
-                <div className="flex items-center gap-2 md:gap-3 md:w-auto">
-                  {/* AI Campaign Wizard Button */}
-                  {isPropertyOwner && <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleOpenAIWizard}
-                    className="hidden lg:flex h-9 px-3 relative overflow-hidden items-center justify-center"
-                    style={{
-                      background: 'linear-gradient(white, white) padding-box, linear-gradient(to right, #6C60FF, #EC4899) border-box',
-                      border: '1px solid transparent'
-                    }}
-                  >
-                    <Sparkles className="w-4 h-4 mr-0 flex-shrink-0" style={{ color: '#6C60FF' }} />
-                    <span style={{
-                      background: 'linear-gradient(to right, #6C60FF, #EC4899)',
-                      WebkitBackgroundClip: 'text',
-                      WebkitTextFillColor: 'transparent',
-                      backgroundClip: 'text',
-                      display: 'inline-block'
-                    }}>
-                      AI Campaign Wizard
-                    </span>
-                  </Button>}
+                <div className="flex flex-wrap items-center justify-end gap-2 md:gap-3 md:w-auto md:ml-auto">
+                  {/* QR codes v2 (3 Nov 2026): the view's one QR code in a popover (a bottom sheet on phones) — its live
+                      campaign, Edit, Download, Logo & colour. In place of the AI Campaign Wizard button; phones too. */}
+                  {canManageQr && (
+                    <QrCodePopover
+                      propertyId={viewType === 'property' && currentProperty?.id ? currentProperty.id : null}
+                      onEditCampaign={(id) => onMemorySelect(String(id))}
+                      onCreateCampaign={() => handleCreateMemory()}
+                    >
+                      <Button
+                        variant="outline"
+                        className="border-gray-200 text-gray-700 hover:bg-gray-50 md:flex-initial"
+                      >
+                        <QrCode className="w-4 h-4 -mr-1" />
+                        QR Code
+                      </Button>
+                    </QrCodePopover>
+                  )}
 
                   {/* Grid/List Toggle - Hidden on mobile */}
                   <div className="hidden lg:flex items-center bg-gray-100 rounded-lg p-0.5">
@@ -2668,13 +2785,8 @@ function MemoriesPageContent({
                         <span className="hidden sm:inline">Publish</span>
                       </Button>
                       <Button
-                        onClick={(isLimitExceeded ) ? undefined : () => handleCreateMemory()}
-                        disabled={isLimitExceeded }
-                        className={(isLimitExceeded )
-                          ? "bg-gray-300 text-gray-500 hover:bg-gray-300 cursor-not-allowed md:flex-initial"
-                          : "bg-[#6C60FF] text-white hover:bg-[#5B52FF] focus:ring-2 focus:ring-[#6C60FF] focus:ring-opacity-50 active:bg-[#6C60FF] md:flex-initial"
-                        }
-                        style={isLimitExceeded ? { backgroundColor: '#EFEFEF', color: '#9CA3AF' } : undefined}
+                        onClick={() => handleCreateMemory()}
+                        className="bg-[#6C60FF] text-white hover:bg-[#5B52FF] focus:ring-2 focus:ring-[#6C60FF] focus:ring-opacity-50 active:bg-[#6C60FF] md:flex-initial"
                       >
                         <Plus className="w-4 h-4 -mr-1" />
                         <span className="sm:hidden">Create</span>
@@ -2793,10 +2905,10 @@ function MemoriesPageContent({
                     <SelectTrigger className="flex-1 sm:flex-none sm:w-[100px] md:w-[140px] bg-gray-50 border-gray-200 hover:border-gray-300 focus:bg-gray-50 focus:border-gray-300 focus:ring-0 focus:outline-none focus-visible:ring-0 focus-visible:ring-offset-0 outline-none transition-colors">
                       <SelectValue>
                         <span className="md:hidden">
-                          {filterCategory === "All Categories" ? "Categories" : filterCategory}
+                          {filterCategory === "All Categories" ? "Categories" : categoryDisplayName(filterCategory)}
                         </span>
                         <span className="hidden md:inline">
-                          {filterCategory}
+                          {categoryDisplayName(filterCategory)}
                         </span>
                       </SelectValue>
                     </SelectTrigger>
@@ -2807,7 +2919,7 @@ function MemoriesPageContent({
                           value={categoryName}
                           className="cursor-pointer hover:bg-gray-100 focus:bg-gray-100 focus:text-gray-900 focus:outline-none"
                         >
-                          {categoryName}
+                          {categoryDisplayName(categoryName)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -2891,11 +3003,11 @@ function MemoriesPageContent({
                         </div>
                       ))}
                     </div>
-                  ) : memoriesToFilter.length > 0 || sharedWithMemories.length > 0 || publishedEntries.length > 0 || shopifyCards.length > 0 || carsCards.length > 0 ? (
+                  ) : memoriesToFilter.length > 0 || sharedWithMemories.length > 0 || publishedEntries.length > 0 || shopifyCards.length > 0 || carsCards.length > 0 || catalogueCards.length > 0 ? (
                     <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-3 md:gap-6">
                       {/* Combine and sort all memories by latest update */}
                       {(() => {
-                        const combined = [...memoriesToFilter.map(mem => ({...mem, isShared: false})), ...sharedWithMemories.map(mem => ({...mem, isShared: true})), ...shopifyCards, ...carsCards];
+                        const combined = [...memoriesToFilter.map(mem => ({...mem, isShared: false})), ...sharedWithMemories.map(mem => ({...mem, isShared: true})), ...shopifyCards, ...carsCards, ...catalogueCards];
 
                         // Debug: Log to see date fields in both types
                         console.log('🔍 DEBUG: Own memories sample:', memoriesToFilter.slice(0, 2).map(m => ({
@@ -2931,6 +3043,8 @@ function MemoriesPageContent({
                           // For Invites category, use invited_at; for own/shared memories, use updated_at (not last_updated which is "X minutes ago")
                           const isAInvite = a.category?.name === 'Invites' || a.category === 'Invites';
                           const isBInvite = b.category?.name === 'Invites' || b.category === 'Invites';
+                          // Chris 18 Nov 2026: cards waiting for Accept / Deny always come first.
+                          if (isAInvite !== isBInvite) return isAInvite ? -1 : 1;
 
                           // Get date string with fallbacks
                           // Note: last_updated contains "2 minutes ago" format, so we use updated_at or created_at instead
@@ -2957,25 +3071,33 @@ function MemoriesPageContent({
 
 
                         const filtered = sorted.filter((memory) => {
+                          if (revealedInviteId && isPendingInvite(memory) && String(memory.id) === revealedInviteId) return true;
                           // Include all memories in sorted list (removed Invites exclusion)
                           // const isInvitesCategory = memory.category?.name === 'Invites' || memory.category === 'Invites';
                           // if (isInvitesCategory) return false;
 
                           // Filter based on selectedCategory (filter dropdown) first
                           if (selectedCategory) {
-                            // For shared memories, check if "Shared With" is selected
-                            if (memory.isShared && selectedCategory !== 'Shared With') return false;
-                            // Check if memory matches the selected category from filter dropdown
                             const matchesSelectedCategory = memory.category?.name === selectedCategory || memory.category === selectedCategory;
-                            if (!matchesSelectedCategory) return false;
+                            if (memory.isShared) {
+                              // Shared campaigns match the "Shared With" bucket OR their own
+                              // category name (accounts group shares under per-sharer/origin
+                              // categories — a blanket exclusion made those unselectable).
+                              if (selectedCategory !== 'Shared With' && !matchesSelectedCategory) return false;
+                            } else if (!matchesSelectedCategory) {
+                              return false;
+                            }
                           }
 
                           // Apply "All Categories" filter
                           if (filterCategory !== "All Categories") {
-                            // For shared memories, only show when "Shared With" is selected
-                            if (memory.isShared && filterCategory !== "Shared With") return false;
                             const matchesFilterCategory = memory.category?.name === filterCategory || memory.category === filterCategory;
-                            if (!matchesFilterCategory && !memory.isShared) return false;
+                            if (memory.isShared) {
+                              // Same rule as above: "Shared With" or the campaign's own category.
+                              if (filterCategory !== "Shared With" && !matchesFilterCategory) return false;
+                            } else if (!matchesFilterCategory) {
+                              return false;
+                            }
                           }
 
                           // Apply "All Authors" filter
@@ -2995,24 +3117,25 @@ function MemoriesPageContent({
                           // Shopify lives in its own self-contained sidebar box, not in the
                           // category list, so `expandedCategories` never contains "Shopify" and the
                           // check below would drop every card. The dropdown filters above still apply.
-                          // This covers both the synthetic catalog cards (isShopify) and real
-                          // campaigns created with the Shopify category (category.name === 'Shopify').
-                          if (memory.isShopify || memory.category?.name === 'Shopify') return true;
+                          // Real campaigns created with the Shopify category; Shopify product cards are
+                          // `isCatalogItem` (below).
+                          if (memory.category?.name === 'Shopify') return true;
                           // Same reasoning for the synthetic Cars cards (Preowned/Hybrid), and for
                           // real memories created with the Cars category (category.name === 'Cars').
                           if (memory.isCars || memory.category?.name === 'Cars') return true;
+                          // Website Catalogue product cards: categories are the website's own, never in the sidebar list.
+                          if (memory.isCatalogItem) return true;
                           // In property view show all memories — category sidebar is for navigation only
                           if (viewType === 'property') return true;
                           // Then filter memories based on expanded categories in sidebar
                           // If no categories are expanded, show all memories (unless filtered by selectedCategory)
-                          if (expandedCategories.length === 0) return true;
-                          // Show memory if its category is expanded in sidebar, or if it's shared and "Shared With" is expanded
-                          if (memory.isShared) {
-                            return expandedCategories.includes('Shared With');
-                          }
-                          return expandedCategories.includes(memory.category?.name || memory.property_category?.name || '');
+                          // Show memory if its category is expanded in sidebar, or if it's shared and "Shared With" is expanded.
+                          // A category with no sidebar row (e.g. a published campaign's "Published") can't be collapsed,
+                          // so it never hides a card (utils/campaignGridFilter.ts).
+                          return !hiddenByCollapsedCategory(memory, expandedCategories, sidebarCategoryNames);
                         }).filter(memory => {
                           if (!searchQuery.trim()) return true;
+                          if (revealedInviteId && isPendingInvite(memory) && String(memory.id) === revealedInviteId) return true;
                           const q = searchQuery.toLowerCase();
                           return (
                             memory.title?.toLowerCase().includes(q) ||
@@ -3025,7 +3148,9 @@ function MemoriesPageContent({
 
 
                         return filtered.map((memory) => {
-                      const thumbnailUrl = memory.last_update_img || memory.photos?.preview_images?.[0]?.url || memory.thumbnail || (viewType === 'property' ? currentProperty?.image : undefined);
+                      // No chosen cover → the brand, not the first photo ("Brand everywhere", 4 Nov 2026). utils/campaignCover.ts
+                      const cardCover = campaignCardCover(memory, { propertyImage: viewType === 'property' ? currentProperty?.image : null });
+                      const thumbnailUrl = cardCover.src || undefined;
                       const contributors = (memory.collaborators || []).map((collab: any) => {
                         // Check if this collaborator is the logged-in user
                         const isCurrentUser = user && (
@@ -3046,6 +3171,7 @@ function MemoriesPageContent({
                       const isSuggestedCategory = memoryCategoryName === 'Suggested';
                       const isSharedWithCategory = memory.isShared || memoryCategoryName === 'Shared With';
                       const isInvitesCategory = memoryCategoryName === 'Invites';
+                      if (isInvitesCategory && deniedInviteIds.has(String(memory.id))) return null;
 
                       if (isSuggestedCategory) {
                         console.log('📋 Memory with Suggested category:', {
@@ -3063,12 +3189,18 @@ function MemoriesPageContent({
                         : (memory.category?.badge_style?.hex_color || memory.category?.color);
 
                       return (
-                        <div key={memory.isShared ? `shared-${memory.id}` : memory.id} className="relative z-0">
+                        <div
+                          key={memory.isShared ? `shared-${memory.id}` : memory.id}
+                          data-campaign-card-id={isInvitesCategory ? String(memory.id) : undefined}
+                          className={`relative z-0 rounded-lg transition-shadow ${isInvitesCategory && revealedInviteId === String(memory.id) ? 'ring-2 ring-[#6C60FF]/40 ring-offset-2' : ''}`}
+                        >
                           <MemoryCard
                             image={thumbnailUrl}
+                            coverIsBrand={cardCover.isBrand}
                             title={memory.title}
-                            dateRange={memory.dates?.formatted_range || 'Date not specified'}
-                            location={memory.location?.formatted || 'Location not specified'}
+                            dateRange={(memory.isCars || memory.isCatalogItem || memory.category?.name === 'Cars') ? '' : (memory.dates?.formatted_range || 'Date not specified')}
+                            location={memory.isCatalogItem ? '' : (memory.location?.formatted || 'Location not specified')}
+                            subtitle={memory.spec_summary || undefined}
                             category={memory.isShared ? 'Shared With' : memoryCategoryName}
                             categoryColor={categoryColor}
                             label={isSharedWithCategory || isInvitesCategory ? '' : (memory.sub_category?.name || (typeof memory.label === 'object' ? memory.label?.name : memory.label) || '')}
@@ -3077,25 +3209,27 @@ function MemoriesPageContent({
                             avatar={memory.author?.avatar}
                             fullName={memory.author?.name}
                             profileColor={memory.author?.profile_color}
+                            authorIsSomeoneElse={!!memory.authorIsSomeoneElse}
                             contributors={contributors}
                             tags={Array.isArray(memory.tags) ? memory.tags.map((t: any) => typeof t === 'string' ? t : t?.name).filter(Boolean) : []}
-                            isEditMode={memory.isShopify || memory.isCars ? false : isEditMode}
+                            isEditMode={memory.isCars || memory.isCatalogItem ? false : isEditMode}
                             isSelected={selectedCardIds.has(memory.id.toString())}
                             onSelectToggle={() => setSelectedCardIds(prev => { const next = new Set(prev); next.has(memory.id.toString()) ? next.delete(memory.id.toString()) : next.add(memory.id.toString()); return next; })}
                             onClick={
                               isInvitesCategory
                                 ? undefined
-                                : memory.isShopify
-                                  ? (memory.collectionId != null ? () => onMemorySelect(`shopify_collection:${memory.collectionId}`) : undefined)
-                                  : memory.isCars
+                                : memory.isCars
                                     ? (memory.carId != null ? () => onMemorySelect(`cars_detail:${memory.carId}`) : undefined)
-                                    : () => onMemorySelect(memory.id.toString())
+                                    : memory.isCatalogItem
+                                      ? () => onMemorySelect(`${memory.catalogMarker || 'catalog_item:'}${memory.catalogItemId}`)
+                                      : () => onMemorySelect(memory.id.toString())
                             }
-                            onAddMedia={isInvitesCategory || memory.isShopify || memory.isCars ? undefined : () => onMemorySelect(memory.id.toString(), true)}
+                            onAddMedia={isInvitesCategory || memory.isCars || memory.isCatalogItem ? undefined : () => onMemorySelect(memory.id.toString(), true)}
                             categories={sidebarData?.categories?.items || categories}
                             property={memory.property ? { id: memory.property.id, name: memory.property.name } : undefined}
                       properties={memory.properties?.map((p: any) => ({ id: p.id, name: p.name }))}
                             isSharedWith={memory.isShared}
+                            onLeaveShared={memory.isShared ? () => setLeaveTarget({ memoryId: memory.id.toString(), title: memory.title }) : undefined}
                             isInvite={isInvitesCategory}
                             notificationId={memory.notification_id}
                             onAcceptInvite={isInvitesCategory ? (notificationId) => handleAcceptInvite(memory.id, notificationId) : undefined}
@@ -3213,7 +3347,7 @@ function MemoriesPageContent({
                                     <div className="space-y-1.5">
                                       <div className="flex items-center gap-2 text-xs">
                                         <span className="text-gray-500 w-16">Category:</span>
-                                        <span className="text-gray-900">{memory.category}</span>
+                                        <span className="text-gray-900">{categoryDisplayName(memory.category)}</span>
                                       </div>
                                       <div className="flex items-center gap-2 text-xs">
                                         <span className="text-gray-500 w-16">Author:</span>
@@ -3306,7 +3440,7 @@ function MemoriesPageContent({
                                   className="data-[state=checked]:bg-[#6C60FF] data-[state=checked]:border-[#6C60FF]"
                                 />
                               </div>
-                              <div className="text-gray-900 truncate">{memory.category}</div>
+                              <div className="text-gray-900 truncate">{categoryDisplayName(memory.category)}</div>
                               <div className="text-gray-900 truncate">{memory.author}</div>
                               <div>
                                 <Badge
@@ -3460,11 +3594,24 @@ function MemoriesPageContent({
         ref={createMemoryRef}
         open={showCreateMemory}
         onOpenChange={(open) => {
-          setShowCreateMemory(open);
-          // Clear selected category when modal closes
-          if (!open) {
-            setSelectedCategoryForCreate(undefined);
+          if (open) setShowCreateMemory(true);
+          else {
+            // Opened by the Media page's Camera Roll Next and closed without a campaign: back to the picks.
+            const backToCameraRoll = cameraRollSession.isHandoff(photosForCreate);
+            closeCreateMemory();
+            if (backToCameraRoll) { cameraRollSession.endHandoff(); onNavigate?.('media'); }
           }
+        }}
+        newsletterId={editNewsletterId}
+        initialPhotos={photosForCreate}
+        opensOn={createOpensOn}
+        onCampaignSaved={() => { void onRefreshMemories?.(); }}
+        beforeStoreel={() => {
+          if (!categoryGateBlocks()) return true;
+          // Same reset as closing, so the next Create Campaign doesn't reopen this newsletter or these photos.
+          closeCreateMemory();
+          sendToCreateCategory();
+          return false;
         }}
         onMemoryCreated={handleMemoryCreated}
         onOpenMediaLibrary={() => {
@@ -3480,14 +3627,6 @@ function MemoriesPageContent({
         selectedMediaLibraryImages={selectedMediaLibraryImagesForCreate}
         defaultCategory={selectedCategoryForCreate}
         categories={createMemoryCategories}
-      />
-
-      {/* Memory Limit Dialog */}
-      <MemoryLimitDialog
-        isOpen={showLimitDialog}
-        onClose={() => setShowLimitDialog(false)}
-        memoryCount={limitData?.current_memories}
-        memoryLimit={limitData?.memory_limit}
       />
 
       {/* Mobile Sidebar Drawer */}
@@ -3529,7 +3668,8 @@ function MemoriesPageContent({
                     color: cat.color,
                     suggested: cat.suggested || false,
                     is_owner: deriveCategoryIsOwner(cat),
-                    can_add_story: cat.can_add_story
+                    can_add_story: cat.can_add_story,
+                    can_pick_color: canPickCategoryColor(cat)
                   }))}
                   labels={sidebarData?.labels?.items?.filter((label: any) => label != null).map((label: any) => ({
                     id: label.id?.toString(),
@@ -3543,7 +3683,11 @@ function MemoriesPageContent({
                   memories={apiMemoriesData ? allMemories : []}
                   apiMemoriesData={apiMemoriesData}
                   onMemorySelect={(memoryId, options) => {
-                    if (memoryId.startsWith('pa-')) {
+                    const inviteId = parseInviteRevealMarker(memoryId);
+                    if (inviteId) {
+                      if (selectedCategory && onCategorySelect) onCategorySelect(null);
+                      revealInvite(inviteId);
+                    } else if (memoryId.startsWith('pa-')) {
                       const idx = parseInt(memoryId.replace('pa-', ''), 10);
                       const entry = publishedEntries[idx];
                       if (entry?.short_url) handlePublishedEntryClick(entry.short_url, entry);
@@ -3687,7 +3831,7 @@ function MemoriesPageContent({
                   <SelectItem value="All Categories">All Categories</SelectItem>
                   {mediaLibraryCategories.map((category) => (
                     <SelectItem key={category} value={category}>
-                      {category}
+                      {categoryDisplayName(category)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -3839,216 +3983,25 @@ function MemoriesPageContent({
         selectedCount={selectedCardIds.size}
       />
 
-      {/* Add More AI Credits Modal */}
-      {showAddCreditsModal && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[380px] p-5 relative">
-            {/* Close */}
-            <button
-              onClick={() => setShowAddCreditsModal(false)}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            {/* Header row: icon + title + subtitle */}
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-11 h-11 rounded-xl bg-[#F3E8FF] flex items-center justify-center flex-shrink-0">
-                <Zap className="w-5 h-5 text-[#9333EA]" fill="#9333EA" />
-              </div>
-              <div>
-                <h2 className="text-base font-medium text-gray-900 leading-tight">Add more AI Credits</h2>
-                <p className="text-sm text-gray-500 mt-0.5">{availableCredits} Credits</p>
-              </div>
-            </div>
-
-            {/* Body */}
-            <p className="text-gray-700 text-sm leading-relaxed mb-5">
-              You have run out of Ai credits. Please purchase more to continue.
-            </p>
-
-            {/* Button */}
-            <button
-              onClick={() => {
-                setShowAddCreditsModal(false);
-                sessionStorage.setItem('openPurchaseCreditsModal', 'true');
-                onNavigate?.('billing');
-              }}
-              className="w-full h-12 rounded-xl bg-[#9333EA] hover:bg-[#7E22CE] text-white font-semibold flex items-center justify-center gap-2 transition-colors"
-            >
-              <Zap className="w-4 h-4" fill="white" />
-              Buy more Credits
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* AI Campaign Wizard Results Modal */}
-      {isAIResultsModalOpen && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center md:p-4">
-          <div className="bg-white md:rounded-2xl rounded-none shadow-xl md:max-w-2xl w-full h-full md:h-auto md:max-h-[90vh] flex flex-col relative">
-            {/* Mobile Header */}
-            <div className="flex md:hidden items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
-              <h4 className="font-semibold text-[18px] text-gray-900">AI Campaign Wizard</h4>
-              <button
-                onClick={() => { setIsAIResultsModalOpen(false); setSelectedAnalysisOption(null); setCustomPrompt(''); }}
-                className="h-10 w-10 flex items-center justify-center rounded-full hover:bg-gray-100"
-              >
-                <X className="!w-[28px] !h-[28px] text-black" />
-              </button>
-            </div>
-            {/* Desktop Close button */}
-            <button
-              onClick={() => { setIsAIResultsModalOpen(false); setSelectedAnalysisOption(null); setCustomPrompt(''); }}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 z-10 hidden md:flex"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            {/* Desktop Header */}
-            <div className="hidden md:block p-6 border-b border-gray-100">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-lg bg-gradient-to-br from-purple-100 to-pink-100">
-                    <Sparkles className="w-5 h-5" style={{ color: '#6C60FF' }} />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-semibold text-gray-900">AI Campaign Wizard</h2>
-                    <p className="text-sm text-gray-600">AI-powered campaign organisation</p>
-                  </div>
-                </div>
-                <div className="bg-white rounded-full px-4 py-2 shadow-sm border border-gray-200 flex items-center gap-2 mr-8">
-                  <Sparkles className="w-4 h-4 text-[#6C60FF]" />
-                  <span className="text-gray-900 font-medium text-sm">2 credits</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Content */}
-            <div className="p-6 flex-1 overflow-y-auto">
-              <div className="space-y-4">
-                <div>
-                  <h3 className="font-medium text-gray-900 mb-4">Custom Prompt</h3>
-                  <div className="relative">
-                    <textarea
-                      className="w-full h-40 p-4 bg-gray-100 border-0 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-purple-500 text-gray-700"
-                      placeholder="Describe how you'd like the AI to help you create your next campaign..."
-                      maxLength={1000}
-                      value={customPrompt}
-                      onChange={(e) => setCustomPrompt(e.target.value)}
-                    />
-                    <div className="flex justify-between items-center mt-3">
-                      <span className="text-sm text-gray-500">{customPrompt.length}/1000 characters</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="flex-shrink-0 p-4 md:p-6 pb-[50px] md:pb-6 border-t border-gray-100 bg-gray-50">
-              <div className="flex justify-end items-center">
-                <div className="flex gap-3">
-                  <Button
-                    variant="outline"
-                    onClick={() => setIsAIResultsModalOpen(false)}
-                    className="h-12 md:h-9 px-6 text-[14px] md:text-sm border-gray-300"
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    onClick={handleAIWizardApply}
-                    disabled={isGeneratingFromPrompt || !customPrompt.trim()}
-                    className="h-12 md:h-9 px-6 text-[14px] md:text-sm bg-[#6C60FF] text-white hover:bg-[#5B52FF] disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isGeneratingFromPrompt ? 'Processing...' : 'Apply'}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* AI Campaign Wizard Progress Modal */}
-      {isAIWizardModalOpen && (
-        <>
-          {/* Backdrop — only when not minimized */}
-          {!aiWizardMinimized && (
-            <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
-          )}
-
-          {/* Modal card — only show when not minimized (sidebar handles minimized state) */}
-          {!aiWizardMinimized && <div
-            className="fixed z-50 bg-white transition-all duration-700 ease-in-out"
-            style={aiWizardMinimized ? {
-              bottom: '24px',
-              left: '24px',
-              top: 'auto',
-              right: 'auto',
-              transform: 'none',
-              borderRadius: '20px',
-              width: '300px',
-              padding: '14px 16px',
-              boxShadow: '0 8px 32px rgba(0,0,0,0.18), 0 2px 8px rgba(0,0,0,0.10)',
-              border: '1px solid rgba(0,0,0,0.06)',
-            } : {
-              top: '50%',
-              left: '50%',
-              transform: 'translate(-50%, -50%)',
-              borderRadius: '16px',
-              width: '480px',
-              padding: '32px',
-              boxShadow: '0 25px 50px rgba(0,0,0,0.25)',
-              border: '1px solid rgba(0,0,0,0.06)',
-            }}
-          >
-            {/* Full view */}
-            {!aiWizardMinimized && (
-              <>
-                <div className="flex items-center gap-4 mb-6">
-                  <div className="p-3 rounded-xl bg-gradient-to-br from-purple-100 to-pink-100">
-                    <Sparkles className="w-7 h-7" style={{ color: '#6C60FF' }} />
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-gray-900 text-base">AI Campaign Wizard</h3>
-                    <p className="text-sm text-gray-500">Analysing the moments with AI...</p>
-                  </div>
-                </div>
-                <div className="flex justify-center my-6">
-                  <div className="relative">
-                    <div className="w-20 h-20 rounded-full border-4 border-gray-200 animate-pulse"></div>
-                    <div
-                      className="absolute inset-0 w-20 h-20 rounded-full border-4 border-t-transparent animate-spin"
-                      style={{ borderColor: '#6C60FF', borderTopColor: 'transparent' }}
-                    ></div>
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <Sparkles className="w-8 h-8" style={{ color: '#EC4899' }} />
-                    </div>
-                  </div>
-                </div>
-                <p className="text-center text-sm text-gray-600 mb-6">Understanding your campaigns, emotions, and campaign themes to craft the best narrative.</p>
-                <div className="w-full bg-gray-100 rounded-full h-2.5">
-                  <div
-                    className="h-2.5 rounded-full transition-all duration-300"
-                    style={{ width: `${aiWizardProgress}%`, background: 'linear-gradient(to right, #6C60FF, #EC4899)' }}
-                  />
-                </div>
-                <p className="text-sm text-center text-gray-500 mt-3">Analysing moments... {Math.round(aiWizardProgress)}%</p>
-              </>
-            )}
-
-          </div>}
-        </>
-      )}
-      {/* Trial Ended — auto-open upgrade modal (property accounts only, no starter plan) */}
+      {/* Trial Ended — auto-open upgrade modal for the account's own view (never a property view / covered account:
+          utils/planGate). Paid plans only: it opens because the account owns properties, and properties need a paid plan. */}
       <UpgradePlanModal
         isOpen={showTrialEndedModal}
         onClose={() => {}}
         currentPlan="starter"
         hideStarter={true}
         canClose={false}
+        notice="Your trial has ended — choose a plan to keep using Stasht."
+        exitActions={<PlanGateExits />}
         onSuccess={() => setShowTrialEndedModal(false)}
+      />
+
+      <RemoveCollaborationModal
+        isOpen={leaveTarget !== null}
+        onClose={() => { if (!isLeaving) setLeaveTarget(null); }}
+        onConfirm={handleLeaveShared}
+        memoryTitle={leaveTarget?.title || ''}
+        isRemoving={isLeaving}
       />
     </div>
   );

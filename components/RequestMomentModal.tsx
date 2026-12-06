@@ -4,8 +4,14 @@ import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { toast } from "sonner";
 import exifr from "exifr";
-import { dashboardAPI } from "../utils/authUtils";
+import { dashboardAPI, getApiBaseUrl } from "../utils/authUtils";
 import ToneSelectionModal from "./ToneSelectionModal";
+import CountrySelect from "./CountrySelect";
+import { isPlausibleSplitPhone, splitPrefillPhone, splitTypedPhone, toE164 } from "../utils/phoneUtils";
+import { guestMomentLive } from '../utils/guestAuthor';
+import { requestMomentAcceptFor, requestMomentFileKind, requestMomentIntro, requestMomentNotifyLine, RM_TYPE_ERROR } from '../utils/requestMomentMedia';
+import { PUBLIC_MOMENT_VIDEO_PATH, uploadMomentVideo } from '../utils/momentVideo';
+import { videoFrameSrc } from '../utils/videoPoster';
 
 /**
  * "Share Request a Moment" submission form.
@@ -21,10 +27,14 @@ import ToneSelectionModal from "./ToneSelectionModal";
  *                      offers AI suggest (which needs auth and spends credits).
  *
  * Both variants POST the same payload to /memories/submit-photo.
+ *
+ * Chris, 26 Nov 2026 (point 8): a photo OR a video. A video goes up as a moment video (its first 30 s kept, a poster
+ * next to it): the public variant through POST /public/upload-moment-video (this campaign, its QR code), the signed-in
+ * one through memories/upload-video purpose=moment; its URL is then sent as image_url. utils/requestMomentMedia.ts
  */
 
-const RM_ACCEPT = '.jpg,.jpeg,.png,.heic,image/jpeg,image/png,image/heic';
-const RM_ALLOWED_EXT = ['jpg', 'jpeg', 'png', 'heic'];
+// No `capture`: on a phone the picker offers the camera (a photo or a video) and the library.
+const RM_ACCEPT = requestMomentAcceptFor(typeof navigator !== 'undefined' ? navigator : undefined);
 
 export interface RequestMomentModalProps {
   open: boolean;
@@ -38,7 +48,17 @@ export interface RequestMomentModalProps {
   prefillName?: string | null;
   prefillEmail?: string | null;
   prefillPhone?: string | null;
-  onSubmitted?: () => void;
+  /** live = the moment is on the campaign now (moderation off); false = waiting for the owner's approval. */
+  onSubmitted?: (live: boolean) => void;
+  /** Where focus goes when the form closes (Radix's onCloseAutoFocus); default: back to what opened it. */
+  onCloseAutoFocus?: (event: Event) => void;
+  /** The printed QR code the public page was opened from (QR codes v2): sent with the submission (body qr). */
+  qr?: string | null;
+  /**
+   * The campaign moderates guest moments (memories.moderation_enabled): only then does the form say they are reviewed.
+   * Default true (the signed-in variant's wording, unchanged); the public page passes the campaign's own setting.
+   */
+  moderated?: boolean;
 }
 
 export default function RequestMomentModal({
@@ -51,15 +71,37 @@ export default function RequestMomentModal({
   prefillEmail,
   prefillPhone,
   onSubmitted,
+  onCloseAutoFocus,
+  qr = null,
+  moderated = true,
 }: RequestMomentModalProps) {
   const isAuthed = variant === 'authenticated';
 
   const [name, setName] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  // A picked video (26 Nov 2026): its local URL, for the preview player (revoked when it changes or the form closes).
+  const [videoPreview, setVideoPreview] = useState<string | null>(null);
+  const isVideo = requestMomentFileKind(file) === 'video';
+  useEffect(() => () => { if (videoPreview) URL.revokeObjectURL(videoPreview); }, [videoPreview]);
   const [caption, setCaption] = useState('');
   const [contactType, setContactType] = useState<'email' | 'phone'>('email');
   const [contactValue, setContactValue] = useState('');
+  // Mobile is split into country code + national number (sent as E.164), like
+  // every other phone field. contactValue holds the national part in phone mode.
+  const [contactCountry, setContactCountry] = useState('+1');
+
+  // Fill the contact box for a channel from the account (authenticated only).
+  const seedContact = (type: 'email' | 'phone') => {
+    const seeded = isAuthed ? (type === 'email' ? prefillEmail : prefillPhone) : null;
+    if (type === 'phone') {
+      const { countryCode, number } = splitPrefillPhone(seeded || '');
+      setContactCountry(countryCode);
+      setContactValue(number);
+    } else {
+      setContactValue(seeded || '');
+    }
+  };
 
   const [uploading, setUploading] = useState(false);
   const [uploadedMeta, setUploadedMeta] = useState<{
@@ -81,23 +123,28 @@ export default function RequestMomentModal({
   const [isSuggesting, setIsSuggesting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Each pick / removal: a video upload that finishes after it was removed or replaced is ignored.
+  const pickSeqRef = useRef(0);
   const aiSuggestButtonRef = useRef<HTMLButtonElement>(null);
 
   const resetForm = () => {
     setName('');
     setFile(null);
     setPreview(null);
+    setVideoPreview(null);
     setUploadedMeta(null);
     setUploading(false);
     setCaption('');
     setContactType('email');
     setContactValue('');
+    setContactCountry('+1');
     setNameError('');
     setFileError('');
     setContactError('');
     setSubmitError('');
     setSubmitting(false);
     setIsSuggesting(false);
+    pickSeqRef.current += 1;
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -108,10 +155,10 @@ export default function RequestMomentModal({
     if (prefillName) setName(prefillName);
     if (prefillEmail) {
       setContactType('email');
-      setContactValue(prefillEmail);
+      seedContact('email');
     } else if (prefillPhone) {
       setContactType('phone');
-      setContactValue(prefillPhone);
+      seedContact('phone');
     }
   }, [open, isAuthed, prefillName, prefillEmail, prefillPhone]);
 
@@ -125,14 +172,38 @@ export default function RequestMomentModal({
     const picked = e.target.files?.[0];
     if (!picked) return;
     const ext = (picked.name.split('.').pop() || '').toLowerCase();
-    if (!RM_ALLOWED_EXT.includes(ext)) {
-      setFileError('Please choose a JPG, JPEG, PNG or HEIC image.');
+    const kind = requestMomentFileKind(picked);
+    if (!kind) {
+      setFileError(RM_TYPE_ERROR);
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
+    const seq = ++pickSeqRef.current;
     setFileError('');
     setFile(picked);
     setUploadedMeta(null);
+    setVideoPreview(null);
+
+    if (kind === 'video') {
+      // A video: its own player as the preview; uploaded as a moment video (first 30 s kept, poster stored).
+      setPreview(null);
+      setVideoPreview(URL.createObjectURL(picked));
+      setUploading(true);
+      try {
+        const video = await uploadMomentVideo(picked, isAuthed
+          ? { apiBase: getApiBaseUrl(), token: typeof localStorage !== 'undefined' ? localStorage.getItem('stasht_token') : null, memoryId: memoryId ?? null }
+          : { apiBase: getApiBaseUrl(), path: PUBLIC_MOMENT_VIDEO_PATH, memoryId: memoryId ?? null, fields: { qr } }).promise;
+        if (seq !== pickSeqRef.current) return;
+        setUploadedMeta({ imageUrl: video.fileUrl, location: null, date: null, size: video.sizeMB });
+      } catch {
+        if (seq !== pickSeqRef.current) return;
+        setFileError('We could not upload that video. Please try again.');
+        setUploadedMeta(null);
+      } finally {
+        if (seq === pickSeqRef.current) setUploading(false);
+      }
+      return;
+    }
 
     // HEIC has no browser decoder, so it gets a filename chip instead of a
     // thumbnail. The file still uploads — the backend converts it.
@@ -200,14 +271,17 @@ export default function RequestMomentModal({
   // image_url would go up null and the submission would silently lose its photo.
   const hasName = name.trim().length > 0;
   const hasPhoto = !!file;
-  const canSubmit = hasName && hasPhoto && !uploading;
+  // A video must have finished uploading (its URL is the moment); a failed one can't be sent without it.
+  const canSubmit = hasName && hasPhoto && !uploading && !(isVideo && !uploadedMeta?.imageUrl);
   const disabledHint = uploading
-    ? 'Uploading your photo…'
+    ? (isVideo ? 'Uploading your video…' : 'Uploading your photo…')
     : !hasPhoto && !hasName
-      ? 'Add a photo and enter your name to submit.'
+      ? 'Add a photo or video and enter your name to submit.'
       : !hasPhoto
-        ? 'Add a photo to submit.'
-        : 'Enter your name to submit.';
+        ? 'Add a photo or video to submit.'
+        : isVideo && !uploadedMeta?.imageUrl
+          ? 'Choose the video again to upload it.'
+          : 'Enter your name to submit.';
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -218,7 +292,7 @@ export default function RequestMomentModal({
         setContactError('Please enter a valid email address.');
         return;
       }
-      if (contactType === 'phone' && contact.replace(/\D/g, '').length < 7) {
+      if (contactType === 'phone' && !isPlausibleSplitPhone(contactCountry, contact)) {
         setContactError('Please enter a valid mobile number.');
         return;
       }
@@ -243,8 +317,9 @@ export default function RequestMomentModal({
           caption: caption.trim() || null,
           name: name.trim(),
           email: contactType === 'email' ? (contact || null) : null,
-          mobile: contactType === 'phone' ? (contact || null) : null,
+          mobile: contactType === 'phone' ? (toE164(contactCountry, contact) || null) : null,
           size: uploadedMeta?.size ?? null,
+          ...(qr ? { qr } : {}),
         }),
       });
 
@@ -256,8 +331,9 @@ export default function RequestMomentModal({
         return;
       }
 
-      toast.success('Thanks! Your moment was submitted for review.');
-      onSubmitted?.();
+      const live = guestMomentLive(body);
+      toast.success(live ? 'Thanks! Your moment was added.' : 'Thanks! Your moment was submitted for review.');
+      onSubmitted?.(live);
       close();
     } catch {
       setSubmitError('Something went wrong. Please try again.');
@@ -286,6 +362,7 @@ export default function RequestMomentModal({
           onInteractOutside={(e) => e.preventDefault()}
           onPointerDownOutside={(e) => e.preventDefault()}
           onEscapeKeyDown={(e) => e.preventDefault()}
+          onCloseAutoFocus={onCloseAutoFocus}
           className="max-w-none md:max-w-[560px] w-full h-full md:h-auto md:w-[calc(100%-30px)] md:max-h-[90vh] bg-white p-0 md:p-6 border-0 shadow-xl md:rounded-lg rounded-none top-0 left-0 translate-x-0 translate-y-0 md:top-[50%] md:left-[50%] md:translate-x-[-50%] md:translate-y-[-50%] flex flex-col [&>button[data-slot=dialog-default-close]]:hidden md:[&>button[data-slot=dialog-default-close]]:flex">
           {/* Mobile header */}
           <div className="flex md:hidden items-center justify-between px-4 py-3 border-b border-gray-100 flex-shrink-0">
@@ -303,14 +380,14 @@ export default function RequestMomentModal({
 
           <div className="flex-1 overflow-y-auto px-5 py-4 md:px-0 md:py-0">
             <DialogTitle className="hidden md:block text-lg font-semibold text-gray-900 mb-1">Request a Moment</DialogTitle>
-            <p className="text-[14px] md:text-sm text-[#6A7282] leading-relaxed mb-5">
-              Share your experience by uploading a photo and adding a caption. Your submission will be reviewed before it appears in the campaign.
+            <p className="text-[14px] md:text-sm text-[#6A7282] leading-relaxed mb-5" data-testid="request-moment-intro">
+              {requestMomentIntro(moderated)}
             </p>
 
             {/* Photo */}
             <div className="mb-5">
               <label className="block text-[14px] md:text-sm font-medium text-gray-900 mb-2">
-                Photo <span className="text-red-500">*</span>
+                Photo or video <span className="text-red-500">*</span>
               </label>
               <input
                 ref={fileInputRef}
@@ -326,12 +403,23 @@ export default function RequestMomentModal({
                   className="flex flex-col items-center justify-center gap-2 w-full py-8 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-[#6C60FF] hover:bg-[#6C60FF]/5 transition-colors"
                 >
                   <Upload className="w-6 h-6 text-[#6C60FF]" />
-                  <span className="text-[14px] md:text-sm font-medium text-[#6C60FF]">Choose a photo</span>
-                  <span className="text-[12px] md:text-xs text-gray-500">JPG, JPEG, PNG or HEIC</span>
+                  <span className="text-[14px] md:text-sm font-medium text-[#6C60FF]">Choose a photo or video</span>
+                  <span className="text-[12px] md:text-xs text-gray-500">JPG, PNG, HEIC, MP4, MOV or WebM</span>
                 </label>
               ) : (
                 <div className="relative rounded-lg border border-gray-200 overflow-hidden">
-                  {preview ? (
+                  {videoPreview ? (
+                    <video
+                      src={videoFrameSrc(videoPreview)}
+                      controls
+                      muted
+                      playsInline
+                      preload="metadata"
+                      aria-label="Selected video"
+                      data-testid="request-moment-video-preview"
+                      className="w-full max-h-64 object-contain bg-black"
+                    />
+                  ) : preview ? (
                     <img src={preview} alt="Selected" className="w-full max-h-64 object-contain bg-gray-50" />
                   ) : (
                     // HEIC and other non-previewable files show a filename chip
@@ -347,9 +435,9 @@ export default function RequestMomentModal({
                   )}
                   <button
                     type="button"
-                    onClick={() => { setFile(null); setPreview(null); setUploadedMeta(null); setFileError(''); if (fileInputRef.current) fileInputRef.current.value = ''; }}
+                    onClick={() => { pickSeqRef.current += 1; setUploading(false); setFile(null); setPreview(null); setVideoPreview(null); setUploadedMeta(null); setFileError(''); if (fileInputRef.current) fileInputRef.current.value = ''; }}
                     className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 transition-colors"
-                    aria-label="Remove photo"
+                    aria-label={isVideo ? 'Remove video' : 'Remove photo'}
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -360,7 +448,7 @@ export default function RequestMomentModal({
                   )}
                 </div>
               )}
-              {fileError && <p className="text-[13px] md:text-xs text-red-600 mt-2">{fileError}</p>}
+              {fileError && <p className="text-[14px] md:text-xs text-red-600 mt-2">{fileError}</p>}
             </div>
 
             {/* Caption */}
@@ -431,7 +519,7 @@ export default function RequestMomentModal({
                     : 'border-gray-300 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]'
                 }`}
               />
-              {nameError && <p className="text-[13px] md:text-xs text-red-600 mt-2">{nameError}</p>}
+              {nameError && <p className="text-[14px] md:text-xs text-red-600 mt-2">{nameError}</p>}
             </div>
 
             {/* Contact — email or mobile, chosen by radio */}
@@ -440,7 +528,7 @@ export default function RequestMomentModal({
                 Get notified about your moment <span className="font-normal text-gray-400">(optional)</span>
               </span>
               <p className="text-[12px] md:text-xs text-[#6A7282] mb-3 mt-1 leading-relaxed">
-                Leave your email or mobile and we'll let you know once your photo has been reviewed and added to the campaign.
+                {requestMomentNotifyLine(moderated)}
               </p>
               <div className="flex items-center gap-5 mb-3">
                 {(['email', 'phone'] as const).map((type) => (
@@ -454,8 +542,7 @@ export default function RequestMomentModal({
                         setContactType(type);
                         // Re-apply the account value for the newly chosen channel
                         // rather than clearing what we prefilled.
-                        const seeded = type === 'email' ? prefillEmail : prefillPhone;
-                        setContactValue(isAuthed && seeded ? seeded : '');
+                        seedContact(type);
                         setContactError('');
                       }}
                       className="w-4 h-4 accent-[#6C60FF]"
@@ -464,27 +551,46 @@ export default function RequestMomentModal({
                   </label>
                 ))}
               </div>
-              <div className="relative">
-                <div className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none">
-                  {contactType === 'email' ? <Mail className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
+              <div className="flex gap-2">
+                {contactType === 'phone' && (
+                  <CountrySelect
+                    value={contactCountry}
+                    onChange={(code) => { setContactCountry(code); if (contactError) setContactError(''); }}
+                    ariaLabel="Country code"
+                    className="w-28 flex-shrink-0 h-12 md:h-10 border border-gray-300 rounded-lg bg-white text-[14px] md:text-sm focus:outline-none focus:ring-2 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]"
+                  />
+                )}
+                <div className="relative flex-1 min-w-0">
+                  <div className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none">
+                    {contactType === 'email' ? <Mail className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
+                  </div>
+                  <input
+                    type={contactType === 'email' ? 'email' : 'tel'}
+                    inputMode={contactType === 'email' ? 'email' : 'tel'}
+                    value={contactValue}
+                    onChange={(e) => {
+                      if (contactType === 'phone') {
+                        const next = splitTypedPhone(contactCountry, e.target.value);
+                        setContactCountry(next.countryCode);
+                        setContactValue(next.number);
+                      } else {
+                        setContactValue(e.target.value);
+                      }
+                      if (contactError) setContactError('');
+                    }}
+                    placeholder={contactType === 'email' ? 'name@example.com' : '1235555555'}
+                    maxLength={contactType === 'email' ? 191 : 20}
+                    aria-label={contactType === 'email' ? 'Email address' : 'Mobile number'}
+                    aria-invalid={!!contactError}
+                    className={`w-full h-12 md:h-10 pl-9 pr-4 md:pr-3 border rounded-lg text-[14px] md:text-sm focus:outline-none focus:ring-2 ${
+                      contactError
+                        ? 'border-red-500 focus:ring-red-500/20 focus:border-red-500'
+                        : 'border-gray-300 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]'
+                    }`}
+                  />
                 </div>
-                <input
-                  type={contactType === 'email' ? 'email' : 'tel'}
-                  inputMode={contactType === 'email' ? 'email' : 'tel'}
-                  value={contactValue}
-                  onChange={(e) => { setContactValue(e.target.value); if (contactError) setContactError(''); }}
-                  placeholder={contactType === 'email' ? 'you@example.com' : '+1 555 000 1234'}
-                  maxLength={contactType === 'email' ? 191 : 20}
-                  aria-label={contactType === 'email' ? 'Email address' : 'Mobile number'}
-                  aria-invalid={!!contactError}
-                  className={`w-full h-12 md:h-10 pl-9 pr-4 md:pr-3 border rounded-lg text-[14px] md:text-sm focus:outline-none focus:ring-2 ${
-                    contactError
-                      ? 'border-red-500 focus:ring-red-500/20 focus:border-red-500'
-                      : 'border-gray-300 focus:ring-[#6C60FF]/20 focus:border-[#6C60FF]'
-                  }`}
-                />
               </div>
-              {contactError && <p className="text-[13px] md:text-xs text-red-600 mt-2">{contactError}</p>}
+              {contactError && <p className="text-[14px] md:text-xs text-red-600 mt-2">{contactError}</p>}
             </div>
           </div>
 
@@ -492,12 +598,12 @@ export default function RequestMomentModal({
           <div className="flex-shrink-0 px-5 py-4 border-t border-gray-100 md:border-0 md:px-0 md:pb-0 md:pt-5">
             {/* Tell the visitor why Submit is greyed out */}
             {!canSubmit && (
-              <p className="text-[13px] md:text-xs text-gray-500 mb-3 text-center md:text-right">
+              <p className="text-[14px] md:text-xs text-gray-500 mb-3 text-center md:text-right">
                 {disabledHint}
               </p>
             )}
             {submitError && (
-              <p className="text-[13px] md:text-xs text-red-600 mb-3 text-center md:text-right">{submitError}</p>
+              <p className="text-[14px] md:text-xs text-red-600 mb-3 text-center md:text-right">{submitError}</p>
             )}
             <div className="flex items-center justify-end gap-3">
               <Button

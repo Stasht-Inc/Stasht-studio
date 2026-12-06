@@ -2,16 +2,30 @@
 
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Plus, LayoutDashboard, BookOpen, FolderOpen, Users, Grid3x3, CheckCircle, Circle, ChevronRight, Upload, FileText, UserPlus, Share, PanelLeft, Plug } from "lucide-react";
+import { Plus, LayoutDashboard, BookOpen, FolderOpen, Users, Grid3x3, CheckCircle, Circle, ChevronRight, Upload, FileText, UserPlus, Share, PanelLeft, Plug, Target, UserCircle, Package } from "lucide-react";
+import { useProductsStatus } from "../hooks/useProductsStatus";
+import { productsGate, showsProductsNav } from "../utils/products";
+import { inventoryViewPropertyId } from "../utils/inventoryView";
 import CreateMemory from "./CreateMemory";
 import { useMemoryLimit } from "../hooks/useMemoryLimit";
 import { dashboardAPI, isPartialAdmin, apiRequest } from "../utils/authUtils";
+import { leadsAPI } from '../services/leadsAPI';
+import { runWhenIdle } from "../utils/deferIdle";
+import { canManagePropertyWidgets } from "../utils/propertyAccess";
+import { propertyViewHasLeads, showsProfileTask } from "../utils/salespersonLanding";
+import { widgetsAPI } from "../services/widgetsAPI";
+import { catalogueAPI } from "../services/catalogueAPI";
+import { CONNECTORS_COUNT_EVENT } from "./connectors/catalog";
+import { USERS_COUNT_EVENT } from "../utils/usersTabCounts";
 import { useAuth } from "../contexts/AuthContext";
 import { useMemoryCounts } from "../hooks/useMemoryCounts";
-import { MemoryLimitDialog } from "./MemoryLimitDialog";
 import { useUploadProgress } from "../contexts/UploadProgressContext";
 import { useSyncProgress } from "../contexts/SyncProgressContext";
 import { useProperty } from "../contexts/PropertyContext";
+import useAlvinEnabled, { openAlvin } from './alvin/useAlvinEnabled';
+import { useIsStarterPlan } from '../hooks/usePlan';
+import { showsAccountTools } from '../utils/planGate';
+import { DOCUSIGN_ENABLED } from '../constants/features.ts';
 
 // Navigation item component
 function NavItem({
@@ -48,7 +62,7 @@ function NavItem({
       </div>
       <div className="flex items-center gap-1.5">
         {unreadCount !== undefined && unreadCount > 0 && (
-          <span className="flex items-center justify-center min-w-[22px] h-5 px-1 rounded-lg bg-red-500 text-white text-[10px] font-bold">
+          <span className="flex items-center justify-center min-w-[22px] h-5 px-1 rounded-lg bg-red-500 text-white text-[12px] font-bold">
             {unreadCount}
           </span>
         )}
@@ -156,6 +170,16 @@ function VideoModal({ initialStep, onClose, onWatched }: { initialStep: number; 
   );
 }
 
+// The Library item in the left sidebar (people found in photos). Hidden for now (ClickUp wdy2xh2b0d); the
+// Library page itself is unchanged.
+const SHOW_LIBRARY_IN_MENU = false;
+
+// Get Started's "Complete your Profile" step: a profile photo and a bio (name and email/phone come from sign-up).
+export function profileComplete(user: any): boolean {
+  const photo = user?.avatar || user?.profile_image;
+  return !!photo && photo !== 'null' && String(user?.bio ?? '').trim() !== '';
+}
+
 // Get Started Task Item
 function TaskItem({
   icon,
@@ -203,7 +227,7 @@ function TaskItem({
             {primaryAction && (
               <button
                 onClick={primaryAction.onClick}
-                className="px-3 py-1 text-[11px] font-medium text-[#6C60FF] border border-[#6C60FF] rounded-full hover:bg-[#6C60FF] hover:text-white transition-all duration-200 flex items-center gap-0.5 whitespace-nowrap"
+                className="px-3 py-1 text-[12px] font-medium text-[#6C60FF] border border-[#6C60FF] rounded-full hover:bg-[#6C60FF] hover:text-white transition-all duration-200 flex items-center gap-0.5 whitespace-nowrap"
               >
                 {primaryAction.text}
                 <ChevronRight className="w-2.5 h-2.5 flex-shrink-0" />
@@ -212,7 +236,7 @@ function TaskItem({
             {secondaryAction && (
               <button
                 onClick={secondaryAction.onClick}
-                className="px-3 py-1 text-[11px] font-medium text-gray-700 border border-gray-300 rounded-full hover:bg-gray-50 transition-all duration-200 flex items-center gap-0.5 whitespace-nowrap"
+                className="px-3 py-1 text-[12px] font-medium text-gray-700 border border-gray-300 rounded-full hover:bg-gray-50 transition-all duration-200 flex items-center gap-0.5 whitespace-nowrap"
               >
                 {secondaryAction.text}
                 <ChevronRight className="w-2.5 h-2.5 flex-shrink-0" />
@@ -261,16 +285,26 @@ export default function Sidebar({
   const { viewType, currentProperty } = useProperty();
   const { isLimitExceeded, limitData, checkLimit } = useMemoryLimit();
   const { memoryCounts, refreshMemoryCounts } = useMemoryCounts();
+  const { status: productsStatus } = useProductsStatus();
+  const productsNavItem = {
+    id: 'products',
+    label: 'Products',
+    icon: <Package className="w-5 h-5" />,
+    count: productsGate(productsStatus) === 'ready' ? productsStatus?.counts.total ?? 0 : undefined,
+  };
   const { isUploading } = useUploadProgress();
   const { syncProgress, clearSync } = useSyncProgress();
-  const [showMemoryLimitAlert, setShowMemoryLimitAlert] = useState(false);
   const [showCreateMemory, setShowCreateMemory] = useState(false);
   const [videoStep, setVideoStep] = useState<number | null>(null);
+  const alvinOn = useAlvinEnabled();
+  const accountPlan = useIsStarterPlan();
+  const showsDashboardAndApps = showsAccountTools(user?.role, accountPlan);
   const [watchedSteps, setWatchedSteps] = useState<number[]>(() => {
     try { return JSON.parse(localStorage.getItem('stasht_watched_videos') || '[]'); } catch { return []; }
   });
   const [usersCount, setUsersCount] = useState<number | undefined>(undefined);
-  const [usersUnreadCount, setUsersUnreadCount] = useState<number>(0);
+  const [leadsUnreadCount, setLeadsUnreadCount] = useState<number>(0);
+  const [leadsCount, setLeadsCount] = useState<number | undefined>(undefined);
   const [appsCount, setAppsCount] = useState<number | undefined>(undefined);
   const [connectorsCount, setConnectorsCount] = useState<number | undefined>(undefined);
 
@@ -289,32 +323,91 @@ export default function Sidebar({
         }
       }
     }).catch(() => {});
+    // The Users page's own loads keep the badge current (utils/usersTabCounts USERS_COUNT_EVENT).
+    const onUsersCount = (e: Event) => {
+      const count = (e as CustomEvent<{ count?: number }>).detail?.count;
+      if (typeof count === 'number') setUsersCount(count);
+    };
+    window.addEventListener(USERS_COUNT_EVENT, onUsersCount);
+    return () => window.removeEventListener(USERS_COUNT_EVENT, onUsersCount);
   }, [isAuthenticated]);
 
-  // Connectors badge = number of connectors currently connected (DocuSign + Shopify).
-  // Same two status endpoints the Connectors/Marketplace page uses.
+  // Connectors badge = number of connectors currently connected (DocuSign + Shopify, plus the
+  // Contact Us Widget once the account has at least one widget, and a Website Catalogue the plan
+  // hasn't paused). Same status endpoints the Connectors/Marketplace page uses. This is a purely decorative count, so it's deferred to
+  // browser-idle time to keep the status calls off the initial-load critical path
+  // (PERFORMANCE_OPTIMIZATION_PLAN.md #4). The Connectors page also broadcasts its own count
+  // whenever something is connected, disconnected, created or deleted there.
   useEffect(() => {
     if (!isAuthenticated) return;
     let cancelled = false;
-    Promise.all([
-      dashboardAPI.docuSignGetStatus().then(r => (r?.success && r.data?.connected ? 1 : 0)).catch(() => 0),
-      dashboardAPI.shopifyGetStatus().then(r => (r?.success && r.data?.connected ? 1 : 0)).catch(() => 0),
-    ]).then(([docusign, shopify]) => {
-      if (!cancelled) setConnectorsCount(docusign + shopify);
+    const cancelIdle = runWhenIdle(() => {
+      // Property view: the only connector there is the property's Contact Us widget.
+      const counts = viewType === 'property' && currentProperty
+        ? (canManagePropertyWidgets(currentProperty, user)
+            ? widgetsAPI.list({ propertyId: currentProperty.id }).then(r => (r.ok && Array.isArray(r.data) && r.data.length > 0 ? 1 : 0)).catch(() => 0)
+            : Promise.resolve(0))
+        : Promise.all([
+            // DocuSign hidden (FEATURES.docusign off, constants/features.ts): not counted, status not called.
+            DOCUSIGN_ENABLED ? dashboardAPI.docuSignGetStatus().then(r => (r?.success && r.data?.connected ? 1 : 0)).catch(() => 0) : Promise.resolve(0),
+            dashboardAPI.shopifyGetStatus().then(r => (r?.success && r.data?.connected ? 1 : 0)).catch(() => 0),
+            widgetsAPI.list().then(r => (r.ok && Array.isArray(r.data) && r.data.length > 0 ? 1 : 0)).catch(() => 0),
+            // GET /website-catalogue answers every account. A website counts only on the Business plan (available):
+            // a source the plan has paused (Starter / Teams) is not "connected".
+            catalogueAPI.getStatus().then(r => (r.ok && r.data?.available && r.data.source ? 1 : 0)).catch(() => 0),
+          ]).then(([docusign, shopify, contactWidget, websiteCatalogue]) => docusign + shopify + contactWidget + websiteCatalogue);
+      counts.then((n) => { if (!cancelled) setConnectorsCount(n); });
     });
-    return () => { cancelled = true; };
-  }, [isAuthenticated]);
+    const onCount = (e: Event) => {
+      const count = (e as CustomEvent<{ count?: number }>).detail?.count;
+      if (typeof count === 'number') setConnectorsCount(count);
+    };
+    window.addEventListener(CONNECTORS_COUNT_EVENT, onCount);
+    return () => {
+      cancelled = true;
+      cancelIdle();
+      window.removeEventListener(CONNECTORS_COUNT_EVENT, onCount);
+    };
+  }, [isAuthenticated, viewType, currentProperty?.id, (user as any)?.external_user_id]);
 
   const fetchLeadsUnreadCount = () => {
     if (!isAuthenticated) return;
-    apiRequest('/leads/unread-count', { method: 'GET' }).then((data) => {
+    leadsAPI.getUnreadCount().then((data) => {
       const unread = data?.data?.total_unread ?? data?.total_unread ?? 0;
-      setUsersUnreadCount(typeof unread === 'number' ? unread : 0);
+      setLeadsUnreadCount(typeof unread === 'number' ? unread : 0);
+    }).catch(() => {});
+  };
+
+  // Total leads, shown as the grey counter like Campaigns/Media/Users (Chris, 2026-09-21:
+  // "why is there no counter??"). Same total the Leads page's "Total Leads" card shows. Asks
+  // for ONE row via page/per_page — without `page` the endpoint returns the whole list.
+  const fetchLeadsCount = () => {
+    if (!isAuthenticated) return;
+    leadsAPI.getLeads({ page: 1, per_page: 1, assigned: 'default' }).then((res) => {
+      const total = res?.success ? res.data?.total : undefined;
+      if (typeof total === 'number') setLeadsCount(total);
     }).catch(() => {});
   };
 
   useEffect(() => {
     fetchLeadsUnreadCount();
+  }, [isAuthenticated]);
+
+  // Purely decorative, so deferred to browser-idle time like the Apps/Connectors counts,
+  // then refreshed when leads are read/opened and once a minute.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    const cancelIdle = runWhenIdle(() => { if (!cancelled) fetchLeadsCount(); });
+    // The unread badge refreshes with the counter, so a new message shows up together with its row (Chris 11 Nov 2026).
+    const interval = setInterval(() => { fetchLeadsCount(); fetchLeadsUnreadCount(); }, 60000);
+    window.addEventListener('leads-unread-count-refresh', fetchLeadsCount);
+    return () => {
+      cancelled = true;
+      cancelIdle();
+      clearInterval(interval);
+      window.removeEventListener('leads-unread-count-refresh', fetchLeadsCount);
+    };
   }, [isAuthenticated]);
 
   useEffect(() => {
@@ -328,33 +421,29 @@ export default function Sidebar({
     return () => clearInterval(interval);
   }, [isAuthenticated]);
 
+  // Apps badge = number of partner API-key "apps". Decorative count for the Apps nav
+  // item, so it's deferred to browser-idle time to keep /user/api-keys off the
+  // initial-load critical path (PERFORMANCE_OPTIMIZATION_PLAN.md #4).
   useEffect(() => {
     if (!isAuthenticated) return;
-    apiRequest('/user/api-keys', { method: 'GET' }).then((data) => {
-      const appsData = data.data?.data?.apps || data.data?.apps || [];
-      setAppsCount(appsData.length);
-    }).catch(() => {});
+    let cancelled = false;
+    const cancelIdle = runWhenIdle(() => {
+      apiRequest('/user/api-keys', { method: 'GET' }).then((data) => {
+        if (cancelled) return;
+        const appsData = data.data?.data?.apps || data.data?.apps || [];
+        setAppsCount(appsData.length);
+      }).catch(() => {});
+    });
+    return () => { cancelled = true; cancelIdle(); };
   }, [isAuthenticated]);
 
   // Note: Memory limit updates now handled by global event system in useMemoryLimit hook
 
-  const handleAddMemory = async () => {
-    // Check latest memory limit before opening create dialog
-    await checkLimit();
-
-    // Get fresh limit data after the check
-    const response = await dashboardAPI.checkMemoryLimit();
-    if (response.success && response.data) {
-      const data = response.data.data || response.data;
-      const limitStatus = data.limit_status || data;
-
-      if (limitStatus.status === 'limit_exceeded') {
-        setShowMemoryLimitAlert(true);
-        return;
-      }
-    }
-
+  // Create Campaign always opens (alignment decision 6, newsletters 2026-10-13): the Storeel campaign limit
+  // only applies to the Storeel tab, which shows it inline. Refresh it in the background for that tab.
+  const handleAddMemory = () => {
     setShowCreateMemory(true);
+    void checkLimit();
   };
 
   const handleMemoryCreated = async () => {
@@ -378,15 +467,26 @@ export default function Sidebar({
   const getNavigationItems = () => {
     const items = [];
 
-    // If viewing a property account, only show Memories and Media
+    // If viewing a property account: Campaigns and Media, plus Connectors (Contact Us widget
+    // only) for the property's owner and admins (Chris, 2026-09-28). A salesperson's own External
+    // account also has Leads, right under Campaigns as in the account view: their own leads (1 Nov 2026).
     if (viewType === 'property') {
+      items.push({
+        id: 'memories',
+        label: 'Campaigns',
+        icon: <BookOpen className="w-5 h-5" />,
+        count: memoryCounts?.total_memories || 0
+      });
+      if (propertyViewHasLeads(currentProperty, user)) {
+        items.push({
+          id: 'leads',
+          label: 'Leads',
+          icon: <Target className="w-5 h-5" />,
+          count: leadsCount,
+          unreadCount: leadsUnreadCount,
+        });
+      }
       items.push(
-        {
-          id: 'memories',
-          label: 'Campaigns',
-          icon: <BookOpen className="w-5 h-5" />,
-          count: memoryCounts?.total_memories || 0
-        },
         {
           id: 'media',
           label: 'Media',
@@ -394,20 +494,25 @@ export default function Sidebar({
           count: memoryCounts?.total_memory_images || 0
         }
       );
+      // A salesperson's own External view: the main account's products, read-only (spec "Salespeople").
+      if (showsProductsNav(productsStatus, 'property', inventoryViewPropertyId(viewType, currentProperty, user) !== null)) {
+        items.push(productsNavItem);
+      }
+      if (canManagePropertyWidgets(currentProperty, user)) {
+        items.push({
+          id: 'marketplace',
+          label: 'Connectors',
+          icon: <Plug className="w-5 h-5" />,
+          count: connectorsCount,
+        });
+      }
       return items;
     }
 
     // Personal account navigation (existing logic)
-    // Only show Dashboard if user role is NOT 3
-    if (user?.role !== '3' && user?.role !== 3) {
-      items.push({
-        id: 'dashboard',
-        label: 'Dashboard',
-        icon: <LayoutDashboard className="w-5 h-5" />,
-      });
-    }
-
-    // Always show Memories and Media
+    // Campaigns first, then Leads right under it (Chris, 2026-09-21), then Stats, then Media (Deepak, 24 Nov 2026:
+    // "Stats not Dashboard … under Leads. Campaigns should be shown first"). Leads is shown for every role, partial
+    // admins included (the Leads API is partial-admin aware).
     items.push(
       {
         id: 'memories',
@@ -416,6 +521,26 @@ export default function Sidebar({
         count: memoryCounts?.total_memories || 0
       },
       {
+        id: 'leads',
+        label: 'Leads',
+        icon: <Target className="w-5 h-5" />,
+        count: leadsCount,
+        unreadCount: leadsUnreadCount,
+      },
+    );
+
+    // Stats (was Dashboard; page id still 'dashboard'): every role but 3, and role 3 (a self sign-up) once its plan is
+    // Teams or Business (utils/planGate).
+    if (showsDashboardAndApps) {
+      items.push({
+        id: 'dashboard',
+        label: 'Stats',
+        icon: <LayoutDashboard className="w-5 h-5" />,
+      });
+    }
+
+    items.push(
+      {
         id: 'media',
         label: 'Media',
         icon: <FolderOpen className="w-5 h-5" />,
@@ -423,25 +548,33 @@ export default function Sidebar({
       }
     );
 
-    // Hide Library, Users, Apps for partial admin
-    if (!isPartialAdmin()) {
+    // Products: a new item after Media (spec "Where products appear"), only while the account's pilot switch is on.
+    if (showsProductsNav(productsStatus, 'personal', false)) {
+      items.push(productsNavItem);
+    }
+
+    // Hide Library for partial admin. Hidden for everyone for now (Chris, ClickUp wdy2xh2b0d: "Don't delete it,
+    // just hide it. It isn't useful right now"): set SHOW_LIBRARY_IN_MENU to true to bring it back.
+    if (SHOW_LIBRARY_IN_MENU && !isPartialAdmin()) {
       items.push({
         id: 'library',
         label: 'Library',
         icon: <PanelLeft className="w-5 h-5" />,
         count: memoryCounts?.total_library_people ?? 0,
       });
+    }
 
+    // Hide Users, Apps, Connectors for partial admin
+    if (!isPartialAdmin()) {
       items.push({
         id: 'users',
         label: 'Users',
         icon: <Users className="w-5 h-5" />,
         count: usersCount,
-        unreadCount: usersUnreadCount,
       });
 
-      // Only show Apps section if user role is NOT 3
-      if (user?.role !== '3' && user?.role !== 3) {
+      // Apps: same rule as Stats (was Dashboard)
+      if (showsDashboardAndApps) {
         items.push({
           id: 'apps',
           label: 'Apps',
@@ -467,7 +600,7 @@ export default function Sidebar({
       case 'dashboard':
         return {
           icon: <LayoutDashboard className="w-5 h-5 text-white" />,
-          title: 'Dashboard',
+          title: 'Stats',
           subtitle: 'Overview & Analytics'
         };
       case 'memories':
@@ -475,6 +608,12 @@ export default function Sidebar({
           icon: <BookOpen className="w-5 h-5 text-white" />,
           title: 'Campaigns',
           subtitle: 'Manage Storeels'
+        };
+      case 'products':
+        return {
+          icon: <Package className="w-5 h-5 text-white" />,
+          title: 'Products',
+          subtitle: 'Add and Manage'
         };
       case 'media':
         return {
@@ -487,6 +626,12 @@ export default function Sidebar({
           icon: <PanelLeft className="w-5 h-5 text-white" />,
           title: 'Library',
           subtitle: 'Browse People'
+        };
+      case 'leads':
+        return {
+          icon: <Target className="w-5 h-5 text-white" />,
+          title: 'Leads',
+          subtitle: 'Manage Leads & Conversations'
         };
       case 'users':
         return {
@@ -509,27 +654,33 @@ export default function Sidebar({
       default:
         return {
           icon: <LayoutDashboard className="w-5 h-5 text-white" />,
-          title: 'Dashboard',
+          title: 'Stats',
           subtitle: 'Overview & Analytics'
         };
     }
   };
 
+  // With Alvin on, each step's help is "Ask Alvin" (its answer includes the same tutorial video)
+  // instead of the video on its own; the questions match Alvin's own "Getting started" checklist.
+  const askAlvin = (question: string, step: number, done: boolean) =>
+    done ? undefined : { text: 'Ask Alvin', onClick: () => openAlvin(question), step };
+
   // Get Started tasks based on real user activity
-  const getStartedTasks = [
+  // Step 1 is "Complete your Profile" (Chris, ClickUp wdy2xh2b03; was Upload/Sync Media): done once the
+  // profile has a photo and a bio. There's no tutorial video for it, so with Alvin off it has no second button.
+  const profileDone = profileComplete(user);
+  const allGetStartedTasks = [
     {
-      icon: <Upload className="w-6 h-6" />,
-      title: "Upload/Sync Media",
-      subtitle: "Add your first photos to your library",
-      completed: (memoryCounts?.total_memory_images || 0) > 0,
-      primaryAction: (memoryCounts?.total_memory_images || 0) > 0 ? undefined : {
-        text: "Upload Now",
-        onClick: () => handleNavigation('media')
+      id: 'profile',
+      icon: <UserCircle className="w-6 h-6" />,
+      title: "Complete your Profile",
+      subtitle: "Add your photo and a short bio",
+      completed: profileDone,
+      primaryAction: profileDone ? undefined : {
+        text: "Complete Now",
+        onClick: () => handleNavigation('profile-settings')
       },
-      secondaryAction: (memoryCounts?.total_memory_images || 0) > 0 || watchedSteps.includes(1) ? undefined : {
-        text: "Watch Video",
-        onClick: () => setVideoStep(1)
-      }
+      secondaryAction: alvinOn ? askAlvin('Help me complete my profile.', 1, profileDone) : undefined
     },
     {
       icon: (
@@ -544,12 +695,10 @@ export default function Sidebar({
       primaryAction: (memoryCounts?.total_memories || 0) > 0 ? undefined : {
         text: "Create Now",
         onClick: () => {
-          if (!isLimitExceeded) {
-            handleAddMemory();
-          }
+          handleAddMemory();
         }
       },
-      secondaryAction: (memoryCounts?.total_memories || 0) > 0 || watchedSteps.includes(2) ? undefined : {
+      secondaryAction: alvinOn ? askAlvin('Help me create my first campaign.', 2, (memoryCounts?.total_memories || 0) > 0) : (memoryCounts?.total_memories || 0) > 0 || watchedSteps.includes(2) ? undefined : {
         text: "Watch Video",
         onClick: () => setVideoStep(2)
       }
@@ -563,7 +712,7 @@ export default function Sidebar({
         text: "Invite Now",
         onClick: () => handleNavigation('memories')
       },
-      secondaryAction: (memoryCounts?.active_collaborators || 0) > 0 || watchedSteps.includes(3) ? undefined : {
+      secondaryAction: alvinOn ? askAlvin('Help me invite a team member.', 3, (memoryCounts?.active_collaborators || 0) > 0) : (memoryCounts?.active_collaborators || 0) > 0 || watchedSteps.includes(3) ? undefined : {
         text: "Watch Video",
         onClick: () => setVideoStep(3)
       }
@@ -586,13 +735,16 @@ export default function Sidebar({
         text: "Choose Campaign",
         onClick: () => handleNavigation('memories')
       },
-      secondaryAction: (memoryCounts?.published_memories || 0) > 0 || watchedSteps.includes(4) ? undefined : {
+      secondaryAction: alvinOn ? askAlvin('How do I publish and share a campaign?', 4, (memoryCounts?.published_memories || 0) > 0) : (memoryCounts?.published_memories || 0) > 0 || watchedSteps.includes(4) ? undefined : {
         text: "Watch Video",
         onClick: () => setVideoStep(4)
       }
     }
   ];
 
+  // A salesperson's External view leaves out "Complete your Profile" (the personal photo and bio): there only the
+  // business image changes, from the camera on the property avatar (utils/salespersonLanding showsProfileTask).
+  const getStartedTasks = allGetStartedTasks.filter((task: any) => task.id !== 'profile' || showsProfileTask(viewType, currentProperty, user));
   const completedTasks = getStartedTasks.filter(task => task.completed).length;
   const totalTasks = getStartedTasks.length;
   const remainingTasks = totalTasks - completedTasks;
@@ -603,15 +755,9 @@ export default function Sidebar({
         {/* Minimized Create Button - Only show for property owners */}
         {isPropertyOwner && (
           <button
-            onClick={isLimitExceeded ? undefined : handleAddMemory}
-            disabled={isLimitExceeded}
-            className={
-              isLimitExceeded
-                ? "w-10 h-10 rounded-lg bg-gray-300 text-gray-500 cursor-not-allowed flex items-center justify-center"
-                : "w-10 h-10 rounded-lg bg-[#6C60FF] hover:bg-[#5A4FE5] text-white flex items-center justify-center transition-colors"
-            }
-            style={isLimitExceeded ? { backgroundColor: '#EFEFEF', color: '#9CA3AF' } : undefined}
-            title={isLimitExceeded ? "Campaign limit reached" : "Create a Campaign"}
+            onClick={handleAddMemory}
+            className="w-10 h-10 rounded-lg bg-[#6C60FF] hover:bg-[#5A4FE5] text-white flex items-center justify-center transition-colors"
+            title="Create a Campaign"
           >
             <Plus className="w-5 h-5" />
           </button>
@@ -668,14 +814,14 @@ export default function Sidebar({
         {/* Create Memory Button - Only show for property owners */}
         {isPropertyOwner && (
           <button
-            onClick={(isLimitExceeded || isUploading) ? undefined : handleAddMemory}
-            disabled={isLimitExceeded || isUploading}
+            onClick={isUploading ? undefined : handleAddMemory}
+            disabled={isUploading}
             className={
-              (isLimitExceeded || isUploading)
+              isUploading
                 ? "w-full py-3 px-4 rounded-lg font-medium text-sm bg-gray-300 text-gray-500 cursor-not-allowed flex items-center justify-center gap-2"
                 : "w-full py-3 px-4 rounded-lg font-medium text-sm bg-[#6C60FF] hover:bg-[#5B52FF] text-white shadow-lg hover:shadow-xl transition-all duration-200 flex items-center justify-center gap-2"
             }
-            style={(isLimitExceeded || isUploading) ? { backgroundColor: '#EFEFEF', color: '#9CA3AF' } : undefined}
+            style={isUploading ? { backgroundColor: '#EFEFEF', color: '#9CA3AF' } : undefined}
           >
             <Plus className="w-4 h-4" />
             {isUploading ? 'Uploading...' : 'Create a Campaign'}
@@ -796,7 +942,11 @@ export default function Sidebar({
               )}
               <div className="flex-1 min-w-0">
                 <h3 className="font-semibold text-sm text-gray-900 mb-1">
-                  Syncing {syncProgress.serviceName} ({syncProgress.progress}%)
+                  {syncProgress.serviceType === 'catalogue'
+                    ? syncProgress.indeterminate
+                      ? `Importing ${syncProgress.serviceName}…`
+                      : `Importing ${syncProgress.serviceName} (${syncProgress.progress}%)`
+                    : `Syncing ${syncProgress.serviceName} (${syncProgress.progress}%)`}
                 </h3>
                 <p className="text-xs text-gray-600">
                   {syncProgress.message || 'Importing your media...'}
@@ -807,14 +957,20 @@ export default function Sidebar({
             {/* Progress Bar */}
             <div className="space-y-2">
               <div className="w-full bg-[#6C60FF]/20 rounded-full h-2 overflow-hidden">
-                <div
-                  className="bg-[#6C60FF] h-2 rounded-full transition-all duration-500 ease-out"
-                  style={{ width: `${syncProgress.progress}%` }}
-                />
+                {syncProgress.indeterminate ? (
+                  <div className="bg-[#6C60FF] h-2 w-1/3 rounded-full animate-pulse" />
+                ) : (
+                  <div
+                    className="bg-[#6C60FF] h-2 rounded-full transition-all duration-500 ease-out"
+                    style={{ width: `${syncProgress.progress}%` }}
+                  />
+                )}
               </div>
-              <div className="flex items-center justify-end">
-                <span className="text-xs font-semibold text-[#6C60FF]">{syncProgress.progress}%</span>
-              </div>
+              {!syncProgress.indeterminate && (
+                <div className="flex items-center justify-end">
+                  <span className="text-xs font-semibold text-[#6C60FF]">{syncProgress.progress}%</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -836,9 +992,14 @@ export default function Sidebar({
               </div>
             </div>
 
-            {/* View Media Button */}
+            {/* View Media Button (a Website Catalogue import: View products, which opens Campaigns, where its Products box is browsed) */}
             <button
               onClick={() => {
+                if (syncProgress.serviceType === 'catalogue') {
+                  clearSync();
+                  onNavigate?.('memories');
+                  return;
+                }
                 console.log('📱 View Media clicked for service:', syncProgress.serviceId);
 
                 // Store the service ID to activate that tab - IMPORTANT: Set this first!
@@ -861,12 +1022,13 @@ export default function Sidebar({
                   console.log('✅ Before reload - sessionStorage has:', saved);
 
                   // Reload to refresh media data and show new photos
+                  sessionStorage.setItem('stasht_open_media_tab', '1'); // ...on the Media tab, not Camera Roll (utils/cameraRoll.ts OPEN_MEDIA_TAB_KEY)
                   window.location.reload();
                 }, 500);
               }}
               className="w-full py-2.5 px-4 rounded-lg font-medium text-sm bg-[#6C60FF] hover:bg-[#5A4FE5] text-white shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-2"
             >
-              View Media
+              {syncProgress.serviceType === 'catalogue' ? 'View products' : 'View Media'}
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
@@ -985,13 +1147,6 @@ export default function Sidebar({
           setShowCreateMemory(false);
           handleNavigation('media');
         }}
-      />
-
-      <MemoryLimitDialog
-        isOpen={showMemoryLimitAlert}
-        onClose={() => setShowMemoryLimitAlert(false)}
-        memoryCount={limitData?.current_memories}
-        memoryLimit={limitData?.memory_limit}
       />
 
       {videoStep !== null && (

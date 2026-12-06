@@ -5,6 +5,8 @@ import { Input } from './ui/input';
 import GooglePlacesInput from './ui/google-places-input';
 import { toast } from 'sonner';
 import { dashboardAPI } from '../utils/authUtils';
+import { PROPERTY_IMAGE_ACCEPT, PROPERTY_IMAGE_TYPE_ERROR, propertyImageFileError } from '../utils/propertyImage';
+import { toUploadableImage } from '../utils/uploadFiles';
 
 interface CreatePropertyModalProps {
   isOpen: boolean;
@@ -22,6 +24,8 @@ export interface PropertyFormData {
   location: string;
   labels: string[];
   image?: File | null;
+  // Edit only: the property's saved image was removed (X) and no new one chosen → the API clears it.
+  removeImage?: boolean;
 }
 
 const EMPTY_FORM: PropertyFormData = {
@@ -53,9 +57,14 @@ export default function CreatePropertyModal({
   const [labelInput, setLabelInput] = useState('');
   const [image, setImage] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // What the image box showed before the file just chosen: put back if that file can't be shown as an image (a text
+  // file named .png previews as a broken image, and the server refuses it), instead of a broken preview (Chris,
+  // 1 Nov 2026). Cleared once the new preview loads.
+  const previousImageRef = useRef<{ image: File | null; preview: string | null; removeImage: boolean } | null>(null);
 
   // Cart state (only used in cart flow)
   const [cart, setCart] = useState<PropertyFormData[]>([]);
@@ -70,8 +79,6 @@ export default function CreatePropertyModal({
   // Validation errors
   const [errors, setErrors] = useState({ propertyName: '', id: '', username: '', location: '' });
 
-  const suggestedLabels = ['Bike', 'Trail'];
-
   // Load form data from cart when editingIndex changes
   useEffect(() => {
     if (!useCartFlow) return;
@@ -84,6 +91,7 @@ export default function CreatePropertyModal({
       setLabels(item.labels);
       setImage(item.image || null);
       setImagePreview(item.image instanceof File ? URL.createObjectURL(item.image) : null);
+      previousImageRef.current = null;
     } else {
       loadEmptyForm();
     }
@@ -108,6 +116,8 @@ export default function CreatePropertyModal({
     setLabelInput('');
     setImage(null);
     setImagePreview(null);
+    setRemoveImage(false);
+    previousImageRef.current = null;
     setSearchSuggestions([]);
     setShowSuggestions(false);
   };
@@ -118,9 +128,13 @@ export default function CreatePropertyModal({
       setPropertyName(propertyToEdit.name || '');
       setId(propertyToEdit.code || '');
       setUsername(propertyToEdit.username || '');
-      setLocation(propertyToEdit.location || '');
+      // Users → Properties rows show 'No location' for an empty one; the saved value is on the API row.
+      setLocation(propertyToEdit.apiRow ? (propertyToEdit.apiRow.location || '') : (propertyToEdit.location || ''));
       setLabels((propertyToEdit.labels || []).map((l: any) => typeof l === 'object' ? l.name : l));
-      if (propertyToEdit.image) setImagePreview(propertyToEdit.image);
+      setImage(null);
+      setRemoveImage(false);
+      setImagePreview(propertyToEdit.image || null);
+      previousImageRef.current = null;
     } else if (!useCartFlow) {
       loadEmptyForm();
     }
@@ -199,19 +213,39 @@ export default function CreatePropertyModal({
     }
   };
 
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files?.[0];
+    e.target.value = ''; // the same file can be picked again after removing it
+    const file = await toUploadableImage(picked, (m) => toast.error(m)); // HEIC → JPEG (Chris 19 Nov 2026)
     if (!file) return;
-    if (!file.type.startsWith('image/')) { alert('Please select an image file'); return; }
+    const problem = propertyImageFileError(file);
+    if (problem) { toast.error(problem); return; }
+    previousImageRef.current = { image, preview: imagePreview, removeImage };
     setImage(file);
+    setRemoveImage(false);
     const reader = new FileReader();
     reader.onloadend = () => setImagePreview(reader.result as string);
     reader.readAsDataURL(file);
   };
 
+  // The chosen file's preview didn't load: it isn't an image the browser (or the server) can read. Show what was there
+  // before (the saved image, an earlier choice, or the empty box) and say why. A saved image that fails to load is left
+  // as it is.
+  const handlePreviewError = () => {
+    const previous = previousImageRef.current;
+    if (!previous) return;
+    previousImageRef.current = null;
+    setImage(previous.image);
+    setImagePreview(previous.preview);
+    setRemoveImage(previous.removeImage);
+    toast.error(PROPERTY_IMAGE_TYPE_ERROR);
+  };
+
   const handleRemoveImage = () => {
+    previousImageRef.current = null;
     setImage(null);
     setImagePreview(null);
+    if (propertyToEdit?.image) setRemoveImage(true);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -226,6 +260,7 @@ export default function CreatePropertyModal({
 
   const getCurrentFormData = (): PropertyFormData => ({
     propertyName, id, username, location, labels, image,
+    removeImage: !!propertyToEdit && removeImage && !image,
   });
 
   // Cart flow: save to cart
@@ -283,18 +318,26 @@ export default function CreatePropertyModal({
       loadEmptyForm();
       setErrors({ propertyName: '', id: '', username: '', location: '' });
     } catch (error: any) {
-      if (error?.fieldErrors) {
-        const fieldMap: Record<string, keyof typeof errors> = {
-          username: 'username', name: 'propertyName', unique_id: 'id', location: 'location',
-        };
-        const newErrors = { propertyName: '', id: '', username: '', location: '' };
+      // The form keeps what was typed and the chosen image. Field errors show under their fields; anything else (the
+      // image's type or size, a permission refusal, a server or network failure) in a toast with the server's words.
+      const fieldMap: Record<string, keyof typeof errors> = {
+        username: 'username', name: 'propertyName', unique_id: 'id', location: 'location',
+      };
+      const newErrors = { propertyName: '', id: '', username: '', location: '' };
+      let shownOnField = false;
+      let otherFieldMessage = '';
+      if (error?.fieldErrors && typeof error.fieldErrors === 'object') {
         Object.entries(error.fieldErrors).forEach(([field, messages]) => {
+          const message = String((Array.isArray(messages) ? messages[0] : messages) || '');
           const mapped = fieldMap[field];
-          if (mapped) newErrors[mapped] = (messages as string[])[0] || '';
+          if (mapped && message) { newErrors[mapped] = message; shownOnField = true; }
+          else if (message && !otherFieldMessage) otherFieldMessage = message;
         });
-        setErrors(newErrors);
-      } else {
-        toast.error(error?.message || 'Failed to create property. Please try again.');
+      }
+      setErrors(newErrors);
+      if (otherFieldMessage || !shownOnField) {
+        toast.error(otherFieldMessage || error?.message
+          || (propertyToEdit ? 'The property could not be updated. Please try again.' : 'Failed to create property. Please try again.'));
       }
     } finally {
       setIsSubmitting(false);
@@ -318,7 +361,8 @@ export default function CreatePropertyModal({
     : cart.length > 0 ? 'New Property' : 'New Property';
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    // z-[60]: above the phone bottom nav (z-50), which otherwise covers the Cancel / Update buttons.
+    <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4">
       <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col">
 
         {/* Header */}
@@ -368,7 +412,7 @@ export default function CreatePropertyModal({
                   }`}
                 >
                   <span className="truncate max-w-[80px]">{item.propertyName || `Property ${index + 1}`}</span>
-                  <span className={`text-[10px] font-semibold ${editingIndex === index ? 'text-purple-200' : 'text-green-600'}`}>$2</span>
+                  <span className={`text-[12px] font-semibold ${editingIndex === index ? 'text-purple-200' : 'text-green-600'}`}>$2</span>
                 </button>
               ))}
               <button
@@ -424,6 +468,9 @@ export default function CreatePropertyModal({
           {/* Property Image */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Property Image</label>
+            {/* One file input for both states: the empty box uploads, and clicking a shown image replaces it straight away
+                (no need to remove it with the X first, Chris 1 Nov 2026). */}
+            <input ref={fileInputRef} type="file" accept={PROPERTY_IMAGE_ACCEPT} onChange={handleImageChange} className="hidden" data-testid="property-image-input" />
             {!imagePreview ? (
               <div
                 onClick={() => fileInputRef.current?.click()}
@@ -433,14 +480,29 @@ export default function CreatePropertyModal({
                   <Upload className="h-5 w-5 text-purple-600" />
                 </div>
                 <p className="text-xs font-medium text-gray-700 mb-1 text-center">Click to upload property image</p>
-                <p className="text-[10px] text-gray-500 text-center">PNG, JPG up to 10MB</p>
-                <input ref={fileInputRef} type="file" accept="image/*" onChange={handleImageChange} className="hidden" />
+                <p className="text-[12px] text-gray-500 text-center">PNG, JPG up to 10MB</p>
               </div>
             ) : (
               <div className="relative border-2 border-gray-300 rounded-lg overflow-hidden aspect-square max-w-[200px] w-full">
-                <img src={imagePreview} alt="Property preview" className="w-full h-full object-cover" />
                 <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Replace property image"
+                  title="Click to replace the image"
+                  className="block w-full h-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#6C60FF]/40"
+                >
+                  <img
+                    src={imagePreview}
+                    alt="Property preview"
+                    className="w-full h-full object-cover"
+                    onLoad={() => { previousImageRef.current = null; }}
+                    onError={handlePreviewError}
+                  />
+                </button>
+                <button
+                  type="button"
                   onClick={handleRemoveImage}
+                  aria-label="Remove property image"
                   className="absolute top-2 right-2 h-8 w-8 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center transition-colors shadow-lg"
                 >
                   <X className="h-4 w-4" />
@@ -576,21 +638,6 @@ export default function CreatePropertyModal({
                 ))}
               </div>
             )}
-            <div className="mt-3">
-              <p className="text-xs text-gray-500 mb-2">Suggested labels:</p>
-              <div className="flex flex-wrap gap-2">
-                {suggestedLabels.map((label, index) => (
-                  <button
-                    key={index}
-                    onClick={() => handleAddLabel(label)}
-                    disabled={labels.includes(label)}
-                    className="inline-flex items-center gap-1 px-3 py-1 bg-white border border-gray-200 text-gray-700 text-sm rounded-md hover:bg-gray-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    + {label}
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
 

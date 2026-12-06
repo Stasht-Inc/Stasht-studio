@@ -9,8 +9,10 @@ import { Badge } from './ui/badge';
 import { Folder, FolderOpen, Plus, Check, X, Image as ImageIcon, Tag, Search, Users } from 'lucide-react';
 import { ImageWithFallback } from './figma/ImageWithFallback';
 import { getCategoryColor } from '../constants/mediaConstants';
+import { categoryTextColor } from '../utils/categoryColorManager';
 import { dashboardAPI, userDisplayUtils } from '../utils/authUtils';
 import { useAuth } from '../contexts/AuthContext';
+import { categoryDisplayName } from '../utils/products';
 
 type ActiveTab = 'existing' | 'new' | 'library';
 
@@ -542,7 +544,7 @@ export default function MemorySelectionDialog({
                         <SelectItem key={category.name} value={category.name}>
                           <div className="flex items-center gap-2">
                             <div className="w-3 h-3 rounded-full" style={{ backgroundColor: category.color }} />
-                            {category.name}
+                            {categoryDisplayName(category.name)}
                             {category.count > 0 && (
                               <span className="text-xs text-gray-500 ml-1">({category.count})</span>
                             )}
@@ -650,8 +652,8 @@ export default function MemorySelectionDialog({
                             <h3 className="font-medium text-gray-900 truncate">{memory.title}</h3>
                             <div className="flex items-center flex-wrap gap-2 mt-1">
                               <Badge
-                                className="text-xs text-white"
-                                style={{ backgroundColor: getCategoryColor(memory.category) }}
+                                className="text-xs"
+                                style={{ backgroundColor: getCategoryColor(memory.category), color: categoryTextColor(getCategoryColor(memory.category)) }}
                               >
                                 {typeof memory.category === 'string' ? memory.category : 'Uncategorized'}
                               </Badge>
@@ -721,7 +723,7 @@ export default function MemorySelectionDialog({
                               className="w-3 h-3 rounded-full"
                               style={{ backgroundColor: category.color }}
                             />
-                            {category.name}
+                            {categoryDisplayName(category.name)}
                           </div>
                         </SelectItem>
                       ))
@@ -741,8 +743,8 @@ export default function MemorySelectionDialog({
                     <span>
                       New campaign "{newMemoryTitle || 'Untitled'}" will be created in{' '}
                       <Badge 
-                        className="text-xs text-white ml-1"
-                        style={{ backgroundColor: getCategoryColor(newMemoryCategory) }}
+                        className="text-xs ml-1"
+                        style={{ backgroundColor: getCategoryColor(newMemoryCategory), color: categoryTextColor(getCategoryColor(newMemoryCategory)) }}
                       >
                         {typeof newMemoryCategory === 'string' ? newMemoryCategory : 'Uncategorized'}
                       </Badge>

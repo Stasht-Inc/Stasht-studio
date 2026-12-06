@@ -10,10 +10,11 @@ import { notificationStore } from '../utils/notificationStore';
 import { useAuth } from '../contexts/AuthContext';
 import { toast } from 'sonner';
 import { mapLimit } from '../utils/requestLimit';
+import { isPendingMoment, momentActionError, momentActionOk } from '../utils/momentApproval';
 
 export interface NotificationItem {
   id: string | number;
-  type: 'invitation' | 'share' | 'comment' | 'mention' | 'like' | 'join' | 'moment' | 'full_access_request' | 'claim_request' | 'lead_message';
+  type: 'invitation' | 'share' | 'comment' | 'mention' | 'like' | 'join' | 'moment' | 'full_access_request' | 'claim_request' | 'lead_message' | 'lead_unassigned' | 'lead_assigned' | 'lead_reply';
   description: string; // Main notification text
   lead_id?: number; // For lead_message notifications — the conversation to open
   sender: {
@@ -43,12 +44,17 @@ interface NotificationDropdownProps {
   onNotificationCountChange?: (count: number) => void;
   onMemorySelect?: (memoryId: string, options?: any) => void;
   onOpenConversation?: (leadId: number) => void;
+  // lead_unassigned / lead_assigned (spec 2026-09-23) → open that lead in Leads.
+  onOpenLead?: (leadId: number, hint?: string | null) => void;
   onMarkAllAsReadRef?: (fn: () => Promise<void>) => void;
 }
 
-export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificationCountChange, onMemorySelect, onOpenConversation, onMarkAllAsReadRef }: NotificationDropdownProps) {
+export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificationCountChange, onMemorySelect, onOpenConversation, onOpenLead, onMarkAllAsReadRef }: NotificationDropdownProps) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  /** Approve / Reject on a pending moment (Chris 13 Nov): the item in flight, and an error per item (under its buttons). */
+  const [momentBusy, setMomentBusy] = useState<Record<string, 'approve' | 'reject'>>({});
+  const [momentError, setMomentError] = useState<Record<string, string>>({});
   const dropdownRef = useRef<HTMLDivElement>(null);
   const { logout } = useAuth();
 
@@ -164,8 +170,8 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
 
             // Lead-message notifications keep their type (the body may contain
             // words like "comment"/"like" that would otherwise mis-detect them).
-            if (notification.type === 'lead_message') {
-              return { ...notification, type: 'lead_message', originalType: notification.type };
+            if (notification.type === 'lead_message' || notification.type === 'lead_unassigned' || notification.type === 'lead_assigned' || notification.type === 'lead_reply') {
+              return { ...notification, originalType: notification.type };
             }
 
             // First, check if type is explicitly "moment"
@@ -301,6 +307,45 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
     } finally {
       setIsLoading(false);
     }
+  };
+
+  /**
+   * Approve / Reject a pending moment right here (Chris 13 Nov) — the Moderation tab's own endpoints. The item stays,
+   * marked Approved / Rejected; a failure keeps the buttons and says why under them.
+   */
+  const handleMomentDecision = async (notification: NotificationItem, action: 'approve' | 'reject') => {
+    const key = String(notification.id);
+    if (momentBusy[key]) return;
+    setMomentBusy((b) => ({ ...b, [key]: action }));
+    setMomentError((e) => { const next = { ...e }; delete next[key]; return next; });
+    let ok = false;
+    let body: any = null;
+    try {
+      const base = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? '/api/react' : `${window.location.origin}/api/react`);
+      const res = await fetch(`${base}/memory-images/${action === 'approve' ? 'approve' : 'deny'}-image`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${localStorage.getItem('stasht_token')}` },
+        body: JSON.stringify({ image_id: (notification as any).image_id }),
+      });
+      body = await res.json().catch(() => null);
+      ok = momentActionOk(res.ok, body);
+    } catch {
+      ok = false;
+    }
+    setMomentBusy((b) => { const next = { ...b }; delete next[key]; return next; });
+    if (!ok) {
+      setMomentError((e) => ({ ...e, [key]: momentActionError(body, action) }));
+      return;
+    }
+    setNotifications((prev) => {
+      const updated = prev.map((n) => (String(n.id) === key
+        ? { ...n, pending_approval: false, moderation_result: action === 'approve' ? 'approved' : 'rejected', actioned: true, is_read: true, read: true } as any
+        : n));
+      const unread = updated.filter((n: any) => n.is_read === false || n.is_read === 0 || n.is_read === undefined || n.is_read === null).length;
+      onNotificationCountChange?.(unread);
+      return updated;
+    });
+    if (action === 'approve') triggerMemoriesRefresh();
   };
 
   const handleNotificationAction = async (notificationId: string, action: 'accept' | 'deny', notification?: NotificationItem) => {
@@ -557,6 +602,20 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
     console.log('🔔 Notification clicked:', notificationId, 'Will be marked as read on close');
 
     // Lead-message notification → open the My Conversations thread for this lead.
+    // New-lead / assigned-to-you notification → open that lead in Leads.
+    if (notification?.type === 'lead_unassigned' || notification?.type === 'lead_assigned' || notification?.type === 'lead_reply') {
+      const leadId = (notification as any).lead_id;
+      // A "New lead" alert someone else took reads "New lead: Brian — accepted by Sam."
+      const taken = notification.type === 'lead_unassigned' && notification.description?.includes(' — ')
+        ? notification.description.split(' — ').pop()?.replace(/\.$/, '') ?? null
+        : null;
+      if (leadId != null && onOpenLead) {
+        onOpenLead(Number(leadId), taken);
+      }
+      onClose();
+      return;
+    }
+
     if (notification?.type === 'lead_message') {
       const leadId = (notification as any).lead_id;
       if (leadId != null && onOpenConversation) {
@@ -625,7 +684,8 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
       const isInvitationNotification = notification.type === 'invitation' ||
                                        notification.type === 'invite' ||
                                        desc.includes('invited you to collaborate') ||
-                                       desc.includes('invited you to');
+                                       desc.includes('invited you to') ||
+                                       desc.includes('wants to share this with you');
 
       if (isInvitationNotification) {
         console.log('🔔 Invitation notification - only marking as read, not navigating');
@@ -889,6 +949,9 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
           color: '#10B981' // Green for claim requests
         };
       case 'lead_message':
+      case 'lead_unassigned':
+      case 'lead_assigned':
+      case 'lead_reply':
         return {
           icon: (
             <svg className="w-2.5 h-2.5 text-white" fill="currentColor" viewBox="0 0 20 20">
@@ -932,7 +995,10 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
     // 3. Not already actioned AND
     // 4. Not already handled by API
     const isClaimRequestType = notification.type === 'claim_request' || description.includes('claim') || description.includes('ownership');
-    const needsActionButtons = (isInvitationType || isMomentType || isClaimRequestType) &&
+    // A moment waiting for this owner's approval gets Approve / Reject (Chris 13 Nov) instead of the old buttons.
+    const pendingMoment = isPendingMoment(notification as any) && !(notification as any).moderation_result;
+    const momentResult = (notification as any).moderation_result as 'approved' | 'rejected' | undefined;
+    const needsActionButtons = !pendingMoment && !momentResult && (isInvitationType || isMomentType || isClaimRequestType) &&
                                !isCommentType &&
                                !isMentionType &&
                                !isLikeType &&
@@ -961,7 +1027,12 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
 
     // Determine display type for badge
     let badgeType = notification.type;
-    if (isCommentType) {
+    // Lead notifications quote customers ("I like these", "any comments?"), so
+    // never re-type them from their wording.
+    const isLeadType = ['lead_message', 'lead_unassigned', 'lead_assigned', 'lead_reply'].includes(String(notification.type));
+    if (isLeadType) {
+      // keep badgeType = notification.type
+    } else if (isCommentType) {
       badgeType = 'comment';
     } else if (isMentionType) {
       badgeType = 'mention';
@@ -1006,7 +1077,7 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
                 badgeType === 'comment' || badgeType === 'mention' ||
                 badgeType === 'join' || badgeType === 'like' ||
                 badgeType === 'moment' || badgeType === 'full_access_request' ||
-                badgeType === 'lead_message' ||
+                badgeType === 'lead_message' || badgeType === 'lead_unassigned' || badgeType === 'lead_assigned' || badgeType === 'lead_reply' ||
                 (notification as any).isInvitation) {
               return (
                 <div className="absolute -bottom-1 -right-1 w-5 h-5 bg-white rounded-full border border-gray-200 flex items-center justify-center shadow-sm">
@@ -1109,6 +1180,42 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
             )}
           </div>
           
+          {/* Pending moment: Approve / Reject right here (Chris 13 Nov) */}
+          {pendingMoment ? (
+            <div className="mt-3" data-moment-approval={String(notification.id)}>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  disabled={Boolean(momentBusy[String(notification.id)])}
+                  onClick={(e) => { e.stopPropagation(); void handleMomentDecision(notification, 'approve'); }}
+                  className="bg-[#6C60FF] hover:bg-[#5A52E6] text-white text-xs px-3 py-1 h-7"
+                >
+                  <Check className="w-3 h-3 mr-1" />
+                  {momentBusy[String(notification.id)] === 'approve' ? 'Approving…' : 'Approve'}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={Boolean(momentBusy[String(notification.id)])}
+                  onClick={(e) => { e.stopPropagation(); void handleMomentDecision(notification, 'reject'); }}
+                  className="text-gray-600 border-gray-300 hover:bg-gray-50 text-xs px-3 py-1 h-7"
+                >
+                  <X className="w-3 h-3 mr-1" />
+                  {momentBusy[String(notification.id)] === 'reject' ? 'Rejecting…' : 'Reject'}
+                </Button>
+              </div>
+              {momentError[String(notification.id)] ? (
+                <p role="alert" className="mt-1.5 text-xs text-red-600">{momentError[String(notification.id)]}</p>
+              ) : null}
+            </div>
+          ) : null}
+          {momentResult ? (
+            <p className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-gray-600" data-moment-result={momentResult}>
+              {momentResult === 'approved' ? <Check className="w-3 h-3" aria-hidden="true" /> : <X className="w-3 h-3" aria-hidden="true" />}
+              {momentResult === 'approved' ? 'Approved' : 'Rejected'}
+            </p>
+          ) : null}
+
           {/* Action buttons for invitations and share notifications */}
           {needsActionButtons && (
             <div className="flex gap-2 mt-3">
@@ -1151,7 +1258,9 @@ export function NotificationDropdown({ isOpen, onClose, anchorRef, onNotificatio
   return (
     <div 
       ref={dropdownRef}
-      className="absolute right-0 top-[52px] w-80 bg-white border border-gray-200 rounded-lg shadow-lg z-50 max-h-96 overflow-hidden"
+      // Phones: span the screen under the top bar instead of hanging 320px off the bell, which ran past
+      // the left edge once the phone top bar was tightened to fit (S4).
+      className="absolute right-0 top-[52px] w-80 max-md:fixed max-md:inset-x-3 max-md:top-[76px] max-md:w-auto bg-white border border-gray-200 rounded-lg shadow-lg z-50 max-h-96 overflow-hidden"
       // style={{
       //   transform: 'translateX(-100px)', // Adjust positioning relative to notification icon
       // }}

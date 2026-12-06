@@ -18,9 +18,10 @@ import { compressImage, processVideo, formatFileSize, generateFileId, isSupporte
 import { getCategoryColor } from "../constants/mediaConstants";
 import { dashboardAPI, userDisplayUtils } from "../utils/authUtils";
 import { recheckMemoryLimit } from "../hooks/useMemoryLimit";
-import { updateCategoryColor } from "../utils/categoryColorManager";
+import { categoryInkColor, updateCategoryColor } from "../utils/categoryColorManager";
 import AddMediaToMemoryModal from "./AddMediaToMemoryModal";
 import { mapLimit, uploadLimit } from "../utils/requestLimit";
+import { campaignsWillAppear, categoryDisplayName, isEmptyCatalogueCategory, noCampaignsTitle } from "../utils/products";
 
 interface MediaImage {
   id: string;
@@ -574,7 +575,7 @@ function MemoryTreeItem({
                 <div className="mt-1 space-y-0.5">
                   <div className="flex items-center">
                     <div className="bg-gray-100 border border-gray-200 rounded px-1.5 py-0.5">
-                      <div className="text-gray-600 text-[10px] font-medium">
+                      <div className="text-gray-600 text-[12px] font-medium">
                         {memory.images?.length || 0} image{(memory.images?.length || 0) !== 1 ? 's' : ''}
                       </div>
                     </div>
@@ -584,7 +585,7 @@ function MemoryTreeItem({
                 /* Standard layout for other categories */
                 <div className="flex items-center gap-2 mt-1">
                   <div className="bg-gray-100 border border-gray-200 rounded px-1.5 py-0.5">
-                    <div className="text-gray-600 text-[10px] font-medium">
+                    <div className="text-gray-600 text-[12px] font-medium">
                       {memory.images?.length || 0} item{(memory.images?.length || 0) !== 1 ? 's' : ''}
                     </div>
                   </div>
@@ -1197,14 +1198,14 @@ function CategoryCard({
                 }}
               />
             ) : (
-              <span className={`text-sm ${isActive ? 'font-bold' : 'font-medium'} text-foreground`}>{name}</span>
+              <span className={`text-sm ${isActive ? 'font-bold' : 'font-medium'} text-foreground`}>{categoryDisplayName(name)}</span>
             )}
             {/* Edit button for user-created categories only - visible on hover only */}
-            {onEdit && !isEditing && name !== 'Published' && name !== 'Shared With' && name !== 'Unassigned' && (
+            {onEdit && !isEditing && name !== 'Published' && name !== 'Shared With' && name !== 'Invites' && name !== 'Unassigned' && (
               <button
                 onClick={handleEditClick}
                 className="ml-1 p-1 rounded hover:bg-gray-200 transition-all opacity-0 group-hover:opacity-100"
-                title={`Edit ${name}`}
+                title={`Edit ${categoryDisplayName(name)}`}
               >
                 <Pencil className="w-3 h-3 text-gray-500 hover:text-gray-700" />
               </button>
@@ -2262,9 +2263,10 @@ export default function MediaNav({
     : [...processedMediaCategories, ...processedMemoryCategories];
 
   // Filter sidebar list by selected category — dropdown always keeps all options
-  const finalCategories = selectedCategory
+  // Chris 18 Nov 2026: an empty leftover "Website Catalogue" category is no separate section (utils/products).
+  const finalCategories = (selectedCategory
     ? allFinalCategories.filter(cat => cat.name === selectedCategory)
-    : allFinalCategories;
+    : allFinalCategories).filter((cat: any) => !isEmptyCatalogueCategory(cat.name, Math.max(Number(cat.count) || 0, cat.memories?.length || 0)));
 
   // Debug final categories
   console.log('🎯 Category Processing Debug:');
@@ -2776,7 +2778,7 @@ export default function MediaNav({
                     }
                   }}
                   onClick={() => handleCategoryToggle(category.name)}
-                  title={`${category.name} (${category.count} items)`}
+                  title={`${categoryDisplayName(category.name)} (${category.count} items)`}
                 >
                   <div 
                     className="w-8 h-8 rounded-md flex items-center justify-center transition-all duration-200 relative"
@@ -2806,7 +2808,7 @@ export default function MediaNav({
                       alert(`Edit functionality for "${category.name}" - Coming soon!`);
                     }}
                     className="absolute top-1 right-1 p-0.5 rounded hover:bg-gray-200/70 transition-all opacity-0 group-hover:opacity-100"
-                    title={`Edit ${category.name}`}
+                    title={`Edit ${categoryDisplayName(category.name)}`}
                   >
                     <Pencil className="w-3 h-3 text-gray-500 hover:text-gray-700" />
                   </button>
@@ -2840,7 +2842,7 @@ export default function MediaNav({
                           className="w-full px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                           style={{
                             borderColor: getCategoryColor(category.name, categoriesWithColors),
-                            color: getCategoryColor(category.name, categoriesWithColors)
+                            color: categoryInkColor(getCategoryColor(category.name, categoriesWithColors))
                           }}
                         >
                           <Plus className="w-4 h-4" />
@@ -2869,10 +2871,10 @@ export default function MediaNav({
                         </div>
                         <div>
                           <h3 className="text-xs font-medium text-gray-700">
-                            No {category.name.toLowerCase()} campaigns
+                            {noCampaignsTitle(category.name)}
                           </h3>
-                          <p className="text-[10px] text-gray-500 mt-1">
-                            Your {category.name.toLowerCase()} campaigns will appear here.
+                          <p className="text-[12px] text-gray-500 mt-1">
+                            {campaignsWillAppear(category.name, 'your')}
                           </p>
                         </div>
                       </div>
@@ -2887,7 +2889,7 @@ export default function MediaNav({
                         className="w-full mt-2 px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                         style={{
                           borderColor: getCategoryColor(category.name, categoriesWithColors),
-                          color: getCategoryColor(category.name, categoriesWithColors)
+                          color: categoryInkColor(getCategoryColor(category.name, categoriesWithColors))
                         }}
                       >
                         <Plus className="w-4 h-4" />
@@ -2927,7 +2929,7 @@ export default function MediaNav({
                           className="w-full px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                           style={{
                             borderColor: getCategoryColor('Unassigned', categoriesWithColors),
-                            color: getCategoryColor('Unassigned', categoriesWithColors)
+                            color: categoryInkColor(getCategoryColor('Unassigned', categoriesWithColors))
                           }}
                         >
                           <Plus className="w-4 h-4" />
@@ -2972,7 +2974,7 @@ export default function MediaNav({
                           className="w-full mt-2 px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                           style={{
                             borderColor: getCategoryColor('Unassigned', categoriesWithColors),
-                            color: getCategoryColor('Unassigned', categoriesWithColors)
+                            color: categoryInkColor(getCategoryColor('Unassigned', categoriesWithColors))
                           }}
                         >
                           <Plus className="w-4 h-4" />
@@ -3007,7 +3009,7 @@ export default function MediaNav({
                     }
                   }}
                   onClick={() => handleCategoryToggle(category.name)}
-                  title={`${category.name} (${category.count} items)`}
+                  title={`${categoryDisplayName(category.name)} (${category.count} items)`}
                 >
                   <div 
                     className="w-8 h-8 rounded-md flex items-center justify-center transition-all duration-200 relative"
@@ -3047,7 +3049,7 @@ export default function MediaNav({
                       alert(`Edit functionality for "${category.name}" - Coming soon!`);
                     }}
                     className="absolute top-1 right-1 p-0.5 rounded hover:bg-gray-200/70 transition-all opacity-0 group-hover:opacity-100"
-                    title={`Edit ${category.name}`}
+                    title={`Edit ${categoryDisplayName(category.name)}`}
                   >
                     <Pencil className="w-3 h-3 text-gray-500 hover:text-gray-700" />
                   </button>
@@ -3112,7 +3114,7 @@ export default function MediaNav({
               title="Upload media files"
             >
               <Upload className="w-4 h-4 mb-1" />
-              <span className="text-[10px]">Select Files</span>
+              <span className="text-[12px]">Select Files</span>
             </Button>
             <input
               type="file"
@@ -3331,7 +3333,7 @@ export default function MediaNav({
                     .filter(category => category.name !== 'Uncategorized')
                     .map((category) => (
                     <SelectItem key={category.name} value={category.name} className="cursor-pointer hover:bg-gray-100 focus:bg-gray-100 focus:text-gray-900 focus:outline-none">
-                      {category.name}
+                      {categoryDisplayName(category.name)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -3411,7 +3413,7 @@ export default function MediaNav({
                                   className="w-full px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                                   style={{
                                     borderColor: getCategoryColor('Unassigned', categoriesWithColors),
-                                    color: getCategoryColor('Unassigned', categoriesWithColors)
+                                    color: categoryInkColor(getCategoryColor('Unassigned', categoriesWithColors))
                                   }}
                                 >
                                   <Plus className="w-4 h-4" />
@@ -3453,7 +3455,7 @@ export default function MediaNav({
                                   className="w-full mt-2 px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                                   style={{
                                     borderColor: getCategoryColor('Unassigned', categoriesWithColors),
-                                    color: getCategoryColor('Unassigned', categoriesWithColors)
+                                    color: categoryInkColor(getCategoryColor('Unassigned', categoriesWithColors))
                                   }}
                                 >
                                   <Plus className="w-4 h-4" />
@@ -3491,7 +3493,7 @@ export default function MediaNav({
                                   className="w-full px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                                   style={{
                                     borderColor: getCategoryColor(category.name, categoriesWithColors),
-                                    color: getCategoryColor(category.name, categoriesWithColors)
+                                    color: categoryInkColor(getCategoryColor(category.name, categoriesWithColors))
                                   }}
                                 >
                                   <Plus className="w-4 h-4" />
@@ -3518,10 +3520,10 @@ export default function MediaNav({
                                 </div>
                                 <div>
                                   <h3 className="text-sm font-medium text-gray-700 mb-1">
-                                    No {category.name.toLowerCase()} campaigns
+                                    {noCampaignsTitle(category.name)}
                                   </h3>
                                   <p className="text-xs text-gray-500 leading-relaxed">
-                                    Your {category.name.toLowerCase()} campaigns will appear here.
+                                    {campaignsWillAppear(category.name, 'your')}
                                   </p>
                                 </div>
                                 {/* Add Media button - exclude Shared With, Published, Suggested */}
@@ -3534,7 +3536,7 @@ export default function MediaNav({
                                     className="w-full mt-2 px-4 py-2 rounded-lg border-2 text-sm font-medium transition-colors flex items-center justify-center gap-1.5 hover:bg-opacity-5"
                                     style={{
                                       borderColor: getCategoryColor(category.name, categoriesWithColors),
-                                      color: getCategoryColor(category.name, categoriesWithColors)
+                                      color: categoryInkColor(getCategoryColor(category.name, categoriesWithColors))
                                     }}
                                   >
                                     <Plus className="w-4 h-4" />

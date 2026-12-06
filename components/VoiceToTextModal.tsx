@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Mic, AlertTriangle, Pencil, Sparkles, RotateCcw, Layers, Check, MicOff } from 'lucide-react';
 import { toast } from 'sonner';
+import { IMAGE_ACCEPT, toUploadableImage } from '../utils/uploadFiles';
 import mediaAPI from '../services/mediaAPI';
 
 const detectBrowser = () => {
@@ -69,6 +70,11 @@ interface VoiceToTextModalProps {
   afterPostId?: string | null;
   userProfileImage?: string;
   onMomentsCreated?: (firstPostId?: string) => void;
+  /**
+   * Create Storeel, before the campaign exists (Deepak 24 Nov 2026, P1): the moments are handed over (each part's words
+   * and its photo, if one was taken) instead of being created on a campaign. True: added, the modal closes.
+   */
+  onCreateLocal?: (moments: Array<{ text: string; file: File | null }>) => Promise<boolean>;
 }
 
 type ModalState = 'initial' | 'recording' | 'review' | 'processing';
@@ -98,6 +104,7 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
   afterPostId,
   userProfileImage,
   onMomentsCreated,
+  onCreateLocal,
 }) => {
   const [modalState, setModalState] = useState<ModalState>('initial');
   const [segments, setSegments] = useState<string[]>(['']);
@@ -151,7 +158,8 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
 
   const stopAll = () => {
     try { processorRef.current?.disconnect(); } catch (_) {}
-    try { audioContextRef.current?.close(); } catch (_) {}
+    // Closed once only: a second close() rejects ("Cannot close a closed AudioContext"), uncaught.
+    try { const ctx = audioContextRef.current; audioContextRef.current = null; if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {}); } catch (_) {}
     try {
       if (socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.close();
@@ -175,9 +183,10 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
     delete segmentPhotosRef.current[idx];
   };
 
-  const handlePhotoSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = await toUploadableImage(input.files?.[0], (m) => toast.error(m)); // HEIC → JPEG (Chris 19 Nov 2026)
+    if (!file) { input.value = ''; return; }
     const idx = pendingPhotoSegmentIdxRef.current;
     if (idx >= 0) {
       segmentPhotosRef.current = { ...segmentPhotosRef.current, [idx]: file };
@@ -315,7 +324,8 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
   // Stop audio and go straight to review with live Deepgram transcript
   const stopRecording = () => {
     try { processorRef.current?.disconnect(); } catch (_) {}
-    try { audioContextRef.current?.close(); } catch (_) {}
+    // Closed once only: a second close() rejects ("Cannot close a closed AudioContext"), uncaught.
+    try { const ctx = audioContextRef.current; audioContextRef.current = null; if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {}); } catch (_) {}
     try {
       if (socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.close();
@@ -352,6 +362,16 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
 
     setProcessingStatus('');
     setModalState('processing');
+
+    if (onCreateLocal) {
+      // Create Storeel: its form adds them where the "+" was (a part with no photo gets the same placeholder there).
+      setProcessingStatus(`Adding ${rawSegments.length} moment${rawSegments.length > 1 ? 's' : ''}...`);
+      const ok = await onCreateLocal(rawSegments.map((text, i) => ({ text: text.replace(PHOTO_SLOT_MARKER, '').trim(), file: segmentPhotosRef.current[i] || null })))
+        .catch(() => false);
+      if (ok) onClose();
+      else setModalState('review');
+      return;
+    }
 
     let placeholderFile: File | null = null;
 
@@ -440,7 +460,7 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
       <input
         ref={photoInputRef}
         type="file"
-        accept="image/*"
+        accept={IMAGE_ACCEPT}
         onChange={handlePhotoSelected}
         style={{ position: 'fixed', bottom: 0, left: 0, width: 1, height: 1, opacity: 0, pointerEvents: 'none', zIndex: -1 }}
       />
@@ -621,7 +641,7 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
             <div className="flex items-center justify-between px-6 pt-10 pb-4 border-b border-gray-100 flex-shrink-0">
               <div>
                 <h2 className="text-[20px] font-semibold text-gray-900">Review Transcript</h2>
-                <p className="text-[13px] text-gray-400 mt-0.5">Edit your script or go straight to analyzing</p>
+                <p className="text-[14px] text-gray-400 mt-0.5">Edit your script or go straight to analyzing</p>
               </div>
               <button
                 onClick={() => { setModalState('initial'); setReviewText(''); setIsEditing(false); }}
@@ -635,13 +655,13 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
             <div className="flex items-center justify-center px-6 py-2.5 bg-[#F5F4FF] border-b border-[#E8E6FF] flex-shrink-0">
               <div className="flex items-center gap-2">
                 <Layers className="w-4 h-4 text-[#6C60FF]" />
-                <span className="text-[13px] font-semibold text-[#6C60FF]">Moments split by "stasht"</span>
+                <span className="text-[14px] font-semibold text-[#6C60FF]">Moments split by "stasht"</span>
               </div>
             </div>
 
             {/* Transcript label + edit toggle */}
             <div className="flex items-center justify-between px-6 pt-4 pb-2 flex-shrink-0">
-              <span className="text-[13px] font-semibold text-gray-500 uppercase tracking-wide">Transcript</span>
+              <span className="text-[14px] font-semibold text-gray-500 uppercase tracking-wide">Transcript</span>
               <button
                 onClick={() => setIsEditing(prev => !prev)}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 border text-[14px] font-semibold transition-all
@@ -689,7 +709,7 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
                         )}
                       </div>
                       {i < arr.length - 1 && (
-                        <p className="text-center text-gray-500 text-[13px] font-medium flex-shrink-0">── New Moment Added ──</p>
+                        <p className="text-center text-gray-500 text-[14px] font-medium flex-shrink-0">── New Moment Added ──</p>
                       )}
                     </React.Fragment>
                   ))}
@@ -722,7 +742,7 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
             {/* Separator hint */}
             <div className="px-6 py-1 flex-shrink-0">
               <p className="text-[12px] text-gray-400 text-center">
-                Moments are separated by <code className="bg-gray-100 px-1 rounded text-[11px]">--- New Moment Added ---</code>
+                Moments are separated by <code className="bg-gray-100 px-1 rounded text-[12px]">--- New Moment Added ---</code>
               </p>
             </div>
 
@@ -798,7 +818,7 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
                       <React.Fragment key={i}>
                         <div className="flex flex-col gap-2 flex-shrink-0">
                           {arr.length > 1 && (
-                            <span className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">Moment {i + 1}</span>
+                            <span className="text-[12px] font-semibold text-gray-400 uppercase tracking-wide">Moment {i + 1}</span>
                           )}
                           <textarea
                             ref={i === 0 ? textareaRef : undefined}
@@ -857,8 +877,8 @@ export const VoiceToTextModal: React.FC<VoiceToTextModalProps> = ({
 
               {/* Separator hint */}
               <div className="px-6 py-1 flex-shrink-0">
-                <p className="text-[11px] text-gray-400 text-center">
-                  Moments are separated by <code className="bg-gray-100 px-1 rounded text-[10px]">--- New Moment Added ---</code>
+                <p className="text-[12px] text-gray-400 text-center">
+                  Moments are separated by <code className="bg-gray-100 px-1 rounded text-[12px]">--- New Moment Added ---</code>
                 </p>
               </div>
 

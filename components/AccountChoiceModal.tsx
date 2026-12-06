@@ -1,10 +1,19 @@
-﻿import React, { useState } from 'react';
+﻿import React, { useRef, useState } from 'react';
 import { X, User, Loader2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { dashboardAPI, clearPartialAdminFlags } from '../utils/authUtils';
 import { toast } from 'sonner';
 import { useProperty } from '../contexts/PropertyContext';
+import { switchDataForPropertyAccount, switchDataIsStale } from '../utils/propertyAccountSwitch';
+import { findPropertyRow, needsFullPropertyRow, opensAsFullAccount, propertyRowActions } from '../utils/propertyRows';
+import { propertyAvatarImage } from '../utils/propertyImage';
+import { adminAccountDisplay, adminAccountsAfterChoice, adminRowUser, initialsInk, sameOwner } from '../utils/adminSwitchAccounts';
+import { externalOnlyPropertyRow, externalRowAvatar, groupPropertyAccounts, isOwnExternalProperty, propertyAccountGroups } from '../utils/salespersonLanding';
+
+// A collapsible section header (Admin Accounts, Properties, External). Chris 23 Nov 2026: a click left a hard black
+// focus outline round the open header; open reads as a darker gray instead, and only the keyboard gets a ring.
+const SECTION_HEADER_CLASS = 'w-full p-4 transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-400';
 
 // Collaborator type for admin access
 export interface AdminCollaborator {
@@ -22,6 +31,8 @@ export interface AdminCollaborator {
     name: string;
     email: string;
     profile_image: string | null;
+    profile_color?: string | null;
+    phone_number?: string | null;
     location?: string;
   };
 }
@@ -112,14 +123,12 @@ export const getAdminSwitchData = (): AdminSwitchData | null => {
     // Guard against stale data left behind by a previous account (e.g. signup,
     // SSO, or a login that never hit "Sign out"). If the currently logged-in
     // user doesn't match who this admin data was stored for, discard it.
+    // While switched into another account, stasht_user is that account: still this data only while the token in
+    // use is the one the switch produced (utils/propertyAccountSwitch.ts).
     const currentUserStr = localStorage.getItem('stasht_user');
     if (currentUserStr) {
       const currentUser = JSON.parse(currentUserStr);
-      const storedPersonalUser = parsed.personal_account?.user;
-      const currentId = currentUser?.id ?? currentUser?.email ?? currentUser?.phone_number;
-      const storedId = storedPersonalUser?.id ?? storedPersonalUser?.email ?? storedPersonalUser?.phone_number;
-
-      if (currentId && storedId && String(currentId) !== String(storedId)) {
+      if (switchDataIsStale(parsed, currentUser, localStorage.getItem('stasht_token'))) {
         console.log('getAdminSwitchData: Stale data for a different user detected, clearing.');
         localStorage.removeItem('admin_switch_data');
         return null;
@@ -168,7 +177,7 @@ export const switchAccount = async (owner_id?: string | null): Promise<boolean> 
   console.log('switchAccount: Switching to Admin account with owner_id:', owner_id);
 
   // Find the admin account in the array
-  const adminAccount = switchData.admin_accounts.find(acc => acc.owner_id === owner_id);
+  const adminAccount = switchData.admin_accounts.find(acc => sameOwner(acc.owner_id, owner_id));
 
   if (!adminAccount) {
     console.error('switchAccount: Admin account not found for owner_id:', owner_id);
@@ -226,7 +235,7 @@ export const switchAccount = async (owner_id?: string | null): Promise<boolean> 
         console.log('switchAccount: Admin user location:', adminUser.location);
 
         // If location is missing from API response, try to get it from cached admin account
-        const accountIndex = switchData.admin_accounts.findIndex(acc => acc.owner_id === owner_id);
+        const accountIndex = switchData.admin_accounts.findIndex(acc => sameOwner(acc.owner_id, owner_id));
         if (accountIndex !== -1) {
           const cachedUser = switchData.admin_accounts[accountIndex].user;
           console.log('switchAccount: Cached user data:', cachedUser);
@@ -276,6 +285,121 @@ export const switchAccount = async (owner_id?: string | null): Promise<boolean> 
   }
 };
 
+// Open an EXTERNAL property (a separate full account) from the account that is signed in now: login-as-admin
+// with the current token, then the same switch the Profile menu does, so the user lands in that account with
+// everything it has (Leads, Newsletters, Users…). "Switch to …" in the Profile menu brings them back.
+// Internal properties keep the property view (switchToProperty) and never come here.
+export const switchIntoPropertyAccount = async (
+  property: { user_id?: unknown; name?: unknown },
+): Promise<{ ok: boolean; name: string; error: string }> => {
+  const ownerId = String(property?.user_id ?? '').trim();
+  if (!ownerId) return { ok: false, name: '', error: 'This property has no account to open.' };
+
+  const signedInToken = localStorage.getItem('stasht_token') || '';
+  let signedInUser: any = null;
+  try {
+    signedInUser = JSON.parse(localStorage.getItem('stasht_user') || 'null');
+  } catch {
+    signedInUser = null;
+  }
+  const existing = getAdminSwitchData();
+
+  try {
+    const response = await dashboardAPI.loginAsAdmin(ownerId);
+    const data: any = (response.data as any)?.data || response.data;
+    if (!response.success || !data?.user || !data?.token) {
+      return { ok: false, name: '', error: response.error || (response as any).message || 'Could not open this account.' };
+    }
+
+    storeAdminSwitchData(switchDataForPropertyAccount(existing, { user: signedInUser, token: signedInToken }, ownerId, data.token));
+    localStorage.setItem('stasht_user', JSON.stringify(data.user));
+    localStorage.setItem('stasht_token', data.token);
+    clearPartialAdminFlags();
+    // A full account, not the property view.
+    localStorage.setItem('view_type', 'personal');
+    localStorage.removeItem('selected_property');
+    localStorage.removeItem('pending_property_switch');
+
+    const name = String(data.user.name || data.user.email || property?.name || 'the account');
+    return { ok: true, name, error: '' };
+  } catch (error: any) {
+    console.error('switchIntoPropertyAccount failed:', error);
+    return { ok: false, name: '', error: error?.message || 'Could not open this account.' };
+  }
+};
+
+// A lead email's "Open conversation" (/leads?lead=N) opened by an Admin or Partial Admin of the lead's account while
+// signed in as themselves (or switched into another account): switch them into the lead's account, as the chooser /
+// Profile menu would, keeping the way back. The switch endpoints check the person's OWN token, so the personal one
+// is used while switched elsewhere (10 Nov 2026, Chris: "Nobody is even seeing the leads").
+// One switch at a time: the Leads list loads several times while opening (each load asks for the linked lead), and
+// every /login-as-admin mints a new owner token and revokes the owner's earlier ones, so a second concurrent switch
+// would revoke the token the first one saved (the person then lands signed out).
+let leadSwitchInFlight: Promise<{ ok: boolean; error: string }> | null = null;
+
+export const switchIntoAccountForLead = (
+  ownerId: string,
+  partial: boolean,
+  ownerEmail: string,
+): Promise<{ ok: boolean; error: string }> => {
+  if (!leadSwitchInFlight) {
+    leadSwitchInFlight = doSwitchIntoAccountForLead(ownerId, partial, ownerEmail)
+      .finally(() => { leadSwitchInFlight = null; });
+  }
+  return leadSwitchInFlight;
+};
+
+const doSwitchIntoAccountForLead = async (
+  ownerId: string,
+  partial: boolean,
+  ownerEmail: string,
+): Promise<{ ok: boolean; error: string }> => {
+  const existing = getAdminSwitchData();
+  const currentToken = localStorage.getItem('stasht_token') || '';
+  const currentUserRaw = localStorage.getItem('stasht_user');
+  let currentUser: any = null;
+  try { currentUser = JSON.parse(currentUserRaw || 'null'); } catch { currentUser = null; }
+  const personal = existing?.current_mode === 'admin' && existing.personal_account?.token
+    ? existing.personal_account
+    : { user: currentUser, token: currentToken };
+  const restore = () => {
+    localStorage.setItem('stasht_token', currentToken);
+    if (currentUserRaw) localStorage.setItem('stasht_user', currentUserRaw);
+  };
+
+  try {
+    localStorage.setItem('stasht_token', personal.token);
+    const response = partial
+      ? await dashboardAPI.loginAsPartialAdmin(ownerId, ownerEmail)
+      : await dashboardAPI.loginAsAdmin(ownerId);
+    const data: any = (response.data as any)?.data || response.data;
+    if (!response.success || !data?.user || !data?.token) {
+      restore();
+      return { ok: false, error: response.error || (response as any).message || 'Could not open that account.' };
+    }
+
+    const base = switchDataForPropertyAccount(existing, personal, ownerId, data.token);
+    const accounts = (base.admin_accounts || []).filter((acc) => !(sameOwner(acc.owner_id, ownerId) && !!acc.isPartialAdmin === partial));
+    accounts.push({ owner_id: String(ownerId), user: data.user, token: data.token, isPartialAdmin: partial });
+    storeAdminSwitchData({ ...base, admin_accounts: accounts } as AdminSwitchData);
+    localStorage.setItem('stasht_user', JSON.stringify(data.user));
+    localStorage.setItem('stasht_token', data.token);
+    if (partial) {
+      localStorage.setItem('is_partial_admin', 'true');
+      localStorage.setItem('partial_admin_email', personal.user?.email || '');
+    } else {
+      clearPartialAdminFlags();
+    }
+    localStorage.setItem('view_type', 'personal');
+    localStorage.removeItem('selected_property');
+    localStorage.removeItem('pending_property_switch');
+    return { ok: true, error: '' };
+  } catch (error: any) {
+    restore();
+    return { ok: false, error: error?.message || 'Could not open that account.' };
+  }
+};
+
 export function AccountChoiceModal({
   isOpen,
   onClose,
@@ -292,7 +416,11 @@ export function AccountChoiceModal({
   const [selectedAdminOwnerId, setSelectedAdminOwnerId] = useState<string | null>(null);
   const [isAdminSectionExpanded, setIsAdminSectionExpanded] = useState(false);
   const [isPropertiesSectionExpanded, setIsPropertiesSectionExpanded] = useState(false);
+  // Open from the start for an external-only account: its External account is its main choice.
+  const [isExternalSectionExpanded, setIsExternalSectionExpanded] = useState(() => !!externalOnlyPropertyRow([...ownedProperties, ...sharedProperties], personalUser));
   const [searchQuery, setSearchQuery] = useState('');
+  // One property-account switch at a time (a second click before the first answers would race it).
+  const propertySwitchInFlight = useRef(false);
 
   if (!isOpen) return null;
 
@@ -310,9 +438,11 @@ export function AccountChoiceModal({
     return !isProperty;
   });
 
-  // Use new owned/shared properties if provided, otherwise fallback to old method
-  const ownedPropertyAccounts = ownedProperties.length > 0 ? ownedProperties : [];
-  const sharedPropertyAccounts = sharedProperties.length > 0 ? sharedProperties : [];
+  // Use new owned/shared properties if provided, otherwise fallback to old method. A salesperson's own external
+  // property is their External account: listed under External, first (utils/salespersonLanding groupPropertyAccounts).
+  const groupedProperties = groupPropertyAccounts({ owned: ownedProperties, shared: sharedProperties }, personalUser);
+  const ownedPropertyAccounts = groupedProperties.owned;
+  const sharedPropertyAccounts = groupedProperties.shared;
 
   // Fallback: If no owned/shared properties provided, use old method (filter from adminCollaborators)
   const propertyAccounts = ownedPropertyAccounts.length === 0 && sharedPropertyAccounts.length === 0
@@ -363,6 +493,159 @@ export function AccountChoiceModal({
     return name.includes(query) || location.includes(query);
   });
 
+  // One row of the chooser's Properties card (the account's own properties).
+  const renderOwnedPropertyRow = (property: any, index: number) => {
+    const propertyName = property.name || `Property ${index + 1}`;
+    const propertyLocation = property.location || '';
+    const isCurrentLoading = loadingType === `property_${property.id}`;
+    // The property's own image first; without one, the inviter's logo when a different
+    // user invited the logged-in user (external_user_id mismatch), then the icon
+    // (utils/propertyImage).
+    const invitedBy = property.invited_by;
+    const showInvitedBy = !!invitedBy &&
+      String(personalUser?.external_user_id ?? '') !== String(invitedBy.external_user_id ?? '');
+    const avatarImage = propertyAvatarImage(property, personalUser).image;
+
+    return (
+      <button
+        key={property.id || index}
+        onClick={() => {
+          // Create a fake admin collaborator object for owned property
+          const fakeCollab = {
+            owner_id: `property_${property.id}`,
+            owner_name: propertyName,
+            location: propertyLocation,
+            properties: [property]
+          };
+          handleLoginAsAdmin(fakeCollab as any);
+        }}
+        disabled={isLoading}
+        className="w-full p-3 hover:bg-white transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed border-b border-gray-200 last:border-b-0"
+      >
+        <div className="flex items-center gap-3">
+          {avatarImage ? (
+            <Avatar className="w-10 h-10 flex-shrink-0">
+              <AvatarImage
+                src={avatarImage}
+                alt={propertyName}
+                className="object-cover"
+              />
+              <AvatarFallback className="bg-gradient-to-br from-purple-500 to-pink-500">
+                <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                </svg>
+              </AvatarFallback>
+            </Avatar>
+          ) : (
+            <div className="w-10 h-10 bg-gradient-to-br from-purple-500 to-pink-500 rounded-full flex items-center justify-center flex-shrink-0">
+              <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+              </svg>
+            </div>
+          )}
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-medium text-gray-900 truncate">
+              {propertyName}
+            </h3>
+            {propertyLocation && (
+              <p className="text-xs text-gray-400 truncate mt-0.5">
+                {propertyLocation}
+              </p>
+            )}
+            {showInvitedBy && invitedBy?.name && (
+              <p className="text-xs text-gray-500 truncate mt-0.5">
+                {invitedBy.name}
+              </p>
+            )}
+          </div>
+          {isCurrentLoading && (
+            <Loader2 className="w-4 h-4 text-purple-600 animate-spin flex-shrink-0" />
+          )}
+        </div>
+      </button>
+    );
+  };
+
+  // One row of the External card (external accounts; a salesperson's own External account first).
+  const renderSharedPropertyRow = (property: any, index: number) => {
+    const propertyName = property.name || `Property ${index + 1}`;
+    const propertyLocation = property.location || '';
+    const isCurrentLoading = loadingType === `property_${property.id}`;
+    const deactivatedNote = propertyRowActions(property).view.note;
+    // The salesperson's own External account represents the main account: its logo (unless the
+    // property has an image of its own) and its name, as in the header (utils/propertyImage).
+    const ownExternal = isOwnExternalProperty(property, personalUser);
+    const ownExternalLook = ownExternal ? propertyAvatarImage(property, personalUser) : null;
+    // The Users page rule (property image, then the account's own image), then the main account's logo for the
+    // salesperson's own External row (utils/salespersonLanding externalRowAvatar).
+    const sharedAvatar = externalRowAvatar(property, personalUser);
+    const representing = ownExternalLook?.invitedBy
+      && String(personalUser?.external_user_id ?? '') !== String(ownExternalLook.invitedBy.external_user_id ?? '')
+      ? ownExternalLook.invitedBy : null;
+
+    return (
+      <button
+        key={property.id || index}
+        onClick={() => {
+          // Create a fake admin collaborator object for shared property
+          const fakeCollab = {
+            owner_id: `property_${property.id}`,
+            owner_name: propertyName,
+            location: propertyLocation,
+            properties: [property]
+          };
+          handleSharedPropertyClick(property, () => handleLoginAsAdmin(fakeCollab as any));
+        }}
+        disabled={isLoading || !!deactivatedNote}
+        className="w-full p-3 hover:bg-white transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed border-b border-gray-200 last:border-b-0"
+      >
+        <div className="flex items-center gap-3">
+          {sharedAvatar ? (
+            <Avatar className="w-10 h-10 flex-shrink-0">
+              <AvatarImage
+                src={sharedAvatar}
+                alt={propertyName}
+                className="object-cover"
+              />
+              <AvatarFallback className="bg-gradient-to-br from-blue-500 to-cyan-500">
+                <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                </svg>
+              </AvatarFallback>
+            </Avatar>
+          ) : (
+            <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-cyan-500 rounded-full flex items-center justify-center flex-shrink-0">
+              <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+              </svg>
+            </div>
+          )}
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-medium text-gray-900 truncate">
+              {propertyName}
+            </h3>
+            {propertyLocation && (
+              <p className="text-xs text-gray-400 truncate mt-0.5">
+                {propertyLocation}
+              </p>
+            )}
+            {representing?.name && (
+              <p className="text-xs text-gray-500 truncate mt-0.5">
+                {representing.name}
+              </p>
+            )}
+          </div>
+          {deactivatedNote && (
+            <span className="text-xs text-gray-500 flex-shrink-0">{deactivatedNote}</span>
+          )}
+          {isCurrentLoading && (
+            <Loader2 className="w-4 h-4 text-blue-600 animate-spin flex-shrink-0" />
+          )}
+        </div>
+      </button>
+    );
+  };
+
   const showSearchBar = adminCollaborators.length > 6;
 
   const handleLoginAsAdmin = async (adminCollaborator: AdminCollaborator) => {
@@ -388,17 +671,11 @@ export function AccountChoiceModal({
           console.log('AccountChoiceModal: Selected property ID:', propertyId);
 
           // STEP 1: Store admin switch data with personal account
-          const adminAccountsArray = adminCollaborators.map(collab => {
-            const collabName = collab.owner?.name || collab.owner_name || '';
-            const collabEmail = collab.owner?.email || collab.owner_email || '';
-            const collabLocation = collab.owner?.location || collab.location || '';
-
-            return {
-              owner_id: collab.owner_id,
-              user: collabName || collabEmail ? { name: collabName, email: collabEmail, location: collabLocation } : null,
-              token: ''
-            };
-          });
+          const adminAccountsArray = adminCollaborators.map(collab => ({
+            owner_id: collab.owner_id,
+            user: adminRowUser(collab),
+            token: ''
+          }));
 
           const switchData: AdminSwitchData = {
             has_admin_access: true,
@@ -479,7 +756,7 @@ export function AccountChoiceModal({
       const responseData = response.data?.data || response.data;
       console.log('AccountChoiceModal: responseData:', responseData);
 
-      if (response.success && responseData) {
+      if (response.success && responseData?.user && responseData?.token) {
         const adminUser = responseData.user;
         const adminToken = responseData.token;
 
@@ -488,7 +765,7 @@ export function AccountChoiceModal({
         console.log('AccountChoiceModal: adminToken:', adminToken ? 'exists' : 'missing');
 
         // Get location from current collaborator if API doesn't return it
-        const currentCollab = adminCollaborators.find(c => c.owner_id === ownerId);
+        const currentCollab = adminCollaborators.find(c => sameOwner(c.owner_id, ownerId));
         const currentCollabLocation = currentCollab?.owner?.location || currentCollab?.location || '';
 
         if (!adminUser.location && currentCollabLocation) {
@@ -496,31 +773,9 @@ export function AccountChoiceModal({
           adminUser.location = currentCollabLocation;
         }
 
-        // Store ALL admin accounts in admin_switch_data (not just the clicked one)
-        const adminAccountsArray = adminCollaborators.map(collab => {
-          const collabName = collab.owner?.name || collab.owner_name || '';
-          const collabEmail = collab.owner?.email || collab.owner_email || '';
-          const collabLocation = collab.owner?.location || collab.location || '';
-
-          console.log('AccountChoiceModal: Mapping collaborator:', {
-            owner_id: collab.owner_id,
-            name: collabName,
-            email: collabEmail,
-            location: collabLocation,
-            rawCollab: collab
-          });
-
-          return {
-            owner_id: collab.owner_id,
-            // For the clicked admin: store full user object and token
-            // For other admins: store basic info (name/email/location) for display purposes
-            user: collab.owner_id === ownerId
-              ? adminUser  // adminUser now has location merged in
-              : (collabName || collabEmail ? { name: collabName, email: collabEmail, location: collabLocation } : null),
-            token: collab.owner_id === ownerId ? adminToken : '',
-            isPartialAdmin: collab.isPartialAdmin || false
-          };
-        });
+        // Store ALL admin accounts in admin_switch_data (not just the clicked one): the clicked one with its user and
+        // token (owner ids compared as strings, utils/adminSwitchAccounts), the others with name/email/location.
+        const adminAccountsArray = adminAccountsAfterChoice(adminCollaborators, adminCollaborator, adminUser, adminToken);
 
         console.log('AccountChoiceModal: Final adminAccountsArray:', adminAccountsArray);
 
@@ -578,25 +833,12 @@ export function AccountChoiceModal({
       console.log('AccountChoiceModal: Logging in as personal...');
 
       // Store ALL admin accounts (not just the first one)
-      const adminAccountsArray = adminCollaborators.map(collab => {
-        const adminName = collab.owner?.name || collab.owner_name || '';
-        const adminEmail = collab.owner?.email || collab.owner_email || '';
-        const adminLocation = collab.owner?.location || collab.location || '';
-
-        console.log('AccountChoiceModal (personal login): Mapping collaborator:', {
-          owner_id: collab.owner_id,
-          name: adminName,
-          email: adminEmail,
-          location: adminLocation
-        });
-
-        return {
-          owner_id: collab.owner_id || collab.user_id || '',
-          user: adminName || adminEmail ? { name: adminName, email: adminEmail, location: adminLocation } : null,
-          token: '',
-          isPartialAdmin: collab.isPartialAdmin || false
-        };
-      });
+      const adminAccountsArray = adminCollaborators.map(collab => ({
+        owner_id: collab.owner_id || collab.user_id || '',
+        user: adminRowUser(collab),
+        token: '',
+        isPartialAdmin: collab.isPartialAdmin || false
+      }));
 
       console.log('AccountChoiceModal (personal login): Final adminAccountsArray:', adminAccountsArray);
 
@@ -631,7 +873,90 @@ export function AccountChoiceModal({
     }
   };
 
+  // External properties (a separate full account) switch into that account; everything else keeps today's
+  // property view. Sign-in rows carry account_type / user_id / is_active; an older API's don't, so then the full
+  // row is read from /properties first.
+  const handleSharedPropertyClick = async (property: any, fallback: () => void) => {
+    if (propertySwitchInFlight.current) return;
+    propertySwitchInFlight.current = true;
+    setIsLoading(true);
+    setLoadingType(`property_${property.id}`);
+    const hadExistingToken = !!localStorage.getItem('stasht_token');
+    const undoSignIn = () => {
+      if (!hadExistingToken) {
+        localStorage.removeItem('stasht_token');
+        localStorage.removeItem('stasht_user');
+        clearAdminSwitchData();
+      }
+    };
+
+    try {
+      // apiRequest reads the token from localStorage; the login page has not stored it yet.
+      localStorage.setItem('stasht_token', personalToken);
+      localStorage.setItem('stasht_user', JSON.stringify(personalUser));
+
+      let row = property;
+      if (needsFullPropertyRow(property)) {
+        try {
+          const response = await dashboardAPI.getProperties();
+          row = { ...property, ...(findPropertyRow(response, property.id) || {}) };
+        } catch (error) {
+          // Without the full row it can't be told apart from an internal one: keep today's property view.
+          console.warn('AccountChoiceModal: could not read the property row, using the property view:', error);
+        }
+      }
+
+      if (!opensAsFullAccount(row)) {
+        undoSignIn();
+        setIsLoading(false);
+        setLoadingType(null);
+        propertySwitchInFlight.current = false;
+        fallback();
+        return;
+      }
+      if (propertyRowActions(row).view.disabled) {
+        undoSignIn();
+        toast.error(`${row.name || 'This property'} is deactivated.`);
+        return;
+      }
+
+      // Keep the user's other admin accounts switchable, as the personal sign-in does.
+      storeAdminSwitchData({
+        has_admin_access: true,
+        current_mode: 'personal',
+        current_admin_owner_id: undefined,
+        personal_account: { user: personalUser, token: personalToken },
+        admin_accounts: adminCollaborators.map(collab => ({
+          owner_id: collab.owner_id || collab.user_id || '',
+          user: adminRowUser(collab),
+          token: '',
+          isPartialAdmin: collab.isPartialAdmin || false,
+        })),
+      });
+
+      const result = await switchIntoPropertyAccount(row);
+      if (result.ok) {
+        toast.success(`Logged in as ${result.name}`);
+        onComplete();
+      } else {
+        undoSignIn();
+        toast.error(result.error);
+      }
+    } catch (error) {
+      console.error('AccountChoiceModal: Error opening property account:', error);
+      undoSignIn();
+      toast.error('An error occurred. Please try again.');
+    } finally {
+      setIsLoading(false);
+      setLoadingType(null);
+      propertySwitchInFlight.current = false;
+    }
+  };
+
   const personalDisplayName = personalUser?.name || personalUser?.email || 'Personal Account';
+  // An account created for an external property has no Personal account (Chris/Deepak 13 Nov 2026): its External
+  // account is its own, listed under External; no Personal row.
+  const externalOnly = !!externalOnlyPropertyRow([...ownedProperties, ...sharedProperties], personalUser);
 
   return (
     <>
@@ -677,8 +1002,8 @@ export function AccountChoiceModal({
 
             {/* Account Options */}
             <div className="space-y-3 mb-6">
-              {/* Personal Account Option - Always shown first */}
-              <button
+              {/* Personal Account Option - shown first, except to an external-only account */}
+              {!externalOnly && <button
                 onClick={handleLoginAsPersonal}
                 disabled={isLoading}
                 className="w-full p-4 border-2 border-gray-200 rounded-xl hover:border-[#FF51E2] hover:bg-pink-50 transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed group"
@@ -717,7 +1042,7 @@ export function AccountChoiceModal({
                     <Loader2 className="w-5 h-5 text-[#FF51E2] animate-spin flex-shrink-0" />
                   )}
                 </div>
-              </button>
+              </button>}
 
               {/* Admin Accounts Section - Collapsible */}
               {adminAccounts.length > 0 && (
@@ -726,7 +1051,9 @@ export function AccountChoiceModal({
                 <button
                   onClick={() => setIsAdminSectionExpanded(!isAdminSectionExpanded)}
                   disabled={isLoading}
-                  className="w-full p-4 hover:bg-gray-50 transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                  aria-expanded={isAdminSectionExpanded}
+                  data-testid="chooser-admin-header"
+                  className={`${SECTION_HEADER_CLASS} ${isAdminSectionExpanded ? 'bg-gray-100' : 'hover:bg-gray-50'}`}
                 >
                   <div className="flex items-center gap-4">
                     <div className="w-12 h-12 bg-gradient-to-br from-[#6C60FF] to-purple-600 rounded-full flex items-center justify-center flex-shrink-0">
@@ -781,10 +1108,17 @@ export function AccountChoiceModal({
                     <div className="max-h-[300px] overflow-y-auto">
                       {filteredAdminCollaborators.length > 0 ? (
                         filteredAdminCollaborators.map((adminCollab, index) => {
-                          const ownerName = adminCollab.owner?.name || adminCollab.owner_name || '';
-                          const ownerEmail = adminCollab.owner?.email || adminCollab.owner_email || '';
-                          const ownerDisplayName = ownerName || ownerEmail || `Admin Account ${index + 1}`;
+                          const shown = adminAccountDisplay(adminCollab);
                           const isCurrentLoading = loadingType === adminCollab.owner_id;
+                          const initialsCircle = (
+                            <span
+                              className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 font-semibold text-xs ${shown.color ? '' : 'bg-gradient-to-br from-[#6C60FF] to-purple-600 text-white'}`}
+                              style={shown.color ? { backgroundColor: shown.color, color: initialsInk(shown.color) } : undefined}
+                              aria-hidden="true"
+                            >
+                              {shown.initials}
+                            </span>
+                          );
 
                           return (
                             <button
@@ -794,38 +1128,32 @@ export function AccountChoiceModal({
                               className="w-full p-3 hover:bg-white transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed border-b border-gray-200 last:border-b-0"
                             >
                               <div className="flex items-center gap-3">
-                                {adminCollab.owner?.profile_image ? (
+                                {shown.image ? (
                                   <Avatar className="w-10 h-10 flex-shrink-0">
                                     <AvatarImage
-                                      src={adminCollab.owner.profile_image}
-                                      alt={adminCollab.owner.name}
+                                      src={shown.image}
+                                      alt={shown.name}
                                       className="object-cover"
                                     />
-                                    <AvatarFallback className="bg-gradient-to-br from-[#6C60FF] to-purple-600 text-white text-xs">
-                                      {ownerDisplayName.charAt(0).toUpperCase()}
+                                    <AvatarFallback className="p-0 bg-transparent">
+                                      {initialsCircle}
                                     </AvatarFallback>
                                   </Avatar>
-                                ) : (
-                                  <div className="w-10 h-10 bg-gradient-to-br from-[#6C60FF] to-purple-600 rounded-full flex items-center justify-center flex-shrink-0">
-                                    <span className="text-white font-semibold text-xs">
-                                      {ownerDisplayName.charAt(0).toUpperCase()}
-                                    </span>
-                                  </div>
-                                )}
+                                ) : initialsCircle}
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <h3 className="text-sm font-medium text-gray-900 truncate">
-                                      {ownerDisplayName}
+                                    <h3 className="text-sm font-medium text-gray-900 truncate" data-testid="admin-account-name">
+                                      {shown.name}
                                     </h3>
                                     {adminCollab.isPartialAdmin && (
-                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-orange-100 text-orange-600 border border-orange-200 flex-shrink-0">
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[12px] font-semibold bg-orange-100 text-orange-600 border border-orange-200 flex-shrink-0">
                                         Partial Access
                                       </span>
                                     )}
                                   </div>
-                                  {ownerEmail && ownerName && (
+                                  {shown.email && (
                                     <p className="text-xs text-gray-500 truncate mt-0.5">
-                                      {ownerEmail}
+                                      {shown.email}
                                     </p>
                                   )}
                                   {(adminCollab.location || adminCollab.owner?.location) && (
@@ -852,31 +1180,33 @@ export function AccountChoiceModal({
               </div>
               )}
 
-              {/* Properties Section - Collapsible */}
-              {totalPropertiesCount > 0 ? (
-                <>
-                  {console.log('🔍 Rendering Properties Section with', totalPropertiesCount, 'properties')}
-                  <div className="border-2 border-gray-200 rounded-xl overflow-hidden">
-                  {/* Properties Header */}
+              {/* Properties and External: two collapsible cards, each only when it has rows (Chris, 1 Nov 2026: "INTERNAL"
+                  reads "PROPERTIES"; was one "Properties (N) · n internal, n external" card). */}
+              {propertyAccountGroups({ owned: ownedPropertyAccounts, shared: sharedPropertyAccounts }).map((group) => {
+                const isProperties = group.key === 'properties';
+                const expanded = isProperties ? isPropertiesSectionExpanded : isExternalSectionExpanded;
+                const setExpanded = isProperties ? setIsPropertiesSectionExpanded : setIsExternalSectionExpanded;
+                const rows = isProperties ? filteredOwnedProperties : filteredSharedProperties;
+                return (
+                  <div key={group.key} className="border-2 border-gray-200 rounded-xl overflow-hidden" data-testid={`chooser-${group.key}-section`}>
+                  {/* Header */}
                   <button
-                    onClick={() => setIsPropertiesSectionExpanded(!isPropertiesSectionExpanded)}
+                    onClick={() => setExpanded(!expanded)}
                     disabled={isLoading}
-                    className="w-full p-4 hover:bg-gray-50 transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                    aria-expanded={expanded}
+                    className={`${SECTION_HEADER_CLASS} ${expanded ? 'bg-gray-100' : 'hover:bg-gray-50'}`}
                   >
                     <div className="flex items-center gap-4">
                       <div className="w-12 h-12 bg-gradient-to-br from-purple-500 to-pink-500 rounded-full flex items-center justify-center flex-shrink-0">
-                        <span className="text-white font-bold text-sm">{totalPropertiesCount}</span>
+                        <span className="text-white font-bold text-sm">{group.rows.length}</span>
                       </div>
                       <div className="flex-1 min-w-0">
                         <h3 className="text-sm font-semibold text-gray-900">
-                          Properties ({totalPropertiesCount})
+                          {group.label} ({group.rows.length})
                         </h3>
-                        <p className="text-xs text-gray-500 mt-0.5">
-                          {ownedPropertyAccounts.length} internal, {sharedPropertyAccounts.length} external
-                        </p>
                       </div>
                       <svg
-                        className={`w-5 h-5 text-gray-400 transition-transform duration-200 flex-shrink-0 ${isPropertiesSectionExpanded ? 'rotate-180' : ''}`}
+                        className={`w-5 h-5 text-gray-400 transition-transform duration-200 flex-shrink-0 ${expanded ? 'rotate-180' : ''}`}
                         fill="none"
                         stroke="currentColor"
                         viewBox="0 0 24 24"
@@ -886,179 +1216,22 @@ export function AccountChoiceModal({
                     </div>
                   </button>
 
-                  {/* Expanded Properties List */}
-                  {isPropertiesSectionExpanded && (
+                  {/* Expanded list */}
+                  {expanded && (
                     <div className="border-t border-gray-200 bg-gray-50">
-                      {/* Properties List - Scrollable */}
                       <div className="max-h-[300px] overflow-y-auto">
-                        {/* Owned Properties */}
-                        {filteredOwnedProperties.length > 0 && (
-                          <>
-                            <div className="px-4 py-2 bg-purple-50 border-b border-gray-200">
-                              <div className="text-xs font-semibold text-purple-700 uppercase tracking-wide">
-                                Internal ({filteredOwnedProperties.length})
-                              </div>
-                            </div>
-                            {filteredOwnedProperties.map((property, index) => {
-                              const propertyName = property.name || `Property ${index + 1}`;
-                              const propertyLocation = property.location || '';
-                              const isCurrentLoading = loadingType === `property_${property.id}`;
-                              // When a different user invited the logged-in user to this property
-                              // (external_user_id mismatch), use the inviter's logo as the property
-                              // avatar. Otherwise fall back to the property image, then the icon.
-                              const invitedBy = property.invited_by;
-                              const showInvitedBy = !!invitedBy &&
-                                String(personalUser?.external_user_id ?? '') !== String(invitedBy.external_user_id ?? '');
-                              const avatarImage = (showInvitedBy && invitedBy?.profile_image)
-                                ? invitedBy.profile_image
-                                : property.image;
-
-                              return (
-                                <button
-                                  key={property.id || index}
-                                  onClick={() => {
-                                    // Create a fake admin collaborator object for owned property
-                                    const fakeCollab = {
-                                      owner_id: `property_${property.id}`,
-                                      owner_name: propertyName,
-                                      location: propertyLocation,
-                                      properties: [property]
-                                    };
-                                    handleLoginAsAdmin(fakeCollab as any);
-                                  }}
-                                  disabled={isLoading}
-                                  className="w-full p-3 hover:bg-white transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed border-b border-gray-200 last:border-b-0"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    {avatarImage ? (
-                                      <Avatar className="w-10 h-10 flex-shrink-0">
-                                        <AvatarImage
-                                          src={avatarImage}
-                                          alt={propertyName}
-                                          className="object-cover"
-                                        />
-                                        <AvatarFallback className="bg-gradient-to-br from-purple-500 to-pink-500">
-                                          <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                                          </svg>
-                                        </AvatarFallback>
-                                      </Avatar>
-                                    ) : (
-                                      <div className="w-10 h-10 bg-gradient-to-br from-purple-500 to-pink-500 rounded-full flex items-center justify-center flex-shrink-0">
-                                        <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                                        </svg>
-                                      </div>
-                                    )}
-                                    <div className="flex-1 min-w-0">
-                                      <h3 className="text-sm font-medium text-gray-900 truncate">
-                                        {propertyName}
-                                      </h3>
-                                      {propertyLocation && (
-                                        <p className="text-xs text-gray-400 truncate mt-0.5">
-                                          {propertyLocation}
-                                        </p>
-                                      )}
-                                      {showInvitedBy && invitedBy?.name && (
-                                        <p className="text-xs text-gray-500 truncate mt-0.5">
-                                          {invitedBy.name}
-                                        </p>
-                                      )}
-                                    </div>
-                                    {isCurrentLoading && (
-                                      <Loader2 className="w-4 h-4 text-purple-600 animate-spin flex-shrink-0" />
-                                    )}
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </>
-                        )}
-
-                        {/* Shared Properties */}
-                        {filteredSharedProperties.length > 0 && (
-                          <>
-                            <div className="px-4 py-2 bg-blue-50 border-b border-gray-200">
-                              <div className="text-xs font-semibold text-blue-700 uppercase tracking-wide">
-                                External ({filteredSharedProperties.length})
-                              </div>
-                            </div>
-                            {filteredSharedProperties.map((property, index) => {
-                              const propertyName = property.name || `Property ${index + 1}`;
-                              const propertyLocation = property.location || '';
-                              const isCurrentLoading = loadingType === `property_${property.id}`;
-
-                              return (
-                                <button
-                                  key={property.id || index}
-                                  onClick={() => {
-                                    // Create a fake admin collaborator object for shared property
-                                    const fakeCollab = {
-                                      owner_id: `property_${property.id}`,
-                                      owner_name: propertyName,
-                                      location: propertyLocation,
-                                      properties: [property]
-                                    };
-                                    handleLoginAsAdmin(fakeCollab as any);
-                                  }}
-                                  disabled={isLoading}
-                                  className="w-full p-3 hover:bg-white transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed border-b border-gray-200 last:border-b-0"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    {property.image ? (
-                                      <Avatar className="w-10 h-10 flex-shrink-0">
-                                        <AvatarImage
-                                          src={property.image}
-                                          alt={propertyName}
-                                          className="object-cover"
-                                        />
-                                        <AvatarFallback className="bg-gradient-to-br from-blue-500 to-cyan-500">
-                                          <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                                          </svg>
-                                        </AvatarFallback>
-                                      </Avatar>
-                                    ) : (
-                                      <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-cyan-500 rounded-full flex items-center justify-center flex-shrink-0">
-                                        <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                                        </svg>
-                                      </div>
-                                    )}
-                                    <div className="flex-1 min-w-0">
-                                      <h3 className="text-sm font-medium text-gray-900 truncate">
-                                        {propertyName}
-                                      </h3>
-                                      {propertyLocation && (
-                                        <p className="text-xs text-gray-400 truncate mt-0.5">
-                                          {propertyLocation}
-                                        </p>
-                                      )}
-                                    </div>
-                                    {isCurrentLoading && (
-                                      <Loader2 className="w-4 h-4 text-blue-600 animate-spin flex-shrink-0" />
-                                    )}
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </>
-                        )}
-
-                        {/* No properties found */}
-                        {filteredOwnedProperties.length === 0 && filteredSharedProperties.length === 0 && (
+                        {rows.map((property: any, index: number) => (isProperties ? renderOwnedPropertyRow(property, index) : renderSharedPropertyRow(property, index)))}
+                        {rows.length === 0 && (
                           <div className="p-6 text-center text-gray-500 text-sm">
-                            No properties found
+                            {isProperties ? 'No properties found' : 'No external accounts found'}
                           </div>
                         )}
                       </div>
                     </div>
                   )}
-                </div>
-                </>
-              ) : (
-                console.log('🔍 Properties Section NOT rendering - totalPropertiesCount:', totalPropertiesCount)
-              )}
+                  </div>
+                );
+              })}
             </div>
 
             {/* Info note */}

@@ -5,9 +5,12 @@ interface AllMemoriesEmptyStateProps {
   onClearFilters?: () => void;
   onCreateMemory?: () => void;
   isLimitExceeded?: boolean;
+  /** The Products page reuses this empty state (Chris, 16 Nov) with its own words; Campaigns keeps the defaults. */
+  title?: string;
+  subtitle?: string;
 }
 
-export default function AllMemoriesEmptyState({ onClearFilters, onCreateMemory, isLimitExceeded }: AllMemoriesEmptyStateProps) {
+export default function AllMemoriesEmptyState({ onClearFilters, onCreateMemory, isLimitExceeded, title = 'No campaigns found', subtitle = 'Try adjusting your search or filter criteria' }: AllMemoriesEmptyStateProps) {
   return (
     <div className="px-6 py-12 text-center">
       {/* Search Icon */}
@@ -17,25 +20,22 @@ export default function AllMemoriesEmptyState({ onClearFilters, onCreateMemory, 
 
       {/* Heading */}
       <h3 className="text-lg font-medium text-gray-900 mb-2">
-        No campaigns found
+        {title}
       </h3>
 
       {/* Subtitle */}
       <p className="text-gray-600 mb-6">
-        Try adjusting your search or filter criteria
+        {subtitle}
       </p>
 
       {/* Action Buttons */}
       <div className="flex flex-col sm:flex-row gap-3 items-center justify-center">
         {onCreateMemory && (
+          // Always enabled: Create Campaign opens on Newsletter; the Storeel limit shows on the Storeel tab.
           <Button
-            onClick={isLimitExceeded ? undefined : onCreateMemory}
-            disabled={isLimitExceeded}
-            className={isLimitExceeded
-              ? "bg-gray-400 text-white hover:bg-gray-400 cursor-not-allowed opacity-60"
-              : "bg-[#6C60FF] text-white hover:bg-[#5B52FF]"
-            }
-            title={isLimitExceeded ? "Campaign limit reached - cannot create new campaigns" : "Create Campaign"}
+            onClick={onCreateMemory}
+            className="bg-[#6C60FF] text-white hover:bg-[#5B52FF]"
+            title="Create Campaign"
           >
             <Plus className="w-4 h-4 mr-2" />
             Create Campaign

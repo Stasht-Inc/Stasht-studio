@@ -1,7 +1,9 @@
 import { useState, useCallback } from "react";
+import { initialPage } from "../utils/landing";
 
 export function useAppNavigation() {
-  const [currentPage, setCurrentPage] = useState("dashboard");
+  // Campaigns first (Deepak, 24 Nov 2026): Studio opens on Campaigns; /dashboard opens Stats (utils/landing).
+  const [currentPage, setCurrentPage] = useState(() => initialPage(window.location.pathname));
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
   const [memoryHistory, setMemoryHistory] = useState<string[]>([]);
   const [memoriesNavKey, setMemoriesNavKey] = useState(0);
@@ -36,11 +38,15 @@ export function useAppNavigation() {
 
     // Update browser URL to match the page (without page reload)
     const urlMap: Record<string, string> = {
-      'dashboard': '/',
+      // Stats (was Dashboard) has its own address now that '/' opens Campaigns (Deepak, 24 Nov 2026).
+      'dashboard': '/dashboard',
       'memories': '/stories',
       'media': '/media',
+      'products': '/products',
       'profile': '/profile',
-      'users': '/users'
+      'leads': '/leads',
+      'users': '/users',
+      'storeel-report': '/leads-report'
     };
 
     const newUrl = urlMap[page] || '/';
@@ -112,6 +118,22 @@ export function useAppNavigation() {
     }
   }, [currentPage]);
 
+  // A product's page from the Products page (`product:<id>`, Chris 17 Nov 2026): shown in place of the Products page
+  // WITHOUT leaving it (no switch to Campaigns), so Back lands on Products as it was. Starts a fresh Back history.
+  const handleProductSelect = useCallback((productMemoryId: string) => {
+    setMemoryHistory([]);
+    setSelectedMemoryId(productMemoryId);
+    setShouldOpenAddMoments(false);
+    setShouldOpenEdit(false);
+    setShouldOpenComments(false);
+    setCommentId(undefined);
+    setShouldOpenImageModal(false);
+    setImageId(undefined);
+    setShouldOpenModerationTab(false);
+    setShouldOpenCollaboratorsTab(false);
+    setForceSharedView(false);
+  }, []);
+
   const handleLinkedMemorySelect = useCallback((newMemoryId: string) => {
     setSelectedMemoryId(prev => {
       if (prev) setMemoryHistory(h => [...h, prev]);
@@ -161,7 +183,7 @@ export function useAppNavigation() {
 
 
   // Determine if sub-sidebar should be shown
-  const shouldShowSubSidebar = currentPage !== "dashboard" && currentPage !== "users" && currentPage !== "apps" && currentPage !== "library" && currentPage !== "marketplace" && !selectedMemoryId;
+  const shouldShowSubSidebar = currentPage !== "dashboard" && currentPage !== "users" && currentPage !== "leads" && currentPage !== "apps" && currentPage !== "library" && currentPage !== "marketplace" && currentPage !== "storeel-report" && currentPage !== "products" && !selectedMemoryId;
   
   console.log('🧭 useAppNavigation - currentPage:', currentPage, 'shouldShowSubSidebar:', shouldShowSubSidebar);
 
@@ -189,6 +211,7 @@ export function useAppNavigation() {
     handleNavigation,
     handleMemorySelect,
     handleLinkedMemorySelect,
+    handleProductSelect,
     handleBackFromMemory,
     toggleSubSidebarExpansion,
   };

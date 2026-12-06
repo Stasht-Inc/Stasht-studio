@@ -17,8 +17,8 @@ const countries: Country[] = [
   { code: 'JP', name: 'Japan', dialCode: '+81' },
 ];
 
-// SVG Flag Components
-const FlagSVG = ({ code }: { code: string }) => {
+// SVG Flag Components (also drawn by the Front Desk widget preview; public/widget-core.js PHONE_FLAGS is the embed's copy)
+export const FlagSVG = ({ code }: { code: string }) => {
   const flags: Record<string, JSX.Element> = {
     IN: ( // India
       <svg width="20" height="15" viewBox="0 0 20 15" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -88,15 +88,18 @@ interface CountrySelectProps {
   onChange: (value: string) => void;
   className?: string;
   disabled?: boolean;
+  /** Accessible name for the select, e.g. "Country code" when the visible label belongs to the number box. */
+  ariaLabel?: string;
 }
 
-export default function CountrySelect({ value, onChange, className = '', disabled = false }: CountrySelectProps) {
+export default function CountrySelect({ value, onChange, className = '', disabled = false, ariaLabel }: CountrySelectProps) {
   const selectedCountry = countries.find(c => c.dialCode === value) || countries[0];
 
   return (
     <div className="relative">
       <select
         disabled={disabled}
+        aria-label={ariaLabel}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={className}
