@@ -12,8 +12,8 @@ import {
 } from '../../ui/alert-dialog';
 import {
   BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
-  appendStep, flowLayout, isBranching, moveStep, normalizeFlow, removeStep, routeTarget, validateFlow,
-  type ContextFlow, type FlowStep, type FlowTeam, type StepAttach, type StepType,
+  addBranch, addStepTo, deleteStepById, mainSteps, moveInSegment, normalizeBranches, normalizeFlow, removeOption, renameOption,
+  validateFlow, validateSegment, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, STEP_ICONS } from './builderUi';
@@ -33,13 +33,14 @@ export interface ContextFlowBuilderProps {
   flow: ContextFlow;
   // The saved widget's public id, to load the properties a Team handoff can go to (flow-targets).
   publicId?: string | null;
-  onSave(flow: ContextFlow): Promise<ContextFlow | void>;
+  /** keepOpen: "Save segment" saves the flow but stays in the builder (Chris's prototype). */
+  onSave(flow: ContextFlow, keepOpen?: boolean): Promise<ContextFlow | void>;
   onClose(): void;
 }
 
 type Tab = 'edit' | 'test';
 
-const clone = (f: ContextFlow): ContextFlow => forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow);
+const clone = (f: ContextFlow): ContextFlow => normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow));
 
 export default function ContextFlowBuilder({ flow: initial, publicId = null, onSave, onClose }: ContextFlowBuilderProps) {
   const [flow, setFlow] = useState<ContextFlow>(() => clone(initial));
@@ -99,30 +100,29 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
     requestAnimationFrame(() => rootRef.current?.querySelector(`[data-step-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
   };
 
-  // A new step joins a path: the canvas says where ("+ Add step" at the end of a path, or "+ Branch" on an answer).
-  // From the left-hand palette it goes after the selected step when that step ends its path, else at the end of the
-  // main path (Chris, 6 Dec 2026: branches per answer).
-  const addStep = (type: StepType, attach?: StepAttach) => {
+  // Chris's prototype (6 Dec 2026): a new step goes at the end of the selected step's branch segment, or of the main
+  // path; "+ Add step" inside a segment adds to that segment.
+  const addStep = (type: StepType, inSegmentOf?: FlowStep | null) => {
     if (full) return;
-    let where: StepAttach = attach ?? null;
-    if (attach === undefined) {
-      const at = flow.steps.findIndex((s) => s.id === selectedId);
-      const sel = flow.steps[at];
-      const endsPath = sel && sel.type !== 'handoff' && !isBranching(sel) && routeTarget(flow.steps, at, sel.next) == null;
-      where = endsPath ? { stepId: sel.id } : flowLayout(flow.steps).attach;
-    }
-    const { flow: next, step } = appendStep(flow, type, where);
+    const from = inSegmentOf === undefined ? flow.steps.find((s) => s.id === selectedId) ?? null : inSegmentOf;
+    const { flow: next, step } = addStepTo(flow, type, from);
     setFlow(next);
     showStep(step.id);
   };
-  const addBranch = (optionId: string, type: StepType) => addStep(type, { stepId: selectedId, optionId });
 
+  // "Add branch" starts the answer's branch (a "{answer} branch" message); "Edit branch" selects its first step.
+  const branch = (optionId: string) => {
+    const { flow: next, selectId } = addBranch(flow, selectedId, optionId);
+    setFlow(next);
+    showStep(selectId);
+  };
+
+  // Option label edits go through renameOption (the branch label follows); everything else patches the step.
   const patchStep = (patch: Partial<FlowStep>) =>
-    setFlow((f) => ({ ...f, steps: f.steps.map((s) => (s.id === selectedId ? { ...s, ...patch } : s)) }));
+    setFlow((f) => normalizeBranches({ ...f, steps: f.steps.map((s) => (s.id === selectedId ? { ...s, ...patch } : s)) }));
 
-  // Whatever led to the deleted step now goes where it went, so a branch's later steps stay on its answer.
   const deleteStep = () => {
-    const next = removeStep(flow, selectedId);
+    const next = deleteStepById(flow, selectedId);
     setFlow(next);
     setSelectedId(next.steps[0]?.id ?? '');
   };
@@ -164,6 +164,44 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
       setFlow(next);
       setSavedJson(JSON.stringify(next));
       toast.success('Flow saved', placed());
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : 'Unable to save this flow. Please try again.', placed());
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // "Save segment": check this branch's steps, save the whole flow, stay in the builder and go back to the asking step.
+  const selectedStep = flow.steps.find((s) => s.id === selectedId);
+  const saveSegment = async () => {
+    const seg = selectedStep;
+    if (!seg?.segment_id || saving) return;
+    const invalid = validateSegment(flow, seg.segment_id, teams);
+    if (invalid) {
+      setCheckFields(true);
+      setCheckProperty(true);
+      toast.error(invalid, placed());
+      return;
+    }
+    const whole = validateFlow(flow);
+    if (whole) {
+      setCheckFields(true);
+      toast.error(whole, placed());
+      showProblem(flow);
+      return;
+    }
+    const ready = teams && !teams.length
+      ? { ...flow, steps: flow.steps.map((s) => (s.type === 'handoff' ? { ...s, property_id: null } : s)) }
+      : flow;
+    const payload = normalizeFlow(forceHandoffEnd(ready));
+    setSaving(true);
+    try {
+      const saved = (await onSave(payload, true)) || undefined;
+      const next = { ...payload, id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
+      setFlow(next);
+      setSavedJson(JSON.stringify(next));
+      toast.success('Segment saved', placed());
+      showStep(seg.branch_parent_id || mainSteps(next)[0]?.id || TRIGGER_ID);
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : 'Unable to save this flow. Please try again.', placed());
     } finally {
@@ -271,10 +309,20 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
                 selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID ? selectedId : ''}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}
                 onPatchStep={patchStep}
-                onMove={(d) => setFlow((f) => moveStep(f, selectedIndex, d))}
+                onMove={(d) => setFlow((f) => moveInSegment(f, selectedId, d))}
                 onDelete={deleteStep}
-                onBranch={full ? undefined : addBranch}
+                onBranch={branch}
+                onRenameOption={(optionId, label) => setFlow((f) => renameOption(f, selectedId, optionId, label))}
+                onRemoveOption={(optionId) => setFlow((f) => removeOption(f, selectedId, optionId))}
+                canAddBranch={!full}
               />
+            </div>
+          )}
+          {tab === 'edit' && selectedStep?.segment_id && (
+            <div className="shrink-0 border-t border-[#303039] bg-[#1C1C22] p-4">
+              <Button onClick={() => void saveSegment()} disabled={saving} className="min-h-11 w-full rounded-lg bg-[#6C60FF] text-white hover:bg-[#5A4FE5]">
+                <Save className={ICON} />Save segment
+              </Button>
             </div>
           )}
         </aside>

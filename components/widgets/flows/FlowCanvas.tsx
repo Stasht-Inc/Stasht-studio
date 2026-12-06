@@ -1,10 +1,11 @@
-// Centre canvas of the Context flow builder: the TRIGGER card, then the conversation as a tree. A Radio buttons /
-// Buttons step whose answers have their own routes splits into one column per answer (Chris, 6 Dec 2026: New Cars,
-// Used Cars, Hybrid, each its own path ending with a sales rep). Each path ends with "+ Add step" and "End of flow".
-import { ArrowDown, Building2, Check, CornerDownRight, GitBranch, MessageCircle, Plus, Sparkles } from 'lucide-react';
+// Centre canvas of the Context flow builder (Chris's prototype, 6 Dec 2026): the TRIGGER card, the main-path steps
+// (01, 02, …) with connectors and, under a step whose answers have branches, a "Branch segments" panel: one section per
+// answer with its steps (B1, B2, …), "+ Add step" and "End of branch". The main path ends with "+ Add step" and
+// "End of flow" (hidden once every answer of its last step has a branch).
+import { ArrowDown, Building2, Check, GitBranch, MessageCircle, Plus, Sparkles } from 'lucide-react';
 import {
-  FLOW_LIMITS, flowLayout, handoffPropertyName, isChoiceType,
-  type ContextFlow, type FlowBranch, type FlowNode, type FlowTeam, type StepAttach, type StepType,
+  FLOW_LIMITS, handoffPropertyName, isChoiceType, mainEndsInBranches, mainSteps, segmentsUnder,
+  type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { DarkGhostButton, ICON, STEP_ICONS, StepTypeMenu } from './builderUi';
 import { TRIGGER_ID } from './StepSettingsPanel';
@@ -17,28 +18,15 @@ interface Props {
   teams?: FlowTeam[] | null; // the owner's properties (null while loading / failed)
   selectedId: string;
   onSelect(id: string): void;
-  onAdd(type: StepType, attach: StepAttach): void;
+  /** Add a step of this type: to that segment (a step of it is passed), or to the main path (null). */
+  onAdd(type: StepType, inSegmentOf: FlowStep | null): void;
 }
-
-const Line = ({ h = 'h-9' }: { h?: string }) => <div className={`${h} w-px shrink-0 bg-[#494953]`} aria-hidden="true" />;
-const Arrow = () => (
-  <div className="flex h-12 flex-col items-center text-[#676775]" aria-hidden="true">
-    <div className="w-px flex-1 bg-[#494953]" />
-    <ArrowDown className="h-4 w-4 shrink-0" />
-  </div>
-);
-const EndChip = () => (
-  <span className="flex items-center gap-2 rounded-full border border-[#3C3C48] bg-[#1C1C22] px-4 py-2 text-xs text-slate-300">
-    <Check className="h-3 w-3 shrink-0" />End of flow
-  </span>
-);
 
 export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, onAdd }: Props) {
   const full = flow.steps.length >= FLOW_LIMITS.steps;
-  const layout = flowLayout(flow.steps);
+  const main = mainSteps(flow);
 
-  const card = (index: number) => {
-    const step = flow.steps[index];
+  const card = (step: FlowStep, n: number, inBranch = false) => {
     const Icon = STEP_ICONS[step.type];
     const selected = selectedId === step.id;
     return (
@@ -53,7 +41,7 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
         <span className="flex items-center gap-3 border-b border-[#303039] px-5 py-3">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#6C60FF]/20 text-[#B9B2FF]"><Icon className={ICON} /></span>
           <span className="min-w-0 flex-1 break-words text-sm font-medium text-white">{step.title}</span>
-          <span className="text-xs text-slate-300">{String(index + 1).padStart(2, '0')}</span>
+          <span className="text-xs text-slate-300">{inBranch ? `B${n + 1}` : String(n + 1).padStart(2, '0')}</span>
         </span>
         <span className="block px-5 py-4">
           <span className="block whitespace-pre-wrap break-words text-sm leading-6 text-slate-300">{step.prompt}</span>
@@ -88,119 +76,93 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
     );
   };
 
-  // "Continues at …": a path that runs into a step already drawn in another column.
-  const goto = (index: number) => (
-    <DarkGhostButton
-      data-goto
-      onClick={() => onSelect(flow.steps[index].id)}
-      className="h-auto gap-2 whitespace-normal rounded-full border border-[#3C3C48] bg-[#1C1C22] px-4 py-2 text-xs text-slate-300"
-    >
-      <CornerDownRight className="h-3 w-3 shrink-0" />Continues at {flow.steps[index].title}
-    </DarkGhostButton>
-  );
-
-  const nodes = (list: FlowNode[]) => list.map((n) => {
-    if (n.kind === 'step') {
-      return <div key={`s${n.index}`} className="flex w-full max-w-[540px] flex-col items-center"><Arrow />{card(n.index)}</div>;
-    }
-    if (n.kind === 'goto') return <div key={`g${n.index}`} className="flex flex-col items-center"><Line />{goto(n.index)}</div>;
-    return <div key={`b${n.from}`} className="flex w-full flex-col items-center">{branchRow(n.branches)}</div>;
-  });
-
-  const tail = (attach: StepAttach, label = 'Add step') => (
-    <>
-      <Line />
-      {attach && (
-        <>
-          <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, attach)}><Plus className={ICON} />{label}</StepTypeMenu>
-          <Line />
-        </>
-      )}
-      <EndChip />
-    </>
-  );
-
-  // One column per answer, side by side under the step that asks.
-  const branchRow = (branches: FlowBranch[]) => (
-    <div data-branches className="flex w-full flex-col items-center">
-      <Line h="h-6" />
-      <div className="flex w-max min-w-full justify-center">
-        {branches.map((b, k) => (
-          <div key={b.optionId} data-branch={b.label} className="relative flex w-[324px] shrink-0 flex-col items-center px-3">
-            {/* The bar joining the columns runs from the first column's centre to the last one's. */}
-            {branches.length > 1 && (
-              <span
-                aria-hidden="true"
-                className={`absolute top-0 h-px bg-[#494953] ${k === 0 ? 'left-1/2 right-0' : k === branches.length - 1 ? 'left-0 right-1/2' : 'left-0 right-0'}`}
-              />
-            )}
-            <Line h="h-5" />
-            <span className="flex max-w-full items-center gap-2 rounded-full border border-[#6C60FF]/60 bg-[#2D2B40] px-3 py-1.5 text-xs font-medium text-[#D9D5FF]">
-              <GitBranch className="h-3 w-3 shrink-0" />
-              <span className="min-w-0 truncate">{b.label.trim() || 'Untitled option'}</span>
-            </span>
-            {nodes(b.nodes)}
-            {b.ending === 'end' && tail(b.attach)}
-            {b.ending === 'join' && (
-              <>
-                <Line />
-                <span className="flex items-center gap-2 rounded-full border border-[#3C3C48] bg-[#1C1C22] px-4 py-2 text-xs text-slate-300">
-                  <ArrowDown className="h-3 w-3 shrink-0" />Continues below
-                </span>
-              </>
-            )}
-          </div>
-        ))}
+  // The "Branch segments" panel under a step (also under a branch step whose own answers have branches).
+  const segments = (step: FlowStep, nested = false) => {
+    const groups = segmentsUnder(flow, step.id);
+    if (!groups.length) return null;
+    return (
+      <div data-branch-segments className={`mt-5 rounded-2xl border border-[#4A4560] bg-[#1A1921]/95 p-4 ${nested ? 'w-full' : 'w-[calc(100%+7rem)] max-w-[760px]'}`}>
+        <div className="mb-4 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[#C4BEFF]">
+          <GitBranch className={ICON} />Branch segments
+        </div>
+        <div className={`grid gap-4 ${groups.length > 1 && !nested ? 'md:grid-cols-2' : ''}`}>
+          {groups.map((g) => (
+            <section key={g[0].segment_id} data-segment={g[0].segment_label} className="min-w-0 rounded-xl border border-[#3A354F] bg-[#202027] p-3">
+              <div className="mb-3 flex items-center gap-2 border-b border-[#35343E] pb-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#6C60FF]/20 text-[#C4BEFF]"><GitBranch className="h-3.5 w-3.5" /></span>
+                <span className="min-w-0 truncate text-sm font-medium text-white">{g[0].segment_label}</span>
+                <span className="ml-auto shrink-0 text-xs text-slate-300">{g.length} {g.length === 1 ? 'step' : 'steps'}</span>
+              </div>
+              <div className="space-y-5">
+                {g.map((s, i) => (
+                  <div key={s.id} className="space-y-5">
+                    {card(s, i, true)}
+                    {segments(s, true)}
+                    {i < g.length - 1 && <div className="mx-auto h-5 w-px bg-[#494953]" aria-hidden="true" />}
+                  </div>
+                ))}
+              </div>
+              <div className="mx-auto h-5 w-px bg-[#494953]" aria-hidden="true" />
+              <div className="relative flex justify-center">
+                <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, g[0])} className="bg-[#25242C] px-4"><Plus className={ICON} />Add step</StepTypeMenu>
+              </div>
+              <div className="mx-auto h-5 w-px bg-[#494953]" aria-hidden="true" />
+              <span className="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#3C3C48] bg-[#1C1C22] px-3 py-2 text-xs text-slate-300">
+                <Check className="h-3 w-3 shrink-0" />End of branch
+              </span>
+            </section>
+          ))}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <main
       data-cfb-canvas
-      className="relative min-h-[500px] min-w-0 flex-none overflow-x-auto lg:flex-1 lg:overflow-y-auto"
+      className="relative min-h-[500px] min-w-0 flex-none lg:flex-1 lg:overflow-y-auto"
       style={{ backgroundImage: 'radial-gradient(#303038 1px, transparent 1px)', backgroundSize: '24px 24px' }}
     >
-      <div className="sticky left-0 flex items-center justify-between gap-3 p-5">
+      <div className="flex items-center justify-between gap-3 p-5">
         <span className="rounded-full border border-[#34343E] bg-[#1C1C22] px-3 py-1.5 text-xs text-slate-300">CONVERSATION FLOW</span>
         <span data-cfb-step-count className="text-xs text-slate-300">{flow.steps.length} steps</span>
       </div>
-      <div className="mx-auto flex w-max min-w-full flex-col items-center px-5 pb-16 pt-5">
-        <div className="flex w-full max-w-[540px] flex-col items-center">
-          <DarkGhostButton
-            data-trigger-card
-            aria-pressed={selectedId === TRIGGER_ID}
-            onClick={() => onSelect(TRIGGER_ID)}
-            className={`h-auto min-h-20 w-full max-w-[360px] justify-start gap-4 whitespace-normal rounded-2xl border bg-[#1C1C22] p-5 text-left shadow-lg ${selectedId === TRIGGER_ID ? SELECTED : IDLE}`}
-          >
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-900/50 text-emerald-300">
-              <MessageCircle className="h-5 w-5 shrink-0" />
-            </span>
-            <span className="min-w-0">
-              <span className="mb-1 block text-xs text-slate-300">TRIGGER</span>
-              <span className="break-words text-sm font-semibold text-white">{flow.trigger_instruction}</span>
-            </span>
-          </DarkGhostButton>
-        </div>
+      <div className="mx-auto flex w-full max-w-[540px] flex-col items-center px-5 pb-16 pt-5">
+        <DarkGhostButton
+          data-trigger-card
+          aria-pressed={selectedId === TRIGGER_ID}
+          onClick={() => onSelect(TRIGGER_ID)}
+          className={`h-auto min-h-20 w-full max-w-[360px] justify-start gap-4 whitespace-normal rounded-2xl border bg-[#1C1C22] p-5 text-left shadow-lg ${selectedId === TRIGGER_ID ? SELECTED : IDLE}`}
+        >
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-900/50 text-emerald-300">
+            <MessageCircle className="h-5 w-5 shrink-0" />
+          </span>
+          <span className="min-w-0">
+            <span className="mb-1 block text-xs text-slate-300">TRIGGER</span>
+            <span className="break-words text-sm font-semibold text-white">{flow.trigger_instruction}</span>
+          </span>
+        </DarkGhostButton>
 
-        <div className="flex w-full flex-col items-center">
-          {nodes(layout.nodes)}
-        </div>
-
-        {/* The main path's end. When it ends in branches, each branch has its own "+ Add step". */}
-        {!layout.endsInBranches && tail(layout.attach)}
-        {!flow.steps.length && (
-          <>
-            <Line />
-            <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, null)}><Plus className={ICON} />Add step</StepTypeMenu>
-          </>
-        )}
-
-        {layout.unreached.length > 0 && (
-          <div data-unreached className="mt-12 flex w-full max-w-[540px] flex-col items-center gap-4 border-t border-dashed border-[#494953] pt-6">
-            <p className="text-center text-xs leading-5 text-slate-300">Not connected. No answer or step leads here yet. Point an answer at it, or delete it.</p>
-            {layout.unreached.map((i) => <div key={i} className="w-full">{card(i)}</div>)}
+        {main.map((step, i) => (
+          <div key={step.id} className="flex w-full flex-col items-center">
+            <div className="flex h-14 flex-col items-center text-[#676775]" aria-hidden="true">
+              <div className="w-px flex-1 bg-[#494953]" />
+              <ArrowDown className="h-4 w-4 shrink-0" />
+            </div>
+            {card(step, i)}
+            {segments(step)}
           </div>
+        ))}
+
+        {!mainEndsInBranches(flow) && (
+          <>
+            <div className="h-9 w-px bg-[#494953]" aria-hidden="true" />
+            <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, null)}><Plus className={ICON} />Add step</StepTypeMenu>
+            <div className="h-9 w-px bg-[#494953]" aria-hidden="true" />
+            <span className="flex items-center gap-2 rounded-full border border-[#3C3C48] bg-[#1C1C22] px-4 py-2 text-xs text-slate-300">
+              <Check className="h-3 w-3 shrink-0" />End of flow
+            </span>
+          </>
         )}
       </div>
     </main>

@@ -9,6 +9,13 @@ export interface FlowStep {
   id: string; type: StepType; title: string; prompt: string; next: Route; options: FlowOption[];
   // Team handoff only: the property whose team gets the conversation (null = the widget's own team). Other types never carry it.
   property_id?: number | null;
+  // Branch segments (Chris's prototype, 6 Dec 2026): the steps an answer's "Add branch" made. Main-path steps have none.
+  segment_id?: string;
+  segment_label?: string;
+  branch_parent_id?: string; // the Radio buttons / Buttons step the answer belongs to
+  branch_option_id?: string; // the answer
+  inherited_from_id?: string; // a main-path step copied into this branch once every answer had a branch
+  branch_placeholder?: boolean; // the "{answer} branch" message Add branch starts with
 }
 // GET /widgets/{publicId}/flow-targets: the widget owner's properties a handoff can go to.
 export interface FlowTeam { property_id: number; name: string }
@@ -148,7 +155,7 @@ export function normalizeFlow(flow: ContextFlow): ContextFlow {
     ...flow,
     name: flow.name.trim(),
     trigger_instruction: flow.trigger_instruction.trim(),
-    steps: flow.steps.map((s) => ({
+    steps: orderSteps(flow.steps).map((s) => ({
       ...withPropertyShape(s),
       options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
     })),
@@ -271,168 +278,287 @@ export function answerRoute(step: FlowStep, optionIds: string[] = []): Route {
 // 'end', an unknown id, or one that points backwards or at itself.
 export function routeTarget(steps: FlowStep[], from: number, route: Route): number | null {
   if (route === 'end') return null;
-  if (route === 'next' || !route) return from + 1 < steps.length ? from + 1 : null;
+  if (route === 'next' || !route) {
+    // The next step of the same branch segment (main-path steps skip every branch), as FlowRunner::target.
+    const segment = steps[from]?.segment_id;
+    const to = steps.findIndex((s, i) => i > from && s.segment_id === segment);
+    return to >= 0 ? to : null;
+  }
   const to = steps.findIndex((s) => s.id === route);
   return to > from ? to : null;
 }
 
+
 // ---------------------------------------------------------------------------------------------------------------------
-// Branches (Chris, 6 Dec 2026): each answer of a Radio buttons / Buttons step can start its own path, e.g. New Cars,
-// Used Cars, Hybrid, each ending with its own Team handoff. Storage is unchanged: steps stay one ordered list and an
-// option's `next` names the first step of its path (forward-only, exactly what the server and FlowRunner already run).
-// Branch steps are added at the end of the list and end the flow on their own, so a path never runs into another.
+// Branch segments: Chris's prototype (6 Dec 2026, ContextFlowBuilder.tsx), ported. An answer of a Radio buttons / Buttons
+// step can have its own branch: a segment of steps that only visitors who chose it go through, shown under the step in
+// "Branch segments". The steps stay one list (branch steps are added at the end); "Next step" moves within a segment.
 
-/** Where a new step goes: after a step (it becomes that step's next), or as the first step of an option's branch. */
-export type StepAttach = { stepId: string; optionId?: string } | null;
+export const BRANCH_PLACEHOLDER_PROMPT = 'Continue the conversation for visitors who choose';
+export const SEGMENT_STEP_MESSAGE = 'Give every step in this segment a title, prompt, and non-empty choices.';
+export const SEGMENT_PROPERTY_MESSAGE = 'Choose a property for every Team handoff step in this segment.';
 
-/** A Radio buttons / Buttons step with at least one answer that has its own route: the canvas draws it as branches. */
-export function isBranching(step: FlowStep): boolean {
-  return (step.type === 'radio' || step.type === 'buttons') && step.options.some((o) => !!o.next && o.next !== 'next');
+const SEGMENT_KEYS = ['segment_id', 'segment_label', 'branch_parent_id', 'branch_option_id'] as const;
+const segmentOf = (s?: FlowStep | null): Partial<FlowStep> =>
+  s?.segment_id ? Object.fromEntries(SEGMENT_KEYS.map((k) => [k, s[k]])) : {};
+
+export function canBranch(step: FlowStep): boolean {
+  return (step.type === 'radio' || step.type === 'buttons') && step.options.length > 0;
 }
 
-function outgoing(steps: FlowStep[], i: number): (number | null)[] {
-  const step = steps[i];
-  if (isBranching(step)) return step.options.map((o) => routeTarget(steps, i, answerRoute(step, [o.id])));
-  return [routeTarget(steps, i, step.next)];
+/** The first step of an answer's branch, if it has one. */
+export function branchFor(flow: ContextFlow, stepId: string, optionId: string): FlowStep | undefined {
+  return flow.steps.find((s) => s.branch_parent_id === stepId && s.branch_option_id === optionId);
 }
 
-function reachableFrom(steps: FlowStep[], start: number): Set<number> {
-  const seen = new Set<number>();
-  const queue = [start];
-  while (queue.length) {
-    const i = queue.shift() as number;
-    if (seen.has(i)) continue;
-    seen.add(i);
-    for (const t of outgoing(steps, i)) if (t != null && !seen.has(t)) queue.push(t);
+/** The main-path steps (no segment), in order. */
+export function mainSteps(flow: ContextFlow): FlowStep[] {
+  return flow.steps.filter((s) => !s.segment_id);
+}
+
+/** The branch segments started from a step, each as its steps in order. */
+export function segmentsUnder(flow: ContextFlow, stepId: string): FlowStep[][] {
+  const groups = new Map<string, FlowStep[]>();
+  for (const s of flow.steps) {
+    if (!s.segment_id) continue;
+    const g = groups.get(s.segment_id);
+    if (g) g.push(s); else groups.set(s.segment_id, [s]);
   }
-  return seen;
+  return [...groups.values()].filter((g) => g[0].branch_parent_id === stepId);
 }
 
-export type FlowNode =
-  | { kind: 'step'; index: number }
-  | { kind: 'goto'; index: number } // this path continues at a step drawn elsewhere
-  | { kind: 'branches'; from: number; branches: FlowBranch[] };
-export interface FlowBranch {
-  optionId: string;
-  label: string;
-  nodes: FlowNode[];
-  /** 'end': the path ends here (the "+ Add step" goes here); 'join': it carries on below the branches; 'goto': see its last node. */
-  ending: 'end' | 'join' | 'goto';
-  /** Where "+ Add step" at the bottom of this branch attaches; null when it can't take one (it ends at a handoff). */
-  attach: StepAttach;
-}
-export interface FlowLayout {
-  nodes: FlowNode[];
-  /** Where the canvas's bottom "+ Add step" attaches (null: after a handoff, or the flow ends in branches). */
-  attach: StepAttach;
-  /** True when the main path ends in branches with nothing after them (each branch has its own "+ Add step"). */
-  endsInBranches: boolean;
-  /** Steps no answer or step leads to. They stay on the canvas so they can be edited or deleted. */
-  unreached: number[];
+/** True when the main path's last step has a branch for every answer: the main "+ Add step" is then hidden. */
+export function mainEndsInBranches(flow: ContextFlow): boolean {
+  const main = mainSteps(flow);
+  const last = main[main.length - 1];
+  return !!last && canBranch(last) && last.options.every((o) => !!branchFor(flow, last.id, o.id));
 }
 
-/** The canvas's tree: the main path, branches per answer, where each path ends, and steps nothing reaches. */
-export function flowLayout(steps: FlowStep[]): FlowLayout {
-  const seen = new Set<number>();
-  const walk = (start: number | null, stop: Set<number>): { nodes: FlowNode[]; ending: 'end' | 'join' | 'goto'; last: number | null } => {
-    const nodes: FlowNode[] = [];
-    let i = start;
-    let last: number | null = null;
-    while (i != null) {
-      if (stop.has(i)) return { nodes, ending: 'join', last };
-      if (seen.has(i)) { nodes.push({ kind: 'goto', index: i }); return { nodes, ending: 'goto', last }; }
-      seen.add(i);
-      nodes.push({ kind: 'step', index: i });
-      last = i;
-      const step = steps[i];
-      if (!isBranching(step)) { i = routeTarget(steps, i, step.next); continue; }
-      const targets = step.options.map((o) => routeTarget(steps, i as number, answerRoute(step, [o.id])));
-      // Where the paths meet again: the earliest step two or more answers lead to.
-      const counts = new Map<number, number>();
-      for (const t of targets) if (t != null) for (const r of reachableFrom(steps, t)) counts.set(r, (counts.get(r) ?? 0) + 1);
-      const shared = [...counts].filter(([r, n]) => n >= 2 && !stop.has(r) && !seen.has(r)).map(([r]) => r);
-      const join = shared.length ? Math.min(...shared) : null;
-      const inner = new Set(stop);
-      if (join != null) inner.add(join);
-      const from = i;
-      const branches: FlowBranch[] = step.options.map((o, k) => {
-        const t = targets[k];
-        if (t == null) return { optionId: o.id, label: o.label, nodes: [], ending: 'end' as const, attach: { stepId: step.id, optionId: o.id } };
-        const r = walk(t, inner);
-        const end = r.ending === 'end' && r.last != null ? steps[r.last] : null;
-        return {
-          optionId: o.id, label: o.label, nodes: r.nodes, ending: r.ending,
-          attach: end && end.type !== 'handoff' && !isBranching(end) ? { stepId: end.id } : null,
-        };
-      });
-      nodes.push({ kind: 'branches', from, branches });
-      if (join == null) return { nodes, ending: 'end', last: null };
-      i = join;
-      last = null;
-    }
-    return { nodes, ending: 'end', last };
-  };
-  if (!steps.length) return { nodes: [], attach: null, endsInBranches: false, unreached: [] };
-  const main = walk(0, new Set());
-  const lastStep = main.last != null ? steps[main.last] : null;
-  return {
-    nodes: main.nodes,
-    attach: lastStep && lastStep.type !== 'handoff' ? { stepId: lastStep.id } : null,
-    endsInBranches: main.last == null,
-    unreached: steps.map((_, i) => i).filter((i) => !seen.has(i)),
-  };
+/** A new step: at the end of the list, in the same segment as `from` (the selected step), else on the main path. */
+export function addStepTo(flow: ContextFlow, type: StepType, from?: FlowStep | null): { flow: ContextFlow; step: FlowStep } {
+  const base = newStep(type);
+  const step: FlowStep = { ...(type === 'handoff' ? { ...base, next: 'end' } : base), ...segmentOf(from) };
+  // A branch's last step ends the flow (the "{answer} branch" message starts that way): the new step follows it instead,
+  // so what the canvas shows under it is what the visitor gets.
+  const segment = step.segment_id;
+  const tail = segment ? [...flow.steps].reverse().find((s) => s.segment_id === segment) : undefined;
+  const steps = flow.steps.map((s) => (s === tail && s.next === 'end' && s.type !== 'handoff' ? { ...s, next: 'next' } : s));
+  return { flow: normalizeBranches({ ...flow, steps: [...steps, step] }), step };
 }
 
 /**
- * Add a step of `type`. With `attach` it joins a path: after that step (which must end its path) or as the first step of
- * an option's branch; it is added at the end of the list and ends the flow itself. Adding after the very last step in a
- * plain list keeps the old behaviour (both say 'next'). Without `attach` it is simply added at the end.
+ * "Add branch" / "Edit branch" on an answer. With a branch already: select its first step. Otherwise start one with a
+ * "{answer} branch" message that ends the flow; the answer routes to it. Returns the step to select: the asking step
+ * once every answer has a branch, else the new branch step.
  */
-export function appendStep(flow: ContextFlow, type: StepType, attach: StepAttach): { flow: ContextFlow; step: FlowStep } {
-  const created = newStep(type);
-  const steps = flow.steps.map((s) => ({ ...s, options: s.options.map((o) => ({ ...o })) }));
-  const last = steps[steps.length - 1];
-  const plain = !attach || (!attach.optionId && last?.id === attach.stepId && last.next === 'next' && last.type !== 'handoff');
-  if (plain) {
-    const step = type === 'handoff' ? { ...created, next: 'end' } : created;
-    return { flow: { ...flow, steps: [...steps, step] }, step };
-  }
-  // The old last step's 'next' meant "end of flow"; keep that now that a step follows it in the list.
-  if (last && last.next === 'next') last.next = 'end';
-  const step: FlowStep = { ...created, next: 'end' };
-  const owner = steps.find((s) => s.id === attach.stepId);
-  if (owner) {
-    if (attach.optionId) {
-      const option = owner.options.find((o) => o.id === attach.optionId);
-      if (option) option.next = step.id;
-    } else if (owner.type !== 'handoff') {
-      owner.next = step.id;
-    }
-  }
-  return { flow: { ...flow, steps: [...steps, step] }, step };
+export function addBranch(flow: ContextFlow, stepId: string, optionId: string): { flow: ContextFlow; selectId: string } {
+  const step = flow.steps.find((s) => s.id === stepId);
+  const option = step?.options.find((o) => o.id === optionId);
+  if (!step || !option || !canBranch(step)) return { flow, selectId: stepId };
+  const existing = branchFor(flow, stepId, optionId);
+  if (existing) return { flow, selectId: existing.id };
+  const label = option.label.trim();
+  const allOthers = step.options.every((o) => o.id === optionId || !!branchFor(flow, stepId, o.id));
+  const placeholder: FlowStep = {
+    ...newStep('message'),
+    title: `${label || 'Answer'} branch`.slice(0, FLOW_LIMITS.stepTitle),
+    prompt: `${BRANCH_PLACEHOLDER_PROMPT} “${label || 'this answer'}”.`,
+    next: 'end',
+    segment_id: newId(),
+    segment_label: label || 'Untitled answer',
+    branch_parent_id: stepId,
+    branch_option_id: optionId,
+    branch_placeholder: true,
+  };
+  const steps = flow.steps.map((s) => (s.id === stepId
+    ? { ...s, options: s.options.map((o) => (o.id === optionId ? { ...o, next: placeholder.id } : o)) }
+    : s));
+  return { flow: normalizeBranches({ ...flow, steps: [...steps, placeholder] }), selectId: allOthers ? stepId : placeholder.id };
 }
 
-/**
- * Delete a step. Whatever pointed at it now goes where it went, so a path stays joined up (deleting the first step of a
- * branch keeps that branch's later steps on the answer).
- */
-export function removeStep(flow: ContextFlow, stepId: string): ContextFlow {
-  const at = flow.steps.findIndex((s) => s.id === stepId);
-  if (at < 0) return flow;
-  const gone = flow.steps[at];
-  const after = routeTarget(flow.steps, at, gone.next);
-  const replacement: Route = after == null ? 'end' : flow.steps[after].id;
-  const fix = (route: Route, from: number): Route => {
-    if (route === stepId) return replacement;
-    if (route === 'next' && from === at - 1) return replacement; // its 'next' was the deleted step
-    return route;
-  };
-  const steps = flow.steps
-    .map((s, i) => ({
+/** Remove an answer and its whole branch. */
+export function removeOption(flow: ContextFlow, stepId: string, optionId: string): ContextFlow {
+  const segments = new Set(flow.steps.filter((s) => s.branch_parent_id === stepId && s.branch_option_id === optionId).map((s) => s.segment_id));
+  const gone = new Set(flow.steps.filter((s) => s.segment_id && segments.has(s.segment_id)).map((s) => s.id));
+  return normalizeBranches({
+    ...flow,
+    steps: flow.steps.filter((s) => !gone.has(s.id)).map((s) => ({
       ...s,
-      next: fix(s.next, i),
-      options: s.options.map((o) => ({ ...o, next: o.next === stepId ? replacement : o.next })),
-    }))
-    .filter((s) => s.id !== stepId);
+      next: gone.has(s.next) ? 'next' : s.next,
+      options: s.id === stepId
+        ? s.options.filter((o) => o.id !== optionId)
+        : s.options.map((o) => ({ ...o, next: gone.has(o.next) ? 'next' : o.next })),
+    })),
+  });
+}
+
+/** Rename an answer; its branch's label follows. */
+export function renameOption(flow: ContextFlow, stepId: string, optionId: string, label: string): ContextFlow {
+  return {
+    ...flow,
+    steps: flow.steps.map((s) => (s.id === stepId
+      ? { ...s, options: s.options.map((o) => (o.id === optionId ? { ...o, label } : o)) }
+      : s.branch_parent_id === stepId && s.branch_option_id === optionId ? { ...s, segment_label: label || 'Untitled answer' } : s)),
+  };
+}
+
+/** Delete a step; anything that pointed at it goes to "Next step". */
+export function deleteStepById(flow: ContextFlow, stepId: string): ContextFlow {
+  return normalizeBranches({
+    ...flow,
+    steps: flow.steps.filter((s) => s.id !== stepId).map((s) => ({
+      ...s,
+      next: s.next === stepId ? 'next' : s.next,
+      options: s.options.map((o) => ({ ...o, next: o.next === stepId ? 'next' : o.next })),
+    })),
+  });
+}
+
+/** Move a step up or down among the steps of its own segment (or the main path). */
+export function moveInSegment(flow: ContextFlow, stepId: string, delta: -1 | 1): ContextFlow {
+  const at = flow.steps.findIndex((s) => s.id === stepId);
+  const step = flow.steps[at];
+  if (!step) return flow;
+  const same = flow.steps.map((s, i) => ({ s, i })).filter(({ s }) => s.segment_id === step.segment_id);
+  const pos = same.findIndex(({ s }) => s.id === stepId);
+  const other = same[pos + delta];
+  if (!other) return flow;
+  const steps = [...flow.steps];
+  [steps[at], steps[other.i]] = [steps[other.i], steps[at]];
+  if (step.segment_id && step.branch_parent_id && step.branch_option_id) {
+    // The answer always starts its branch at the segment's first step.
+    const first = steps.find((s) => s.segment_id === step.segment_id);
+    return {
+      ...flow,
+      steps: steps.map((s) => (s.id === step.branch_parent_id
+        ? { ...s, options: s.options.map((o) => (o.id === step.branch_option_id ? { ...o, next: first?.id || 'next' } : o)) }
+        : s)),
+    };
+  }
+  return moveFix({ ...flow, steps });
+}
+
+// After a move: any route that no longer points forward becomes 'next' (a flow always ends).
+function moveFix(flow: ContextFlow): ContextFlow {
+  const position = new Map(flow.steps.map((s, i) => [s.id, i]));
+  const fix = (route: Route, at: number): Route =>
+    route === 'next' || route === 'end' || (position.get(route) ?? -1) > at ? route : 'next';
+  return { ...flow, steps: flow.steps.map((s, i) => ({ ...s, next: fix(s.next, i), options: s.options.map((o) => ({ ...o, next: fix(o.next, i) })) })) };
+}
+
+/** "After this step" choices: the later steps of the same segment, plus the current choice. */
+export function laterInSegment(flow: ContextFlow, stepId: string, current?: Route): { id: string; title: string }[] {
+  const at = flow.steps.findIndex((s) => s.id === stepId);
+  const step = flow.steps[at];
+  return flow.steps
+    .filter((s, i) => (i > at && s.segment_id === step?.segment_id) || s.id === current)
+    .map((s) => ({ id: s.id, title: s.segment_id ? `${s.segment_label}: ${s.title}` : s.title }));
+}
+
+// Prototype tqe: once EVERY answer of a step has a branch, the steps after that step (on its path) can no longer be
+// reached from it, so each branch gets its own copy of them (tagged inherited_from_id) and they leave the path.
+function inheritAfter(flow: ContextFlow, stepId: string): ContextFlow {
+  const step = flow.steps.find((s) => s.id === stepId);
+  if (!step || !canBranch(step)) return flow;
+  const branches = step.options.map((o) => branchFor(flow, step.id, o.id));
+  if (branches.some((b) => !b?.segment_id)) return flow;
+  const path = flow.steps.filter((s) => s.segment_id === step.segment_id);
+  const after = path.slice(path.findIndex((s) => s.id === step.id) + 1);
+  if (!after.length) return flow;
+  const moved = new Set(after.map((s) => s.id));
+  let steps = flow.steps.filter((s) => !moved.has(s.id));
+  for (const b of branches) {
+    if (!b?.segment_id) continue;
+    const have = new Set(steps.filter((s) => s.segment_id === b.segment_id).map((s) => s.inherited_from_id).filter(Boolean));
+    const copy = after.filter((s) => !have.has(s.inherited_from_id || s.id));
+    if (!copy.length) continue;
+    const ids = new Map(copy.map((s) => [s.id, newId()]));
+    const seg = steps.filter((s) => s.segment_id === b.segment_id);
+    const tail = seg[seg.length - 1];
+    steps = steps.map((s) => (s.id === tail?.id && s.type !== 'handoff' ? { ...s, next: 'next' } : s)); // a handoff always ends
+    const reroute = (r: Route): Route => ids.get(r) || (r === 'next' || r === 'end' ? r : 'end');
+    steps.push(...copy.map((s) => ({
+      ...s,
+      id: ids.get(s.id) as string,
+      next: reroute(s.next),
+      options: s.options.map((o) => ({ ...o, id: newId(), next: reroute(o.next) })),
+      segment_id: b.segment_id,
+      segment_label: b.segment_label,
+      branch_parent_id: b.branch_parent_id,
+      branch_option_id: b.branch_option_id,
+      inherited_from_id: s.inherited_from_id || s.id,
+    })));
+  }
   return { ...flow, steps };
+}
+
+/**
+ * Prototype A7, run after every branch change: copy steps into branches where every answer has one, then drop each
+ * branch's untouched "{answer} branch" placeholder once real (copied) steps follow in that branch.
+ */
+export function normalizeBranches(flow: ContextFlow): ContextFlow {
+  const t = flow.steps.reduce((f, s) => inheritAfter(f, s.id), flow);
+  const placeholders = t.steps.filter((s) => {
+    if (!s.segment_id || !s.branch_parent_id || !s.branch_option_id) return false;
+    const inherited = t.steps.some((x) => x.segment_id === s.segment_id && x.inherited_from_id);
+    const untouched = s.title === `${s.segment_label} branch` && s.prompt.startsWith(BRANCH_PLACEHOLDER_PROMPT);
+    return inherited && (s.branch_placeholder || untouched);
+  });
+  if (!placeholders.length) return t;
+  const gone = new Set(placeholders.map((s) => s.id));
+  // Whatever led to a placeholder now goes to the next step of its branch (a step the owner added after it, else the
+  // first copied step), never past the owner's own steps.
+  const nextInSegment = (p: FlowStep): string => {
+    const at = t.steps.indexOf(p);
+    return t.steps.find((x, i) => i > at && x.segment_id === p.segment_id && !gone.has(x.id))?.id
+      || t.steps.find((x) => x.segment_id === p.segment_id && x.inherited_from_id)?.id || 'next';
+  };
+  const to = new Map(placeholders.map((s) => [s.id, nextInSegment(s)]));
+  return {
+    ...t,
+    steps: t.steps.filter((s) => !gone.has(s.id)).map((s) => ({
+      ...s,
+      next: to.get(s.next) || s.next,
+      options: s.options.map((o) => ({ ...o, next: to.get(o.next) || o.next })),
+    })),
+  };
+}
+
+/**
+ * The save order (the server checks routes as "a later step"): the main path first, then each segment after the step it
+ * branches from. Steps keep their order inside the main path and inside each segment.
+ */
+export function orderSteps(steps: FlowStep[]): FlowStep[] {
+  const out = steps.filter((s) => !s.segment_id);
+  const placed = new Set(out.map((s) => s.id));
+  const segments: string[] = [];
+  for (const s of steps) if (s.segment_id && !segments.includes(s.segment_id)) segments.push(s.segment_id);
+  let pending = segments;
+  while (pending.length) {
+    const next: string[] = [];
+    for (const id of pending) {
+      const group = steps.filter((s) => s.segment_id === id);
+      const parent = group[0].branch_parent_id;
+      if (!parent || placed.has(parent) || !steps.some((s) => s.id === parent)) {
+        out.push(...group);
+        group.forEach((s) => placed.add(s.id));
+      } else {
+        next.push(id);
+      }
+    }
+    if (next.length === pending.length) { // a parent that never gets placed: keep the rest as they are
+      for (const id of next) out.push(...steps.filter((s) => s.segment_id === id));
+      break;
+    }
+    pending = next;
+  }
+  return out;
+}
+
+/** Saving one segment ("Save segment"): its steps must be complete, like the whole flow's. */
+export function validateSegment(flow: ContextFlow, segmentId: string, teams: FlowTeam[] | null): string | null {
+  const steps = flow.steps.filter((s) => s.segment_id === segmentId);
+  if (steps.some(isStepInvalid)) return SEGMENT_STEP_MESSAGE;
+  if (teams && teams.length && steps.some((s) => s.type === 'handoff' && handoffPropertyName(s, teams) === null)) return SEGMENT_PROPERTY_MESSAGE;
+  return null;
 }
