@@ -1426,3 +1426,182 @@ export function flowStepView(h, message, {
       onclick: () => onPick([o.id]),
     }, radio && h('span', { class: 'fdot' }), h('span', {}, o.label))));
 }
+
+// ---- Page-triggered context flows (Chris, 7 Dec 2026) ------------------------------------------------------------
+// A flow the owner set to start "On specific pages": the config's `page_flows` ({id, pages, ask_details, steps}).
+// On a matching page the greeting card pops up with the flow's first question instead. "Ask first": the form opens
+// when the visitor taps it, and /submit starts the flow (flow_id, flow_answers, page_path). "Ask after answers": the
+// questions are asked here first, locally, and the form comes before the first step that needs the server (an AI step,
+// a team handoff, or the end). The server replays the collected answers, so the routing below mirrors FlowRunner
+// (resolveAnswer + target) exactly. The embed reaches all of these through `core.` with typeof guards: a cached older
+// widget-core.js has none, and the widget then behaves as before (no page pop-ups).
+
+export const PAGE_FLOWS_MAX = 10;
+export const PAGE_FLOW_CHIPS_MAX = 4;
+export const PAGE_FLOW_ANSWERS_MAX = 25;
+export const PAGE_FLOW_DETAILS_PROMPT = 'Almost done. How can we reach you?';
+const PAGE_FLOW_STEP_TYPES = ['message', 'radio', 'checkbox', 'buttons', 'text', 'ai', 'handoff'];
+
+function pageFlowStepFrom(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || raw.id === '') return null;
+  if (!PAGE_FLOW_STEP_TYPES.includes(raw.type)) return null;
+  const options = (Array.isArray(raw.options) ? raw.options : [])
+    .filter((o) => o && typeof o.id === 'string' && o.id !== '' && typeof o.label === 'string' && o.label.trim() !== '')
+    .map((o) => ({ id: o.id, label: o.label, next: typeof o.next === 'string' && o.next !== '' ? o.next : 'next' }));
+  const step = {
+    id: raw.id,
+    type: raw.type,
+    prompt: typeof raw.prompt === 'string' ? raw.prompt : '',
+    next: typeof raw.next === 'string' && raw.next !== '' ? raw.next : 'next',
+    options,
+  };
+  if (typeof raw.segment_id === 'string' && raw.segment_id !== '') step.segment_id = raw.segment_id;
+  return step;
+}
+
+/** The config's page flows, checked: each {id, pages, askDetails: 'first' | 'after', steps}. [] for an older API. */
+export function pageFlowsFrom(config) {
+  const list = Array.isArray(config?.page_flows) ? config.page_flows : [];
+  const flows = [];
+  for (const raw of list) {
+    if (!raw || !Number.isInteger(raw.id) || raw.id <= 0) continue;
+    const pages = (Array.isArray(raw.pages) ? raw.pages : []).filter((p) => typeof p === 'string' && p.trim() !== '');
+    const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(pageFlowStepFrom).filter(Boolean);
+    // A choice question without answers can't be shown: such a flow is left out rather than half-asked.
+    if (!pages.length || !steps.length || steps.some((s) => FLOW_CHOICE_TYPES.includes(s.type) && !s.options.length)) continue;
+    flows.push({ id: raw.id, pages, askDetails: raw.ask_details === 'after' ? 'after' : 'first', steps });
+    if (flows.length >= PAGE_FLOWS_MAX) break;
+  }
+  return flows;
+}
+
+/** The first page flow whose pages match this host-page path (pathMatchesAny), or null. */
+export function pageFlowFor(path, config) {
+  return pageFlowsFrom(config).find((f) => pathMatchesAny(path, f.pages)) || null;
+}
+
+/**
+ * Where a route from step `fromId` leads, exactly as FlowRunner::target(): 'end' (or an unknown step) → null; 'next' →
+ * the next step with the same segment_id (main-path steps skip branch steps; a branch ends after its own last step); a
+ * step id → that step if it comes later, else null.
+ */
+export function flowNextStepId(steps, fromId, route) {
+  const list = Array.isArray(steps) ? steps : [];
+  const from = list.findIndex((s) => s?.id === fromId);
+  if (from === -1 || route === 'end') return null;
+  if (route === 'next') {
+    const segment = list[from].segment_id ?? null;
+    for (let i = from + 1; i < list.length; i += 1) {
+      if ((list[i].segment_id ?? null) === segment) return list[i].id ?? null;
+    }
+    return null;
+  }
+  const to = list.findIndex((s) => s?.id === route);
+  return to !== -1 && to > from ? route : null;
+}
+
+/**
+ * The route an answer takes, as FlowRunner::resolveAnswer(): radio / buttons follow the chosen option's route, and an
+ * option left at 'next' follows the step's own; checkbox, text and message steps follow the step.
+ */
+export function flowRouteFor(step, optionIds = []) {
+  const stepRoute = typeof step?.next === 'string' && step.next !== '' ? step.next : 'next';
+  if (step?.type === 'radio' || step?.type === 'buttons') {
+    const chosen = (step.options || []).find((o) => o.id === (Array.isArray(optionIds) ? optionIds[0] : undefined));
+    const optionRoute = chosen && typeof chosen.next === 'string' && chosen.next !== '' ? chosen.next : 'next';
+    if (optionRoute !== 'next') return optionRoute;
+  }
+  return stepRoute;
+}
+
+/** True when the visitor's details are needed before this step: an AI step, a team handoff, or the end (no step). */
+export function pageFlowNeedsDetails(step) {
+  return !step || step.type === 'ai' || step.type === 'handoff';
+}
+
+/**
+ * "Ask after answers", from step `startId` on: the steps shown (message steps show and move on; a question shows and
+ * waits), the question waiting for the visitor (or null), and whether the contact form comes next (`details`).
+ */
+export function pageFlowWalk(steps, startId) {
+  const list = Array.isArray(steps) ? steps : [];
+  const shown = [];
+  let id = startId;
+  for (let guard = 0; guard <= list.length; guard += 1) {
+    const step = id == null ? null : list.find((s) => s.id === id) || null;
+    if (pageFlowNeedsDetails(step)) return { shown, waiting: null, details: true };
+    shown.push(step);
+    if (FLOW_STEP_TYPES.includes(step.type)) return { shown, waiting: step, details: false };
+    id = flowNextStepId(list, step.id, flowRouteFor(step));
+  }
+  return { shown, waiting: null, details: true };
+}
+
+/** The visitor's answer as the server writes it: the chosen labels (in the step's order, joined ", ") or the text. */
+export function pageFlowAnswerText(step, optionIds = [], text = '') {
+  if (step?.type === 'text') return String(text || '').trim();
+  const ids = new Set(Array.isArray(optionIds) ? optionIds : []);
+  return (step?.options || []).filter((o) => ids.has(o.id)).map((o) => o.label).join(FLOW_ANSWER_JOIN);
+}
+
+/** One collected answer for /submit's flow_answers: {step_id, option_ids} or {step_id, text}. */
+export function pageFlowAnswer(step, optionIds = [], text = '') {
+  if (step?.type === 'text') return { step_id: step.id, text: String(text || '').trim().slice(0, 1000) };
+  return { step_id: step.id, option_ids: (Array.isArray(optionIds) ? optionIds : []).slice(0, 8) };
+}
+
+/**
+ * A step shown locally, in chatMessageFrom()'s shape so the chat's bubbles and chips draw it. `id` is negative (never
+ * a server id); a question carries `flowStep` with runId 'page-{flowId}' (so flowStepKey()s never meet a real run's).
+ */
+export function pageFlowStepMessage(step, id, flowId) {
+  const message = {
+    id, from: 'team', body: step.prompt, sentAt: null, attachments: [], sender: null,
+    isAi: false, autoReply: false, campaign: null, products: [], event: null,
+  };
+  if (FLOW_STEP_TYPES.includes(step.type)) {
+    message.flowStep = {
+      runId: `page-${flowId}`, stepId: step.id, type: step.type,
+      options: step.options.map((o) => ({ id: o.id, label: o.label })), answered: false,
+    };
+  }
+  return message;
+}
+
+/** The visitor's local answer bubble, in chatMessageFrom()'s shape (negative id). */
+export function pageFlowAnswerMessage(step, optionIds, text, id) {
+  return {
+    id, from: 'visitor', body: pageFlowAnswerText(step, optionIds, text), sentAt: null, attachments: [], sender: null,
+    isAi: false, autoReply: false, campaign: null, products: [], event: null,
+  };
+}
+
+/** The pop-up for a page flow: its first question as the title and, for radio / buttons, up to 4 answers as chips. */
+export function pageFlowCallout(flow) {
+  const first = flow?.steps?.[0];
+  if (!first) return null;
+  const chips = first.type === 'radio' || first.type === 'buttons' ? first.options.slice(0, PAGE_FLOW_CHIPS_MAX) : [];
+  return { title: first.prompt, step: first, chips };
+}
+
+/** /submit's extra keys for a page flow: flow_id, flow_answers (max 25) and page_path (max 200 characters). */
+export function pageFlowSubmitFields({ flowId, answers = [], path = '' } = {}) {
+  const fields = { flow_id: flowId, flow_answers: (Array.isArray(answers) ? answers : []).slice(0, PAGE_FLOW_ANSWERS_MAX) };
+  if (typeof path === 'string' && path.startsWith('/')) fields.page_path = path.slice(0, SHOWN_PATH_LENGTH_MAX);
+  return fields;
+}
+
+/** sessionStorage key: this page flow's pop-up was dismissed (×) for this visit. */
+export function pageFlowDismissKey(widgetId, flowId) {
+  return `stasht-widget-pageflow-dismissed:${widgetId}:${flowId}`;
+}
+
+/**
+ * The form's fields during a page flow: "Ask first" keeps the message box (if the widget shows it) but never requires
+ * it; "Ask after answers" hides it (the answers are the message).
+ */
+export function pageFlowFormFields(fields, askDetails) {
+  const list = Array.isArray(fields) ? fields : [];
+  if (askDetails === 'after') return list.filter((f) => f.key !== 'message');
+  return list.map((f) => (f.key === 'message' ? { ...f, required: false } : f));
+}

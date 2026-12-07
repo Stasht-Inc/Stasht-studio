@@ -242,6 +242,10 @@
       .fcheck.done .fbox { cursor: default; color: #6b7280; }
       .fcheck.done .fbox input:checked + span { color: #1f2937; font-weight: 500; }
       .fcontinue { height: 40px; margin-top: 4px; font-size: 15px; }
+      /* ---- Page-triggered flows (Chris, 7 Dec 2026): the pop-up shows the flow's first question (3 lines at most) and its answers ---- */
+      .callout .title.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+      .callout .pchips { margin-top: 12px; gap: 6px; }
+      .callout .pchips .fchip { min-height: 34px; padding: 6px 12px; font-size: 14px; }
     </style>
   </head>
   <body>
