@@ -2,6 +2,7 @@
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { Calendar, MapPin, MessageSquare, ArrowLeft, Clock, Lock, Circle, X, ChevronLeft, ChevronRight, Send, Link, Facebook, Linkedin, Code, Eye, Globe, ChevronDown, Download, Mail, FileText, Heart, Search, Play, Pause, Phone, Share2, Copy, MoreVertical, BookOpen, ArrowRight, ExternalLink, ShoppingCart, Star, Gift, Pointer, Quote, Plus, Upload, Loader2, Camera, Image as ImageIcon } from "lucide-react";
+import BeforeAfterCard, { beforeAfterFromRaw } from "../components/BeforeAfterCard";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
@@ -107,6 +108,9 @@ function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick }: {
           <iframe width="100%" height="200" src={`https://www.youtube.com/embed/${data.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" />
         </div>
       );
+    case 'before_after':
+      if (!data.before_url || !data.after_url) return null;
+      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} />;
     case 'quote':
       return (
         <div className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]">
