@@ -727,6 +727,7 @@ export default function PublishedMemoryPage() {
   const [showMobileShareMenu, setShowMobileShareMenu] = useState(false);
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [showMobileComments, setShowMobileComments] = useState(false);
+  const [showAllComments, setShowAllComments] = useState(false);
   const [mobileCarouselIndex, setMobileCarouselIndex] = useState(0);
   const [showMobileSearch, setShowMobileSearch] = useState(false);
   const [showStickyMenu, setShowStickyMenu] = useState(false);
@@ -2090,6 +2091,13 @@ export default function PublishedMemoryPage() {
 
   return (
     <>
+      {showAllComments && memoryData?.published === 1 && (
+        <AllCommentsPanel
+          posts={(memoryData?.posts || []).filter((p: any) => p.admin_approval !== 0)}
+          onClose={() => setShowAllComments(false)}
+        />
+      )}
+
       {/* Toast notifications */}
       <Toaster position="top-right" richColors />
 
@@ -2217,22 +2225,30 @@ export default function PublishedMemoryPage() {
                   </Badge>
                 )}
               </div>
-              <div className="flex items-center gap-4 text-white text-base">
-                <div className="flex items-center gap-1.5">
-                  <Heart className="w-5 h-5" />
-                  <span>{memoryData.likes_count || 0}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <MessageSquare className="w-5 h-5" />
-                  <span>{memoryData.comments_count || 0}</span>
-                </div>
+              <div className="relative z-10 flex items-center gap-4 text-white text-base pointer-events-auto">
+                {/* Comments: every comment in the campaign. Only for public campaigns; view only has comments off. */}
+                {memoryData.published === 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllComments(true)}
+                    className="flex items-center gap-1.5"
+                  >
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/50 backdrop-blur-sm">
+                      <MessageSquare className="w-5 h-5" />
+                    </span>
+                    <span>{memoryData.comments_count || 0}</span>
+                  </button>
+                )}
                 {/* Share button */}
                 <div className="relative" ref={mobileShareMenuRef}>
                   <button
+                    type="button"
                     onClick={() => setShowMobileShareMenu(!showMobileShareMenu)}
                     className="flex items-center gap-1.5"
                   >
-                    <Share2 className="w-5 h-5" />
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/50 backdrop-blur-sm">
+                      <Share2 className="w-5 h-5" />
+                    </span>
                     <span>{memoryData.shares_count || 0}</span>
                   </button>
                   {showMobileShareMenu && (
@@ -3234,7 +3250,7 @@ export default function PublishedMemoryPage() {
             </div>
 
             {/* Mobile Image / PDF Container */}
-            <div className="flex-1 flex items-center justify-center">
+            <div className="flex-1 flex items-start justify-center">
               {imageViewer.isPdf ? (
                 pdfBlobUrl
                   ? <iframe src={pdfBlobUrl} className="w-4/5 h-full border-0 rounded-lg" title={imageViewer.title || 'PDF'} style={{ minHeight: '60vh' }} />
@@ -3246,7 +3262,7 @@ export default function PublishedMemoryPage() {
                 <ImageWithFallback
                   src={currentDisplayImage.src}
                   alt={currentDisplayImage.alt}
-                  className="w-full h-full object-contain"
+                  className="w-full h-full object-contain object-top"
                 />
               )}
             </div>
@@ -4094,5 +4110,66 @@ export default function PublishedMemoryPage() {
         />
       )}
     </>
+  );
+}
+
+
+/** Every comment in the campaign, newest first, styled like the Flutter comments sheet. View only: no input. */
+function AllCommentsPanel({ posts, onClose }: { posts: any[]; onClose: () => void }) {
+  const items = posts
+    .flatMap((post: any) => (post.comments || []).map((c: any) => ({ c, post })))
+    .sort((a: any, b: any) => new Date(b.c.created_at || 0).getTime() - new Date(a.c.created_at || 0).getTime());
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40" onClick={onClose}>
+      <div
+        className="flex max-h-[85vh] w-full flex-col rounded-t-[24px] bg-white"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-[#D1D5DB]" />
+        <div className="flex items-center justify-between border-b border-[#E5E7EB] px-5 py-4">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-semibold text-[#111827]">Comments</h2>
+            <span className="rounded-full bg-[#F3F4F6] px-2 py-0.5 text-xs font-medium text-[#6B7280]">{items.length}</span>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-full p-1.5 text-[#6B7280] hover:bg-gray-100" aria-label="Close comments">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          {items.length === 0 && <p className="py-10 text-center text-sm text-[#9CA3AF]">No comments yet</p>}
+          <div className="space-y-5">
+            {items.map(({ c, post }: any) => (
+              <div key={c.id} className="flex gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#6C60FF] text-sm font-semibold text-white">
+                  {c.user?.profile_image ? (
+                    <img src={c.user.profile_image} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    (c.user?.name || 'A').charAt(0).toUpperCase()
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[13px] font-semibold text-[#111827]">{c.user?.name || 'Anonymous'}</span>
+                    {c.created_at && (
+                      <span className="text-xs text-[#9CA3AF]">
+                        {new Date(c.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-sm text-[#374151]">{c.description || c.comment}</p>
+                  {post.description && (
+                    <div className="mt-2 flex items-center gap-2">
+                      {post.image_link && <img src={post.image_link} alt="" className="h-7 w-7 rounded-md object-cover" />}
+                      <span className="truncate text-xs text-[#9CA3AF]">On: {post.description}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
