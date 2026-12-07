@@ -82,6 +82,7 @@ import { InsufficientCreditsModal } from "../components/InsufficientCreditsModal
 import { guestName } from '../utils/guestAuthor';
 import RequestMomentModal from "../components/RequestMomentModal";
 import BeforeAfterEditor from "../components/BeforeAfterEditor";
+import BeforeAfterCard, { type BeforeAfterItem } from "../components/BeforeAfterCard";
 import CatalogRefreshBanner from "../components/CatalogRefreshBanner";
 import { catalogueAPI, type CatalogueItemDetail } from "../services/catalogueAPI";
 import { shopifyItemsAPI, SHOPIFY_PRODUCT_MARKER } from "../services/shopifyItemsAPI";
@@ -2133,6 +2134,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const [activeYoutubeWidgetId, setActiveYoutubeWidgetId] = useState<string | null>(null);
   const [isAddQuoteModalOpen, setIsAddQuoteModalOpen] = useState(false);
   const [isBeforeAfterOpen, setIsBeforeAfterOpen] = useState(false);
+  const [beforeAfterWidgets, setBeforeAfterWidgets] = useState<BeforeAfterItem[]>([]);
+  const renderBeforeAfterWidgets = (afterPostId: string | null) =>
+    beforeAfterWidgets.filter(w => w.afterPostId === afterPostId).map(w => <BeforeAfterCard key={w.id} widget={w} />);
   const [beforeAfterAfterPostId, setBeforeAfterAfterPostId] = useState<string | null>(null);
   const [quoteText, setQuoteText] = useState('');
   const [quoteAuthor, setQuoteAuthor] = useState('');
@@ -3203,6 +3207,22 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             title: w.widget_data?.title || '',
             url: w.widget_data?.url || '',
             videoId: w.widget_data?.videoId || '',
+            afterPostId: w.after_post_id ? w.after_post_id.toString() : null,
+            widget_order: w.widget_order,
+            createdAt: new Date(w.created_at).getTime(),
+          }))
+      );
+
+      setBeforeAfterWidgets(
+        widgets
+          .filter((w: any) => w.widget_type === 'before_after' && w.widget_data?.before_url && w.widget_data?.after_url)
+          .sort((a: any, b: any) => a.widget_order - b.widget_order)
+          .map((w: any) => ({
+            id: w.id?.toString() || `ba_${Date.now()}_${Math.random()}`,
+            beforeUrl: w.widget_data.before_url,
+            afterUrl: w.widget_data.after_url,
+            beforeCaption: w.widget_data.before_caption || '',
+            afterCaption: w.widget_data.after_caption || '',
             afterPostId: w.after_post_id ? w.after_post_id.toString() : null,
             widget_order: w.widget_order,
             createdAt: new Date(w.created_at).getTime(),
@@ -6838,7 +6858,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     const changes = applyWidgetMove(widgets, id, target);
     const patch = <T extends { id: string; afterPostId: string | null; widget_order: number }>(list: T[]): T[] =>
       list.map((w) => { const c = changes.get(String(w.id)); return c ? { ...w, ...c } : w; });
-    setHtmlWidgets(patch); setYoutubeWidgets(patch); setQuoteWidgets(patch); setCtaWidgets(patch); setAiCreatorWidgets(patch);
+    setHtmlWidgets(patch); setYoutubeWidgets(patch); setQuoteWidgets(patch); setBeforeAfterWidgets(patch); setCtaWidgets(patch); setAiCreatorWidgets(patch);
     setProductWidgets((prev: any[]) => patch(prev));
     try {
       const res = await apiRequest(`/memories/${memoryId}/widgets/${id}/move`, {
@@ -9230,6 +9250,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 <div className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="200" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
               </React.Fragment>
             ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+            {renderBeforeAfterWidgets(null)}
             {quoteWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
               <React.Fragment key={widget.id}>
                 <div className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-lg font-bold text-gray-800 text-center leading-relaxed break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-2">— {widget.author}</p>}</div>
@@ -9260,6 +9281,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                   <div key={widget.id} className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="200" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
                 ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
+                {renderBeforeAfterWidgets(post.id?.toString() ?? null)}
                 {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                   <div key={widget.id} className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-lg font-bold text-gray-800 text-center leading-relaxed break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-2">— {widget.author}</p>}</div>
                 ), sharedCanAdd && renderPlusDivider(`shared-mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
@@ -9443,6 +9465,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           </div>
                         </div>
                       ))}
+                      {renderBeforeAfterWidgets(null)}
                       {quoteWidgets.filter(w => w.afterPostId === null).map(widget => (
                         <div key={widget.id} className="relative pl-10 pb-4 cursor-pointer" onClick={() => { const el = quoteWidgetCardRefs.current[widget.id]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>
                           <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
@@ -9509,6 +9532,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 </div>
                               </div>
                             ))}
+                            {renderBeforeAfterWidgets(post.id?.toString() ?? null)}
                             {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => (
                               <div key={widget.id} className="relative pl-10 pb-4 cursor-pointer" onClick={() => { const el = quoteWidgetCardRefs.current[widget.id]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>
                                 <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
@@ -9638,6 +9662,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       {youtubeWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <div key={widget.id} ref={(el) => { youtubeWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="240" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
                       ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                      {renderBeforeAfterWidgets(null)}
                       {quoteWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <div key={widget.id} ref={(el) => { quoteWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-[#F0EEFF] p-6 relative border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-xl font-bold text-gray-800 text-center leading-relaxed mt-4 break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-3">— {widget.author}</p>}</div>
                       ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
@@ -9664,6 +9689,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           {youtubeWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                             <div key={widget.id} ref={(el) => { youtubeWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-white p-4 border border-gray-100"><iframe width="100%" height="240" src={`https://www.youtube.com/embed/${widget.videoId}?autoplay=0`} allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen className="rounded-lg" /></div>
                           ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
+                          {renderBeforeAfterWidgets(post.id?.toString() ?? null)}
                           {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                             <div key={widget.id} ref={(el) => { quoteWidgetCardRefs.current[widget.id] = el; }} className="rounded-2xl bg-[#F0EEFF] p-6 relative border border-gray-100 border-l-4 border-l-[#6C60FF]"><p className="text-xl font-bold text-gray-800 text-center leading-relaxed mt-4 break-words">{widget.text}</p>{widget.author && <p className="text-sm text-gray-500 text-center mt-3">— {widget.author}</p>}</div>
                           ), sharedCanAdd && renderCardAddWidgetPlus(widget.afterPostId, collaboratorAddWidgetOptions(addWidgetOptions({ docuSign: DOCUSIGN_ENABLED && docuSignConnected, shopifyProduct: true, alvin: alvinCreates })), { afterWidgetId: widget.id })))}
@@ -12822,6 +12848,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     })}
 
                     {/* Quote widget titles added from intro + button (with insert-below "+" divider) */}
+                    {renderBeforeAfterWidgets(null)}
                     {quoteWidgets.filter(w => w.afterPostId === null).map(widget => {
                       const isQActive = activeQuoteWidgetId === widget.id;
                       const widgetTime = new Date(widget.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
@@ -13233,6 +13260,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           );
                         })}
                         {/* Quote widget titles after this post */}
+                        {renderBeforeAfterWidgets(post.id?.toString() ?? null)}
                         {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => {
                           const isQActive = activeQuoteWidgetId === widget.id;
                           const widgetTime = new Date(widget.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
@@ -13607,6 +13635,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                         ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
 
                         {/* Quote widgets added from intro + */}
+                        {renderBeforeAfterWidgets(null)}
                         {quoteWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                           <div
                             key={widget.id}
@@ -13874,6 +13903,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                     </div>
                                   ), renderCardAddWidgetPlus(widget.afterPostId, undefined, { afterWidgetId: widget.id })))}
                                   {/* Quote widgets inserted after this post card */}
+                                  {renderBeforeAfterWidgets(post.id?.toString() ?? null)}
                                   {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                                     <div
                                       key={widget.id}
@@ -14229,6 +14259,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                       ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
 
                       {/* Quote widgets before posts (afterPostId === null) */}
+                      {renderBeforeAfterWidgets(null)}
                       {quoteWidgets.filter(w => w.afterPostId === null).map(widget => slotItem(widget, (
                         <React.Fragment key={`mobile-quote-top-${widget.id}`}>
                         <div
@@ -14594,6 +14625,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               </React.Fragment>
                             ), renderPlusDivider(`mobile-plus-${widget.id}`, widget.afterPostId ?? undefined, { afterWidgetId: widget.id }), 'gap-4'))}
                             {/* Quote widgets after this post */}
+                            {renderBeforeAfterWidgets(post.id?.toString() ?? null)}
                             {quoteWidgets.filter(w => w.afterPostId === post.id?.toString()).map(widget => slotItem(widget, (
                               <React.Fragment key={`mobile-quote-${widget.id}`}>
                               <div
