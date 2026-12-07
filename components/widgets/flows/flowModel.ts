@@ -74,6 +74,7 @@ export const DEFAULT_TRIGGER = 'When a visitor starts a conversation';
 export const PAGE_TRIGGER = 'When a visitor opens this page';
 export const PAGE_URL_HELP = 'Only one context flow can be assigned to each page.';
 export const PAGE_TAKEN_MESSAGE = 'Another flow already uses this page.'; // = FlowDefinition::PAGE_TAKEN
+export const PAGE_URL_REQUIRED_MESSAGE = 'Add a page URL.';
 export const ASK_DETAILS_OPTIONS: { value: AskDetails; label: string }[] = [
   { value: 'first', label: 'Ask first' },
   { value: 'after', label: 'Ask after answers' },
@@ -96,10 +97,19 @@ export function pageUrlFor(path: string | undefined, domains: string[] = []): st
   return path.startsWith('/') && domains[0] ? `https://${domains[0]}${path}` : path;
 }
 
-/** A flow from the API (or a new one) as the builder edits it: page fields filled in, Page URL from the saved page. */
+/** The widget's website ("https://example.com/", its first domain), or '' when it has none. */
+export function websiteUrl(domains: string[] = []): string {
+  return domains[0] ? `https://${domains[0]}/` : '';
+}
+
+/**
+ * A flow from the API (or a new one) as the builder edits it: page fields filled in, Page URL from the saved page.
+ * Chris, 7 Dec 2026: the Page URL is never empty: a flow without a page starts with the website's address (the owner
+ * changes it when another flow already uses that page; Save says so).
+ */
 export function withPageFields(flow: ContextFlow, domains: string[] = []): ContextFlow {
   const pages = Array.isArray(flow.trigger_pages) ? flow.trigger_pages.filter((p) => typeof p === 'string') : [];
-  return { ...flow, trigger_pages: pages, ask_details: askDetailsOf(flow), page_url: flow.page_url ?? pageUrlFor(pages[0], domains) };
+  return { ...flow, trigger_pages: pages, ask_details: askDetailsOf(flow), page_url: flow.page_url || pageUrlFor(pages[0], domains) || websiteUrl(domains) };
 }
 
 /** The Page URL reduced to the page address the server stores, or why it can't be (same rules as the widget's page lists). */
@@ -108,8 +118,12 @@ function pagePath(flow: ContextFlow, domains: string[]): { path: string; error?:
   return hidePathFromInput(raw, domains);
 }
 
-/** Why the Page URL can't be saved (for under the field), or null. Message flows: always null. */
+/**
+ * Why the Page URL can't be saved (for under the field), or null. In the builder (page_url set) it is required; a flow
+ * that never went through the builder (no page_url) and has no pages is a message flow: null.
+ */
 export function triggerPagesProblem(flow: ContextFlow, ctx: PageContext = {}): string | null {
+  if (typeof flow.page_url === 'string' && !flow.page_url.trim()) return PAGE_URL_REQUIRED_MESSAGE;
   if (flowStart(flow) !== 'pages') return null;
   const result = pagePath(flow, ctx.domains ?? []);
   if (result.error !== undefined) return result.error;
@@ -202,7 +216,7 @@ export function newFlow(name: string = DEFAULT_FLOW_NAME): ContextFlow {
     is_enabled: true,
     trigger_pages: [],
     ask_details: 'first',
-    page_url: '',
+    // page_url: the builder fills it with the website's address (withPageFields).
   };
 }
 
@@ -268,12 +282,12 @@ export function firstPropertyErrorIndex(flow: ContextFlow, teams: FlowTeam[] | n
 
 /**
  * Where the builder's own toasts go (5 Dec 2026): Studio's Toaster is top-right, over the header's Test flow / Save flow,
- * so on screens wide enough for sonner's side toasts they go bottom-right. Narrower, sonner shows them full width at the
- * top, which clears the wrapped header's buttons: null keeps that default.
+ * so on screens wide enough for sonner's side toasts they go bottom-right. Narrower (7 Dec 2026), the top full-width
+ * toast covered the wrapped header's Save flow after a refused save, so they go to the bottom too (over the status bar).
  */
 export const BUILDER_TOAST_WIDE = '(min-width: 600px)';
-export function builderToastPosition(wide: boolean): 'bottom-right' | null {
-  return wide ? 'bottom-right' : null;
+export function builderToastPosition(wide: boolean): 'bottom-right' | 'bottom-center' {
+  return wide ? 'bottom-right' : 'bottom-center';
 }
 
 /** The Test tab's gray note after a handoff bubble. */

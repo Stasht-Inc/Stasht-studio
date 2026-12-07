@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, GitBranch, Plus, Sparkles, Trash2, X } from 'lucide
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  ASK_DETAILS_HELP, ASK_DETAILS_OPTIONS, FLOW_LIMITS, PAGE_TAKEN_MESSAGE, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, askDetailsOf, branchFor, flowStart,
+  ASK_DETAILS_HELP, ASK_DETAILS_OPTIONS, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, askDetailsOf, branchFor, flowStart,
   isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem,
   type AskDetails, type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
@@ -209,16 +209,16 @@ export default function StepSettingsPanel({
 
 // The Trigger card's settings, as Chris's prototype (7 Dec 2026): "When should this flow start?", one Page URL ("Only one
 // context flow can be assigned to each page.") and the trigger instruction. A filled Page URL makes it a page flow: it pops
-// up on that page, and Contact details (Deepak, 7 Dec) chooses when the visitor's details are asked.
+// up on that page, and Contact details (Deepak, 7 Dec) chooses when the visitor's details are asked. The Page URL starts
+// as the website's address and is required (Chris, 7 Dec).
 function TriggerSettings({ flow, domains, otherPages, checkFields, onTriggerChange, onPatchFlow }: {
   flow: ContextFlow; domains: string[]; otherPages: string[]; checkFields: boolean;
   onTriggerChange(value: string): void; onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
 }) {
   const pageMode = flowStart(flow) === 'pages';
   const pageError = triggerPagesProblem(flow, { domains, otherPages });
-  // Shown once the owner tried to save, or as soon as the address is finished (a link on another site, a page in use).
-  const shownError = checkFields || pageError === PAGE_TAKEN_MESSAGE ? pageError : null;
-  const triggerMissing = checkFields && !pageMode && !flow.trigger_instruction.trim();
+  // Shown once the owner tried to save (Chris: the prefilled website address may already be used; Save says so).
+  const shownError = checkFields ? pageError : null;
 
   return (
     <>
@@ -260,13 +260,11 @@ function TriggerSettings({ flow, domains, otherPages, checkFields, onTriggerChan
         <FieldLabel>Trigger instruction</FieldLabel>
         <Textarea
           aria-label="Trigger instruction"
-          className={`${DARK_FIELD} min-h-32 ${triggerMissing ? 'border-rose-400 focus-visible:ring-rose-400' : ''}`}
-          aria-invalid={triggerMissing ? true : undefined}
+          className={`${DARK_FIELD} min-h-32`}
           value={flow.trigger_instruction}
           maxLength={FLOW_LIMITS.trigger}
           onChange={(e) => onTriggerChange(e.target.value)}
         />
-        {triggerMissing && <span role="alert" className="mt-2 block text-xs leading-5 text-rose-300">Add a trigger instruction or a page URL.</span>}
       </label>
     </>
   );

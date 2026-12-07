@@ -205,7 +205,7 @@ test('handedToValue reads the recorded handoff answer for the Leads card', () =>
 
 test('builder toasts go bottom-right on wide screens (clear of Test flow / Save flow), default on phones', () => {
   assert.equal(builderToastPosition(true), 'bottom-right');
-  assert.equal(builderToastPosition(false), null);
+  assert.equal(builderToastPosition(false), 'bottom-center');
   assert.equal(BUILDER_TOAST_WIDE, '(min-width: 600px)');
 });
 

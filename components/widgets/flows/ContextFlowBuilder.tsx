@@ -22,12 +22,10 @@ import StepSettingsPanel, { TRIGGER_ID } from './StepSettingsPanel';
 import FlowTestPanel from './FlowTestPanel';
 
 // Studio's Toaster sits top-right, right over this header's Test flow / Save flow (5 Dec 2026). The builder's own toasts
-// go bottom-right instead when the screen is wide enough for sonner's side toasts (600px+; narrower, sonner shows them
-// full width at the top, which clears the wrapped header's buttons). Every other toast in the app is unchanged.
-const placed = (): ExternalToast | undefined => {
-  const position = builderToastPosition(typeof window !== 'undefined' && window.matchMedia(BUILDER_TOAST_WIDE).matches);
-  return position ? { position } : undefined;
-};
+// go to the bottom instead (bottom-right from 600px, bottom-centre below). Every other toast in the app is unchanged.
+const placed = (): ExternalToast => ({
+  position: builderToastPosition(typeof window !== 'undefined' && window.matchMedia(BUILDER_TOAST_WIDE).matches),
+});
 
 export interface ContextFlowBuilderProps {
   flow: ContextFlow;
@@ -139,7 +137,14 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
     if (!name || name.length > FLOW_LIMITS.name) { setNameError(true); nameRef.current?.focus(); return; }
     // The trigger: its instruction (message mode), or its pages (page mode; the error shows under Pages).
     const trigger = f.trigger_instruction.trim();
-    if (triggerPagesProblem(f, pageCtx) || (!trigger && flowStart(f) !== 'pages') || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
+    if (triggerPagesProblem(f, pageCtx)) {
+      // The Page URL (Chris: the prefilled website address may be in use): focus it, which also scrolls it into view on
+      // a phone, where the settings sit under the canvas.
+      showStep(TRIGGER_ID);
+      requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('cfb-page-url')?.focus()));
+      return;
+    }
+    if ((!trigger && flowStart(f) !== 'pages') || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
     const bad = firstInvalidStepIndex(f);
     if (bad >= 0) showStep(f.steps[bad].id);
   };
