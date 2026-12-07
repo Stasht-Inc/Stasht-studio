@@ -575,10 +575,17 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
       };
 
       // Create collaborators array with email and role for each collaborator
-      const collaborators = selectedCollaborators.map(collaborator => ({
-        email: collaborator.email,
-        role: roleMap[selectedRole] || 'view'
-      }));
+      // Email invites and phone invites go through their own routes (phone-only people have no email).
+      const collaborators = selectedCollaborators
+        .filter(collaborator => collaborator.email && collaborator.email.trim())
+        .map(collaborator => ({
+          email: collaborator.email,
+          role: roleMap[selectedRole] || 'view'
+        }));
+      const phoneNumbers = selectedCollaborators
+        .map(collaborator => collaborator.phone_number)
+        .filter((phone): phone is string => !!phone && phone.trim() !== '')
+        .map(phone => phone.trim());
 
       // For Admin, call the addAccountAdmin API (email or phone)
       if (selectedRole === 'Admin') {
@@ -667,12 +674,24 @@ export default function InviteToMemoryModal({ isOpen, onClose, onInviteSuccess }
           console.log('🚀 Sending invitation to memory:', memory.id);
           console.log('🚀 Collaborators:', collaborators);
 
-          const response = await dashboardAPI.addCollaboratorsToMemory(memory.id, {
-            collaborators,
-            message: personalMessage.trim() || undefined
-          });
+          let memoryOk = true;
+          if (collaborators.length > 0) {
+            const response = await dashboardAPI.addCollaboratorsToMemory(memory.id, {
+              collaborators,
+              message: personalMessage.trim() || undefined
+            });
+            memoryOk = memoryOk && !!response.success;
+          }
+          if (phoneNumbers.length > 0) {
+            const response = await dashboardAPI.addMemoryCollaboratorByPhone(memory.id, {
+              phones: phoneNumbers,
+              role: roleMap[selectedRole] || 'view',
+              message: personalMessage.trim() || undefined
+            });
+            memoryOk = memoryOk && !!response.success;
+          }
 
-          if (response.success) {
+          if (memoryOk) {
             successCount++;
           } else {
             failCount++;

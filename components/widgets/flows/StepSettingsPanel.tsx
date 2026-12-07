@@ -4,7 +4,9 @@ import { ArrowDown, ArrowUp, GitBranch, Plus, Sparkles, Trash2, X } from 'lucide
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, branchFor, isChoiceType, laterInSegment, newId, stepFieldErrors, type ContextFlow, type FlowStep, type FlowTeam, type Route,
+  ASK_DETAILS_HELP, ASK_DETAILS_OPTIONS, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, askDetailsOf, branchFor, flowStart,
+  isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem,
+  type AskDetails, type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
 
@@ -31,7 +33,13 @@ interface Props {
   propertyError?: boolean; // a save was refused because this handoff has no property from the list
   checkFields?: boolean; // a save was refused: show what's missing under each field of this step
   selectedId: string;
+  /** The widget's allowed domains: the trigger's Page URL must be on one of them (none = any website). */
+  domains?: string[];
+  /** Pages the widget's other flows already use (one flow per page). */
+  otherPages?: string[];
   onTriggerChange(value: string): void;
+  /** Trigger settings: Page URL, Contact details. */
+  onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
   onPatchStep(patch: Partial<FlowStep>): void;
   onMove(delta: -1 | 1): void;
   onDelete(): void;
@@ -44,25 +52,10 @@ interface Props {
 }
 
 export default function StepSettingsPanel({
-  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, onTriggerChange, onPatchStep, onMove, onDelete, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
+  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, domains = [], otherPages = [], onTriggerChange, onPatchFlow, onPatchStep, onMove, onDelete, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
 }: Props) {
   if (selectedId === TRIGGER_ID) {
-    return (
-      <>
-        <h3 className="text-base font-semibold text-white">When should this flow start?</h3>
-        <p className="text-sm leading-6 text-slate-300">Describe the intent or event that should start this scripted conversation.</p>
-        <label className="block">
-          <FieldLabel>Trigger instruction</FieldLabel>
-          <Textarea
-            aria-label="Trigger instruction"
-            className={`${DARK_FIELD} min-h-32`}
-            value={flow.trigger_instruction}
-            maxLength={FLOW_LIMITS.trigger}
-            onChange={(e) => onTriggerChange(e.target.value)}
-          />
-        </label>
-      </>
-    );
+    return <TriggerSettings flow={flow} domains={domains} otherPages={otherPages} checkFields={checkFields} onTriggerChange={onTriggerChange} onPatchFlow={onPatchFlow} />;
   }
 
   const index = flow.steps.findIndex((s) => s.id === selectedId);
@@ -210,6 +203,69 @@ export default function StepSettingsPanel({
         </div>
       )}
       {isHandoff && teamsFailed && <p className="text-xs leading-5 text-rose-300">{TEAMS_LOAD_ERROR}</p>}
+    </>
+  );
+}
+
+// The Trigger card's settings, as Chris's prototype (7 Dec 2026): "When should this flow start?", one Page URL ("Only one
+// context flow can be assigned to each page.") and the trigger instruction. A filled Page URL makes it a page flow: it pops
+// up on that page, and Contact details (Deepak, 7 Dec) chooses when the visitor's details are asked. The Page URL starts
+// as the website's address and is required (Chris, 7 Dec).
+function TriggerSettings({ flow, domains, otherPages, checkFields, onTriggerChange, onPatchFlow }: {
+  flow: ContextFlow; domains: string[]; otherPages: string[]; checkFields: boolean;
+  onTriggerChange(value: string): void; onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
+}) {
+  const pageMode = flowStart(flow) === 'pages';
+  const pageError = triggerPagesProblem(flow, { domains, otherPages });
+  // Shown once the owner tried to save (Chris: the prefilled website address may already be used; Save says so).
+  const shownError = checkFields ? pageError : null;
+
+  return (
+    <>
+      <h3 className="text-base font-semibold text-white">When should this flow start?</h3>
+      <p className="text-sm leading-6 text-slate-300">Choose the page where this flow runs, then describe the intent or event that starts it.</p>
+      <div>
+        <label htmlFor="cfb-page-url"><FieldLabel>Page URL</FieldLabel></label>
+        <Input
+          id="cfb-page-url"
+          inputMode="url"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="https://example.com/contact"
+          value={flow.page_url ?? ''}
+          maxLength={2000}
+          className={`${DARK_FIELD} ${shownError ? 'border-rose-400 focus-visible:ring-rose-400' : ''}`}
+          aria-invalid={shownError ? true : undefined}
+          aria-describedby={`cfb-page-help${shownError ? ' cfb-page-error' : ''}`}
+          onChange={(e) => { const v = e.target.value; onPatchFlow((f) => ({ ...f, page_url: v })); }}
+        />
+        {shownError && <span id="cfb-page-error" role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{shownError}</span>}
+        <span id="cfb-page-help" className="mt-2 block text-xs leading-5 text-slate-300">{PAGE_URL_HELP}</span>
+      </div>
+      {pageMode && (
+        <label className="block">
+          <FieldLabel>Contact details</FieldLabel>
+          <DarkSelect
+            aria-label="Contact details"
+            aria-describedby="cfb-ask-help"
+            value={askDetailsOf(flow)}
+            onChange={(e) => { const v = e.target.value as AskDetails; onPatchFlow((f) => ({ ...f, ask_details: v })); }}
+          >
+            {ASK_DETAILS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </DarkSelect>
+          <span id="cfb-ask-help" className="mt-2 block text-xs leading-5 text-slate-300">{ASK_DETAILS_HELP}</span>
+        </label>
+      )}
+      <label className="block">
+        <FieldLabel>Trigger instruction</FieldLabel>
+        <Textarea
+          aria-label="Trigger instruction"
+          className={`${DARK_FIELD} min-h-32`}
+          value={flow.trigger_instruction}
+          maxLength={FLOW_LIMITS.trigger}
+          onChange={(e) => onTriggerChange(e.target.value)}
+        />
+      </label>
     </>
   );
 }

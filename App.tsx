@@ -31,7 +31,7 @@ import { useAppNavigation } from "./hooks/useAppNavigation";
 import { useIosFixedBarRecovery } from "./hooks/useIosFixedBarRecovery";
 import { usePhoneBottomBarPin } from './hooks/usePhoneBottomBarPin';
 import { categoriesData, labelsData } from "./constants/appData";
-import { dashboardAPI, authAPI, userUtils, isPartialAdmin, getPartialAdminEmail } from './utils/authUtils';
+import { dashboardAPI, authAPI, userUtils, isPartialAdmin, getPartialAdminEmail, API_BASE_URL } from './utils/authUtils';
 import { googleAuthAPI } from './utils/googleAuthAPI';
 import { openGooglePhotosPicker, retryPickerWithSession } from './utils/googlePhotosPickerUtils';
 import { PopupBlockedGuideModal } from './components/PopupBlockedGuideModal';
@@ -274,6 +274,8 @@ interface MediaMemory {
 
 // Main App Component with Authentication
 function MainApp() {
+  // Open Billing with Purchase AI Credits showing (from the app's "Add credits"). Lives here: only MainApp reads it.
+  const [openCreditsOnLoad, setOpenCreditsOnLoad] = useState(false);
   // IMMEDIATELY store URL params BEFORE anything else runs
   const currentUrl = window.location.href;
   const urlParams = new URLSearchParams(window.location.search);
@@ -1721,6 +1723,11 @@ function MainApp() {
       } else {
         handleNavigation('memories');
       }
+    } else if (pathname === '/billing') {
+      // /billing?credits=1 — from the app: open Billing with Purchase AI Credits showing.
+      setOpenCreditsOnLoad(new URLSearchParams(window.location.search).get('credits') === '1');
+      window.history.replaceState({}, '', '/');
+      handleNavigation('billing');
     } else if (pathname === '/profile' || pathname.startsWith('/profile')) {
       console.log('🔍 Detected /profile URL - setting currentPage to profile');
       handleNavigation('profile');
@@ -4219,7 +4226,7 @@ function MainApp() {
     }
 
     if (currentPage === "billing") {
-      return <BillingPage onNavigateToMemory={handleMemorySelect} />;
+      return <BillingPage onNavigateToMemory={handleMemorySelect} openCredits={openCreditsOnLoad} />;
     }
 
     if (currentPage === "leads") {
@@ -5044,6 +5051,30 @@ function MainApp() {
 
 // App wrapper (providers are now in main.tsx)
 export default function App() {
+  // Sign-in handoff from the app: exchange its one-time code for a session, then open Billing with credits.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get('sso');
+    if (!code) return;
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/alvin/app-session`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+        const json = await res.json().catch(() => null);
+        const token = json?.data?.token;
+        if (token) {
+          localStorage.setItem('stasht_token', token);
+          window.location.replace('/billing?credits=1');
+          return;
+        }
+      } catch {
+        // Fall through to the home page.
+      }
+      window.location.replace('/');
+    })();
+  }, []);
   // Phone bottom bars: let iOS re-place fixed elements after the keyboard closes (Chris, 9 Nov 2026, point 2).
   useIosFixedBarRecovery();
   // ...and keep them on the screen's real bottom edge when iOS draws them mid-screen (Chris, 14 Nov 2026, point 2).

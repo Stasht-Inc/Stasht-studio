@@ -13,7 +13,7 @@ import {
 import {
   BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
   addBranch, addStepTo, deleteStepById, mainSteps, moveInSegment, normalizeBranches, normalizeFlow, removeOption, renameOption,
-  validateFlow, validateSegment, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
+  flowStart, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, STEP_ICONS } from './builderUi';
@@ -22,17 +22,19 @@ import StepSettingsPanel, { TRIGGER_ID } from './StepSettingsPanel';
 import FlowTestPanel from './FlowTestPanel';
 
 // Studio's Toaster sits top-right, right over this header's Test flow / Save flow (5 Dec 2026). The builder's own toasts
-// go bottom-right instead when the screen is wide enough for sonner's side toasts (600px+; narrower, sonner shows them
-// full width at the top, which clears the wrapped header's buttons). Every other toast in the app is unchanged.
-const placed = (): ExternalToast | undefined => {
-  const position = builderToastPosition(typeof window !== 'undefined' && window.matchMedia(BUILDER_TOAST_WIDE).matches);
-  return position ? { position } : undefined;
-};
+// go to the bottom instead (bottom-right from 600px, bottom-centre below). Every other toast in the app is unchanged.
+const placed = (): ExternalToast => ({
+  position: builderToastPosition(typeof window !== 'undefined' && window.matchMedia(BUILDER_TOAST_WIDE).matches),
+});
 
 export interface ContextFlowBuilderProps {
   flow: ContextFlow;
   // The saved widget's public id, to load the properties a Team handoff can go to (flow-targets).
   publicId?: string | null;
+  /** The widget's allowed domains, for links pasted into the Trigger's "Pages" (none = any website). */
+  domains?: string[];
+  /** The pages the widget's other flows already use ("Only one context flow can be assigned to each page"). */
+  otherPages?: string[];
   /** keepOpen: "Save segment" saves the flow but stays in the builder (Chris's prototype). */
   onSave(flow: ContextFlow, keepOpen?: boolean): Promise<ContextFlow | void>;
   onClose(): void;
@@ -40,11 +42,13 @@ export interface ContextFlowBuilderProps {
 
 type Tab = 'edit' | 'test';
 
-const clone = (f: ContextFlow): ContextFlow => normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow));
+const clone = (f: ContextFlow, domains: string[] = []): ContextFlow => withPageFields(normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow)), domains);
 
-export default function ContextFlowBuilder({ flow: initial, publicId = null, onSave, onClose }: ContextFlowBuilderProps) {
-  const [flow, setFlow] = useState<ContextFlow>(() => clone(initial));
-  const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial)));
+export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], otherPages = [], onSave, onClose }: ContextFlowBuilderProps) {
+  // What the Trigger's Page URL is checked against (Chris's prototype: one flow per page).
+  const pageCtx = { domains, otherPages };
+  const [flow, setFlow] = useState<ContextFlow>(() => clone(initial, domains));
+  const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial, domains)));
   const [selectedId, setSelectedId] = useState(() => initial.steps[0]?.id ?? '');
   const [tab, setTab] = useState<Tab>('edit');
   const [testRun, setTestRun] = useState(0);
@@ -131,14 +135,22 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
   const showProblem = (f: ContextFlow) => {
     const name = f.name.trim();
     if (!name || name.length > FLOW_LIMITS.name) { setNameError(true); nameRef.current?.focus(); return; }
+    // The trigger: its instruction (message mode), or its pages (page mode; the error shows under Pages).
     const trigger = f.trigger_instruction.trim();
-    if (!trigger || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
+    if (triggerPagesProblem(f, pageCtx)) {
+      // The Page URL (Chris: the prefilled website address may be in use): focus it, which also scrolls it into view on
+      // a phone, where the settings sit under the canvas.
+      showStep(TRIGGER_ID);
+      requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('cfb-page-url')?.focus()));
+      return;
+    }
+    if ((!trigger && flowStart(f) !== 'pages') || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
     const bad = firstInvalidStepIndex(f);
     if (bad >= 0) showStep(f.steps[bad].id);
   };
 
   const save = async () => {
-    const invalid = validateFlow(flow);
+    const invalid = validateFlow(flow, pageCtx);
     if (invalid) {
       setCheckFields(true);
       toast.error(invalid, placed());
@@ -156,11 +168,12 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
     const ready = teams && !teams.length
       ? { ...flow, steps: flow.steps.map((s) => (s.type === 'handoff' ? { ...s, property_id: null } : s)) }
       : flow;
-    const payload = normalizeFlow(forceHandoffEnd(ready));
+    const payload = normalizeFlow(forceHandoffEnd(ready), domains);
     setSaving(true);
     try {
       const saved = (await onSave(payload)) || undefined;
-      const next = { ...payload, id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
+      // The Page URL stays as the owner typed it (the server stores its page address).
+      const next = { ...payload, page_url: (flow.page_url ?? '').trim(), id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
       setFlow(next);
       setSavedJson(JSON.stringify(next));
       toast.success('Flow saved', placed());
@@ -183,7 +196,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
       toast.error(invalid, placed());
       return;
     }
-    const whole = validateFlow(flow);
+    const whole = validateFlow(flow, pageCtx);
     if (whole) {
       setCheckFields(true);
       toast.error(whole, placed());
@@ -193,11 +206,12 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
     const ready = teams && !teams.length
       ? { ...flow, steps: flow.steps.map((s) => (s.type === 'handoff' ? { ...s, property_id: null } : s)) }
       : flow;
-    const payload = normalizeFlow(forceHandoffEnd(ready));
+    const payload = normalizeFlow(forceHandoffEnd(ready), domains);
     setSaving(true);
     try {
       const saved = (await onSave(payload, true)) || undefined;
-      const next = { ...payload, id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
+      // The Page URL stays as the owner typed it (the server stores its page address).
+      const next = { ...payload, page_url: (flow.page_url ?? '').trim(), id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
       setFlow(next);
       setSavedJson(JSON.stringify(next));
       toast.success('Segment saved', placed());
@@ -307,7 +321,10 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
                 propertyError={checkProperty && selectedIndex >= 0 && flow.steps[selectedIndex].type === 'handoff'
                   && !!teams?.length && handoffPropertyName(flow.steps[selectedIndex], teams) === null}
                 selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID ? selectedId : ''}
+                domains={domains}
+                otherPages={otherPages}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}
+                onPatchFlow={(update) => setFlow(update)}
                 onPatchStep={patchStep}
                 onMove={(d) => setFlow((f) => moveInSegment(f, selectedId, d))}
                 onDelete={deleteStep}

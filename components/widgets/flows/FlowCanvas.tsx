@@ -4,7 +4,7 @@
 // "End of flow" (hidden once every answer of its last step has a branch).
 import { ArrowDown, Building2, Check, GitBranch, MessageCircle, Plus, Sparkles } from 'lucide-react';
 import {
-  FLOW_LIMITS, handoffPropertyName, isChoiceType, mainEndsInBranches, mainSteps, segmentsUnder,
+  FLOW_LIMITS, handoffPropertyName, isChoiceType, mainEndsInBranches, mainSteps, segmentsUnder, triggerPageLabel, triggerSummary,
   type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { DarkGhostButton, ICON, STEP_ICONS, StepTypeMenu } from './builderUi';
@@ -139,7 +139,9 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
           </span>
           <span className="min-w-0">
             <span className="mb-1 block text-xs text-slate-300">TRIGGER</span>
-            <span className="break-words text-sm font-semibold text-white">{flow.trigger_instruction}</span>
+            <span data-trigger-text className="block break-words text-sm font-semibold text-white">{triggerSummary(flow)}</span>
+            {/* Chris's prototype: the page it runs on, else "Add a page URL" (the card opens the trigger settings). */}
+            <span data-trigger-page className="mt-1 block break-all text-xs text-[#C4BEFF]">{triggerPageLabel(flow) || 'Add a page URL'}</span>
           </span>
         </DarkGhostButton>
 

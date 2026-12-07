@@ -89,10 +89,32 @@ const state = {
   flowSending: null, // { key, optionIds }: a tapped answer on its way to /flow-answer (key: core.flowStepKey)
   flowTicks: {}, // flowStepKey → the option ids ticked on an open checklist, kept across redraws
   flowDone: new Set(), // flowStepKeys a 409 said are no longer the current question
+  // Page-triggered flows (Chris, 7 Dec 2026)
+  hostPath: params.get('path') || '', // the host page's path (location.pathname), updated on SPA navigation
+  pageCalloutId: null, // the page flow whose pop-up has popped on this page (it replaces the greeting card)
+  // The page flow being answered in the panel before the chat starts: { flow, answers, messages, waitingId, details,
+  // ticks, text, nextId }. Kept while the panel is closed and reopened on the same page.
+  flowSession: null,
 };
 
-// The shown fields, in order (set once the config loads).
-const fields = () => formFieldsFrom(state.config);
+// Page flows dismissed this visit when sessionStorage is blocked.
+const dismissedFlows = new Set();
+
+// The page flow answered in the panel, while the form is up and the host page is still one of that flow's pages (null
+// otherwise, and always with a cached older widget-core.js): a submission never carries a flow from another page.
+const activeSession = () => {
+  const s = state.phase === 'form' && !state.token ? state.flowSession : null;
+  if (!s || typeof core.pageFlowFor !== 'function') return null;
+  return core.pageFlowFor(state.hostPath, state.config)?.id === s.flow.id ? s : null;
+};
+
+// The shown fields, in order (set once the config loads). A page flow makes the message optional (Ask first) or hides
+// it (Ask after answers).
+const fields = () => {
+  const all = formFieldsFrom(state.config);
+  const s = activeSession();
+  return s && typeof core.pageFlowFormFields === 'function' ? core.pageFlowFormFields(all, s.flow.askDetails) : all;
+};
 // The fields the visitor fills in: with the Mobile phone / Email choice, only the chosen one of the two.
 const activeFields = () => fieldsForMethod(fields(), state.contactMethod);
 
@@ -413,7 +435,12 @@ function closed() {
     : team.map(face);
   const countText = stack ? core.teaserOnlineText(team, stack.assistant) : onlineCountText(team);
 
-  const callout = state.calloutShown && !state.calloutDismissed && h('div', { class: state.calloutPop ? 'callout pop' : 'callout' },
+  const flow = popupFlow();
+  const pop = flow && state.pageCalloutId === flow.id ? core.pageFlowCallout(flow, {
+    fallback: title, session: state.flowSession?.flow.id === flow.id ? state.flowSession : null,
+  }) : null;
+  const greeting = !pop && state.calloutShown && !state.calloutDismissed && !pageFlowHidesGreeting();
+  const callout = pop ? pageCallout(flow, pop, faces, countText) : greeting && h('div', { class: state.calloutPop ? 'callout pop' : 'callout' },
     h('button', { class: 'callout-body', type: 'button', onclick: openPanel },
       faces.length > 0 && h('span', { class: 'team' },
         h('span', { class: 'faces', 'aria-hidden': 'true' }, faces),
@@ -425,9 +452,28 @@ function closed() {
   return h('div', { class: left ? 'closed left' : 'closed' },
     callout,
     h('button', {
-      id: 'w-launcher', class: 'launcher', type: 'button', onclick: openPanel,
+      id: 'w-launcher', class: 'launcher', type: 'button', onclick: openFromLauncher,
       'aria-label': state.unread ? `${title} (new message)` : title,
     }, chatIcon(), state.unread && h('span', { class: 'unread', 'aria-hidden': 'true' })));
+}
+
+// A page flow's pop-up (Chris, 7 Dec 2026): the greeting card's look with the flow's first question as its title and,
+// for a radio / buttons question, its answers as chips; a chip opens the panel with that answer given. × hides this
+// flow's pop-up for the visit.
+function pageCallout(flow, pop, faces, countText) {
+  const radio = pop.step.type === 'radio';
+  return h('div', { class: state.calloutPop ? 'callout pop' : 'callout', 'data-page-flow': String(flow.id) },
+    h('button', { class: 'callout-body', type: 'button', onclick: () => openForPageFlow(flow) },
+      faces.length > 0 && h('span', { class: 'team' },
+        h('span', { class: 'faces', 'aria-hidden': 'true' }, faces),
+        countText && h('span', { class: 'count' }, countText)),
+      h('span', { class: 'title clamp' }, pop.title),
+      pop.greeting && h('span', { class: 'sub' }, CALLOUT_SUBTEXT)),
+    pop.chips.length > 0 && h('div', { class: 'flow pchips', role: 'group', 'aria-label': pop.title },
+      pop.chips.map((o) => h('button', {
+        class: radio ? 'fchip radio' : 'fchip', type: 'button', 'aria-pressed': 'false', onclick: () => openForPageFlow(flow, o.id),
+      }, radio && h('span', { class: 'fdot' }), h('span', {}, o.label)))),
+    h('button', { class: 'dismiss', type: 'button', 'aria-label': 'Dismiss', onclick: (ev) => dismissPageFlow(ev, flow.id) }, '×'));
 }
 
 // The agent's picture: their uploaded avatar, else the chat icon.
@@ -438,8 +484,11 @@ function agentPicture(className) {
 
 function panel() {
   const inChat = state.phase === 'chat';
+  const s = activeSession();
+  // Ask after answers: the flow's questions first; the form once a step needs the server (pageFlowNeedsDetails).
+  const local = !inChat && s && s.flow.askDetails === 'after' && !s.details;
   return h('div', { class: inChat ? 'panel chat' : 'panel', role: 'dialog', 'aria-labelledby': 'w-title' },
-    head(), inChat ? [chatLog(), composer()] : form(), poweredBy(), state.confirmEnd && endConfirm());
+    head(), inChat ? [chatLog(), composer()] : local ? pageFlowBody(s) : form(), poweredBy(), state.confirmEnd && endConfirm());
 }
 
 // ✕ with a conversation (Chris, 10 Nov 2026): "Would you like to end this chat?" over the panel.
@@ -578,12 +627,29 @@ function form() {
   });
 
   return h('div', { class: 'body' },
-    botRow(state.config.welcome_subtext || DEFAULT_WELCOME, null, 'top'),
+    formIntro(),
     h('form', { novalidate: true, onsubmit: submit },
       controls,
       h('p', { class: 'legal' }, consentText(state.config.business_name, activeFields().some((f) => f.key === 'mobile') ? 'sms' : 'email')),
       e.form && h('div', { class: 'err', role: 'alert' }, e.form),
       send));
+}
+
+// The rows above the form: the welcome; with a page flow, its first question and the chip tapped in the pop-up (Ask
+// first), or the conversation so far and "Almost done. How can we reach you?" (Ask after answers).
+function formIntro() {
+  const s = activeSession();
+  const welcome = state.config.welcome_subtext || DEFAULT_WELCOME;
+  if (!s) return botRow(welcome, null, 'top');
+  // A flow that opens with an AI step (or an empty prompt) has no opening line to show: the widget's welcome then.
+  const opening = (typeof core.pageFlowTitle === 'function' ? core.pageFlowTitle(s.flow) : '') || welcome;
+  if (s.flow.askDetails === 'after') {
+    // Nothing to answer first (the flow opens with an AI step): this form has no message box, so not the welcome's
+    // "Enter your question below…".
+    if (!s.messages.length) return botRow('How can we reach you?', null, 'top');
+    return [s.messages.map(localRow), botRow(core.PAGE_FLOW_DETAILS_PROMPT || 'Almost done. How can we reach you?', null)];
+  }
+  return [botRow(opening, null, 'top'), s.messages.map(localRow)];
 }
 
 // A flag from widget-core's PHONE_FLAGS (Studio's CountrySelect flags), built with createElementNS; null without one.
@@ -673,7 +739,7 @@ function logRows() {
   return rows;
 }
 
-function messageRow(m) {
+function messageRow(m, choices = flowChoices) {
   const time = m.sentAt ? clock(m.sentAt) : '';
 
   if (m.from === 'visitor') {
@@ -702,7 +768,7 @@ function messageRow(m) {
     m.sender ? personMini(m.sender) : h('span', { class: 'mini' }, agentPicture('')),
     h('div', { class: 'stack' },
       text.trim() !== '' && h('div', { class: 'bubble' }, richText(text)),
-      m.flowStep && flowChoices(m),
+      m.flowStep && choices(m),
       m.campaign && campaignCard(m.campaign),
       products.length > 0 && h('div', { class: 'camps' }, products.map(productCard)),
       m.attachments.length > 0 && h('div', { class: 'atts' }, m.attachments.map(attachmentView)),
@@ -929,6 +995,227 @@ function removeFile(index) {
   state.chatError = '';
   render();
   focusId('c-attach');
+}
+
+// --- Page-triggered flows (Chris, 7 Dec 2026) ---------------------------------------------------------
+// On a page listed in a flow's "Pages", the greeting card pops up with the flow's first question. Everything here goes
+// through `core.` with typeof guards (popupFlow() is null with a cached older widget-core.js), and a widget whose config
+// has no page_flows never gets past popupFlow(): it behaves exactly as before.
+
+function pageFlowDismissed(id) {
+  if (dismissedFlows.has(id)) return true;
+  try { return sessionStorage.getItem(core.pageFlowDismissKey(widgetId, id)) === '1'; } catch { return false; }
+}
+
+// The page flow for the host page now: none during a chat (a chat in progress always wins), or once dismissed.
+function popupFlow() {
+  if (typeof core.pageFlowFor !== 'function' || !state.config || state.phase === 'chat' || state.token) return null;
+  const flow = core.pageFlowFor(state.hostPath, state.config);
+  return flow && !pageFlowDismissed(flow.id) ? flow : null;
+}
+
+// × on this page's flow pop-up hides the greeting card on its pages too, for the rest of the visit (reloads included).
+function pageFlowHidesGreeting() {
+  if (typeof core.pageFlowFor !== 'function' || !state.config) return false;
+  const flow = core.pageFlowFor(state.hostPath, state.config);
+  return Boolean(flow && pageFlowDismissed(flow.id));
+}
+
+function dismissPageFlow(ev, id) {
+  ev.stopPropagation();
+  dismissedFlows.add(id);
+  try { sessionStorage.setItem(core.pageFlowDismissKey(widgetId, id), '1'); } catch { /* private mode: this page view only */ }
+  state.pageCalloutId = null;
+  if (state.flowSession?.flow.id === id && !state.open) state.flowSession = null;
+  render();
+  if (usingKeyboard) focusId('w-launcher');
+}
+
+// The launcher: on a page-flow page (not dismissed, no chat), the panel opens for that flow; otherwise as before.
+function openFromLauncher() {
+  const flow = popupFlow();
+  if (flow) openForPageFlow(flow);
+  else openPanel();
+}
+
+// Opens the panel for a page flow, with the chip tapped in the pop-up (if any) as the first question's answer.
+function openForPageFlow(flow, optionId = null) {
+  if (state.phase === 'form' && !state.token && typeof core.pageFlowWalk === 'function') {
+    startSession(flow);
+    if (optionId) chipAnswer(flow, optionId);
+  }
+  openPanel();
+  if (state.flowSession) scrollPanelToEnd();
+}
+
+function startSession(flow) {
+  if (state.flowSession?.flow.id === flow.id) return;
+  state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000 };
+  if (flow.askDetails === 'after') advanceSession(flow.steps[0].id);
+}
+
+// Ask after answers: the pop-up's chip answers the first question (if it is still the one waiting). Ask first: the
+// chip is sent with the form as the first answer, shown under the question meanwhile.
+function chipAnswer(flow, optionId) {
+  const s = state.flowSession;
+  const first = flow.steps[0];
+  if (flow.askDetails === 'after') {
+    if (s.waitingId === first.id) answerSession(first, [optionId]);
+    return;
+  }
+  if (s.answers.length) return;
+  s.answers = [core.pageFlowAnswer(first, [optionId])];
+  s.messages = [core.pageFlowAnswerMessage(first, [optionId], '', s.nextId--)];
+}
+
+// From `stepId` on: message steps show and move on, a question waits; an AI step, a handoff or the end brings the form.
+function advanceSession(stepId) {
+  const s = state.flowSession;
+  const walk = core.pageFlowWalk(s.flow.steps, stepId);
+  for (const step of walk.shown) s.messages.push(core.pageFlowStepMessage(step, s.nextId--, s.flow.id));
+  s.waitingId = walk.waiting ? walk.waiting.id : null;
+  s.details = walk.details;
+  s.ticks = [];
+}
+
+// The visitor answers the waiting question here (tap, checklist Continue, or typed for a text step). Routing as the
+// server will replay it (flowRouteFor + flowNextStepId mirror FlowRunner).
+function answerSession(step, optionIds = [], text = '') {
+  const s = state.flowSession;
+  if (!s || s.waitingId !== step.id) return;
+  s.answers.push(core.pageFlowAnswer(step, optionIds, text));
+  s.messages.push(core.pageFlowAnswerMessage(step, optionIds, text, s.nextId--));
+  advanceSession(core.flowNextStepId(s.flow.steps, step.id, core.flowRouteFor(step, optionIds)));
+}
+
+// After a local answer: redraw, keep the newest row in view, and move the focus to what comes next.
+function afterLocalAnswer() {
+  render();
+  scrollPanelToEnd();
+  const s = state.flowSession;
+  if (!s) return;
+  if (s.details) {
+    if (usingKeyboard) focusId(firstFieldId());
+    return;
+  }
+  const waiting = s.flow.steps.find((x) => x.id === s.waitingId);
+  if (waiting?.type === 'text') {
+    focusId('p-input');
+    return;
+  }
+  const group = [...document.querySelectorAll('[data-flow-step]')].pop();
+  group?.querySelector('button:not([disabled]), input:not([disabled])')?.focus({ preventScroll: true });
+}
+
+function scrollPanelToEnd() {
+  const el = root.querySelector('.panel');
+  if (el) el.scrollTop = el.scrollHeight;
+}
+
+// A local message's row: the chat's own bubbles; a question's chips answer it here (no request yet).
+function localRow(m) {
+  return messageRow(m, localChoices);
+}
+
+function localChoices(m) {
+  const s = state.flowSession;
+  if (!s || typeof core.flowStepView !== 'function') return null;
+  const stepId = m.flowStep.stepId;
+  const open = s.waitingId === stepId && !s.details;
+  const given = s.answers.find((a) => a.step_id === stepId);
+  return core.flowStepView(h, m, {
+    answered: !open,
+    chosen: open ? s.ticks : (given?.option_ids || []),
+    onPick: (ids) => {
+      const step = s.flow.steps.find((x) => x.id === stepId);
+      if (!step) return;
+      answerSession(step, ids);
+      afterLocalAnswer();
+    },
+    onToggle: (id, checked) => {
+      const rest = s.ticks.filter((x) => x !== id);
+      s.ticks = checked ? [...rest, id] : rest;
+    },
+  });
+}
+
+// Ask after answers, before the form: the conversation so far and, for a text question, a typing box to answer it.
+function pageFlowBody(s) {
+  const waiting = s.flow.steps.find((x) => x.id === s.waitingId);
+  return [
+    h('div', { class: 'body', 'aria-live': 'polite' }, s.messages.map(localRow)),
+    waiting?.type === 'text' && pageFlowTextBar(s, waiting),
+  ];
+}
+
+function pageFlowTextBar(s, step) {
+  const sendText = () => {
+    const text = s.text.trim();
+    if (!text) return;
+    s.text = '';
+    answerSession(step, [], text);
+    afterLocalAnswer();
+  };
+  const send = h('button', { id: 'p-send', class: 'sendbtn', type: 'button', 'aria-label': 'Send', disabled: !s.text.trim(), onclick: sendText }, sendIcon());
+  const input = h('textarea', {
+    id: 'p-input', rows: 1, maxlength: 1000, placeholder: 'Type a message…', 'aria-label': step.prompt,
+    oninput: (ev) => { s.text = ev.target.value; send.disabled = !s.text.trim(); },
+    onkeydown: (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        sendText();
+      }
+    },
+  }, s.text);
+  return h('div', { class: 'composer' }, h('div', { class: 'bar' }, input, send));
+}
+
+// /submit's page-flow keys (flow_id, flow_answers, page_path), or none.
+function pageFlowFields() {
+  const s = activeSession();
+  if (!s || typeof core.pageFlowSubmitFields !== 'function') return {};
+  return core.pageFlowSubmitFields({ flowId: s.flow.id, answers: s.answers, path: state.hostPath });
+}
+
+// The pop-up for the page's flow, CALLOUT_DELAY_MS after the page (or an SPA navigation to it). Leaving the page puts
+// the greeting card back.
+let pageCalloutTimer = null;
+
+function schedulePageCallout() {
+  clearTimeout(pageCalloutTimer);
+  pageCalloutTimer = null;
+  const flow = popupFlow();
+  if (flow && state.pageCalloutId === flow.id) return;
+  if (state.pageCalloutId !== null) {
+    state.pageCalloutId = null;
+    render();
+  }
+  if (!flow) return;
+  const delay = typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 3000;
+  pageCalloutTimer = setTimeout(() => {
+    pageCalloutTimer = null;
+    const now = popupFlow();
+    if (!now || now.id !== flow.id) return;
+    state.pageCalloutId = flow.id;
+    if (state.open) return; // it shows (without the pop-in) when the panel closes
+    state.calloutPop = true;
+    render();
+    state.calloutPop = false;
+  }, delay);
+}
+
+// A new host-page path (SPA navigation): a page flow's conversation not yet sent stays only on its own pages. Leaving
+// them drops it, open panel or not (the panel then shows the normal form), so /submit never carries it elsewhere.
+function onPageFlowPath() {
+  const s = state.flowSession;
+  if (s && !state.sending && core.pageFlowFor(state.hostPath, state.config)?.id !== s.flow.id) {
+    state.flowSession = null;
+    state.errors = {};
+    if (state.open) render();
+  }
+  // The greeting card follows the page: hidden on a dismissed flow's pages, back on the others.
+  if (!state.open && state.calloutShown) render();
+  schedulePageCallout();
 }
 
 // --- Chat state and the server ---------------------------------------------------------------
@@ -1308,7 +1595,12 @@ async function submit(ev) {
   // If /submit takes more than a moment (with the AI on, its first reply is written inside it),
   // the panel becomes the chat with this message and a "typing…" bubble (startTyping).
   state.visitorName = v.name.trim();
-  state.pending = { text: v.message.trim(), files: [] };
+  // Only a message box the visitor can see counts: an Ask after answers form has none, and an old draft typed in the
+  // normal form must never show as sent. A page flow sent without a message shows what the server writes for it.
+  const flowPath = activeSession() ? state.hostPath : null;
+  const typed = shown.some((f) => f.key === 'message') ? v.message.trim() : '';
+  const shownText = typed || (flowPath !== null && typeof core.pageFlowStartedText === 'function' ? core.pageFlowStartedText(flowPath) : '');
+  state.pending = { text: shownText, files: [] };
   render();
   startTyping();
   let focusTarget = null; // 'errors' | 'send' | 'chat'
@@ -1319,6 +1611,7 @@ async function submit(ev) {
       body: JSON.stringify({
         ...submissionValues(all, v, state.contactMethod, phone),
         host_origin: HOST_PAGE,
+        ...pageFlowFields(),
       }),
     });
 
@@ -1347,8 +1640,10 @@ async function submit(ev) {
       } else {
         state.errors = {};
         state.visitorName = v.name.trim();
-        const sentText = v.message.trim();
+        const sentText = shownText;
         state.values.message = '';
+        state.flowSession = null; // sent: the server's flow carries on in the chat
+        state.pageCalloutId = null;
         startChat(body.data, sentText);
         focusTarget = 'chat';
       }
@@ -1422,14 +1717,20 @@ function onHostPath(event) {
   const msg = event.data;
   if (!msg || msg.source !== 'stasht-widget-host' || msg.id !== widgetId || msg.type !== 'path') return;
   if (typeof msg.path !== 'string' || !state.config) return;
+  state.hostPath = msg.path;
   const shown = shownOnPath(msg.path);
-  if (shown === hostShown) return;
+  if (shown === hostShown) {
+    if (started) onPageFlowPath();
+    return;
+  }
   hostShown = shown;
   if (!shown) {
     tell('hide', { soft: true });
+    if (started) onPageFlowPath();
   } else if (!started) {
     start();
   } else {
+    onPageFlowPath();
     lastReport = '';
     reportSize();
   }
@@ -1466,6 +1767,7 @@ async function start() {
   schedulePoll();
   scheduleTeamRefresh();
   scheduleCallout();
+  schedulePageCallout();
 }
 
 // The greeting card pops up a moment after the page loads (Chris, 6 Dec 2026). A cached older widget-core.js has no
@@ -1474,7 +1776,8 @@ function scheduleCallout() {
   const delay = typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 3000;
   setTimeout(() => {
     state.calloutShown = true;
-    if (state.open || state.calloutDismissed) return;
+    // A page flow's pop-up takes this page's card (schedulePageCallout, same delay): no greeting flash before it.
+    if (state.open || state.calloutDismissed || popupFlow() || pageFlowHidesGreeting()) return;
     state.calloutPop = true;
     render();
     state.calloutPop = false; // later renders (team refresh, new messages) must not replay the pop-in

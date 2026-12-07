@@ -1,6 +1,7 @@
 // Context flow model: types, step catalogue, defaults, forward-only move and validation.
 // Mirrors Chris's prototype (ky = catalogue, g9 = newStep, gq = newFlow, E = moveStep,
-// C = validation). Kept dependency-free so node --test can import it directly.
+// C = validation). Free of browser/React imports so `npx tsx --test` can import it directly.
+import { hidePathFromInput } from '../widgetHelpers';
 
 export type StepType = 'message' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'handoff';
 export type Route = 'next' | 'end' | string;
@@ -19,6 +20,12 @@ export interface FlowStep {
 }
 // GET /widgets/{publicId}/flow-targets: the widget owner's properties a handoff can go to.
 export interface FlowTeam { property_id: number; name: string }
+// Page triggers (Chris, 7 Dec 2026): 'first' = the contact form opens when the visitor taps the pop-up; 'after' = the
+// visitor answers the questions first, then leaves their details before the AI or team step.
+export type AskDetails = 'first' | 'after';
+export type FlowStart = 'message' | 'pages';
+/** What the trigger's page is checked against: the widget's allowed domains, and the pages other flows already use. */
+export interface PageContext { domains?: string[]; otherPages?: string[] }
 export interface ContextFlow {
   id?: number;
   name: string;
@@ -26,6 +33,12 @@ export interface ContextFlow {
   steps: FlowStep[];
   is_enabled: boolean;
   updated_at?: string;
+  // The page addresses the flow pops up on ([] or absent = it starts when a message matches). An older API sends none.
+  trigger_pages?: string[];
+  ask_details?: AskDetails;
+  // Builder-only: the Trigger's "Page URL" as typed (Chris's prototype, 7 Dec 2026: one page per flow). Filled = a page
+  // flow. Never sent: normalizeFlow() turns it into trigger_pages.
+  page_url?: string;
 }
 
 // D9 limits. These must match the server (web API); change them here and there together.
@@ -53,6 +66,81 @@ export const MAX_TRIGGER = FLOW_LIMITS.trigger;
 
 export const DEFAULT_FLOW_NAME = 'New conversation flow';
 export const DEFAULT_TRIGGER = 'When a visitor starts a conversation';
+
+// ---- Page triggers (Chris, 7 Dec 2026; his trigger settings prototype) ----------------------------------------------
+// One "Page URL" per flow, under "When should this flow start?", with the trigger instruction always shown. A filled
+// Page URL makes it a page flow: it pops up on that page (its instruction is then optional). One flow per page.
+/** What the server stores as the trigger instruction of a page flow saved with an empty one (FlowDefinition::PAGE_TRIGGER). */
+export const PAGE_TRIGGER = 'When a visitor opens this page';
+export const PAGE_URL_HELP = 'Only one context flow can be assigned to each page.';
+export const PAGE_TAKEN_MESSAGE = 'Another flow already uses this page.'; // = FlowDefinition::PAGE_TAKEN
+export const PAGE_URL_REQUIRED_MESSAGE = 'Add a page URL.';
+export const ASK_DETAILS_OPTIONS: { value: AskDetails; label: string }[] = [
+  { value: 'first', label: 'Ask first' },
+  { value: 'after', label: 'Ask after answers' },
+];
+export const ASK_DETAILS_HELP = 'Ask first: the contact form opens when the visitor taps the pop-up. Ask after answers: visitors answer your questions first, then leave their details before the AI or team step.';
+
+/** Page flow when its Page URL (as typed, else its saved pages) is filled. */
+export function flowStart(flow: ContextFlow): FlowStart {
+  if (typeof flow.page_url === 'string') return flow.page_url.trim() ? 'pages' : 'message';
+  return (flow.trigger_pages?.length ?? 0) > 0 ? 'pages' : 'message';
+}
+
+export function askDetailsOf(flow: ContextFlow): AskDetails {
+  return flow.ask_details === 'after' ? 'after' : 'first';
+}
+
+/** A saved page ("/financing") as a link on the widget's website (its first domain), as the owner typed it; else as is. */
+export function pageUrlFor(path: string | undefined, domains: string[] = []): string {
+  if (!path) return '';
+  return path.startsWith('/') && domains[0] ? `https://${domains[0]}${path}` : path;
+}
+
+/** The widget's website ("https://example.com/", its first domain), or '' when it has none. */
+export function websiteUrl(domains: string[] = []): string {
+  return domains[0] ? `https://${domains[0]}/` : '';
+}
+
+/**
+ * A flow from the API (or a new one) as the builder edits it: page fields filled in, Page URL from the saved page.
+ * Chris, 7 Dec 2026: the Page URL is never empty: a flow without a page starts with the website's address (the owner
+ * changes it when another flow already uses that page; Save says so).
+ */
+export function withPageFields(flow: ContextFlow, domains: string[] = []): ContextFlow {
+  const pages = Array.isArray(flow.trigger_pages) ? flow.trigger_pages.filter((p) => typeof p === 'string') : [];
+  return { ...flow, trigger_pages: pages, ask_details: askDetailsOf(flow), page_url: flow.page_url || pageUrlFor(pages[0], domains) || websiteUrl(domains) };
+}
+
+/** The Page URL reduced to the page address the server stores, or why it can't be (same rules as the widget's page lists). */
+function pagePath(flow: ContextFlow, domains: string[]): { path: string; error?: undefined } | { path?: undefined; error: string } {
+  const raw = typeof flow.page_url === 'string' ? flow.page_url : (flow.trigger_pages?.[0] ?? '');
+  return hidePathFromInput(raw, domains);
+}
+
+/**
+ * Why the Page URL can't be saved (for under the field), or null. In the builder (page_url set) it is required; a flow
+ * that never went through the builder (no page_url) and has no pages is a message flow: null.
+ */
+export function triggerPagesProblem(flow: ContextFlow, ctx: PageContext = {}): string | null {
+  if (typeof flow.page_url === 'string' && !flow.page_url.trim()) return PAGE_URL_REQUIRED_MESSAGE;
+  if (flowStart(flow) !== 'pages') return null;
+  const result = pagePath(flow, ctx.domains ?? []);
+  if (result.error !== undefined) return result.error;
+  const taken = (ctx.otherPages ?? []).some((p) => p.toLowerCase() === result.path.toLowerCase());
+  return taken ? PAGE_TAKEN_MESSAGE : null;
+}
+
+/** The Trigger card's title: the instruction (a page flow's empty one shows what the server will store). */
+export function triggerSummary(flow: ContextFlow): string {
+  const t = flow.trigger_instruction.trim();
+  return t || (flowStart(flow) === 'pages' ? PAGE_TRIGGER : '');
+}
+
+/** The Trigger card's line under the title: the Page URL, or '' (the card then offers "Add a page URL"). */
+export function triggerPageLabel(flow: ContextFlow): string {
+  return flowStart(flow) === 'pages' ? (typeof flow.page_url === 'string' ? flow.page_url.trim() : (flow.trigger_pages?.[0] ?? '')) : '';
+}
 
 export const STEP_TYPES: { type: StepType; label: string; detail: string }[] = [
   { type: 'message', label: 'Message', detail: 'Say something' },
@@ -126,6 +214,9 @@ export function newFlow(name: string = DEFAULT_FLOW_NAME): ContextFlow {
     trigger_instruction: DEFAULT_TRIGGER,
     steps: [newStep('radio'), newStep('ai')],
     is_enabled: true,
+    trigger_pages: [],
+    ask_details: 'first',
+    // page_url: the builder fills it with the website's address (withPageFields).
   };
 }
 
@@ -150,11 +241,23 @@ export function moveStep(flow: ContextFlow, index: number, delta: -1 | 1): Conte
 }
 
 // Trim what the visitor will read (name, trigger, option labels) before saving.
-export function normalizeFlow(flow: ContextFlow): ContextFlow {
+// The Page URL is sent as trigger_pages (its page address; [] = message mode); ask_details is always 'first' or 'after'.
+// A message flow never keeps the page default as its instruction (the AI would match messages against it).
+export function normalizeFlow(flow: ContextFlow, domains: string[] = []): ContextFlow {
+  const pageMode = flowStart(flow) === 'pages';
+  let pages: string[] = [];
+  if (pageMode) {
+    const result = pagePath(flow, domains);
+    pages = result.error === undefined ? [result.path] : [(flow.page_url ?? flow.trigger_pages?.[0] ?? '').trim()];
+  }
+  const { page_url: _typed, ...rest } = flow;
+  const trigger = flow.trigger_instruction.trim();
   return {
-    ...flow,
+    ...rest,
     name: flow.name.trim(),
-    trigger_instruction: flow.trigger_instruction.trim(),
+    trigger_instruction: !pageMode && trigger === PAGE_TRIGGER ? DEFAULT_TRIGGER : trigger,
+    trigger_pages: pages,
+    ask_details: askDetailsOf(flow),
     steps: orderSteps(flow.steps).map((s) => ({
       ...withPropertyShape(s),
       options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
@@ -179,12 +282,12 @@ export function firstPropertyErrorIndex(flow: ContextFlow, teams: FlowTeam[] | n
 
 /**
  * Where the builder's own toasts go (5 Dec 2026): Studio's Toaster is top-right, over the header's Test flow / Save flow,
- * so on screens wide enough for sonner's side toasts they go bottom-right. Narrower, sonner shows them full width at the
- * top, which clears the wrapped header's buttons: null keeps that default.
+ * so on screens wide enough for sonner's side toasts they go bottom-right. Narrower (7 Dec 2026), the top full-width
+ * toast covered the wrapped header's Save flow after a refused save, so they go to the bottom too (over the status bar).
  */
 export const BUILDER_TOAST_WIDE = '(min-width: 600px)';
-export function builderToastPosition(wide: boolean): 'bottom-right' | null {
-  return wide ? 'bottom-right' : null;
+export function builderToastPosition(wide: boolean): 'bottom-right' | 'bottom-center' {
+  return wide ? 'bottom-right' : 'bottom-center';
 }
 
 /** The Test tab's gray note after a handoff bubble. */
@@ -247,17 +350,21 @@ export function forceHandoffEnd(flow: ContextFlow): ContextFlow {
   return { ...flow, steps: flow.steps.map((s) => (s.type === 'handoff' && s.next !== 'end' ? { ...s, next: 'end' } : s)) };
 }
 
-// Returns one of the two verbatim messages, or null when the flow can be saved.
-export function validateFlow(flow: ContextFlow): string | null {
+// Returns one of the verbatim messages, or null when the flow can be saved. A page flow needs no trigger instruction
+// (the server stores PAGE_TRIGGER for an empty one), but its Page URL must be a page of the website no other flow uses.
+export function validateFlow(flow: ContextFlow, ctx: PageContext = {}): string | null {
   const name = flow.name.trim();
   const trigger = flow.trigger_instruction.trim();
+  const pageMode = flowStart(flow) === 'pages';
   if (
-    !name || !trigger || !flow.steps.length ||
+    !name || (!trigger && !pageMode) || !flow.steps.length ||
     name.length > FLOW_LIMITS.name || trigger.length > FLOW_LIMITS.trigger ||
     flow.steps.length > FLOW_LIMITS.steps
   ) {
     return VALIDATION_FLOW_MESSAGE;
   }
+  const pages = triggerPagesProblem(flow, ctx);
+  if (pages) return pages;
   return flow.steps.some(isStepInvalid) ? VALIDATION_STEP_MESSAGE : null;
 }
 
