@@ -1,10 +1,13 @@
 // "Step settings" tab of the Context flow builder: the trigger's settings, or the selected step's
 // (name, message / AI instructions, answer options with routing, "After this step").
+import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowDown, ArrowUp, GitBranch, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, branchFor, isChoiceType, laterInSegment, newId, stepFieldErrors, type ContextFlow, type FlowStep, type FlowTeam, type Route,
+  ASK_DETAILS_HELP, ASK_DETAILS_OPTIONS, FLOW_LIMITS, PROPERTY_REQUIRED_MESSAGE, START_OPTIONS, STEP_TYPES, addTriggerPage, askDetailsOf, branchFor, flowStart,
+  isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem, withStart,
+  type AskDetails, type ContextFlow, type FlowStart, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
 
@@ -31,7 +34,11 @@ interface Props {
   propertyError?: boolean; // a save was refused because this handoff has no property from the list
   checkFields?: boolean; // a save was refused: show what's missing under each field of this step
   selectedId: string;
+  /** The widget's allowed domains: a pasted link in "Pages" must be on one of them (none = any website). */
+  domains?: string[];
   onTriggerChange(value: string): void;
+  /** Trigger settings: Start, Pages, Contact details. */
+  onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
   onPatchStep(patch: Partial<FlowStep>): void;
   onMove(delta: -1 | 1): void;
   onDelete(): void;
@@ -44,25 +51,10 @@ interface Props {
 }
 
 export default function StepSettingsPanel({
-  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, onTriggerChange, onPatchStep, onMove, onDelete, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
+  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, domains = [], onTriggerChange, onPatchFlow, onPatchStep, onMove, onDelete, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
 }: Props) {
   if (selectedId === TRIGGER_ID) {
-    return (
-      <>
-        <h3 className="text-base font-semibold text-white">When should this flow start?</h3>
-        <p className="text-sm leading-6 text-slate-300">Describe the intent or event that should start this scripted conversation.</p>
-        <label className="block">
-          <FieldLabel>Trigger instruction</FieldLabel>
-          <Textarea
-            aria-label="Trigger instruction"
-            className={`${DARK_FIELD} min-h-32`}
-            value={flow.trigger_instruction}
-            maxLength={FLOW_LIMITS.trigger}
-            onChange={(e) => onTriggerChange(e.target.value)}
-          />
-        </label>
-      </>
-    );
+    return <TriggerSettings flow={flow} domains={domains} checkFields={checkFields} onTriggerChange={onTriggerChange} onPatchFlow={onPatchFlow} />;
   }
 
   const index = flow.steps.findIndex((s) => s.id === selectedId);
@@ -210,6 +202,122 @@ export default function StepSettingsPanel({
         </div>
       )}
       {isHandoff && teamsFailed && <p className="text-xs leading-5 text-rose-300">{TEAMS_LOAD_ERROR}</p>}
+    </>
+  );
+}
+
+// The Trigger card's settings (page triggers, Chris 7 Dec 2026): Start, then the message instruction, or the pages the
+// flow pops up on and when contact details are asked. Pages use the widget editor's page rules and add/remove list.
+function TriggerSettings({ flow, domains, checkFields, onTriggerChange, onPatchFlow }: {
+  flow: ContextFlow; domains: string[]; checkFields: boolean;
+  onTriggerChange(value: string): void; onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
+}) {
+  const [pageInput, setPageInput] = useState('');
+  const [pageError, setPageError] = useState('');
+  const start = flowStart(flow);
+  const pages = flow.trigger_pages ?? [];
+  const listError = checkFields ? triggerPagesProblem(flow) : null;
+  const shownError = pageError || listError;
+  const errorId = 'cfb-pages-error';
+
+  const commitPage = () => {
+    if (!pageInput.trim()) return;
+    const result = addTriggerPage(pageInput, pages, domains);
+    if (result.error !== undefined) { setPageError(result.error); return; }
+    setPageError('');
+    setPageInput('');
+    const next = result.pages;
+    onPatchFlow((f) => ({ ...f, trigger_pages: next }));
+  };
+  const onPageKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') { // Enter only: commas can be part of a page address
+      e.preventDefault();
+      commitPage();
+    } else if (e.key === 'Backspace' && !pageInput && pages.length) {
+      onPatchFlow((f) => ({ ...f, trigger_pages: (f.trigger_pages ?? []).slice(0, -1) }));
+    }
+  };
+
+  return (
+    <>
+      <h3 className="text-base font-semibold text-white">When should this flow start?</h3>
+      <label className="block">
+        <FieldLabel>Start</FieldLabel>
+        <DarkSelect aria-label="Start" value={start} onChange={(e) => onPatchFlow((f) => withStart(f, e.target.value as FlowStart))}>
+          {START_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </DarkSelect>
+      </label>
+      {start === 'message' ? (
+        <>
+          <p className="text-sm leading-6 text-slate-300">Describe the intent or event that should start this scripted conversation.</p>
+          <label className="block">
+            <FieldLabel>Trigger instruction</FieldLabel>
+            <Textarea
+              aria-label="Trigger instruction"
+              className={`${DARK_FIELD} min-h-32`}
+              value={flow.trigger_instruction}
+              maxLength={FLOW_LIMITS.trigger}
+              onChange={(e) => onTriggerChange(e.target.value)}
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          <div data-trigger-pages>
+            <label htmlFor="cfb-page-input"><FieldLabel>Pages</FieldLabel></label>
+            {pages.length > 0 && (
+              <ul className="mb-2 flex flex-wrap gap-2" aria-label="Pages">
+                {pages.map((p) => (
+                  <li key={p} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#2D2B40] py-1 pl-3 pr-1 text-sm text-[#DDD9FF]">
+                    <span className="min-w-0 break-all">{p}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${p}`}
+                      onClick={() => onPatchFlow((f) => ({ ...f, trigger_pages: (f.trigger_pages ?? []).filter((x) => x !== p) }))}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-[#3A3650] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9B93FF]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex gap-2">
+              <Input
+                id="cfb-page-input"
+                inputMode="url"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="/financing"
+                value={pageInput}
+                className={`${DARK_FIELD} ${shownError ? 'border-rose-400 focus-visible:ring-rose-400' : ''}`}
+                aria-invalid={shownError ? true : undefined}
+                aria-describedby={`cfb-pages-help${shownError ? ` ${errorId}` : ''}`}
+                onChange={(e) => { setPageInput(e.target.value); if (pageError) setPageError(''); }}
+                onKeyDown={onPageKey}
+                onBlur={commitPage}
+              />
+              <DarkGhostButton type="button" onClick={commitPage} className={`shrink-0 border ${pageInput.trim() ? 'border-transparent bg-[#6C60FF] text-white hover:bg-[#5A4FE5]' : 'border-[#3C3C48]'}`}>
+                <Plus className={ICON} />Add
+              </DarkGhostButton>
+            </div>
+            {shownError && <span id={errorId} role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{shownError}</span>}
+            <span id="cfb-pages-help" className="mt-2 block text-xs leading-5 text-slate-300">/financing is that page; /inventory/* is the whole section. Press Enter to add each one.</span>
+          </div>
+          <label className="block">
+            <FieldLabel>Contact details</FieldLabel>
+            <DarkSelect
+              aria-label="Contact details"
+              aria-describedby="cfb-ask-help"
+              value={askDetailsOf(flow)}
+              onChange={(e) => { const v = e.target.value as AskDetails; onPatchFlow((f) => ({ ...f, ask_details: v })); }}
+            >
+              {ASK_DETAILS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </DarkSelect>
+            <span id="cfb-ask-help" className="mt-2 block text-xs leading-5 text-slate-300">{ASK_DETAILS_HELP}</span>
+          </label>
+        </>
+      )}
     </>
   );
 }

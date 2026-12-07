@@ -388,10 +388,14 @@ async function uploadKnowledgeFile(publicId: string, file: File): Promise<Widget
   };
 }
 
-// What the server stores: trimmed text, no id/updated_at (the id is in the URL).
+// What the server stores: trimmed text, no id/updated_at (the id is in the URL). trigger_pages ([] = starts when a
+// message matches) and ask_details (page triggers, 7 Dec 2026) are ignored by an API without the columns yet.
 function flowBody(flow: ContextFlow) {
   const f = normalizeFlow(flow);
-  return { name: f.name, trigger_instruction: f.trigger_instruction, steps: f.steps, is_enabled: f.is_enabled };
+  return {
+    name: f.name, trigger_instruction: f.trigger_instruction, steps: f.steps, is_enabled: f.is_enabled,
+    trigger_pages: f.trigger_pages ?? [], ask_details: f.ask_details ?? 'first',
+  };
 }
 
 export const widgetsAPI = {

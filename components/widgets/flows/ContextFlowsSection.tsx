@@ -15,9 +15,11 @@ export interface ContextFlowsSectionProps {
   publicId: string | null;
   // A new widget: save it first (shared with AI knowledge's first-setup save) and resolve with its id, or null.
   ensurePublicId?: () => Promise<string | null>;
+  /** The widget's allowed domains (the editor's current list), for links pasted into a page trigger's Pages. */
+  domains?: string[];
 }
 
-export default function ContextFlowsSection({ publicId, ensurePublicId }: ContextFlowsSectionProps) {
+export default function ContextFlowsSection({ publicId, ensurePublicId, domains = [] }: ContextFlowsSectionProps) {
   // A widget that is new when the editor opens has no flows, so there is nothing to load (also after it is saved here).
   const [flows, setFlows] = useState<ContextFlow[] | null>(publicId ? null : []);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -172,7 +174,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId }: Contex
       <p className="text-xs text-gray-400 mt-1">Allows you to guide the conversation</p>
       {/* Portalled to <body>: outside the editor's <form> (Enter in a builder field must not save the widget). */}
       {editing && createPortal(
-        <ContextFlowBuilder key={editing.id ?? 'new'} flow={editing} publicId={widgetIdRef.current} onSave={save} onClose={() => setEditing(null)} />,
+        <ContextFlowBuilder key={editing.id ?? 'new'} flow={editing} publicId={widgetIdRef.current} domains={domains} onSave={save} onClose={() => setEditing(null)} />,
         document.body,
       )}
     </div>

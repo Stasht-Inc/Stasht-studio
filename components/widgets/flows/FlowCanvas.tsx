@@ -2,9 +2,9 @@
 // (01, 02, …) with connectors and, under a step whose answers have branches, a "Branch segments" panel: one section per
 // answer with its steps (B1, B2, …), "+ Add step" and "End of branch". The main path ends with "+ Add step" and
 // "End of flow" (hidden once every answer of its last step has a branch).
-import { ArrowDown, Building2, Check, GitBranch, MessageCircle, Plus, Sparkles } from 'lucide-react';
+import { ArrowDown, Building2, Check, GitBranch, MessageCircle, MousePointerClick, Plus, Sparkles } from 'lucide-react';
 import {
-  FLOW_LIMITS, handoffPropertyName, isChoiceType, mainEndsInBranches, mainSteps, segmentsUnder,
+  FLOW_LIMITS, flowStart, handoffPropertyName, isChoiceType, mainEndsInBranches, mainSteps, segmentsUnder, triggerSummary,
   type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { DarkGhostButton, ICON, STEP_ICONS, StepTypeMenu } from './builderUi';
@@ -135,11 +135,11 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
           className={`h-auto min-h-20 w-full max-w-[360px] justify-start gap-4 whitespace-normal rounded-2xl border bg-[#1C1C22] p-5 text-left shadow-lg ${selectedId === TRIGGER_ID ? SELECTED : IDLE}`}
         >
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-900/50 text-emerald-300">
-            <MessageCircle className="h-5 w-5 shrink-0" />
+            {flowStart(flow) === 'pages' ? <MousePointerClick className="h-5 w-5 shrink-0" /> : <MessageCircle className="h-5 w-5 shrink-0" />}
           </span>
           <span className="min-w-0">
             <span className="mb-1 block text-xs text-slate-300">TRIGGER</span>
-            <span className="break-words text-sm font-semibold text-white">{flow.trigger_instruction}</span>
+            <span data-trigger-text className="break-words text-sm font-semibold text-white">{triggerSummary(flow)}</span>
           </span>
         </DarkGhostButton>
 

@@ -1006,7 +1006,7 @@ function WidgetBuilder({
               </fieldset>
             </div>
 
-            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} />
+            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} />
 
             <div>
               <label htmlFor={id('domain')} className="block text-sm font-medium text-gray-800 mb-1.5">Allowed domains</label>

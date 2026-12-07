@@ -13,7 +13,7 @@ import {
 import {
   BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
   addBranch, addStepTo, deleteStepById, mainSteps, moveInSegment, normalizeBranches, normalizeFlow, removeOption, renameOption,
-  validateFlow, validateSegment, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
+  flowStart, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, STEP_ICONS } from './builderUi';
@@ -33,6 +33,8 @@ export interface ContextFlowBuilderProps {
   flow: ContextFlow;
   // The saved widget's public id, to load the properties a Team handoff can go to (flow-targets).
   publicId?: string | null;
+  /** The widget's allowed domains, for links pasted into the Trigger's "Pages" (none = any website). */
+  domains?: string[];
   /** keepOpen: "Save segment" saves the flow but stays in the builder (Chris's prototype). */
   onSave(flow: ContextFlow, keepOpen?: boolean): Promise<ContextFlow | void>;
   onClose(): void;
@@ -40,9 +42,9 @@ export interface ContextFlowBuilderProps {
 
 type Tab = 'edit' | 'test';
 
-const clone = (f: ContextFlow): ContextFlow => normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow));
+const clone = (f: ContextFlow): ContextFlow => withPageFields(normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow)));
 
-export default function ContextFlowBuilder({ flow: initial, publicId = null, onSave, onClose }: ContextFlowBuilderProps) {
+export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], onSave, onClose }: ContextFlowBuilderProps) {
   const [flow, setFlow] = useState<ContextFlow>(() => clone(initial));
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial)));
   const [selectedId, setSelectedId] = useState(() => initial.steps[0]?.id ?? '');
@@ -131,8 +133,9 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
   const showProblem = (f: ContextFlow) => {
     const name = f.name.trim();
     if (!name || name.length > FLOW_LIMITS.name) { setNameError(true); nameRef.current?.focus(); return; }
+    // The trigger: its instruction (message mode), or its pages (page mode; the error shows under Pages).
     const trigger = f.trigger_instruction.trim();
-    if (!trigger || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
+    if (triggerPagesProblem(f) || (!trigger && flowStart(f) !== 'pages') || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
     const bad = firstInvalidStepIndex(f);
     if (bad >= 0) showStep(f.steps[bad].id);
   };
@@ -307,7 +310,9 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, onS
                 propertyError={checkProperty && selectedIndex >= 0 && flow.steps[selectedIndex].type === 'handoff'
                   && !!teams?.length && handoffPropertyName(flow.steps[selectedIndex], teams) === null}
                 selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID ? selectedId : ''}
+                domains={domains}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}
+                onPatchFlow={(update) => setFlow(update)}
                 onPatchStep={patchStep}
                 onMove={(d) => setFlow((f) => moveInSegment(f, selectedId, d))}
                 onDelete={deleteStep}
