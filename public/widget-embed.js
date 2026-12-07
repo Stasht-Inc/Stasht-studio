@@ -644,7 +644,9 @@ function formIntro() {
   // A flow that opens with an AI step (or an empty prompt) has no opening line to show: the widget's welcome then.
   const opening = (typeof core.pageFlowTitle === 'function' ? core.pageFlowTitle(s.flow) : '') || welcome;
   if (s.flow.askDetails === 'after') {
-    if (!s.messages.length) return botRow(welcome, null, 'top');
+    // Nothing to answer first (the flow opens with an AI step): this form has no message box, so not the welcome's
+    // "Enter your question below…".
+    if (!s.messages.length) return botRow('How can we reach you?', null, 'top');
     return [s.messages.map(localRow), botRow(core.PAGE_FLOW_DETAILS_PROMPT || 'Almost done. How can we reach you?', null)];
   }
   return [botRow(opening, null, 'top'), s.messages.map(localRow)];
