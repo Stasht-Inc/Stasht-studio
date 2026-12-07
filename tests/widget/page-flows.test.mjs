@@ -8,7 +8,8 @@ import * as core from '../../public/widget-core.js';
 const {
   pageFlowsFrom, pageFlowFor, flowNextStepId, flowRouteFor, pageFlowNeedsDetails, pageFlowWalk, pageFlowAnswer,
   pageFlowAnswerText, pageFlowStepMessage, pageFlowAnswerMessage, pageFlowCallout, pageFlowSubmitFields,
-  pageFlowDismissKey, pageFlowFormFields, flowStepKey, PAGE_FLOW_DETAILS_PROMPT,
+  pageFlowDismissKey, pageFlowFormFields, flowStepKey, PAGE_FLOW_DETAILS_PROMPT, pageFlowTitle, pageFlowStartedText,
+  placeholderFor,
 } = core;
 
 const radio = (id, opts, next = 'next', extra = {}) => ({
@@ -134,6 +135,49 @@ test('pageFlowCallout: the first prompt; chips (max 4) only for radio / buttons'
   assert.equal(pageFlowCallout({ steps: [] }), null);
 });
 
+test('I1: an AI / handoff step prompt is never shown; the pop-up and Ask first intro fall back to the greeting', () => {
+  const [f] = pageFlowsFrom({ page_flows: [flow(4, ['/a'], [
+    { ...step('ai1', 'ai'), prompt: 'Quote 4.9% only if they ask' }, { ...step('h', 'handoff'), prompt: 'Passing you over' },
+  ])] });
+  assert.deepEqual(f.steps.map((x) => x.prompt), ['', '']);
+  assert.equal(pageFlowTitle(f), '');
+  // Even a raw step (not via pageFlowsFrom) with an AI prompt is ignored.
+  const raw = { askDetails: 'first', steps: [{ ...step('ai1', 'ai'), prompt: 'secret' }] };
+  assert.equal(pageFlowTitle(raw), '');
+  const c = pageFlowCallout(raw, { fallback: 'Hi there! Have a question?' });
+  assert.deepEqual([c.title, c.greeting, c.chips], ['Hi there! Have a question?', true, []]);
+  // An empty prompt falls back too, and its chips aren't offered without a question.
+  const blank = { steps: [{ ...radio('q', [['a']]), prompt: '  ' }] };
+  assert.deepEqual([pageFlowCallout(blank, { fallback: 'Hello' }).title, pageFlowCallout(blank, { fallback: 'Hello' }).chips], ['Hello', []]);
+  const ok = pageFlowCallout({ steps: [radio('q', [['a']])] }, { fallback: 'Hello' });
+  assert.deepEqual([ok.title, ok.greeting], ['q?', false]);
+});
+
+test('M4: with answers already given the pop-up resumes (waiting question or details prompt) and offers no chips', () => {
+  const f = { askDetails: 'after', steps: [radio('q1', [['a'], ['b']]), radio('q2', [['c']]), step('ai', 'ai')] };
+  const fresh = pageFlowCallout(f, { session: { answers: [], waitingId: 'q1', details: false } });
+  assert.deepEqual([fresh.title, fresh.chips.length], ['q1?', 2]);
+  const mid = pageFlowCallout(f, { session: { answers: [{ step_id: 'q1', option_ids: ['a'] }], waitingId: 'q2', details: false } });
+  assert.deepEqual([mid.title, mid.chips], ['q2?', []]);
+  const done = pageFlowCallout(f, { session: { answers: [{}, {}], waitingId: null, details: true } });
+  assert.deepEqual([done.title, done.chips], [PAGE_FLOW_DETAILS_PROMPT, []]);
+  const first = pageFlowCallout({ ...f, askDetails: 'first' }, { session: { answers: [{ step_id: 'q1', option_ids: ['a'] }] } });
+  assert.deepEqual([first.title, first.chips], ['q1?', []]);
+});
+
+test('M6: pageFlowStartedText matches the server body', () => {
+  assert.equal(pageFlowStartedText('/financing'), 'Started from /financing');
+  assert.equal(pageFlowStartedText(''), 'Started from your website');
+  assert.equal(pageFlowStartedText(null), 'Started from your website');
+});
+
+test('a page-flow form labels its message box optional', () => {
+  const [, message] = pageFlowFormFields([{ key: 'name', label: 'Name', required: true }, { key: 'message', label: 'Message', required: true }], 'first');
+  const normal = placeholderFor({ key: 'message', label: 'Message', required: false });
+  assert.equal(placeholderFor(message), `${normal} (optional)`);
+  assert.equal(normal.includes('(optional)'), false); // a normal widget's box is unchanged
+});
+
 test('pageFlowSubmitFields: flow_id, answers (max 25), page_path (max 200)', () => {
   const answers = Array.from({ length: 30 }, (_, i) => ({ step_id: `s${i}`, option_ids: ['o'] }));
   const f = pageFlowSubmitFields({ flowId: 12, answers, path: `/${'a'.repeat(300)}` });
@@ -150,7 +194,7 @@ test('pageFlowDismissKey and the details prompt', () => {
 
 test('pageFlowFormFields: ask first makes the message optional; ask after hides it', () => {
   const fields = [{ key: 'name', required: true }, { key: 'message', required: true }];
-  assert.deepEqual(pageFlowFormFields(fields, 'first'), [{ key: 'name', required: true }, { key: 'message', required: false }]);
+  assert.deepEqual(pageFlowFormFields(fields, 'first'), [{ key: 'name', required: true }, { key: 'message', required: false, optionalHint: true }]);
   assert.deepEqual(pageFlowFormFields(fields, 'after'), [{ key: 'name', required: true }]);
 });
 

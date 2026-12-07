@@ -410,7 +410,10 @@ export function consentText(businessName, channel = 'sms') {
 
 /** Inputs carry their label as the placeholder ("Name *", "Business (optional)"), as in the design. */
 export function placeholderFor(field) {
-  if (field.key === 'message' && field.label === DEFAULT_LABELS.message) return MESSAGE_PLACEHOLDER;
+  if (field.key === 'message' && field.label === DEFAULT_LABELS.message) {
+    // A page flow's form (pageFlowFormFields) says the box is optional, like the other optional fields.
+    return field.optionalHint && !field.required ? `${MESSAGE_PLACEHOLDER} (optional)` : MESSAGE_PLACEHOLDER;
+  }
   return field.required ? `${field.label} *` : `${field.label} (optional)`;
 }
 
@@ -1441,6 +1444,7 @@ export const PAGE_FLOW_CHIPS_MAX = 4;
 export const PAGE_FLOW_ANSWERS_MAX = 25;
 export const PAGE_FLOW_DETAILS_PROMPT = 'Almost done. How can we reach you?';
 const PAGE_FLOW_STEP_TYPES = ['message', 'radio', 'checkbox', 'buttons', 'text', 'ai', 'handoff'];
+const PAGE_FLOW_SERVER_TYPES = ['ai', 'handoff'];
 
 function pageFlowStepFrom(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || raw.id === '') return null;
@@ -1451,7 +1455,9 @@ function pageFlowStepFrom(raw) {
   const step = {
     id: raw.id,
     type: raw.type,
-    prompt: typeof raw.prompt === 'string' ? raw.prompt : '',
+    // An AI step's prompt is the owner's private instruction, and the embed never shows an AI or handoff step's text
+    // (the form comes first): ignored here even if an API sends it.
+    prompt: typeof raw.prompt === 'string' && !PAGE_FLOW_SERVER_TYPES.includes(raw.type) ? raw.prompt : '',
     next: typeof raw.next === 'string' && raw.next !== '' ? raw.next : 'next',
     options,
   };
@@ -1516,7 +1522,7 @@ export function flowRouteFor(step, optionIds = []) {
 
 /** True when the visitor's details are needed before this step: an AI step, a team handoff, or the end (no step). */
 export function pageFlowNeedsDetails(step) {
-  return !step || step.type === 'ai' || step.type === 'handoff';
+  return !step || PAGE_FLOW_SERVER_TYPES.includes(step.type);
 }
 
 /**
@@ -1576,12 +1582,45 @@ export function pageFlowAnswerMessage(step, optionIds, text, id) {
   };
 }
 
-/** The pop-up for a page flow: its first question as the title and, for radio / buttons, up to 4 answers as chips. */
-export function pageFlowCallout(flow) {
+/** The text a step may show a visitor: its prompt, but never an AI or handoff step's (''). */
+function pageFlowShownPrompt(step) {
+  if (!step || PAGE_FLOW_SERVER_TYPES.includes(step.type)) return '';
+  return typeof step.prompt === 'string' ? step.prompt.trim() : '';
+}
+
+/**
+ * The flow's opening line (the pop-up's title, the Ask first form's welcome row): the first step's prompt, or '' when
+ * it has none to show (an AI or handoff step first, or an empty prompt). The caller then uses the widget's greeting.
+ */
+export function pageFlowTitle(flow) {
+  return pageFlowShownPrompt(flow?.steps?.[0]);
+}
+
+/**
+ * The pop-up for a page flow: its first question as the title and, for radio / buttons, up to 4 answers as chips.
+ * `fallback` is the widget's greeting, used when the flow has no opening line (`greeting: true` then). `session` is the
+ * visitor's unsent conversation for this flow ({answers, waitingId, details}): once answers were given the pop-up
+ * resumes it, with no chips (a chip would answer the first question again); Ask after answers shows the question
+ * waiting now, or "Almost done…" before the form.
+ */
+export function pageFlowCallout(flow, { fallback = '', session = null } = {}) {
   const first = flow?.steps?.[0];
   if (!first) return null;
-  const chips = first.type === 'radio' || first.type === 'buttons' ? first.options.slice(0, PAGE_FLOW_CHIPS_MAX) : [];
-  return { title: first.prompt, step: first, chips };
+  const opening = pageFlowTitle(flow);
+  const resumed = Boolean(session && Array.isArray(session.answers) && session.answers.length);
+  let title = opening;
+  if (resumed && flow.askDetails === 'after') {
+    const waiting = flow.steps.find((x) => x.id === session.waitingId);
+    title = session.details ? PAGE_FLOW_DETAILS_PROMPT : pageFlowShownPrompt(waiting) || opening;
+  }
+  const chips = !resumed && opening && (first.type === 'radio' || first.type === 'buttons')
+    ? first.options.slice(0, PAGE_FLOW_CHIPS_MAX) : [];
+  return { title: title || fallback, step: first, chips, greeting: !title };
+}
+
+/** The visitor's side of a page-flow form sent with no message, as the server writes it ("Started from /financing"). */
+export function pageFlowStartedText(path) {
+  return typeof path === 'string' && path.startsWith('/') ? `Started from ${path.slice(0, SHOWN_PATH_LENGTH_MAX)}` : 'Started from your website';
 }
 
 /** /submit's extra keys for a page flow: flow_id, flow_answers (max 25) and page_path (max 200 characters). */
@@ -1603,5 +1642,5 @@ export function pageFlowDismissKey(widgetId, flowId) {
 export function pageFlowFormFields(fields, askDetails) {
   const list = Array.isArray(fields) ? fields : [];
   if (askDetails === 'after') return list.filter((f) => f.key !== 'message');
-  return list.map((f) => (f.key === 'message' ? { ...f, required: false } : f));
+  return list.map((f) => (f.key === 'message' ? { ...f, required: false, optionalHint: true } : f));
 }
