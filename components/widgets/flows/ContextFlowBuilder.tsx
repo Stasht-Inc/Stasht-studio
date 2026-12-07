@@ -35,6 +35,8 @@ export interface ContextFlowBuilderProps {
   publicId?: string | null;
   /** The widget's allowed domains, for links pasted into the Trigger's "Pages" (none = any website). */
   domains?: string[];
+  /** The pages the widget's other flows already use ("Only one context flow can be assigned to each page"). */
+  otherPages?: string[];
   /** keepOpen: "Save segment" saves the flow but stays in the builder (Chris's prototype). */
   onSave(flow: ContextFlow, keepOpen?: boolean): Promise<ContextFlow | void>;
   onClose(): void;
@@ -42,11 +44,13 @@ export interface ContextFlowBuilderProps {
 
 type Tab = 'edit' | 'test';
 
-const clone = (f: ContextFlow): ContextFlow => withPageFields(normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow)));
+const clone = (f: ContextFlow, domains: string[] = []): ContextFlow => withPageFields(normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow)), domains);
 
-export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], onSave, onClose }: ContextFlowBuilderProps) {
-  const [flow, setFlow] = useState<ContextFlow>(() => clone(initial));
-  const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial)));
+export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], otherPages = [], onSave, onClose }: ContextFlowBuilderProps) {
+  // What the Trigger's Page URL is checked against (Chris's prototype: one flow per page).
+  const pageCtx = { domains, otherPages };
+  const [flow, setFlow] = useState<ContextFlow>(() => clone(initial, domains));
+  const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial, domains)));
   const [selectedId, setSelectedId] = useState(() => initial.steps[0]?.id ?? '');
   const [tab, setTab] = useState<Tab>('edit');
   const [testRun, setTestRun] = useState(0);
@@ -135,13 +139,13 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
     if (!name || name.length > FLOW_LIMITS.name) { setNameError(true); nameRef.current?.focus(); return; }
     // The trigger: its instruction (message mode), or its pages (page mode; the error shows under Pages).
     const trigger = f.trigger_instruction.trim();
-    if (triggerPagesProblem(f) || (!trigger && flowStart(f) !== 'pages') || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
+    if (triggerPagesProblem(f, pageCtx) || (!trigger && flowStart(f) !== 'pages') || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
     const bad = firstInvalidStepIndex(f);
     if (bad >= 0) showStep(f.steps[bad].id);
   };
 
   const save = async () => {
-    const invalid = validateFlow(flow);
+    const invalid = validateFlow(flow, pageCtx);
     if (invalid) {
       setCheckFields(true);
       toast.error(invalid, placed());
@@ -159,11 +163,12 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
     const ready = teams && !teams.length
       ? { ...flow, steps: flow.steps.map((s) => (s.type === 'handoff' ? { ...s, property_id: null } : s)) }
       : flow;
-    const payload = normalizeFlow(forceHandoffEnd(ready));
+    const payload = normalizeFlow(forceHandoffEnd(ready), domains);
     setSaving(true);
     try {
       const saved = (await onSave(payload)) || undefined;
-      const next = { ...payload, id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
+      // The Page URL stays as the owner typed it (the server stores its page address).
+      const next = { ...payload, page_url: (flow.page_url ?? '').trim(), id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
       setFlow(next);
       setSavedJson(JSON.stringify(next));
       toast.success('Flow saved', placed());
@@ -186,7 +191,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
       toast.error(invalid, placed());
       return;
     }
-    const whole = validateFlow(flow);
+    const whole = validateFlow(flow, pageCtx);
     if (whole) {
       setCheckFields(true);
       toast.error(whole, placed());
@@ -196,11 +201,12 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
     const ready = teams && !teams.length
       ? { ...flow, steps: flow.steps.map((s) => (s.type === 'handoff' ? { ...s, property_id: null } : s)) }
       : flow;
-    const payload = normalizeFlow(forceHandoffEnd(ready));
+    const payload = normalizeFlow(forceHandoffEnd(ready), domains);
     setSaving(true);
     try {
       const saved = (await onSave(payload, true)) || undefined;
-      const next = { ...payload, id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
+      // The Page URL stays as the owner typed it (the server stores its page address).
+      const next = { ...payload, page_url: (flow.page_url ?? '').trim(), id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
       setFlow(next);
       setSavedJson(JSON.stringify(next));
       toast.success('Segment saved', placed());
@@ -311,6 +317,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
                   && !!teams?.length && handoffPropertyName(flow.steps[selectedIndex], teams) === null}
                 selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID ? selectedId : ''}
                 domains={domains}
+                otherPages={otherPages}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}
                 onPatchFlow={(update) => setFlow(update)}
                 onPatchStep={patchStep}

@@ -24,6 +24,9 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
   const [flows, setFlows] = useState<ContextFlow[] | null>(publicId ? null : []);
   const [loadFailed, setLoadFailed] = useState(false);
   const [editing, setEditing] = useState<ContextFlow | null>(null);
+  // The open flow's id once saved (a new flow gets one on its first save while the builder stays open).
+  const [editingId, setEditingId] = useState<number | undefined>(undefined);
+  const open = (f: ContextFlow) => { setEditingId(f.id); setEditing(f); };
   const [preparing, setPreparing] = useState(false);
   const [removingId, setRemovingId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
@@ -56,7 +59,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
     }
     if (!id) return;
     widgetIdRef.current = id;
-    setEditing(newFlow());
+    open(newFlow());
   };
 
   // The builder toasts "Flow saved" or the thrown message (the server's 422 text; a 403 plan_required has already
@@ -68,6 +71,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
     const res = f.id ? await widgetsAPI.updateFlow(id, f.id, f) : await widgetsAPI.createFlow(id, f);
     if (!res.ok || !res.data) throw new Error(res.error || 'Unable to save this flow. Please try again.');
     const saved = res.data;
+    setEditingId(saved.id);
     setFlows((list) => {
       const current = list ?? [];
       return current.some((x) => x.id === saved.id) ? current.map((x) => (x.id === saved.id ? saved : x)) : [...current, saved];
@@ -120,7 +124,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
               type="button"
               variant="outline"
               className="min-h-12 min-w-0 flex-1 justify-between whitespace-normal text-left border-gray-200 hover:bg-gray-50"
-              onClick={() => setEditing(f)}
+              onClick={() => open(f)}
             >
               <span className={`min-w-0 break-words ${f.is_enabled ? '' : 'text-gray-500'}`}>{f.name}</span>
               <span className="shrink-0 text-xs text-gray-600">{f.steps.length} steps · {f.is_enabled ? 'Edit' : 'Hidden'}</span>
@@ -174,7 +178,15 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
       <p className="text-xs text-gray-400 mt-1">Allows you to guide the conversation</p>
       {/* Portalled to <body>: outside the editor's <form> (Enter in a builder field must not save the widget). */}
       {editing && createPortal(
-        <ContextFlowBuilder key={editing.id ?? 'new'} flow={editing} publicId={widgetIdRef.current} domains={domains} onSave={save} onClose={() => setEditing(null)} />,
+        <ContextFlowBuilder
+          key={editing.id ?? 'new'}
+          flow={editing}
+          publicId={widgetIdRef.current}
+          domains={domains}
+          otherPages={(flows ?? []).filter((x) => x.id !== (editing.id ?? editingId)).flatMap((x) => x.trigger_pages ?? [])}
+          onSave={save}
+          onClose={() => setEditing(null)}
+        />,
         document.body,
       )}
     </div>
