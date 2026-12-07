@@ -274,6 +274,8 @@ interface MediaMemory {
 
 // Main App Component with Authentication
 function MainApp() {
+  // Open Billing with Purchase AI Credits showing (from the app's "Add credits"). Lives here: only MainApp reads it.
+  const [openCreditsOnLoad, setOpenCreditsOnLoad] = useState(false);
   // IMMEDIATELY store URL params BEFORE anything else runs
   const currentUrl = window.location.href;
   const urlParams = new URLSearchParams(window.location.search);
@@ -5049,8 +5051,6 @@ function MainApp() {
 
 // App wrapper (providers are now in main.tsx)
 export default function App() {
-  // Open Billing with Purchase AI Credits showing (from the app's "Add credits").
-  const [openCreditsOnLoad, setOpenCreditsOnLoad] = useState(false);
   // Sign-in handoff from the app: exchange its one-time code for a session, then open Billing with credits.
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('sso');
