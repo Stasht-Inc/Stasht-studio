@@ -11,6 +11,21 @@ export type BeforeAfterItem = {
   createdAt: number;
 };
 
+/** Maps a raw widget from the API (widget_type before_after) to the card's shape. */
+export function beforeAfterFromRaw(w: any): BeforeAfterItem {
+  const data = w?.widget_data || {};
+  return {
+    id: w?.id?.toString() || `ba_${data.before_url || ''}`,
+    beforeUrl: data.before_url || '',
+    afterUrl: data.after_url || '',
+    beforeCaption: data.before_caption || '',
+    afterCaption: data.after_caption || '',
+    afterPostId: w?.after_post_id ? w.after_post_id.toString() : null,
+    widget_order: w?.widget_order ?? 0,
+    createdAt: w?.created_at ? new Date(w.created_at).getTime() : 0,
+  };
+}
+
 const SECONDS_PER_SIDE = 5;
 const STEPS = 100;
 
