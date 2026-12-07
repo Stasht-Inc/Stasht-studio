@@ -3,7 +3,7 @@
 // opens this same chooser — every option, never a narrower copy.
 import { DOCUSIGN_ENABLED } from '../../constants/features.ts';
 
-export const ADD_WIDGET_KINDS = ['moment', 'video', 'cta', 'request_moment', 'voice', 'html', 'youtube', 'quote', 'ai_creator', 'alvin', 'shopify_product', 'docusign'] as const;
+export const ADD_WIDGET_KINDS = ['moment', 'video', 'cta', 'request_moment', 'voice', 'html', 'youtube', 'quote', 'ai_creator', 'before_after', 'alvin', 'shopify_product', 'docusign'] as const;
 export type AddWidgetKind = typeof ADD_WIDGET_KINDS[number];
 
 export interface AddWidgetOption {
@@ -26,6 +26,7 @@ const BASE: AddWidgetOption[] = [
   { kind: 'youtube', label: 'Youtube', desc: 'Embed a YouTube link' },
   { kind: 'quote', label: 'Quote', desc: 'Add an inspirational quote' },
   { kind: 'ai_creator', label: 'AI Creator', desc: 'Generate content with AI' },
+  { kind: 'before_after', label: 'Before & After', desc: 'Show a before and after photo' },
 ];
 
 /** Alvin v2 (wdy2xh3maz): next to AI Creator, which stays until Chris decides. Opens Alvin on this campaign. */

@@ -13,7 +13,7 @@ const linked = (id) => ({ kind: 'campaign', key: `campaign-${id}`, sourceId: Str
 
 test('the chooser offers every campaign-page widget, in its order; DocuSign only when connected and the feature is on', () => {
   assert.deepEqual(addWidgetOptions({ docuSign: false }).map((o) => o.label),
-    ['Add Media', 'Call to Action', 'Share Request a Moment', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'AI Creator']);
+    ['Add Media', 'Call to Action', 'Share Request a Moment', 'Voice to Text', 'HTML', 'Youtube', 'Quote', 'AI Creator', 'Before & After']);
   // DocuSign hidden everywhere (Deepak, 8 Nov 2026; FEATURES.docusign off): connected or not, never offered.
   assert.ok(!addWidgetOptions({ docuSign: true }).some((o) => o.kind === 'docusign'));
   assert.ok(!addWidgetOptions({ docuSign: true, shopifyProduct: true }).some((o) => o.kind === 'docusign'));
@@ -27,9 +27,9 @@ test('the chooser offers every campaign-page widget, in its order; DocuSign only
   for (const o of addWidgetOptions({ docuSign: true, shopifyProduct: true, docuSignFeature: true })) assert.ok(ADD_WIDGET_KINDS.includes(o.kind));
 });
 
-test('Alvin AI (Alvin v2) sits right after AI Creator, only when Alvin can create; AI Creator stays', () => {
+test('Alvin AI (Alvin v2) sits after AI Creator and Before & After, only when Alvin can create; AI Creator stays', () => {
   const labels = addWidgetOptions({ docuSign: false, shopifyProduct: true, alvin: true }).map((o) => o.label);
-  assert.deepEqual(labels.slice(-3), ['AI Creator', 'Alvin AI', 'Shopify Product']);
+  assert.deepEqual(labels.slice(-4), ['AI Creator', 'Before & After', 'Alvin AI', 'Shopify Product']);
   assert.ok(!addWidgetOptions({ docuSign: false }).some((o) => o.kind === 'alvin'));
 });
 

@@ -81,6 +81,7 @@ import { PurchaseCreditsModal } from "../components/PurchaseCreditsModal";
 import { InsufficientCreditsModal } from "../components/InsufficientCreditsModal";
 import { guestName } from '../utils/guestAuthor';
 import RequestMomentModal from "../components/RequestMomentModal";
+import BeforeAfterEditor from "../components/BeforeAfterEditor";
 import CatalogRefreshBanner from "../components/CatalogRefreshBanner";
 import { catalogueAPI, type CatalogueItemDetail } from "../services/catalogueAPI";
 import { shopifyItemsAPI, SHOPIFY_PRODUCT_MARKER } from "../services/shopifyItemsAPI";
@@ -2131,6 +2132,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const [editingYoutubeWidgetId, setEditingYoutubeWidgetId] = useState<string | null>(null);
   const [activeYoutubeWidgetId, setActiveYoutubeWidgetId] = useState<string | null>(null);
   const [isAddQuoteModalOpen, setIsAddQuoteModalOpen] = useState(false);
+  const [isBeforeAfterOpen, setIsBeforeAfterOpen] = useState(false);
+  const [beforeAfterAfterPostId, setBeforeAfterAfterPostId] = useState<string | null>(null);
   const [quoteText, setQuoteText] = useState('');
   const [quoteAuthor, setQuoteAuthor] = useState('');
   const [quoteWidgets, setQuoteWidgets] = useState<Array<{ id: string; text: string; author: string; afterPostId: string | null; widget_order: number; createdAt: number }>>([]);
@@ -8222,6 +8225,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
     else if (kind === 'html') { setHtmlWidgetAfterPostId(afterPostId); setEditingHtmlWidgetId(null); setIsAddHtmlModalOpen(true); }
     else if (kind === 'youtube') { setYoutubeWidgetAfterPostId(afterPostId); setIsAddYoutubeModalOpen(true); }
     else if (kind === 'quote') { setQuoteWidgetAfterPostId(afterPostId); setIsAddQuoteModalOpen(true); }
+    else if (kind === 'before_after') { setBeforeAfterAfterPostId(afterPostId); setIsBeforeAfterOpen(true); }
     else if (kind === 'ai_creator') { setAiCreatorWidgetAfterPostId(afterPostId); setIsAddAiCreatorModalOpen(true); }
     else if (kind === 'alvin') { openAlvinToAdd(); }
     else if (kind === 'cta') { setCtaWidgetAfterPostId(afterPostId); setEditingCtaWidgetId(null); setIsAddCtaModalOpen(true); }
@@ -8697,6 +8701,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           setYoutubeWidgetAfterPostId(null);
           setEditingYoutubeWidgetId(null);
         }}
+      />
+
+      {/* Add Before & After Dialog */}
+      <BeforeAfterEditor
+        open={isBeforeAfterOpen}
+        onOpenChange={setIsBeforeAfterOpen}
+        memoryId={memoryId}
+        afterPostId={beforeAfterAfterPostId}
+        widgetOrder={(() => {
+          const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === beforeAfterAfterPostId);
+          return sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
+        })()}
       />
 
       {/* Add Quote Dialog */}
