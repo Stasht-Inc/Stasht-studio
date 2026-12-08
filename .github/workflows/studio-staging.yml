@@ -1,0 +1,75 @@
+# Studio staging: every push to `staging` is checked, built and published to the `studio-build-staging` branch.
+# Plesk (test.stasht.com → Git) deploys that branch into httpdocs, so the server never builds anything
+# (build:prod wants up to 8 GB; the Lightsail server has 3.7 GB). test.stasht.com forwards /api to restapi
+# (the production API), exactly like studio.stasht.com.
+name: Studio staging
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+concurrency:
+  group: studio-staging
+  cancel-in-progress: true
+
+permissions:
+  contents: write # push the built files to studio-build-staging
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Unit tests (Node 24 + tsx, as locally)
+        run: |
+          npm ci
+          npx --yes tsx@4.23.15 --test $(git ls-files 'tests/**/*.test.mjs' 'tests/*.test.mjs')
+
+      # build:prod's PWA step needs Node 20 (Node 18 crashes, see .nvmrc).
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install (Node 20)
+        run: npm ci
+
+      # build:prod skips tsc, so a ReferenceError can reach the site (7 Dec: Billing). Known errors: 263.
+      - name: Type errors must not rise above 263
+        run: |
+          count=$(npx tsc --noEmit 2>&1 | grep -c "error TS" || true)
+          echo "TypeScript errors: $count (allowed: 263)"
+          if [ "$count" -gt 263 ]; then
+            npx tsc --noEmit 2>&1 | grep "error TS" | head -40
+            exit 1
+          fi
+
+      - name: Build
+        run: npm run build:prod
+
+      # One ordinary commit per build (no force-push): Plesk pulls it like any branch, and every earlier build
+      # stays in the history to roll back to (Plesk → Git → deploy an older commit).
+      - name: Publish dist to studio-build-staging
+        env:
+          REMOTE: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+        run: |
+          mkdir ../publish && cd ../publish
+          git init -q
+          git config user.name "Studio CI"
+          git config user.email "actions@github.com"
+          git remote add origin "$REMOTE"
+          if git fetch -q --depth 1 origin studio-build-staging; then
+            git checkout -q -b studio-build-staging FETCH_HEAD
+            git rm -rq --ignore-unmatch .
+          else
+            git checkout -q --orphan studio-build-staging
+          fi
+          cp -a "$GITHUB_WORKSPACE/dist/." .
+          git add -A
+          git commit -q -m "Staging build of ${GITHUB_SHA::7} ($(cat version.json))"
+          git push -q origin studio-build-staging
+          echo "Published $(cat version.json) from ${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"
