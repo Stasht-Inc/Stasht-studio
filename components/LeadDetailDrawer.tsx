@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Mail, Phone, MessageSquare, X, Paperclip, Send, ChevronDown, Smile, RefreshCw, Eye, Sparkles, Search, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, Lightbulb, FileText, UserRound, Plus, ChevronLeft, Check, UserPlus } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
-import { Lead, LeadMessage, LeadMessageAttachment, LeadThreadEvent, leadsAPI, CommentaryTarget, messageChannelLabel, WidgetAiState } from '../services/leadsAPI';
+import { Lead, LeadMessage, LeadMessageAttachment, LeadThreadEvent, leadsAPI, CommentaryTarget, messageChannelLabel, WidgetAiState, FlowRun } from '../services/leadsAPI';
 import { listAddedAt } from '../utils/leadVia';
 import { useAuth } from '../contexts/AuthContext';
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
@@ -20,7 +20,11 @@ import CampaignDeletedTag from './leads/CampaignDeletedTag';
 import LeadBusinessTag from './leads/LeadBusinessTag';
 import TextsOffTag from './leads/TextsOffTag';
 import LeadDetailsSheet from './leads/LeadDetailsSheet';
+import FlowAnswersCard, { FlowTag } from './leads/FlowAnswersCard';
 import { leadAvatarStyle } from '../utils/leadAvatar';
+import AskAlvinLink from './alvin/AskAlvinLink';
+import { ASK_ALVIN_SUGGESTIONS } from './alvin/askAlvinSuggestions';
+import { ALVIN_FILL_LEAD_EVENT, clearAlvinContext, clearAlvinPageItem, isAlvinPanelOpen, openAlvin, setAlvinPageItem, takePendingLeadFill, type AlvinLeadFill } from './alvin/useAlvinEnabled';
 
 // Built-in emoji grid — kept small/lightweight, no external dependency.
 const EMOJIS = [
@@ -186,7 +190,9 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
         {handler ? <UserRound className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
       </span>
       <p className="flex-1 min-w-0 text-sm text-gray-700" role="status">
-        {!handler ? (
+        {!handler && state.handoff_waiting ? (
+          <>This chat is <span className="font-semibold text-gray-900">waiting for your team</span></>
+        ) : !handler ? (
           <><span className="font-semibold text-gray-900">{assistantName}</span> is answering this chat</>
         ) : handler.is_me ? (
           <><span className="font-semibold text-gray-900">You're</span> handling this chat</>
@@ -194,7 +200,11 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
           <><span className="font-semibold text-gray-900">{handler.name}</span> is handling this chat</>
         )}
       </p>
-      {!handler ? (
+      {!handler && state.handoff_waiting ? (
+        <button type="button" onClick={onHandBack} disabled={busy} className={`${button} bg-white text-[#202224] border border-gray-300 hover:bg-gray-100`}>
+          {busy ? 'Handing back…' : `Hand back to ${assistantName}`}
+        </button>
+      ) : !handler ? (
         <button type="button" onClick={onTakeOver} disabled={busy} className={`${button} bg-[#202224] text-white hover:bg-[#0A0A0A]`}>
           {busy ? 'Taking over…' : 'Take over'}
         </button>
@@ -237,6 +247,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   // (the thread's widget_ai, re-read on the 5 s refresh). Drives the "Chip is answering · Take over" bar.
   const [widgetAi, setWidgetAiState] = useState<WidgetAiState | null>(null);
   const [widgetAiBusy, setWidgetAiBusy] = useState(false);
+  // Front Desk flow runs and their answers (the thread's flow_runs, newest first).
+  const [flowRuns, setFlowRuns] = useState<FlowRun[]>([]);
   // Only a real change re-renders: the 5 s refresh hands back an equal object almost every time.
   const setWidgetAi = (next: WidgetAiState | null | undefined) => {
     setWidgetAiState((prev) => (JSON.stringify(prev) === JSON.stringify(next ?? null) ? prev : (next ?? null)));
@@ -323,15 +335,56 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     open: true,
     onClose,
     labelledBy: 'lead-drawer-title',
+    // Alvin opened over the conversation (Ask Alvin): Escape closes Alvin, not the conversation, and Tab may leave it.
+    yieldWhile: (e) => isAlvinPanelOpen() && e.target instanceof Element && !!e.target.closest('[data-name="AlvinAIPanel"]'),
   });
 
   // Phones (< md): no Contact Details column — tapping the name opens it as a sheet.
   const [showDetailsSheet, setShowDetailsSheet] = useState(false);
   useEffect(() => { setShowDetailsSheet(false); }, [lead?.id]);
 
+  // Alvin's "Use this reply" (Alvin v3): its draft goes into the message box; nothing is sent. pickChannel: the
+  // conversation was opened for it, so the draft's channel (text / email) is used when this lead can get it; otherwise
+  // the channel already picked here stays (spec B). Email also gets the subject.
+  const applyAlvinFill = (fill: AlvinLeadFill, currentVia: Via, pickChannel: boolean) => {
+    if (!lead || lead.is_rollup) return;
+    const hasPhone = !!(lead.user?.phone_number || lead.user?.phone);
+    const hasEmail = !!lead.user?.email;
+    let target = currentVia;
+    if (pickChannel && fill.channel === 'sms' && hasPhone) target = 'sms';
+    else if (pickChannel && fill.channel === 'email' && hasEmail) target = 'email';
+    if (target !== currentVia) {
+      if (target === 'sms') switchToSms();
+      autoChatBlockedRef.current = true;
+      setVia(target);
+    }
+    setMessage(fill.body);
+    setLastAiAction(null);
+    if (target === 'email' && fill.subject) setSubject(fill.subject);
+    window.requestAnimationFrame(() => {
+      const box = composeInputRef.current;
+      if (!box) return;
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(box.value.length, box.value.length);
+    });
+  };
+  const applyAlvinFillRef = useRef(applyAlvinFill);
+  applyAlvinFillRef.current = applyAlvinFill;
+
+  // The lead this compose session was set up for: a fresh copy of the SAME lead (the list refreshed, a field was
+  // patched) keeps what's in the message box (e.g. Alvin's reply put there a moment ago) instead of starting over.
+  const composeLeadIdRef = useRef<number | null>(null);
   useEffect(() => {
     if (open && lead) {
       setCurrentStatus(lead.status ?? null);
+      if (composeLeadIdRef.current === lead.id) {
+        // Same lead, fresh copy: a fill that was waiting for it still goes in (belt and braces; normally the open
+        // conversation takes it straight from the event).
+        const waiting = takePendingLeadFill(lead.id);
+        if (waiting) applyAlvinFill(waiting, viaRef.current, false);
+        return;
+      }
+      composeLeadIdRef.current = lead.id;
       setMessage('');
       setPickedCampaign(null);
       setExistingPicks([]);
@@ -357,13 +410,19 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       setChatNotice(null);
       setThreadEvents([]);
       setWidgetAiState(null);
+      setFlowRuns([]); // never the previous lead's "Flow answers" if this lead's fetch fails
       autoChatBlockedRef.current = false;
       if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
       fetchMessages(lead.id);
       const hasEmail = !!lead.user?.email;
       const hasPhone = !!(lead.user?.phone_number || lead.user?.phone);
-      setVia(hasEmail ? 'email' : hasPhone ? 'sms' : 'email');
+      const startVia: Via = hasEmail ? 'email' : hasPhone ? 'sms' : 'email';
+      setVia(startVia);
+      // Opened for Alvin's "Use this reply": that reply goes in the box now.
+      const fill = takePendingLeadFill(lead.id);
+      if (fill) applyAlvinFill(fill, startVia, true);
     } else {
+      composeLeadIdRef.current = null;
       setMessages([]);
       setReplyingToMsgId(null);
       setReplyText('');
@@ -372,6 +431,35 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       setAttachments([]);
     }
   }, [open, lead]);
+
+  // Alvin v3: while this conversation shows, it is the item on screen (Alvin's "Use this reply" fills this box instead
+  // of opening the lead again), and the box takes Alvin's reply for this lead only. Closing it (or opening another
+  // lead) also stops Alvin "Working on" this lead, as leaving a campaign page does.
+  const alvinLeadName = lead ? (lead.user?.name || lead.user?.email || lead.user?.phone_number || 'Guest') : '';
+  useEffect(() => {
+    if (!open || !lead) return undefined;
+    const item = { type: 'lead' as const, id: lead.id, name: alvinLeadName };
+    setAlvinPageItem(item);
+    return () => clearAlvinPageItem(item);
+  }, [open, lead?.id, alvinLeadName]);
+  useEffect(() => {
+    if (!open || !lead) return undefined;
+    const ref = { type: 'lead' as const, id: lead.id };
+    return () => clearAlvinContext(ref);
+  }, [open, lead?.id]);
+  useEffect(() => {
+    if (!open || !lead) return undefined;
+    const leadId = lead.id;
+    const readOnly = !!lead.is_rollup;
+    const onFill = (e: Event) => {
+      const fill = (e as CustomEvent<AlvinLeadFill>).detail;
+      if (!fill || Number(fill.leadId) !== leadId || readOnly) return;
+      e.preventDefault(); // taken here: Alvin doesn't open the lead again
+      applyAlvinFillRef.current(fill, viaRef.current, false);
+    };
+    window.addEventListener(ALVIN_FILL_LEAD_EVENT, onFill);
+    return () => window.removeEventListener(ALVIN_FILL_LEAD_EVENT, onFill);
+  }, [open, lead?.id, lead?.is_rollup]);
 
   // Open on the newest message/comment (not the middle of the thread), then follow
   // new messages smoothly. A Search Group jump (highlightTarget) scrolls to its own
@@ -413,6 +501,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
         if (cancelled || !res.success || !res.data?.messages) return;
         setVisitorOnline(!!res.data.visitor_online);
         setWidgetAi(res.data.widget_ai);
+        setFlowRuns((prev) => (JSON.stringify(prev) === JSON.stringify(res.data?.flow_runs ?? []) ? prev : (res.data?.flow_runs ?? [])));
         setThreadEvents((prev) => (sameEvents(prev, res.data?.events ?? []) ? prev : (res.data?.events ?? [])));
         const next = res.data.messages;
         const prev = messagesRef.current;
@@ -472,6 +561,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
         setThreadEvents(res.data.events ?? []);
         setVisitorOnline(!!res.data.visitor_online);
         setWidgetAi(res.data.widget_ai);
+        setFlowRuns(res.data.flow_runs ?? []);
       }
       // mark-read also takes away this person's "marked unread" (theirs only, 13 Nov 2026 evening);
       // mark-read also clears this user's bell notifications for the lead.
@@ -542,7 +632,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   // "Chip is answering this chat · Take over" (ClickUp wdy2xh2upu): widget leads with the AI on, for
   // people who may message the lead (rollup/archived leads have no composer, so no bar either).
-  const showWidgetAiBar = isWidgetLead && !!widgetAi?.ai_enabled && !lead?.is_rollup && !isArchived && lead?.can_message !== false;
+  const showWidgetAiBar = isWidgetLead && (!!widgetAi?.ai_enabled || widgetAi?.handoff_waiting === true) && !lead?.is_rollup && !isArchived && lead?.can_message !== false;
   const assistantName = widgetAi?.assistant_name || 'Chip';
 
   // Take over: the AI stops at once, no message is sent (the visitor's widget says you joined).
@@ -863,6 +953,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   // Website-widget forms can hide the Name field, so fall back to how the lead can be reached.
   const leadName = lead.user?.name || lead.user?.email || lead.user?.phone_number || 'Guest';
+  // Ask Alvin (Alvin v3): Alvin opens over this conversation, working on this lead, with the lead suggestions.
+  const askAlvinAboutLead = () => openAlvin({ context: { type: 'lead', id: lead.id, name: leadName }, suggestions: ASK_ALVIN_SUGGESTIONS.lead });
   const firstName = leadName.split(' ')[0];
   const daysAsLead = getDaysAsLead(lead.first_seen_at);
   const unreadCount = lead.unread_count ?? 0;
@@ -954,6 +1046,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                 // after-hours notices carry the badge. A rep's reply takes over from it.
                 <>
                   <span className="text-base font-semibold text-gray-900">AI assistant</span>
+                  {msg.flow_step_id && <FlowTag />}
                   <span data-ai-badge className="inline-flex items-center rounded-md bg-white px-1.5 py-0.5 text-xs font-bold tracking-wide text-[#4A5565]">
                     AI
                   </span>
@@ -1146,6 +1239,10 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* Ask Alvin (Alvin v3): opens on top of this conversation, which stays open, with suggestions for a lead.
+              Phones have no room in this bar (name, tags, AI Suggest, Call, close): there it sits with the message box's
+              "+ Campaign" pill instead. */}
+          {!lead.is_rollup && <AskAlvinLink needsV3 className="hidden sm:inline-flex h-11" onClick={askAlvinAboutLead} />}
           <div className="relative">
             <button
               onClick={() => { if (!lead.is_rollup) setShowAiSuggest((v) => !v); }}
@@ -1356,6 +1453,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
               return (
                 <div>
+                  <FlowAnswersCard runs={flowRuns} />
 
                   {/* Chris 7 Nov: a lead made from a newsletter list was added, not a campaign viewer. */}
                   {lead.source !== 'widget' && !lead.story && lead.source_list?.name?.trim() && (
@@ -1668,6 +1766,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Campaign
               </button>
+              <AskAlvinLink needsV3 className="sm:hidden" onClick={askAlvinAboutLead} />
             </div>
 
             <div className="flex flex-wrap items-center gap-2 mt-2">

@@ -821,9 +821,9 @@ export default function MarketplacePage() {
         status: [
           plural(contactWidgets.length, 'widget'),
           `${live} live`,
-          sites > 0 ? `on ${plural(sites, 'website')}` : 'not installed yet',
+          sites > 0 ? null : 'Not installed yet', // Chris, 6 Dec 2026: no website count on the card
           plural(leads, 'lead'),
-        ].join(' · '),
+        ].filter(Boolean).join(' · '),
       });
     }
     return items;

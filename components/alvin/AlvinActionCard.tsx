@@ -28,12 +28,17 @@ type Values = Record<string, Value>;
 
 const asArray = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
+// A checklist given as options (Alvin v3 leads cards, contract §4): `options` are the rows and `value` the ticked
+// option values (strings). The older checklist (v2) carries its rows in `value` ({key, title, checked}).
+const isPickList = (f: AlvinActionField) => f.type === 'checklist' && Array.isArray(f.options);
+
 function initialValue(f: AlvinActionField): Value {
   const v = f.value as unknown;
   switch (f.type) {
     case 'multiselect':
       return asArray<string>(v);
     case 'checklist':
+      if (isPickList(f)) return asArray<unknown>(v).filter((x) => typeof x === 'string' || typeof x === 'number').map(String);
       return asArray<AlvinChecklistItem>(v).map((i) => ({ ...i, title: i.title ?? '', checked: i.checked !== false }));
     case 'media':
       return asArray<AlvinMediaItem>(v).map((i) => ({ ...i, id: String(i.id) }));
@@ -65,6 +70,7 @@ export function toEdits(fields: AlvinActionField[], values: Values): Record<stri
     const v = values[f.key];
     if (f.type === 'media') out[f.key] = asArray<AlvinMediaItem>(v).map((m) => m.id);
     else if (f.type === 'sections') out[f.key] = asArray<AlvinSectionItem>(v).filter((x) => x.checked).map((x) => x.key);
+    else if (isPickList(f)) out[f.key] = asArray<string>(v);
     else if (f.type === 'checklist') out[f.key] = asArray<AlvinChecklistItem>(v).map((x) => ({ ...x, title: x.title.trim() }));
     else out[f.key] = v;
   });
@@ -72,6 +78,7 @@ export function toEdits(fields: AlvinActionField[], values: Values): Record<stri
 }
 
 function isEmpty(f: AlvinActionField, v: Value): boolean {
+  if (isPickList(f)) return asArray(v).length === 0;
   switch (f.type) {
     case 'checklist':
     case 'sections':
@@ -117,8 +124,20 @@ function shown(f: AlvinActionField, value: Value): string {
   return String(value ?? '');
 }
 
+// How many rows of a checklist are ticked.
+function tickedCount(f: AlvinActionField, v: Value): number {
+  return isPickList(f) ? asArray(v).length : asArray<AlvinChecklistItem>(v).filter((x) => x.checked).length;
+}
+
 // "Add 4 moments" → "Add 3 moments" after a row is unticked (one checklist on the card).
+// A card with confirm_count (Alvin v3) says its own words: "Send to 1 lead" / "Send to {n} leads".
 function liveConfirmLabel(card: Card, values: Values): string {
+  const cc = card.confirm_count;
+  const counted = cc ? card.fields.find((f) => f.key === cc.field) : undefined;
+  if (cc && counted) {
+    const n = tickedCount(counted, values[counted.key]);
+    return n === 1 ? cc.one : cc.many.replace(/\{n\}/g, String(n));
+  }
   const lists = card.fields.filter((f) => f.type === 'checklist');
   if (lists.length !== 1 || !/\b\d+\b/.test(card.confirm_label)) return card.confirm_label;
   const n = asArray<AlvinChecklistItem>(values[lists[0].key]).filter((x) => x.checked).length;
@@ -163,6 +182,37 @@ function ChecklistRows({ field, items, onChange, editing, disabled }: { field: A
           </div>
         </li>
       ))}
+    </ul>
+  );
+}
+
+// Alvin v3 leads: one row per option (a lead's name and e.g. "Texts · last message 3d ago"), ticked = in `value`.
+function PickRows({ field, chosen, onChange, disabled }: { field: AlvinActionField; chosen: string[]; onChange?: (v: string[]) => void; disabled: boolean }) {
+  const options = field.options ?? [];
+  if (options.length === 0) return <span className="text-[#c0c4cc]">None</span>;
+  return (
+    <ul className={`flex flex-col gap-[5px] ${options.length > 6 ? 'max-h-[232px] overflow-y-auto pr-[2px]' : ''}`} data-name={`AlvinChecklist-${field.key}`}>
+      {options.map((o) => {
+        const on = chosen.includes(o.value);
+        return (
+          <li key={o.value}>
+            <label className={`flex items-start gap-[7px] rounded-[8px] border border-[#f0eeff] px-[8px] py-[6px] ${on ? 'bg-white' : 'bg-[#fafafa]'}`}>
+              <input
+                type="checkbox"
+                checked={on}
+                disabled={disabled || !onChange}
+                onChange={(e) => onChange?.(e.target.checked ? [...chosen, o.value] : chosen.filter((c) => c !== o.value))}
+                aria-label={o.label}
+                className={`${CHECKBOX} mt-[2px]`}
+              />
+              <span className="min-w-0 flex-1">
+                <span className={`block text-[12px] font-medium break-words ${on ? 'text-[#1e2939]' : 'text-[#99a1af] line-through'}`}>{o.label}</span>
+                {o.sublabel && <span className="block text-[11px] leading-[15px] text-[#6a7282] break-words">{o.sublabel}</span>}
+              </span>
+            </label>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -289,6 +339,14 @@ function FieldInput({ field, value, onChange }: { field: AlvinActionField; value
   return <input id={id} type={field.type === 'email' ? 'email' : 'text'} value={value as string} onChange={(e) => onChange(e.target.value)} className={base} />;
 }
 
+// The done card's button: the server's label, else "Open Leads" / "Open lead" for the Alvin v3 leads results.
+function resultLabel(r: AlvinActionResultLink): string {
+  if (r.label) return r.label;
+  if (r.kind === 'leads') return 'Open Leads';
+  if (r.kind === 'lead') return 'Open lead';
+  return '';
+}
+
 // Fields that list things (rows, photos, sections) or tick on/off: shown the same way while reading and editing.
 const LIST_TYPES = new Set(['checklist', 'media', 'sections', 'toggle']);
 
@@ -337,7 +395,9 @@ export default function AlvinActionCard({
   const open = card.status === 'proposed' || card.status === 'failed';
   const isRequired = (f: AlvinActionField) => !!f.required_unless ? values[f.required_unless.key] !== f.required_unless.value : !!f.required;
   const missing = card.fields.filter((f) => isRequired(f) && isEmpty(f, values[f.key]));
-  const shortOfCredits = card.credits_left !== undefined && card.credits_left !== null && card.credits_left < card.credits;
+  // credits 0 (Alvin v3 housekeeping): "Free", never short of credits.
+  const free = !card.credits;
+  const shortOfCredits = !free && card.credits_left !== undefined && card.credits_left !== null && card.credits_left < card.credits;
   const problem = error?.text ?? (card.status === 'failed' || card.problem ? card.problem : null);
   const setValue = (key: string) => (v: Value) => setValues((prev) => ({ ...prev, [key]: v }));
 
@@ -390,6 +450,9 @@ export default function AlvinActionCard({
   const renderList = (f: AlvinActionField) => {
     const change = open && busy === '' ? setValue(f.key) : undefined;
     const disabled = !open || busy !== '';
+    if (isPickList(f)) {
+      return <PickRows field={f} chosen={values[f.key] as string[]} onChange={change as ((v: string[]) => void) | undefined} disabled={disabled} />;
+    }
     if (f.type === 'checklist') {
       return <ChecklistRows field={f} items={values[f.key] as AlvinChecklistItem[]} onChange={change as ((v: AlvinChecklistItem[]) => void) | undefined} editing={editing && open} disabled={disabled} />;
     }
@@ -480,7 +543,7 @@ export default function AlvinActionCard({
         <p role="status" className="mt-[9px] rounded-[8px] bg-[#fff4e5] px-[9px] py-[6px] text-[11.5px] leading-[16px] text-[#8a4b00]">{card.problem}</p>
       )}
 
-      {card.status === 'done' && card.result?.label && onOpenResult && (
+      {card.status === 'done' && card.result && resultLabel(card.result) && onOpenResult && (
         <button
           type="button"
           onClick={() => onOpenResult(card.result!)}
@@ -488,7 +551,7 @@ export default function AlvinActionCard({
           style={{ backgroundImage: GRADIENT }}
           data-name="AlvinResultButton"
         >
-          {card.result.label}
+          {resultLabel(card.result)}
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M5 12h14M13 6l6 6-6 6" />
           </svg>
@@ -510,12 +573,16 @@ export default function AlvinActionCard({
 
       {open && !working && (
         <>
-          <p className={`mt-[9px] text-[11px] ${shortOfCredits ? 'text-[#c2410c]' : 'text-[#99a1af]'}`}>
-            Uses {card.credits} AI credits
-            {card.credits_breakdown ? ` (${card.credits_breakdown})` : ''}
-            {card.credits_left !== undefined && card.credits_left !== null ? ` · you have ${card.credits_left}` : ''}
-          </p>
-          {(shortOfCredits || error?.code === 'no_credits') && (
+          {free ? (
+            <p className="mt-[9px] text-[11px] text-[#99a1af]" data-name="AlvinCardCredits">Free</p>
+          ) : (
+            <p className={`mt-[9px] text-[11px] ${shortOfCredits ? 'text-[#c2410c]' : 'text-[#99a1af]'}`} data-name="AlvinCardCredits">
+              Uses {card.credits} AI credits
+              {card.credits_breakdown ? ` (${card.credits_breakdown})` : ''}
+              {card.credits_left !== undefined && card.credits_left !== null ? ` · you have ${card.credits_left}` : ''}
+            </p>
+          )}
+          {!free && (shortOfCredits || error?.code === 'no_credits') && (
             <button type="button" onClick={() => onNavigate('billing')} className="mt-[3px] text-[11.5px] font-medium text-[#6c60ff] underline underline-offset-2">
               Buy AI credits in Billing & Payment
             </button>
@@ -531,7 +598,7 @@ export default function AlvinActionCard({
             >
               {busy === 'confirm' ? 'Working…' : card.status === 'failed' ? 'Try again' : liveConfirmLabel(card, values)}
             </button>
-            {card.fields.some((f) => !LIST_TYPES.has(f.type) || f.type === 'checklist') && (
+            {card.fields.some((f) => !LIST_TYPES.has(f.type) || (f.type === 'checklist' && !isPickList(f))) && (
               <button
                 type="button"
                 onClick={() => setEditing((e) => !e)}

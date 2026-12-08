@@ -21,6 +21,10 @@
       .closed.left { align-items: flex-start; }
       .callout { position: relative; width: min(316px, var(--panel-w)); /* --panel-w fits the phone's width */ margin-bottom: 16px; padding: 16px 18px 18px; background: #fff; border-radius: 16px;
         box-shadow: 0 0 0 1px rgba(16, 24, 40, .05), 0 6px 16px -4px rgba(16, 24, 40, .18); }
+      .callout.pop { animation: callout-pop .38s cubic-bezier(.2, .9, .3, 1.25) both; transform-origin: bottom right; }
+      .closed.left .callout.pop { transform-origin: bottom left; }
+      @keyframes callout-pop { from { opacity: 0; transform: translateY(10px) scale(.94); } to { opacity: 1; transform: none; } }
+      @media (prefers-reduced-motion: reduce) { .callout.pop { animation: none; } }
       .callout::after { content: ''; position: absolute; bottom: -7px; right: 24px; width: 14px; height: 14px; background: #fff;
         transform: rotate(45deg); box-shadow: 3px 3px 4px -2px rgba(16, 24, 40, .10); }
       .closed.left .callout::after { right: auto; left: 24px; }
@@ -214,6 +218,34 @@
       .camp-go { flex: none; display: flex; color: #9ca3af; }
       .camp-go svg { width: 18px; height: 18px; }
       .camps { display: grid; gap: 8px; } /* one product card each (wdy2xh2kp0) */
+
+      /* ---- Front Desk context flows (Dec 2026): a scripted question's answers under its bubble, in the brand colour ---- */
+      .flow { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 2px 0 0; padding: 0; border: 0; }
+      .fchip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 14px; border: 1.5px solid var(--brand);
+        border-radius: 999px; background: #fff; color: var(--brand); font: inherit; font-size: 15px; font-weight: 600; line-height: 1.3;
+        text-align: left; cursor: pointer; }
+      .fchip:hover:not([disabled]) { background: color-mix(in srgb, var(--brand) 8%, #fff); }
+      .fchip[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); }
+      .fchip[disabled] { cursor: default; }
+      .fchip[disabled][aria-pressed="false"] { opacity: .45; }
+      .fdot { flex: none; display: grid; place-content: center; width: 16px; height: 16px; border: 2px solid currentColor; border-radius: 50%; }
+      .fchip[aria-pressed="true"] .fdot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+      .fcheck { display: grid; gap: 8px; width: 264px; max-width: 100%; padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 14px; background: #fff; }
+      .fbox { display: flex; align-items: center; gap: 10px; font-size: 15px; color: #1f2937; cursor: pointer; }
+      .fbox input { -webkit-appearance: none; appearance: none; display: grid; place-content: center; flex: none; width: 18px; height: 18px;
+        margin: 0; border: 1.5px solid #d1d5db; border-radius: 5px; background: #fff; cursor: pointer; }
+      .fbox input::before { content: ''; width: 10px; height: 6px; margin-top: -2px; border: solid var(--brand-ink); border-width: 0 0 2px 2px;
+        transform: rotate(-45deg) scale(0); }
+      .fbox input:checked { border-color: var(--brand); background: var(--brand); }
+      .fbox input:checked::before { transform: rotate(-45deg) scale(1); }
+      .fbox input[disabled] { cursor: default; }
+      .fcheck.done .fbox { cursor: default; color: #6b7280; }
+      .fcheck.done .fbox input:checked + span { color: #1f2937; font-weight: 500; }
+      .fcontinue { height: 40px; margin-top: 4px; font-size: 15px; }
+      /* ---- Page-triggered flows (Chris, 7 Dec 2026): the pop-up shows the flow's first question (3 lines at most) and its answers ---- */
+      .callout .title.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+      .callout .pchips { margin-top: 12px; gap: 6px; }
+      .callout .pchips .fchip { min-height: 34px; padding: 6px 12px; font-size: 14px; }
     </style>
   </head>
   <body>

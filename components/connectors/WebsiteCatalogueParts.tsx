@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Check, Copy, Globe, ImageOff, X } from 'lucide-react';
+import { Check, Copy, ImageOff, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { copyText, safeHttpsUrl } from '../widgets/widgetHelpers';
-import { WEBSITE_CATALOG_COLOR } from '../../utils/categoryColorManager';
+import { STOREFRONT_AVATAR } from '../../constants/brandIcons';
 import type { CatalogueBlockedHelp, CatalogueDomain } from '../../services/catalogueAPI';
 
 // Shared pieces of the Website Catalogue connect and manage dialogs, in the look of the Shopify /
@@ -44,9 +44,7 @@ export function CatalogueModalShell({
       <div role="dialog" aria-modal="true" aria-label={title} className="bg-white rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl">
         <div className="flex items-start justify-between p-6 pb-4">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 text-white" style={{ background: WEBSITE_CATALOG_COLOR }}>
-              <Globe className="w-6 h-6" aria-hidden="true" />
-            </div>
+            <img src={STOREFRONT_AVATAR} alt="" className="w-12 h-12 rounded-xl flex-shrink-0" />
             <div className="min-w-0">
               <h2 className="text-lg font-bold text-gray-900">{title}</h2>
               <p className="text-sm text-gray-500 mt-0.5 leading-snug break-words">{subtitle}</p>

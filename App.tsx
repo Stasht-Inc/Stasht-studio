@@ -1433,10 +1433,13 @@ function MainApp() {
         writeCampaignsView('storeels');
         handleNavigation('memories');
       }
+      // Alvin v3: a lead's conversation (a found lead's Open, "Use this reply" for a lead not showing), or the Leads page.
+      else if (r.kind === 'lead' && r.id) handleOpenLead(Number(r.id));
+      else if (r.kind === 'leads') handleNavigation('leads');
     };
     window.addEventListener('alvin-open-result', openResult);
     return () => window.removeEventListener('alvin-open-result', openResult);
-  }, [handleMemorySelect, handleNavigation, handleProductSelect]);
+  }, [handleMemorySelect, handleNavigation, handleProductSelect, handleOpenLead]);
   const [labels, setLabels] = useState<Label[]>(labelsData);
 
   // AI Processing state for background processing

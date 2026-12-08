@@ -1,0 +1,271 @@
+// "Step settings" tab of the Context flow builder: the trigger's settings, or the selected step's
+// (name, message / AI instructions, answer options with routing, "After this step").
+import { ArrowDown, ArrowUp, GitBranch, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { Input } from '../../ui/input';
+import { Textarea } from '../../ui/textarea';
+import {
+  ASK_DETAILS_HELP, ASK_DETAILS_OPTIONS, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, askDetailsOf, branchFor, flowStart,
+  isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem,
+  type AskDetails, type ContextFlow, type FlowStep, type FlowTeam, type Route,
+} from './flowModel';
+import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
+
+export const TRIGGER_ID = 'trigger';
+
+const CONTEXT_HINT = 'This response becomes conversation context, so the AI can pick up where your script ends.';
+const HINTS: Record<FlowStep['type'], string> = {
+  ai: 'The AI receives your instructions and all answers collected in this flow.',
+  handoff: 'Your team is notified and AI replies pause at this step.',
+  text: CONTEXT_HINT,
+  message: CONTEXT_HINT,
+  radio: CONTEXT_HINT,
+  checkbox: CONTEXT_HINT,
+  buttons: CONTEXT_HINT,
+};
+
+// Shown at the bottom of a Team handoff's settings when flow-targets failed (saving still works; the server checks).
+export const TEAMS_LOAD_ERROR = "Couldn't load properties.";
+
+interface Props {
+  flow: ContextFlow;
+  teams?: FlowTeam[] | null; // the owner's properties; null = loading or failed
+  teamsFailed?: boolean;
+  propertyError?: boolean; // a save was refused because this handoff has no property from the list
+  checkFields?: boolean; // a save was refused: show what's missing under each field of this step
+  selectedId: string;
+  /** The widget's allowed domains: the trigger's Page URL must be on one of them (none = any website). */
+  domains?: string[];
+  /** Pages the widget's other flows already use (one flow per page). */
+  otherPages?: string[];
+  onTriggerChange(value: string): void;
+  /** Trigger settings: Page URL, Contact details. */
+  onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
+  onPatchStep(patch: Partial<FlowStep>): void;
+  onMove(delta: -1 | 1): void;
+  onDelete(): void;
+  /** "Add branch" / "Edit branch" on an answer (Chris's prototype). */
+  onBranch(optionId: string): void;
+  onRenameOption(optionId: string, label: string): void;
+  onRemoveOption(optionId: string): void;
+  /** False at the step limit: no new branch can start. */
+  canAddBranch?: boolean;
+}
+
+export default function StepSettingsPanel({
+  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, domains = [], otherPages = [], onTriggerChange, onPatchFlow, onPatchStep, onMove, onDelete, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
+}: Props) {
+  if (selectedId === TRIGGER_ID) {
+    return <TriggerSettings flow={flow} domains={domains} otherPages={otherPages} checkFields={checkFields} onTriggerChange={onTriggerChange} onPatchFlow={onPatchFlow} />;
+  }
+
+  const index = flow.steps.findIndex((s) => s.id === selectedId);
+  const step = flow.steps[index];
+  if (!step) {
+    return (
+      <div className="py-10 text-center">
+        <GitBranch className="mx-auto mb-4 h-8 w-8 shrink-0 text-[#B9B2FF]" />
+        <h3 className="text-base text-white">Build your conversation</h3>
+        <p className="mt-2 text-sm leading-6 text-slate-300">Add a step from the library, or select the trigger on the canvas.</p>
+      </div>
+    );
+  }
+
+  // Routing stays inside the step's own segment (Chris's prototype): only its later steps are offered.
+  const later = (current?: Route) => laterInSegment(flow, step.id, current);
+  const segmentSteps = flow.steps.filter((s) => s.segment_id === step.segment_id);
+  const segmentPos = segmentSteps.findIndex((s) => s.id === step.id);
+  const choice = isChoiceType(step.type);
+  const isHandoff = step.type === 'handoff';
+  const hint = HINTS[step.type];
+  const fieldErrors = checkFields ? stepFieldErrors(step) : { option: {} as Record<string, string> };
+  const errorText = (fieldId: string, message?: string) =>
+    message ? <span id={fieldId} role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{message}</span> : null;
+  const invalidRing = 'border-rose-400 focus-visible:ring-rose-400';
+  const setOptionNext = (id: string, next: Route) =>
+    onPatchStep({ options: step.options.map((o) => (o.id === id ? { ...o, next } : o)) });
+
+  return (
+    <>
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-wider text-[#C4BEFF]">{STEP_TYPES.find((t) => t.type === step.type)?.label}</span>
+        <div className="flex">
+          <DarkGhostButton aria-label="Move step up" disabled={segmentPos <= 0} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
+          <DarkGhostButton aria-label="Move step down" disabled={segmentPos === segmentSteps.length - 1} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
+          <DarkGhostButton aria-label="Delete step" onClick={onDelete} className="w-11 p-0 text-rose-300"><Trash2 className={ICON} /></DarkGhostButton>
+        </div>
+      </div>
+      <label className="block">
+        <FieldLabel>Step name</FieldLabel>
+        <Input
+          aria-label="Step name"
+          className={`${DARK_FIELD} ${fieldErrors.title ? invalidRing : ''}`}
+          aria-invalid={fieldErrors.title ? true : undefined}
+          aria-describedby={fieldErrors.title ? 'cfb-step-title-error' : undefined}
+          value={step.title}
+          maxLength={FLOW_LIMITS.stepTitle}
+          onChange={(e) => onPatchStep({ title: e.target.value })}
+        />
+        {errorText('cfb-step-title-error', fieldErrors.title)}
+      </label>
+      <label className="block">
+        <FieldLabel>{step.type === 'ai' ? 'AI instructions' : 'Message / question'}</FieldLabel>
+        <Textarea
+          className={`${DARK_FIELD} min-h-32 ${fieldErrors.prompt ? invalidRing : ''}`}
+          aria-invalid={fieldErrors.prompt ? true : undefined}
+          aria-describedby={fieldErrors.prompt ? 'cfb-step-prompt-error' : undefined}
+          value={step.prompt}
+          maxLength={step.type === 'ai' ? FLOW_LIMITS.aiInstructions : FLOW_LIMITS.message}
+          onChange={(e) => onPatchStep({ prompt: e.target.value })}
+        />
+        {errorText('cfb-step-prompt-error', fieldErrors.prompt)}
+      </label>
+      {isHandoff && (
+        <label className="block">
+          <FieldLabel>Property</FieldLabel>
+          {teams && !teams.length ? (
+            <DarkSelect aria-label="Property" disabled value="">
+              <option value="">No properties</option>
+            </DarkSelect>
+          ) : (
+            <DarkSelect
+              aria-label="Property"
+              required
+              aria-invalid={propertyError || undefined}
+              value={step.property_id != null && teams?.some((t) => t.property_id === Number(step.property_id)) ? String(step.property_id) : ''}
+              onChange={(e) => onPatchStep({ property_id: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="" disabled>Select a property</option>
+              {(teams ?? []).map((t) => <option key={t.property_id} value={String(t.property_id)}>{t.name}</option>)}
+            </DarkSelect>
+          )}
+          {propertyError && <span role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{PROPERTY_REQUIRED_MESSAGE}</span>}
+          <span className="mt-2 block text-xs leading-5 text-slate-300">The conversation and visitor details will be handed to the team for this property.</span>
+        </label>
+      )}
+      {choice && (
+        <div className="space-y-3">
+          <FieldLabel>Answer options</FieldLabel>
+          <p className="text-xs leading-5 text-slate-300">
+            {step.type === 'checkbox' ? 'Visitors can select multiple. Routing applies to the whole step.' : 'Each answer can continue to a different step.'}
+          </p>
+          {step.options.map((o, i) => (
+            <div key={o.id} className="space-y-2 rounded-xl border border-[#3C3C48] p-3">
+              <div className="flex gap-1">
+                <Input
+                  aria-label={`Option ${i + 1}`}
+                  className={`${DARK_FIELD} ${fieldErrors.option[o.id] ? invalidRing : ''}`}
+                  aria-invalid={fieldErrors.option[o.id] ? true : undefined}
+                  aria-describedby={fieldErrors.option[o.id] ? `cfb-option-error-${o.id}` : undefined}
+                  placeholder="Option name"
+                  value={o.label}
+                  maxLength={FLOW_LIMITS.option}
+                  onChange={(e) => onRenameOption(o.id, e.target.value)}
+                />
+                <DarkGhostButton aria-label={`Remove option ${i + 1}`} className="w-11 p-0" onClick={() => onRemoveOption(o.id)}>
+                  <X className={ICON} />
+                </DarkGhostButton>
+              </div>
+              {errorText(`cfb-option-error-${o.id}`, fieldErrors.option[o.id])}
+              {step.type !== 'checkbox' && (
+                <RouteSelect value={o.next} onChange={(v) => setOptionNext(o.id, v)} label={`After option ${i + 1}`} later={later(o.next)} />
+              )}
+              {/* Chris's prototype, 6 Dec 2026: "Add branch" starts this answer's own branch; "Edit branch" opens it. */}
+              {step.type !== 'checkbox' && (
+                <DarkGhostButton
+                  className="w-full justify-start border border-dashed border-[#67616F] text-[#C4BEFF]"
+                  disabled={!branchFor(flow, step.id, o.id) && !canAddBranch}
+                  onClick={() => onBranch(o.id)}
+                >
+                  <GitBranch className={ICON} />{branchFor(flow, step.id, o.id) ? 'Edit branch' : 'Add branch'}
+                </DarkGhostButton>
+              )}
+            </div>
+          ))}
+          {errorText('cfb-options-error', fieldErrors.options)}
+          <DarkGhostButton
+            className="w-full border border-dashed border-[#67616F]"
+            disabled={step.options.length >= FLOW_LIMITS.options}
+            onClick={() => onPatchStep({ options: [...step.options, { id: newId(), label: `Option ${step.options.length + 1}`, next: 'next' }] })}
+          >
+            <Plus className={ICON} />Add option
+          </DarkGhostButton>
+        </div>
+      )}
+      <label className="block">
+        <FieldLabel>After this step</FieldLabel>
+        {/* The server always ends the flow at a team handoff, so it shows (and saves) End flow, locked. */}
+        <RouteSelect value={isHandoff ? 'end' : step.next} onChange={(v) => onPatchStep({ next: v })} label="After this step" later={later(step.next)} disabled={isHandoff} />
+      </label>
+      {hint && (
+        <div className="rounded-xl border border-[#3A354F] bg-[#272333] p-4 text-sm leading-6 text-slate-300">
+          <Sparkles className="mb-2 h-4 w-4 shrink-0 text-[#C4BEFF]" />
+          {hint}
+        </div>
+      )}
+      {isHandoff && teamsFailed && <p className="text-xs leading-5 text-rose-300">{TEAMS_LOAD_ERROR}</p>}
+    </>
+  );
+}
+
+// The Trigger card's settings, as Chris's prototype (7 Dec 2026): "When should this flow start?", one Page URL ("Only one
+// context flow can be assigned to each page.") and the trigger instruction. A filled Page URL makes it a page flow: it pops
+// up on that page, and Contact details (Deepak, 7 Dec) chooses when the visitor's details are asked. The Page URL starts
+// as the website's address and is required (Chris, 7 Dec).
+function TriggerSettings({ flow, domains, otherPages, checkFields, onTriggerChange, onPatchFlow }: {
+  flow: ContextFlow; domains: string[]; otherPages: string[]; checkFields: boolean;
+  onTriggerChange(value: string): void; onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
+}) {
+  const pageMode = flowStart(flow) === 'pages';
+  const pageError = triggerPagesProblem(flow, { domains, otherPages });
+  // Shown once the owner tried to save (Chris: the prefilled website address may already be used; Save says so).
+  const shownError = checkFields ? pageError : null;
+
+  return (
+    <>
+      <h3 className="text-base font-semibold text-white">When should this flow start?</h3>
+      <p className="text-sm leading-6 text-slate-300">Choose the page where this flow runs, then describe the intent or event that starts it.</p>
+      <div>
+        <label htmlFor="cfb-page-url"><FieldLabel>Page URL</FieldLabel></label>
+        <Input
+          id="cfb-page-url"
+          inputMode="url"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="https://example.com/contact"
+          value={flow.page_url ?? ''}
+          maxLength={2000}
+          className={`${DARK_FIELD} ${shownError ? 'border-rose-400 focus-visible:ring-rose-400' : ''}`}
+          aria-invalid={shownError ? true : undefined}
+          aria-describedby={`cfb-page-help${shownError ? ' cfb-page-error' : ''}`}
+          onChange={(e) => { const v = e.target.value; onPatchFlow((f) => ({ ...f, page_url: v })); }}
+        />
+        {shownError && <span id="cfb-page-error" role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{shownError}</span>}
+        <span id="cfb-page-help" className="mt-2 block text-xs leading-5 text-slate-300">{PAGE_URL_HELP}</span>
+      </div>
+      {pageMode && (
+        <label className="block">
+          <FieldLabel>Contact details</FieldLabel>
+          <DarkSelect
+            aria-label="Contact details"
+            aria-describedby="cfb-ask-help"
+            value={askDetailsOf(flow)}
+            onChange={(e) => { const v = e.target.value as AskDetails; onPatchFlow((f) => ({ ...f, ask_details: v })); }}
+          >
+            {ASK_DETAILS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </DarkSelect>
+          <span id="cfb-ask-help" className="mt-2 block text-xs leading-5 text-slate-300">{ASK_DETAILS_HELP}</span>
+        </label>
+      )}
+      <label className="block">
+        <FieldLabel>Trigger instruction</FieldLabel>
+        <Textarea
+          aria-label="Trigger instruction"
+          className={`${DARK_FIELD} min-h-32`}
+          value={flow.trigger_instruction}
+          maxLength={FLOW_LIMITS.trigger}
+          onChange={(e) => onTriggerChange(e.target.value)}
+        />
+      </label>
+    </>
+  );
+}
