@@ -82,7 +82,7 @@ import { InsufficientCreditsModal } from "../components/InsufficientCreditsModal
 import { guestName } from '../utils/guestAuthor';
 import RequestMomentModal from "../components/RequestMomentModal";
 import BeforeAfterEditor from "../components/BeforeAfterEditor";
-import BeforeAfterCard, { type BeforeAfterItem } from "../components/BeforeAfterCard";
+import BeforeAfterCard, { beforeAfterFromRaw, type BeforeAfterItem } from "../components/BeforeAfterCard";
 import CatalogRefreshBanner from "../components/CatalogRefreshBanner";
 import { catalogueAPI, type CatalogueItemDetail } from "../services/catalogueAPI";
 import { shopifyItemsAPI, SHOPIFY_PRODUCT_MARKER } from "../services/shopifyItemsAPI";
@@ -2136,7 +2136,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const [isBeforeAfterOpen, setIsBeforeAfterOpen] = useState(false);
   const [beforeAfterWidgets, setBeforeAfterWidgets] = useState<BeforeAfterItem[]>([]);
   const renderBeforeAfterWidgets = (afterPostId: string | null) =>
-    beforeAfterWidgets.filter(w => w.afterPostId === afterPostId).map(w => <BeforeAfterCard key={w.id} widget={w} />);
+    beforeAfterWidgets.filter(w => w.afterPostId === afterPostId).map(w => (
+      <BeforeAfterCard
+        key={w.id}
+        widget={w}
+        memoryId={memoryId}
+        onPhotoAdded={(widgetId, beforeUrl, afterUrl) => setBeforeAfterWidgets(prev => prev.map(x => x.id === widgetId ? { ...x, beforeUrl, afterUrl } : x))}
+      />
+    ));
   const [beforeAfterAfterPostId, setBeforeAfterAfterPostId] = useState<string | null>(null);
   const [quoteText, setQuoteText] = useState('');
   const [quoteAuthor, setQuoteAuthor] = useState('');
@@ -3217,16 +3224,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         widgets
           .filter((w: any) => w.widget_type === 'before_after' && (w.widget_data?.before_url || w.widget_data?.after_url))
           .sort((a: any, b: any) => a.widget_order - b.widget_order)
-          .map((w: any) => ({
-            id: w.id?.toString() || `ba_${Date.now()}_${Math.random()}`,
-            beforeUrl: w.widget_data.before_url,
-            afterUrl: w.widget_data.after_url,
-            beforeCaption: w.widget_data.before_caption || '',
-            afterCaption: w.widget_data.after_caption || '',
-            afterPostId: w.after_post_id ? w.after_post_id.toString() : null,
-            widget_order: w.widget_order,
-            createdAt: new Date(w.created_at).getTime(),
-          }))
+          .map((w: any) => beforeAfterFromRaw(w))
       );
 
       setQuoteWidgets(

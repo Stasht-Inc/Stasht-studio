@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { apiRequest } from '../utils/authUtils';
+import { uploadWidgetPhoto } from './BeforeAfterEditor';
 
 export type BeforeAfterItem = {
   id: string;
@@ -8,6 +11,8 @@ export type BeforeAfterItem = {
   afterCaption: string;
   /** The saved date, shown like a moment's date ("Dec 7, 2026"). */
   dateText: string | null;
+  /** The date as stored (yyyy-MM-dd), for saving the widget again. */
+  dateRaw: string;
   afterPostId: string | null;
   widget_order: number;
   createdAt: number;
@@ -27,6 +32,7 @@ export function beforeAfterFromRaw(w: any): BeforeAfterItem {
     beforeCaption: data.before_caption || '',
     afterCaption: data.after_caption || '',
     dateText,
+    dateRaw: rawDate,
     afterPostId: w?.after_post_id ? w.after_post_id.toString() : null,
     widget_order: w?.widget_order ?? 0,
     createdAt: w?.created_at ? new Date(w.created_at).getTime() : 0,
@@ -41,11 +47,16 @@ const STEPS = 100;
  * avatar and name, the date, and the caption for the side showing. Segmented bars at the top of the photo: the
  * current one fills over 5 seconds, then the other photo shows, and the cycle repeats. Tapping the photo switches sides.
  */
-export default function BeforeAfterCard({ widget, authorName, authorAvatar }: {
+export default function BeforeAfterCard({ widget, authorName, authorAvatar, memoryId, onPhotoAdded }: {
   widget: BeforeAfterItem;
   authorName?: string | null;
   authorAvatar?: string | null;
+  /** The campaign, for adding a missing photo. Only the owner's editable view passes it. */
+  memoryId?: string | number;
+  /** Called with the widget's new photos after one is added. */
+  onPhotoAdded?: (widgetId: string, beforeUrl: string, afterUrl: string) => void;
 }) {
+  const [adding, setAdding] = useState(false);
   const [showAfter, setShowAfter] = useState(false);
   const [progress, setProgress] = useState(0);
   // A card can have only one photo; then that photo shows, and nothing switches.
@@ -73,6 +84,37 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar }: {
   const current = displayAfter ? 1 : 0;
   const segments = hasBoth ? [0, 1] : [0];
   const initials = (authorName || '').split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2) || 'U';
+
+  // Adds the missing photo, then saves the widget with both sides.
+  const addMissingPhoto = async (file: File) => {
+    if (!memoryId) return;
+    setAdding(true);
+    try {
+      const uploaded = await uploadWidgetPhoto(memoryId, file);
+      const addingAfter = !widget.afterUrl && !!widget.beforeUrl;
+      const newBefore = addingAfter ? widget.beforeUrl : uploaded;
+      const newAfter = addingAfter ? uploaded : widget.afterUrl;
+      const res = await apiRequest(`/memories/${memoryId}/widgets/${widget.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          widget_data: {
+            before_url: newBefore || null,
+            after_url: newAfter || null,
+            before_caption: widget.beforeCaption,
+            after_caption: widget.afterCaption,
+            date: widget.dateRaw,
+          },
+        }),
+      });
+      if (!res.success) throw new Error('save failed');
+      onPhotoAdded?.(widget.id, newBefore, newAfter);
+    } catch {
+      toast.error('Could not add the photo');
+    } finally {
+      setAdding(false);
+    }
+  };
+  const missing = !hasBoth ? (widget.beforeUrl ? 'after' : 'before') : null;
 
   return (
     <div className="bg-white rounded-2xl shadow-md overflow-hidden">
@@ -121,6 +163,22 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar }: {
           <p className="whitespace-pre-line" style={{ color: '#364153', fontSize: '16px', lineHeight: '24px' }}>{caption}</p>
         )}
       </div>
+        {memoryId && missing && (
+          <label className="inline-block mt-3 text-sm font-medium cursor-pointer" style={{ color: '#6C60FF' }}>
+            {adding ? 'Adding…' : `+ Add ${missing} photo`}
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              disabled={adding}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) addMissingPhoto(file);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        )}
     </div>
   );
 }

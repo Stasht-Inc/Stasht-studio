@@ -9,7 +9,7 @@ type Slot = { file: File | null; preview: string | null; caption: string };
 const emptySlot = (): Slot => ({ file: null, preview: null, caption: '' });
 
 /** Uploads one photo for a Before & After widget and returns its public URL. */
-async function uploadWidgetPhoto(memoryId: string | number, file: File): Promise<string> {
+export async function uploadWidgetPhoto(memoryId: string | number, file: File): Promise<string> {
   const formData = new FormData();
   formData.append('file', file);
   const token = tokenUtils.getToken();
