@@ -13,7 +13,7 @@ export interface AlvinSuggestion {
   attach?: boolean;
 }
 
-export type AskAlvinView = 'newsletter' | 'campaign' | 'products';
+export type AskAlvinView = 'newsletter' | 'campaign' | 'products' | 'lead';
 
 export const ASK_ALVIN_SUGGESTIONS: Record<AskAlvinView, AlvinSuggestion[]> = {
   newsletter: [
@@ -33,6 +33,13 @@ export const ASK_ALVIN_SUGGESTIONS: Record<AskAlvinView, AlvinSuggestion[]> = {
     { label: 'Make a campaign with my newest products', ask: 'Make a campaign with my newest products' },
     { label: 'Draft a newsletter about my newest products', ask: 'Draft a newsletter about my newest products' },
     { label: 'How do I import products from my website?', ask: 'How do I import products from my website?' },
+  ],
+  // A lead's conversation (Alvin v3, contract Studio side). Sent with the lead as context. Drafts only fill the box.
+  lead: [
+    { label: 'Sum up this lead', ask: 'Sum up this lead' },
+    { label: 'Draft a reply', ask: 'Draft a reply to this lead' },
+    { label: 'Draft a follow-up', ask: 'Draft a follow-up for this lead' },
+    { label: 'Assign this lead to…', ask: 'Assign this lead to ', fill: true },
   ],
 };
 

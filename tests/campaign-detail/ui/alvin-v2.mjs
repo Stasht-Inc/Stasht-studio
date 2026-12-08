@@ -183,8 +183,8 @@ try {
     await chips.first().click();
     await page.locator('[data-name="AlvinActionCard"]').first().waitFor({ state: 'visible', timeout: 8000 });
     const s1 = state.sends[0];
-    expect(s1?.cards === 2 && s1?.context?.type === 'campaign' && s1?.context?.id === 901 && s1?.message === 'Group these photos into moments',
-      `1280: chip sends context {campaign, 901} + cards:2 (${JSON.stringify(s1)})`);
+    expect(s1?.cards === 3 && s1?.context?.type === 'campaign' && s1?.context?.id === 901 && s1?.message === 'Group these photos into moments',
+      `1280: chip sends context {campaign, 901} + cards:3 (${JSON.stringify(s1)})`);
     expect(await page.locator('[data-name="AlvinContextChips"]').count() === 0, '1280: chips go away after the first message');
     const card = page.locator('[data-name="AlvinActionCard"]').first();
     for (const t of ['checklist', 'media', 'sections', 'money', 'number', 'date', 'toggle']) {
@@ -213,8 +213,8 @@ try {
     const limitBefore = state.limitGets;
     await card.getByRole('button', { name: 'Add 2 moments' }).click();
     await page.locator('[data-name="AlvinResultButton"]').first().waitFor({ state: 'visible', timeout: 8000 });
-    expect(state.confirms[0]?.cards === 2, `1280: confirm sends cards:2 (${state.confirms[0]?.cards})`);
-    expect(state.conversationGets.length > 0 && state.conversationGets.every((q) => new URLSearchParams(q).get('cards') === '2'), `1280: GET /alvin/conversation?cards=2 (${state.conversationGets.join(',')})`);
+    expect(state.confirms[0]?.cards === 3, `1280: confirm sends cards:3 (${state.confirms[0]?.cards})`);
+    expect(state.conversationGets.length > 0 && state.conversationGets.every((q) => new URLSearchParams(q).get('cards') === '3'), `1280: GET /alvin/conversation?cards=3 (${state.conversationGets.join(',')})`);
     const f = state.confirms[0]?.fields ?? {};
     expect(Array.isArray(f.moments) && f.moments.length === 3 && f.moments[0].title === 'Curb appeal' && f.moments[1].checked === false && f.moments[2].checked === true,
       `1280: checklist edits = rows (title trimmed, Kitchen unticked) ${JSON.stringify(f.moments)}`);
@@ -232,7 +232,7 @@ try {
     await page.locator('#alvin-message').fill('Make a campaign for spring');
     await page.keyboard.press('Enter');
     await page.locator('[data-name="AlvinActionCard"]').nth(1).waitFor({ state: 'visible', timeout: 8000 });
-    expect(state.sends[1]?.context?.id === 901 && state.sends[1]?.cards === 2, '1280: typed messages carry the context + cards:2 too');
+    expect(state.sends[1]?.context?.id === 901 && state.sends[1]?.cards === 3, '1280: typed messages carry the context + cards:3 too');
     await page.locator('[data-name="AlvinActionCard"]').nth(1).getByRole('button', { name: 'Create campaign' }).click();
     const open701 = page.locator('[data-name="AlvinResultButton"]').nth(1);
     await open701.waitFor({ state: 'visible', timeout: 8000 });
