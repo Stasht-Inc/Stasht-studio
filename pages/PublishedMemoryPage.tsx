@@ -83,8 +83,10 @@ function pubNormalizeUrl(url: string): string {
 
 // Renders a single widget by its widget_type. `widget` is the raw API object
 // ({ id, widget_type, widget_data, ... }). memoryId is used for CTA click tracking.
-function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick }: {
+function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author }: {
   widget: any;
+  // The campaign owner, shown on a Before & After card like a moment's author.
+  author?: { name?: string; profile_image?: string } | null;
   memoryId?: string | number | null;
   // Invoked by a CTA saved with mode 'request_moment'; opens the submission form.
   onRequestMoment?: (afterPostId: string | null) => void;
@@ -110,7 +112,7 @@ function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick }: {
       );
     case 'before_after':
       if (!data.before_url || !data.after_url) return null;
-      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} />;
+      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} authorName={author?.name} authorAvatar={author?.profile_image} />;
     case 'quote':
       return (
         <div className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]">
@@ -1707,7 +1709,7 @@ export default function PublishedMemoryPage() {
   const renderWidgets = (list: any[], withAnchor: boolean) =>
     list.map((w: any) => (
       withAnchor
-        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} /></div>
+        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} /></div>
         : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} />
     ));
   // The combined timeline actually rendered by both feeds. Falls back to a
