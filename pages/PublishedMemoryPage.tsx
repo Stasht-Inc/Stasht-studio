@@ -111,7 +111,7 @@ function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author
         </div>
       );
     case 'before_after':
-      if (!data.before_url || !data.after_url) return null;
+      if (!data.before_url && !data.after_url) return null;
       return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} authorName={author?.name} authorAvatar={author?.profile_image} />;
     case 'quote':
       return (

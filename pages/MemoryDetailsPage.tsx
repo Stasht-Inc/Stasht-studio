@@ -3215,7 +3215,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
 
       setBeforeAfterWidgets(
         widgets
-          .filter((w: any) => w.widget_type === 'before_after' && w.widget_data?.before_url && w.widget_data?.after_url)
+          .filter((w: any) => w.widget_type === 'before_after' && (w.widget_data?.before_url || w.widget_data?.after_url))
           .sort((a: any, b: any) => a.widget_order - b.widget_order)
           .map((w: any) => ({
             id: w.id?.toString() || `ba_${Date.now()}_${Math.random()}`,

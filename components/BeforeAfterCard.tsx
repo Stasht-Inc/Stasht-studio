@@ -48,8 +48,12 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar }: {
 }) {
   const [showAfter, setShowAfter] = useState(false);
   const [progress, setProgress] = useState(0);
+  // A card can have only one photo; then that photo shows, and nothing switches.
+  const hasBoth = !!widget.beforeUrl && !!widget.afterUrl;
+  const displayAfter = hasBoth ? showAfter : (!widget.beforeUrl && !!widget.afterUrl);
 
   useEffect(() => {
+    if (!hasBoth) { setProgress(0); return; }
     // Each side fills its bar, then switches. A tap restarts this effect, so the bar starts again.
     setProgress(0);
     let step = 0;
@@ -62,34 +66,35 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar }: {
       }
     }, (SECONDS_PER_SIDE * 1000) / STEPS);
     return () => window.clearInterval(timer);
-  }, [showAfter]);
+  }, [showAfter, hasBoth]);
 
-  const url = showAfter ? widget.afterUrl : widget.beforeUrl;
-  const caption = showAfter ? widget.afterCaption : widget.beforeCaption;
-  const current = showAfter ? 1 : 0;
+  const url = displayAfter ? widget.afterUrl : widget.beforeUrl;
+  const caption = displayAfter ? widget.afterCaption : widget.beforeCaption;
+  const current = displayAfter ? 1 : 0;
+  const segments = hasBoth ? [0, 1] : [0];
   const initials = (authorName || '').split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2) || 'U';
 
   return (
     <div className="bg-white rounded-2xl shadow-md overflow-hidden">
       <div
         className="relative aspect-[4/5] bg-gray-100 cursor-pointer select-none rounded-t-2xl overflow-hidden"
-        onClick={() => setShowAfter((v) => !v)}
-        role="button"
-        aria-label={`Show ${showAfter ? 'before' : 'after'} photo`}
+        onClick={() => { if (hasBoth) setShowAfter((v) => !v); }}
+        role={hasBoth ? 'button' : undefined}
+        aria-label={hasBoth ? `Show ${displayAfter ? 'before' : 'after'} photo` : undefined}
       >
-        {url && <img src={url} alt={showAfter ? 'After' : 'Before'} className="absolute inset-0 w-full h-full object-cover" draggable={false} />}
+        {url && <img src={url} alt={displayAfter ? 'After' : 'Before'} className="absolute inset-0 w-full h-full object-cover" draggable={false} />}
         <div className="absolute top-2.5 left-2.5 right-2.5 flex gap-1 pointer-events-none">
-          {[0, 1].map((index) => (
+          {segments.map((index) => (
             <div key={index} className="h-[3px] flex-1 rounded-full bg-white/35 overflow-hidden">
               <div
                 className="h-full bg-white rounded-full origin-left"
-                style={{ transform: `scaleX(${index < current ? 1 : index === current ? progress : 0})` }}
+                style={{ transform: `scaleX(${index < current ? 1 : index === current ? (hasBoth ? progress : 1) : 0})` }}
               />
             </div>
           ))}
         </div>
         <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-black/55 text-white text-xs font-semibold pointer-events-none">
-          {showAfter ? 'After' : 'Before'}
+          {displayAfter ? 'After' : 'Before'}
         </span>
       </div>
       <div className="px-4 pt-4 pb-4 bg-white">

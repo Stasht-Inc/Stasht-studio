@@ -88,14 +88,15 @@ export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterP
     if (open) { setBefore(emptySlot()); setAfter(emptySlot()); }
   }, [open]);
 
-  const canSave = !!before.file && !!after.file && !saving;
+  // One photo is enough; the other can be added later.
+  const canSave = (!!before.file || !!after.file) && !saving;
 
   const save = async () => {
-    if (!before.file || !after.file) return;
+    if (!before.file && !after.file) return;
     setSaving(true);
     try {
-      const beforeUrl = await uploadWidgetPhoto(memoryId, before.file);
-      const afterUrl = await uploadWidgetPhoto(memoryId, after.file);
+      const beforeUrl = before.file ? await uploadWidgetPhoto(memoryId, before.file) : null;
+      const afterUrl = after.file ? await uploadWidgetPhoto(memoryId, after.file) : null;
       const res = await apiRequest(`/memories/${memoryId}/widgets`, {
         method: 'POST',
         body: JSON.stringify({
