@@ -1,0 +1,1646 @@
+// public/widget-core.js
+// Pure helpers for the embed page. No DOM, no network — unit-tested with `npm run test:widget`.
+
+export const MESSAGE_MAX = 320;
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+// Stasht purple, as in Chris's ContactWidget design, when a widget has no brand colour set.
+export const DEFAULT_BRAND = '#6C60FF';
+
+export function safeColor(value, fallback = DEFAULT_BRAND) {
+  return typeof value === 'string' && HEX_COLOR.test(value.trim()) ? value.trim() : fallback;
+}
+
+export function safeHttpsUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Black or white text, whichever reads better on the given hex background. */
+export function contrastInk(hex) {
+  const h = safeColor(hex).slice(1);
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.6 ? '#111111' : '#ffffff';
+}
+
+/** Best guess at the customer's page origin, sent to the API as host_origin. */
+export function hostOrigin({ hostParam, referrer }) {
+  for (const candidate of [hostParam, referrer]) {
+    try {
+      if (candidate) return new URL(candidate).origin;
+    } catch {
+      // try the next candidate
+    }
+  }
+  return '';
+}
+
+/** Config URL for the embed page. `host` (the customer page origin) lets the server show owners where the widget is installed. */
+export function configUrl(api, widgetId, host) {
+  const base = `${api}/widget-embed/${encodeURIComponent(widgetId)}/config`;
+  return host ? `${base}?host=${encodeURIComponent(host)}` : base;
+}
+
+/**
+ * Who's online only (GET /widget-embed/{id}/team), refreshed every TEAM_REFRESH_MS while the page is visible so a
+ * team member who signs out drops off the faces promptly (Chris, 10 Nov 2026).
+ */
+export function teamUrl(api, widgetId) {
+  return `${api}/widget-embed/${encodeURIComponent(widgetId)}/team`;
+}
+export const TEAM_REFRESH_MS = 20000;
+
+/** The config with a fresh who's-online answer applied (anything malformed leaves it unchanged). */
+export function withTeamOnline(config, data) {
+  if (!config || !data || !Array.isArray(data.team_online)) return config;
+  return { ...config, team_online: data.team_online, assistant_online: data.assistant_online === true, team_back_at: data.team_back_at ?? null };
+}
+
+/** Same rule as the server's PhoneCanonicalizer::toE164 — early feedback only, the server is authoritative. */
+export function isPlausiblePhone(raw) {
+  const value = String(raw || '').trim();
+  const digits = value.replace(/\D+/g, '');
+  if (value.startsWith('+')) return digits.length >= 8 && digits.length <= 15;
+  if (digits.length === 10) return true;
+  return digits.length === 11 && digits[0] === '1';
+}
+
+export function clampPosition(value) {
+  return value === 'bottom-left' ? 'bottom-left' : 'bottom-right';
+}
+
+/**
+ * Transparent space around the launcher/panel inside the iframe, so their shadows fade out before
+ * the iframe edge instead of being cut into a hard grey box. Bottom is largest: shadows fall down.
+ */
+export const ROOT_PAD = { top: 12, x: 16, bottom: 24 };
+
+const PANEL_MAX_W = 420; // Chris, 2026-09-28: "make chatbox and text slightly bigger" (was 380)
+
+/** Panel width that fits the host page's viewport (passed in by the loader as ?vw=). */
+export function panelWidth(viewportWidth) {
+  const vw = Number(viewportWidth);
+  if (!Number.isFinite(vw) || vw <= 0) return PANEL_MAX_W;
+  // The loader caps the iframe at vw - 32; the panel plus its side padding has to fit in that.
+  return Math.max(240, Math.min(PANEL_MAX_W, Math.floor(vw) - 32 - ROOT_PAD.x * 2));
+}
+
+/** Max panel height so the panel scrolls inside the iframe instead of being clipped on short host viewports. */
+export function panelMaxHeight(viewportHeight) {
+  const vh = Number(viewportHeight);
+  const cap = !Number.isFinite(vh) || vh <= 0 ? 720 : Math.min(720, Math.floor(vh) - 32);
+  // The loader caps the iframe at min(720, vh - 32); #root adds the top and bottom padding.
+  return Math.max(200, cap - ROOT_PAD.top - ROOT_PAD.bottom);
+}
+
+// --- Form fields -----------------------------------------------------------------------------
+// The server sends the shown fields (in order) as config.form_fields; see WidgetFormFields.php.
+
+const FIELD_KEYS = ['name', 'mobile', 'email', 'company', 'message'];
+const DEFAULT_LABELS = { name: 'Name', mobile: 'Mobile Number', email: 'Email', company: 'Company Name', message: 'Message' };
+
+/** The original form, used when the API predates configurable fields. */
+export const DEFAULT_FORM_FIELDS = [
+  { key: 'name', label: 'Name', required: true },
+  { key: 'mobile', label: 'Mobile Number', required: true },
+  { key: 'company', label: 'Company Name', required: false },
+  { key: 'message', label: 'Message', required: true },
+];
+
+export function formFieldsFrom(config) {
+  const list = Array.isArray(config?.form_fields)
+    ? config.form_fields.filter((f) => f && FIELD_KEYS.includes(f.key))
+    : [];
+  if (!list.length) return DEFAULT_FORM_FIELDS;
+  return list.map((f) => ({ key: f.key, label: String(f.label || DEFAULT_LABELS[f.key]), required: Boolean(f.required) }));
+}
+
+export function fieldLabel(field) {
+  return field.required ? field.label : `${field.label} (optional)`;
+}
+
+/** Early feedback only; the server's `email` rule decides. */
+export function isPlausibleEmail(raw) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(raw || '').trim());
+}
+
+const REQUIRED_MESSAGES = {
+  name: 'Enter your name.',
+  mobile: 'Enter a valid phone number, including the area code.',
+  email: 'Enter your email address.',
+  company: 'Enter your company name.',
+  message: 'Enter a message.',
+};
+
+/**
+ * Errors keyed by field for the shown fields only. With `mobileCode` (the country-code picker) the mobile
+ * box holds the number after that code, checked as Studio's split phone fields are (isPlausibleSplitPhone).
+ */
+export function validateValues(fields, values, { mobileCode } = {}) {
+  const errors = {};
+  for (const field of fields) {
+    const value = String(values[field.key] || '').trim();
+    const phoneOk = (v) => {
+      if (!mobileCode) return isPlausiblePhone(v);
+      const split = splitTypedPhone(mobileCode, v);
+      return isPlausibleSplitPhone(split.countryCode, split.number);
+    };
+    if (!value) {
+      if (field.required) errors[field.key] = REQUIRED_MESSAGES[field.key];
+    } else if (field.key === 'mobile' && !phoneOk(value)) {
+      errors.mobile = 'Enter a valid phone number, including the area code.';
+    } else if (field.key === 'email' && !isPlausibleEmail(value)) {
+      errors.email = 'Enter a valid email address.';
+    }
+  }
+  return errors;
+}
+
+// --- Mobile phone or Email (Chris, 2026-10-06) ------------------------------------------------
+// When the widget shows both mobile and email, the visitor picks one with radio buttons ("Mobile
+// phone" by default) and fills in only that one, which is then required whatever its own setting.
+// Derived from form_fields, so the config needs no new flag (WidgetFormFields::isContactChoice).
+
+export const CONTACT_METHODS = ['mobile', 'email'];
+export const DEFAULT_CONTACT_METHOD = 'mobile';
+export const CONTACT_CHOICE_LEGEND = 'How should we contact you?';
+
+export function hasContactChoice(fields) {
+  return CONTACT_METHODS.every((key) => fields.some((f) => f.key === key));
+}
+
+/** The radio's text: "Mobile phone" / "Email", or the owner's own label when they renamed the field. */
+export function contactMethodLabel(field) {
+  if (field.key === 'mobile' && field.label === DEFAULT_LABELS.mobile) return 'Mobile phone';
+  return field.label;
+}
+
+/**
+ * The fields actually filled in: with the choice, only the chosen contact field (required) stays;
+ * otherwise the fields as configured.
+ */
+export function fieldsForMethod(fields, method) {
+  if (!hasContactChoice(fields)) return fields;
+  const chosen = CONTACT_METHODS.includes(method) ? method : DEFAULT_CONTACT_METHOD;
+  return fields
+    .filter((f) => !CONTACT_METHODS.includes(f.key) || f.key === chosen)
+    .map((f) => (f.key === chosen ? { ...f, required: true } : f));
+}
+
+/**
+ * What /submit receives: the filled-in fields only (the unchosen contact value is left out). With `mobileCode`
+ * (the country-code picker) the mobile number goes as E.164, e.g. "+14165550123".
+ */
+export function submissionValues(fields, values, method, { mobileCode } = {}) {
+  return Object.fromEntries(fieldsForMethod(fields, method).map((f) => {
+    const value = String(values[f.key] || '').trim();
+    if (f.key !== 'mobile' || !mobileCode || !value) return [f.key, value];
+    const split = splitTypedPhone(mobileCode, value);
+    return [f.key, phoneE164(split.countryCode, split.number)];
+  }));
+}
+
+// --- Mobile number: country code + number (Chris, 28 Nov 2026) ------------------------------------
+// "why is phone number not showing country dropdown ... it should know where you live based off location."
+// The same picker as Studio's phone fields (components/CountrySelect.tsx: these countries, in this order,
+// the dial code as the option and the flag beside it) and the same rules (utils/phoneUtils.ts); the
+// tests check both copies match. The visitor's country is guessed in the browser (timezone first, then
+// the browser language's region; nothing is sent anywhere for it), else +1. /submit gets E.164
+// ("+14165550123"), which the server's PhoneCanonicalizer::toE164 keeps as is.
+//
+// The embed reaches these through `import * as core` (see the cache note above PRODUCT_CARDS_MAX): with a
+// cached older widget-core.js the form keeps its single Mobile Number box.
+
+export const PHONE_COUNTRIES = [
+  { code: 'IN', name: 'India', dialCode: '+91' },
+  { code: 'CA', name: 'Canada', dialCode: '+1' },
+  { code: 'GB', name: 'United Kingdom', dialCode: '+44' },
+  { code: 'CN', name: 'China', dialCode: '+86' },
+  { code: 'AU', name: 'Australia', dialCode: '+61' },
+  { code: 'FR', name: 'France', dialCode: '+33' },
+  { code: 'DE', name: 'Germany', dialCode: '+49' },
+  { code: 'JP', name: 'Japan', dialCode: '+81' },
+];
+
+/** North America: Studio's phone fields start on it too. */
+export const DEFAULT_DIAL_CODE = '+1';
+
+const DIAL_CODES = PHONE_COUNTRIES.map((c) => c.dialCode);
+const TRUNK_ZERO_DIAL_CODES = DIAL_CODES.filter((code) => code !== '+1');
+
+// The flags Studio draws (CountrySelect's FlagSVG), as SVG element specs: [width, height, [tag, attributes]...].
+export const PHONE_FLAGS = {
+  IN: [20, 15, ['rect', { width: 20, height: 5, fill: '#FF9933' }], ['rect', { y: 5, width: 20, height: 5, fill: '#FFFFFF' }],
+    ['rect', { y: 10, width: 20, height: 5, fill: '#138808' }], ['circle', { cx: 10, cy: 7.5, r: 2, fill: '#000080', stroke: '#000080', 'stroke-width': 0.3 }]],
+  CA: [24, 18, ['rect', { width: 24, height: 18, fill: '#FFFFFF', stroke: '#D3D3D3', 'stroke-width': 0.5 }], ['rect', { width: 6, height: 18, fill: '#FF0000' }],
+    ['rect', { x: 18, width: 6, height: 18, fill: '#FF0000' }], ['path', { d: 'M12 5L11.2 7.5L9 8L11.2 8.5L12 11L12.8 8.5L15 8L12.8 7.5L12 5Z', fill: '#FF0000' }],
+    ['rect', { x: 10.5, y: 8, width: 3, height: 3, fill: '#FF0000' }]],
+  GB: [20, 15, ['rect', { width: 20, height: 15, fill: '#012169' }], ['path', { d: 'M0 0L20 15M20 0L0 15', stroke: '#FFFFFF', 'stroke-width': 3 }],
+    ['path', { d: 'M0 0L20 15M20 0L0 15', stroke: '#C8102E', 'stroke-width': 2 }], ['path', { d: 'M10 0V15M0 7.5H20', stroke: '#FFFFFF', 'stroke-width': 5 }],
+    ['path', { d: 'M10 0V15M0 7.5H20', stroke: '#C8102E', 'stroke-width': 3 }]],
+  CN: [20, 15, ['rect', { width: 20, height: 15, fill: '#DE2910' }],
+    ['path', { d: 'M3 3L3.5 4.5L2 4.5L3.5 5.5L3 7L4.5 6L6 7L5.5 5.5L7 4.5L5.5 4.5L3 3Z', fill: '#FFDE00' }]],
+  AU: [20, 15, ['rect', { width: 20, height: 15, fill: '#012169' }],
+    ['path', { d: 'M15 9L15.3 10L16 9.5L15.5 10.3L16.2 11L15.3 10.7L15 11.5L14.7 10.7L13.8 11L14.5 10.3L14 9.5L14.7 10L15 9Z', fill: '#FFFFFF' }]],
+  FR: [20, 15, ['rect', { width: 6.67, height: 15, fill: '#002395' }], ['rect', { x: 6.67, width: 6.67, height: 15, fill: '#FFFFFF' }],
+    ['rect', { x: 13.33, width: 6.67, height: 15, fill: '#ED2939' }]],
+  DE: [20, 15, ['rect', { width: 20, height: 5, fill: '#000000' }], ['rect', { y: 5, width: 20, height: 5, fill: '#DD0000' }],
+    ['rect', { y: 10, width: 20, height: 5, fill: '#FFCE00' }]],
+  JP: [20, 15, ['rect', { width: 20, height: 15, fill: '#FFFFFF' }], ['circle', { cx: 10, cy: 7.5, r: 4, fill: '#BC002D' }]],
+};
+
+/** The picker's entry for a dial code (+1 is Canada's, as in Studio); the first entry for anything else, like Studio. */
+export function phoneCountryFor(dialCode) {
+  return PHONE_COUNTRIES.find((c) => c.dialCode === dialCode) || PHONE_COUNTRIES[0];
+}
+
+const COUNTRY_DIAL = { IN: '+91', CA: '+1', US: '+1', GB: '+44', CN: '+86', AU: '+61', FR: '+33', DE: '+49', JP: '+81' };
+
+/** The dial code the picker offers for a country (ISO 3166 alpha-2), or null. The US is +1 too. */
+export function dialCodeForCountry(iso) {
+  return COUNTRY_DIAL[String(iso || '').toUpperCase()] || null;
+}
+
+// IANA timezones of the countries the picker offers (with the older names browsers may still report).
+const ZONES = {
+  US: ['America/New_York', 'America/Detroit', 'America/Kentucky/Louisville', 'America/Kentucky/Monticello', 'America/Indiana/Indianapolis',
+    'America/Indiana/Vincennes', 'America/Indiana/Winamac', 'America/Indiana/Marengo', 'America/Indiana/Petersburg', 'America/Indiana/Vevay',
+    'America/Chicago', 'America/Indiana/Tell_City', 'America/Indiana/Knox', 'America/Menominee', 'America/North_Dakota/Center',
+    'America/North_Dakota/New_Salem', 'America/North_Dakota/Beulah', 'America/Denver', 'America/Boise', 'America/Phoenix', 'America/Los_Angeles',
+    'America/Anchorage', 'America/Juneau', 'America/Sitka', 'America/Metlakatla', 'America/Yakutat', 'America/Nome', 'America/Adak',
+    'Pacific/Honolulu', 'America/Puerto_Rico', 'America/Indianapolis', 'America/Fort_Wayne', 'America/Louisville', 'America/Knox_IN',
+    'America/Shiprock', 'America/Atka', 'Navajo', 'EST5EDT', 'CST6CDT', 'MST7MDT', 'PST8PDT'],
+  CA: ['America/St_Johns', 'America/Halifax', 'America/Glace_Bay', 'America/Moncton', 'America/Goose_Bay', 'America/Toronto', 'America/Iqaluit',
+    'America/Winnipeg', 'America/Resolute', 'America/Rankin_Inlet', 'America/Regina', 'America/Swift_Current', 'America/Edmonton',
+    'America/Cambridge_Bay', 'America/Inuvik', 'America/Dawson_Creek', 'America/Fort_Nelson', 'America/Whitehorse', 'America/Dawson',
+    'America/Vancouver', 'America/Atikokan', 'America/Blanc-Sablon', 'America/Creston', 'America/Montreal', 'America/Nipigon',
+    'America/Thunder_Bay', 'America/Rainy_River', 'America/Pangnirtung', 'America/Yellowknife'],
+  IN: ['Asia/Kolkata', 'Asia/Calcutta'],
+  GB: ['Europe/London', 'Europe/Belfast', 'Europe/Jersey', 'Europe/Guernsey', 'Europe/Isle_of_Man', 'GB', 'GB-Eire'],
+  CN: ['Asia/Shanghai', 'Asia/Urumqi', 'Asia/Chongqing', 'Asia/Chungking', 'Asia/Harbin', 'Asia/Kashgar', 'PRC'],
+  FR: ['Europe/Paris'],
+  DE: ['Europe/Berlin', 'Europe/Busingen'],
+  JP: ['Asia/Tokyo', 'Japan'],
+};
+const ZONE_COUNTRY = new Map(Object.entries(ZONES).flatMap(([iso, zones]) => zones.map((z) => [z.toLowerCase(), iso])));
+
+/** The country of an IANA timezone among those the picker offers ("America/Toronto" → "CA"), else null. */
+export function countryFromTimeZone(timeZone) {
+  const tz = String(timeZone || '').trim().toLowerCase();
+  if (!tz) return null;
+  if (ZONE_COUNTRY.has(tz)) return ZONE_COUNTRY.get(tz);
+  if (tz.startsWith('us/')) return 'US';
+  if (tz.startsWith('canada/')) return 'CA';
+  if (tz.startsWith('australia/')) return 'AU';
+  return null;
+}
+
+/** The first browser language whose region the picker offers ("en-CA" → "CA"), else null. */
+export function countryFromLanguages(languages) {
+  for (const tag of Array.isArray(languages) ? languages : [languages]) {
+    const match = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2})(?:-|$)/i.exec(String(tag || '').trim());
+    if (match && dialCodeForCountry(match[1])) return match[1].toUpperCase();
+  }
+  return null;
+}
+
+/**
+ * The dial code to start the picker on, from where the visitor seems to be: their timezone (where they are)
+ * first, then their browser language's region, else +1 (North America).
+ */
+export function detectDialCode({ timeZone, languages } = {}) {
+  const iso = countryFromTimeZone(timeZone) || countryFromLanguages(languages);
+  return dialCodeForCountry(iso) || DEFAULT_DIAL_CODE;
+}
+
+/** The browser's own signals for detectDialCode (never throws). */
+export function browserLocation(nav = globalThis.navigator) {
+  let timeZone = '';
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch { /* no Intl: languages only */ }
+  const languages = nav && Array.isArray(nav.languages) && nav.languages.length ? [...nav.languages] : [nav?.language].filter(Boolean);
+  return { timeZone, languages };
+}
+
+/** utils/phoneUtils.ts parsePhonePrefill: a supported code + the rest, or a generic one after an explicit "+". */
+function parsePhone(raw) {
+  const cleaned = String(raw || '').trim().replace(/[\s()\-.]/g, '');
+  if (!cleaned) return { countryCode: null, number: '' };
+  const withPlus = cleaned.startsWith('+') ? cleaned : `+${cleaned}`;
+  const matched = DIAL_CODES.find((code) => withPlus.startsWith(code));
+  if (matched) return { countryCode: matched, number: withPlus.slice(matched.length) };
+  if (cleaned.startsWith('+')) {
+    const m = cleaned.match(/^(\+\d{1,3})(\d+)$/);
+    if (m) return { countryCode: m[1], number: m[2] };
+  }
+  return { countryCode: null, number: cleaned.replace(/^\+/, '') };
+}
+
+/**
+ * utils/phoneUtils.ts splitTypedPhone: a full international number typed or pasted into the number box
+ * ("+44 7911 123456") moves its code to the picker. Anything else is returned unchanged.
+ */
+export function splitTypedPhone(dialCode, typed) {
+  if (!String(typed || '').trim().startsWith('+')) return { countryCode: dialCode, number: typed };
+  const parsed = parsePhone(typed);
+  if (parsed.countryCode && DIAL_CODES.includes(parsed.countryCode) && parsed.number) {
+    return { countryCode: parsed.countryCode, number: parsed.number };
+  }
+  return { countryCode: dialCode, number: typed };
+}
+
+/**
+ * utils/phoneUtils.ts toE164: "+" and digits only, or '' with no digits. A number still starting with "+" is
+ * already international; a typed leading 1 (+1) or trunk 0 (other codes) is dropped so it isn't doubled.
+ */
+export function phoneE164(dialCode, national) {
+  const raw = String(national || '').trim();
+  if (raw.startsWith('+')) {
+    const intl = raw.replace(/\D/g, '');
+    return intl ? `+${intl}` : '';
+  }
+  let digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  if (dialCode === '+1' && digits.length === 11 && digits[0] === '1') {
+    digits = digits.slice(1);
+  } else if (TRUNK_ZERO_DIAL_CODES.includes(dialCode) && digits.length > 1 && digits[0] === '0') {
+    digits = digits.slice(1);
+  }
+  return `+${String(dialCode).replace(/\D/g, '')}${digits}`;
+}
+
+/** utils/phoneUtils.ts isPlausibleSplitPhone: +1 needs 10 digits after the code, others 7+, 15 digits at most. */
+export function isPlausibleSplitPhone(dialCode, national) {
+  const e164 = phoneE164(dialCode, national);
+  if (!e164) return false;
+  const total = e164.length - 1;
+  if (total > 15) return false;
+  if (String(national || '').trim().startsWith('+')) return total >= 8;
+  const nationalDigits = total - String(dialCode).replace(/\D/g, '').length;
+  return dialCode === '+1' ? nationalDigits === 10 : nationalDigits >= 7;
+}
+
+// Copy from Chris's ContactWidget design.
+export const DEFAULT_CALLOUT = 'Hi there! Have a question?';
+export const CALLOUT_SUBTEXT = 'Chat with us here.';
+// Chris, 6 Dec 2026: the greeting card must not be there the moment the page loads. It pops up a few seconds later,
+// so it reads as a new message. The launcher button shows straight away.
+export const CALLOUT_DELAY_MS = 3000;
+export const DEFAULT_WELCOME = 'Enter your question below and a representative will get right back to you.';
+const MESSAGE_PLACEHOLDER = 'I want to know more...';
+
+/**
+ * Consent line under the form (wording approved by Chris, 2026-10-06), naming the business. `channel`
+ * is how replies will reach the visitor: 'sms' while a mobile number is asked for, else 'email'.
+ */
+export function consentText(businessName, channel = 'sms') {
+  const who = String(businessName || '').trim() || 'us';
+  return channel === 'email'
+    ? `By submitting, you agree to receive emails from ${who} about your inquiry.`
+    : `By submitting, you agree to receive text messages from ${who} about your inquiry. Msg & data rates may apply. Msg frequency varies. Reply STOP to opt out, HELP for help.`;
+}
+
+/** Inputs carry their label as the placeholder ("Name *", "Business (optional)"), as in the design. */
+export function placeholderFor(field) {
+  if (field.key === 'message' && field.label === DEFAULT_LABELS.message) {
+    // A page flow's form (pageFlowFormFields) says the box is optional, like the other optional fields.
+    return field.optionalHint && !field.required ? `${MESSAGE_PLACEHOLDER} (optional)` : MESSAGE_PLACEHOLDER;
+  }
+  return field.required ? `${field.label} *` : `${field.label} (optional)`;
+}
+
+/** The instant reply shown under the visitor's message once it's sent. */
+export function autoReplyText(name) {
+  const first = String(name || '').trim().split(/\s+/)[0];
+  return `Hi${first ? ` ${first}` : ''}! Thanks for reaching out. We've got your message and will reply shortly.`;
+}
+
+/** "Christian Beckermann" -> "CB". */
+export function initialsFrom(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '?';
+  return (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
+}
+
+/**
+ * A team member as the server shows them on customers' websites (WidgetTeam::publicPerson):
+ * first name, an https photo, up to two initials and a colour. Null when there's no name.
+ */
+export function publicPersonFrom(m) {
+  if (!m || typeof m.name !== 'string' || m.name.trim() === '') return null;
+  const name = m.name.trim();
+  return {
+    name,
+    avatarUrl: safeHttpsUrl(m.avatar_url),
+    initials: String(m.initials || name[0] || '?').slice(0, 2).toUpperCase(),
+    color: safeColor(m.color, '#6C60FF'),
+  };
+}
+
+// Who's online (config.team_online): up to four team members, first name + an
+// https photo or initials on a colour. Anything unexpected is dropped or defaulted.
+export function teamOnlineFrom(config) {
+  const list = Array.isArray(config?.team_online) ? config.team_online : [];
+  return list.map(publicPersonFrom).filter(Boolean).slice(0, 4);
+}
+
+/** "4 online". */
+export function onlineCountText(team) {
+  return `${(team || []).length} online`;
+}
+
+/** White initials on avatar colours, as in the design; dark only on very pale colours. */
+export function initialsInk(hex) {
+  const h = safeColor(hex).slice(1);
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.8 ? '#1f2937' : '#ffffff';
+}
+
+// --- Live chat (spec 2026-09-29, part 1) -----------------------------------------------------
+// The server's limits (WidgetChatMessages / WidgetChatAttachments), checked here for early
+// feedback only. The server is authoritative.
+
+export const CHAT_MESSAGE_MAX = 1000;
+export const CHAT_MAX_FILES = 3;
+export const CHAT_MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const CHAT_FILE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'];
+export const CHAT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const POLL_OPEN_MS = 3000;
+export const POLL_CLOSED_MS = 15000;
+export const POLL_CLOSED_WINDOW_MS = 60 * 60 * 1000;
+const POLL_MAX_BACKOFF_MS = 60000;
+
+/** Where the embed remembers the conversation, per widget (the iframe's own localStorage). */
+export function chatStorageKey(widgetId) {
+  return `stasht-widget-chat:${widgetId}`;
+}
+
+/** The saved {token, updatedAt}, or null when missing, malformed or 30+ days old (then it's removed). */
+export function readChatToken(storage, widgetId, now = Date.now()) {
+  let raw = null;
+  try {
+    raw = storage.getItem(chatStorageKey(widgetId));
+  } catch {
+    return null;
+  }
+  if (raw === null || raw === undefined) return null;
+  let saved = null;
+  try {
+    saved = JSON.parse(raw);
+  } catch {
+    saved = null;
+  }
+  const ok = saved && typeof saved.token === 'string' && saved.token !== '' && saved.token.length <= 64
+    && Number.isFinite(saved.updatedAt) && now - saved.updatedAt < CHAT_TOKEN_TTL_MS;
+  if (ok) return { token: saved.token, updatedAt: saved.updatedAt };
+  clearChatToken(storage, widgetId);
+  return null;
+}
+
+/** Saves the token with `now` as updatedAt (also "when the visitor last looked"). False when storage is blocked. */
+export function writeChatToken(storage, widgetId, token, now = Date.now()) {
+  try {
+    storage.setItem(chatStorageKey(widgetId), JSON.stringify({ token, updatedAt: now }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearChatToken(storage, widgetId) {
+  try {
+    storage.removeItem(chatStorageKey(widgetId));
+  } catch {
+    // storage blocked: nothing was saved
+  }
+}
+
+/** GET (history; `after` pages it) and POST (send) URL for the chat. */
+export function messagesUrl(api, widgetId, afterId = 0) {
+  const base = `${api}/widgets/${encodeURIComponent(widgetId)}/messages`;
+  return afterId > 0 ? `${base}?after=${afterId}` : base;
+}
+
+/** POST: the visitor ended the chat (✕ → "End chat", Chris 10 Nov 2026). The server stops the token. */
+export function endChatUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/end`;
+}
+
+/** ✕ asks "Would you like to end this chat?" only once there is a conversation; before that it just closes. */
+export function shouldConfirmEnd({ phase, token, provisional = false } = {}) {
+  return phase === 'chat' && typeof token === 'string' && token !== '' && !provisional;
+}
+
+/**
+ * A `storage` event from another tab of this browser saying the conversation was forgotten there
+ * (ended, or the server no longer knows it): this tab drops its copy of the chat too.
+ */
+export function chatForgottenElsewhere(ev, widgetId) {
+  return !!ev && ev.key === chatStorageKey(widgetId) && ev.newValue === null;
+}
+
+// --- Idle chats end (Chris, 11 Nov 2026) -----------------------------------------------------
+// After the widget's timeout with no message either way, the server ends the chat (its token stops
+// working). The embed then never shows that old thread again: a closed panel opens on a fresh start,
+// and an open one says "This chat has ended." with a button to start a new one.
+
+export const CHAT_TIMEOUT_DEFAULT_MINUTES = 30;
+export const CHAT_TIMEOUT_OPTIONS = [15, 30, 60, 240, 1440];
+export const CHAT_ENDED_TEXT = 'This chat has ended.';
+export const START_NEW_CHAT = 'Start a new one';
+
+/** The widget's inactivity timeout in ms (config.chat_timeout_minutes; an older API sends none: 30 minutes). */
+export function chatTimeoutMs(config) {
+  const minutes = Number(config?.chat_timeout_minutes);
+  return (CHAT_TIMEOUT_OPTIONS.includes(minutes) ? minutes : CHAT_TIMEOUT_DEFAULT_MINUTES) * 60 * 1000;
+}
+
+/** True once the conversation has been quiet for longer than the timeout (no activity known: not expired). */
+export function chatIdleExpired({ lastActivityAt, timeoutMs, now = Date.now() } = {}) {
+  return Number(lastActivityAt) > 0 && Number(timeoutMs) > 0 && now - lastActivityAt > timeoutMs;
+}
+
+/**
+ * The server no longer knows the conversation (ended for inactivity, ended elsewhere, too old, a newer form).
+ * With the chat open in front of the visitor: 'ended' (the line + "Start a new one"); otherwise 'fresh'
+ * (straight back to the form, so the old thread is never shown again).
+ */
+export function goneOutcome({ open, phase, messageCount = 0 } = {}) {
+  return open && phase === 'chat' && messageCount > 0 ? 'ended' : 'fresh';
+}
+
+export const END_CHAT_QUESTION = 'Would you like to end this chat?';
+export const END_CHAT_DETAIL = 'This conversation will be cleared from this browser. You can start a new chat any time.';
+
+/**
+ * The X-Widget-Chat-Open header value: '1' while the panel is open, '0' while closed. Lets the
+ * server tell a GET made with the panel actually visible (part 2 marks outbound messages seen
+ * only then) apart from background polling while closed. A POST always means the visitor is
+ * typing in the panel, so callers building POST headers should pass `true` regardless of
+ * `state.open`, but this helper only turns a boolean into the header's string value.
+ */
+export function chatOpenHeaderValue(open) {
+  return open ? '1' : '0';
+}
+
+/**
+ * A message from the API in a safe, render-ready shape, or null when it can't be shown.
+ * Only https attachment links survive; senders only on team messages.
+ */
+export function chatMessageFrom(raw) {
+  if (!raw || !Number.isInteger(raw.id) || raw.id <= 0) return null;
+  if (raw.from !== 'visitor' && raw.from !== 'team') return null;
+  const attachments = (Array.isArray(raw.attachments) ? raw.attachments : [])
+    .map((a) => ({
+      url: safeHttpsUrl(a?.url),
+      filename: String(a?.filename || 'file'),
+      isImage: /^image\//i.test(String(a?.content_type || '')),
+    }))
+    .filter((a) => a.url);
+  const body = typeof raw.body === 'string' ? raw.body : '';
+  // A rep's "Take over" / "Hand back" (wdy2xh2upu) is an event with an empty body, kept for the log.
+  const event = raw.from === 'team' && TAKEOVER_EVENTS.includes(raw.event) ? raw.event : null;
+  if (body.trim() === '' && attachments.length === 0 && !event) return null;
+  const sentAt = raw.sent_at ? new Date(raw.sent_at) : null;
+  const fromTeam = raw.from === 'team';
+  const isAi = fromTeam && raw.is_ai === true;
+  // A Front Desk context flow's scripted question (Dec 2026): its choices. The key is only there on such a
+  // question, so every other message is exactly the shape it always was.
+  const flowStep = fromTeam ? flowStepFrom(raw.flow_step) : null;
+  return {
+    id: raw.id,
+    from: raw.from,
+    body,
+    sentAt: sentAt && !Number.isNaN(sentAt.getTime()) ? sentAt : null,
+    attachments,
+    sender: fromTeam ? publicPersonFrom(raw.sender) : null,
+    // Widget AI (spec part 2 §3): an AI reply, its fallback notice, and the vehicles or products it shared.
+    isAi,
+    autoReply: isAi && raw.auto_reply === true,
+    campaign: fromTeam ? campaignFrom(raw.campaign) : null,
+    // One card per product, each opening its page on the business's website (wdy2xh2kp0).
+    products: isAi ? productsFrom(raw.products) : [],
+    // 'takeover' | 'handback' | null (wdy2xh2upu): drawn as a line (or nothing), never as a bubble.
+    event,
+    ...(flowStep ? { flowStep } : {}),
+  };
+}
+
+/** Messages by id, oldest first, one copy each (a later copy of an id replaces the earlier one). */
+export function mergeMessages(current, incoming) {
+  const byId = new Map(current.map((m) => [m.id, m]));
+  for (const m of incoming) if (m) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
+export function lastMessageId(messages) {
+  return messages.reduce((max, m) => Math.max(max, m.id), 0);
+}
+
+/**
+ * Which picked files may join the queue: at most 3 per message, JPG/PNG/GIF/WebP/PDF, 5 MB each.
+ * Returns the accepted files and the first problem to show under the typing box (or null).
+ */
+export function acceptChatFiles(queuedCount, picked) {
+  const accepted = [];
+  let error = null;
+  for (const file of picked) {
+    if (!CHAT_FILE_TYPES.includes(String(file.type || '').toLowerCase())) {
+      error = error || 'You can attach JPG, PNG, GIF or WebP photos and PDF files.';
+    } else if (file.size > CHAT_MAX_FILE_BYTES) {
+      error = error || `${file.name} is over 5 MB.`;
+    } else if (queuedCount + accepted.length >= CHAT_MAX_FILES) {
+      error = error || 'You can attach up to 3 files per message.';
+    } else {
+      accepted.push(file);
+    }
+  }
+  return { accepted, error };
+}
+
+/** Why the message can't be sent yet, or null. Characters are counted like the server (not UTF-16 units). */
+export function chatSendProblem(text, fileCount) {
+  const body = String(text || '').trim();
+  if (body === '' && !fileCount) return 'Type a message or attach a file.';
+  if ([...body].length > CHAT_MESSAGE_MAX) return 'Messages can be up to 1,000 characters.';
+  return null;
+}
+
+/**
+ * When to check for replies next (spec §2): every 3 s while the panel is open; every 15 s while it's
+ * closed, for up to 60 min after the last message; then null (stop until the visitor opens it).
+ */
+export function nextPollDelay({ open, lastActivityAt, now = Date.now() }) {
+  if (open) return POLL_OPEN_MS;
+  return now - lastActivityAt < POLL_CLOSED_WINDOW_MS ? POLL_CLOSED_MS : null;
+}
+
+/** After failed checks (429, server errors, offline), wait twice as long each time, up to a minute. */
+export function backoffDelay(baseMs, failures) {
+  if (!failures) return baseMs;
+  return Math.min(POLL_MAX_BACKOFF_MS, baseMs * 2 ** Math.min(failures, 6));
+}
+
+/** A team message newer than when the visitor last looked (the launcher's unread dot on return). Events aren't messages. */
+export function hasUnreadTeamMessage(messages, seenAt) {
+  return messages.some((m) => m.from === 'team' && !m.event && m.sentAt instanceof Date && m.sentAt.getTime() > seenAt);
+}
+
+/**
+ * The embed's automatic reply isn't stored, so it's drawn after a message: the one just sent from
+ * the form, else the conversation's first message when the visitor sent it (a returning visitor).
+ * With the AI on, the server answers at once instead (an AI reply or its fallback notice): then there
+ * is none — `off` when /submit returned replies, and whenever the next message is the AI's, so a
+ * reloaded history looks the same.
+ */
+export function autoReplyAnchor(messages, submittedId = null, off = false) {
+  if (off) return null;
+  let anchor = null;
+  if (submittedId && messages.some((m) => m.id === submittedId)) anchor = submittedId;
+  else if (messages[0] && messages[0].from === 'visitor') anchor = messages[0].id;
+  if (anchor === null) return null;
+  const next = messages[messages.findIndex((m) => m.id === anchor) + 1];
+  return next && next.from === 'team' && next.isAi ? null : anchor;
+}
+
+/** The first validation message from a 422 body (Laravel's {errors: {field: [msg]}}), else the fallback. */
+export function firstServerError(body, fallback) {
+  const errors = body && typeof body.errors === 'object' && body.errors ? body.errors : {};
+  for (const messages of Object.values(errors)) {
+    const first = Array.isArray(messages) ? messages[0] : messages;
+    if (typeof first === 'string' && first.trim() !== '') return first;
+  }
+  return fallback;
+}
+
+// --- Widget AI (spec 2026-09-29 part 2 §3; always on since 2026-10-03) --------------------------
+
+/** "typing…" shows (and the form's message becomes the chat) once a send has taken this long. */
+export const TYPING_DELAY_MS = 600;
+
+/** An AI reply more than 12 h after the previous one starts a new run, with the notice again. */
+export const AI_RUN_GAP_MS = 12 * 60 * 60 * 1000;
+
+export const AI_NOTICE = "You're chatting with our AI assistant. A team member can join at any time.";
+
+// "Powered by Stasht" at the foot of the open panel (Chris, 2026-10-02: brand awareness). The link is
+// tagged so stasht.com can count visits from widgets.
+export const POWERED_BY_URL = 'https://stasht.com/?utm_source=contact-widget&utm_medium=referral&utm_campaign=powered-by';
+export const STASHT_MARK_VIEWBOX = '0 0 78.99 52.48';
+export const STASHT_MARK_PATH = 'M75.57,52.48h3.42c-5.63-1.56-12.32-2.8-19.72-3.6.58-1.96.88-4.15.88-6.55,0-3.19-.46-5.9-1.37-8.12-.91-2.23-2.34-4.16-4.28-5.81-1.94-1.65-4.89-3.33-8.83-5.05-5.31-2.21-8.52-3.67-9.63-4.39-1.11-.72-1.67-1.58-1.67-2.6,0-1.65,1.59-2.47,4.78-2.47,1.82,0,4.18.43,7.07,1.29,2.89.86,5.62,1.9,8.21,3.13l5.27-13.25c-3.52-1.65-6.91-2.9-10.17-3.76-3.27-.86-6.76-1.29-10.47-1.29-7.4,0-13.12,1.54-17.17,4.63-4.05,3.08-6.07,7.4-6.07,12.94,0,4.38,1.03,8,3.09,10.86,2.06,2.86,5.67,5.41,10.85,7.65,5.67,2.38,9.1,3.99,10.27,4.81,1.18.82,1.77,1.76,1.77,2.81,0,2.04-2.11,3.05-6.32,3.05-2.82,0-6.03-.45-9.63-1.37-3.6-.91-6.91-2.07-9.93-3.47v7.43c-5.9.78-11.27,1.85-15.91,3.14h1.99c10.72-1.33,23.32-2.1,36.79-2.1s26.06.77,36.79,2.1Z';
+
+/**
+ * The AI's campaign link card, or null: an https link and a title (vehicles 0 when unknown).
+ * A Website Catalogue card (kind "products", wdy2xh2ecy) has its item count and the first product's
+ * photo (https only, else null) instead of a vehicle count.
+ */
+export function campaignFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const url = safeHttpsUrl(raw.url);
+  const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+  if (!url || !title) return null;
+  const linkText = String(raw.url).trim();
+  if (raw.kind === 'products') {
+    const products = Number.isInteger(raw.products) && raw.products > 0 ? raw.products : 0;
+    return { title, url, linkText, kind: 'products', products, image: safeHttpsUrl(raw.image) };
+  }
+  const vehicles = Number.isInteger(raw.vehicles) && raw.vehicles > 0 ? raw.vehicles : 0;
+  return { title, url, linkText, vehicles };
+}
+
+/**
+ * "View 6 vehicles" / "View 1 vehicle" (no count: "View vehicles"); with kind "products",
+ * "View 3 products" / "View 1 product" / "View products". One export for both, so a cached older
+ * widget-core.js next to a newer widget-embed.js never misses an import (both cache for 5 minutes).
+ */
+export function campaignCardText(count, kind) {
+  const [one, many] = kind === 'products' ? ['product', 'products'] : ['vehicle', 'vehicles'];
+  if (!count) return `View ${many}`;
+  return `View ${count} ${count === 1 ? one : many}`;
+}
+
+/** The reply's text without the campaign link: the card under it carries the link. */
+export function bodyWithoutLink(body, linkText) {
+  const text = String(body || '');
+  if (!linkText) return text;
+  return text.split(linkText).join('').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
+}
+
+// --- Product cards (ClickUp wdy2xh2kp0) -----------------------------------------------------------
+// Chris, 2026-10-22: "show each individually, and keep them in the website. Stasht is a separate
+// function." The AI's products are no longer a Stasht campaign: each is a card (the campaign card's
+// look, its photo, its title and "View product") opening that product's own page on the business's
+// website. The server ends the reply with those pages, one per card (WidgetAiReplyWriter::finish()),
+// and sends the cards as `products`; the bubble hides the pages the cards carry.
+//
+// The embed reaches these through `import * as core` (never a named import): widget-core.js and
+// widget-embed.js cache separately for 5 minutes, and a named import missing from an older cached core
+// would stop the whole embed from loading. With an older core, messages simply have no `products`.
+
+export const PRODUCT_CARDS_MAX = 4;
+export const PRODUCT_CARD_TEXT = 'View product';
+
+/**
+ * An http(s) link for a product card, or null. Unlike safeHttpsUrl, http: is allowed: the card opens the
+ * business's own website, which the chat doesn't control, and some small shops still serve plain http
+ * (the server checks the page belongs to the business's own catalogue). Never one with a user name or
+ * password in it.
+ */
+export function safeWebUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if (url.username || url.password || !url.hostname) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The AI's product cards, or []: at most 4 { title, url, linkText, image }, one per page. url is an http(s)
+ * link (safeWebUrl), title a trimmed non-empty string, image an https photo or null (the bag icon then);
+ * linkText is the page exactly as the reply's text spells it, for bodyWithoutProducts().
+ */
+export function productsFrom(raw) {
+  if (!Array.isArray(raw)) return [];
+  const cards = [];
+  for (const p of raw) {
+    if (cards.length === PRODUCT_CARDS_MAX) break;
+    if (!p || typeof p !== 'object') continue;
+    const url = safeWebUrl(p.url);
+    const title = typeof p.title === 'string' ? p.title.trim() : '';
+    if (!url || !title || cards.some((c) => c.url === url)) continue;
+    cards.push({ title, url, linkText: String(p.url).trim(), image: safeHttpsUrl(p.image) });
+  }
+  return cards;
+}
+
+/**
+ * The reply's text without the pages its product cards carry: the links at the very end of the reply,
+ * where the server puts them. A link there that isn't a card stays (as an ordinary link), and so does any
+ * link inside the text, even one to the same page.
+ */
+export function bodyWithoutProducts(body, products) {
+  const text = String(body || '');
+  const links = new Set((Array.isArray(products) ? products : []).map((p) => p && p.linkText).filter(Boolean));
+  if (!links.size) return text;
+  const words = text.trimEnd().split(/(\s+)/); // words at even indexes, the spaces between them at odd ones
+  for (let i = words.length - 1; i >= 0 && /^https?:\/\/\S+$/i.test(words[i]); i -= 2) {
+    if (links.has(words[i])) words[i] = '';
+  }
+  return words.join('').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
+}
+
+/**
+ * Where the AI notice goes (spec part 2 §3): before the first AI reply of each run, i.e. an AI reply
+ * whose previous team message wasn't an AI reply from the last 12 h. The fallback notice isn't an
+ * AI reply, so an AI reply after it starts a new run. Unknown times count as the same run.
+ */
+export function aiNoticeBefore(messages) {
+  const ids = new Set();
+  let lastTeam = null;
+  for (const m of messages) {
+    if (m.from !== 'team') continue;
+    if (m.isAi && !m.autoReply) {
+      const gap = m.sentAt instanceof Date && lastTeam?.sentAt instanceof Date ? m.sentAt - lastTeam.sentAt : 0;
+      const continues = lastTeam && lastTeam.isAi && !lastTeam.autoReply && gap <= AI_RUN_GAP_MS;
+      if (!continues) ids.add(m.id);
+    }
+    lastTeam = m;
+  }
+  return ids;
+}
+
+/** The line drawn when a team member takes over from the AI (Chris, 2026-10-03), accepts the lead or is assigned it. */
+export function joinedText(name) {
+  return `${String(name || '').trim() || 'A team member'} has joined the chat`;
+}
+
+/** The line drawn when the lead is reassigned away from a team member (Chris, 10 Nov 2026: "the previous person LEAVES"). */
+export function leftText(name) {
+  return `${String(name || '').trim() || 'A team member'} has left the chat`;
+}
+
+/**
+ * Before which team messages "{name} has joined the conversation" goes: a message from a person (not
+ * the AI, with a sender) that takes over from the AI — the first person message after any AI message
+ * (a reply or its fallback notice), or the first after 12 h+ since the previous person message in a
+ * conversation the AI has touched (the AI is back in charge by then). Never in conversations the AI
+ * never touched. Unknown times count as no gap.
+ *
+ * A "takeover" event (Studio's Take over button, wdy2xh2upu) always gets the line: it is drawn in the
+ * event's place, so the rep's own next message doesn't repeat it. A "handback" event is drawn as nothing;
+ * the AI's next reply starts a new run, so the next person message joins again.
+ */
+export function repJoinedBefore(messages) {
+  const ids = new Set();
+  let aiEver = false;
+  let aiSinceRep = false;
+  let lastRep = null;
+  for (const m of messages) {
+    if (m.from !== 'team' || m.event === 'handback') continue;
+    // Someone left (the lead was reassigned): whoever comes next joins afresh.
+    if (m.event === 'left') {
+      lastRep = null;
+      continue;
+    }
+    if (m.isAi) {
+      aiEver = true;
+      aiSinceRep = true;
+      continue;
+    }
+    if (!m.sender) continue;
+    const gap = m.sentAt instanceof Date && lastRep?.sentAt instanceof Date ? m.sentAt - lastRep.sentAt : 0;
+    if (m.event === 'takeover' || aiSinceRep || (aiEver && lastRep && gap >= AI_RUN_GAP_MS)) ids.add(m.id);
+    aiSinceRep = false;
+    lastRep = m;
+  }
+  return ids;
+}
+
+// --- Team + assistant faces, and taking over (ClickUp wdy2xh2upu) --------------------------------
+// Chris, 2026-10-29: the teaser and the open chat's header show the online team's faces stacked and
+// overlapping, each with a green dot, reps in front, and the AI assistant's face (the agent picture)
+// last, behind them. A rep who took over the chat (Studio's "Take over", or simply replying) is in front.
+// The embed reads these through `import * as core` (see the cache note above PRODUCT_CARDS_MAX).
+
+/**
+ * The events a rep's "Take over" / "Hand back to Chip" leave in the conversation, and since 10 Nov 2026 'left'
+ * (the lead was reassigned away from that person; whoever it went to then joins with a 'takeover').
+ */
+export const TAKEOVER_EVENTS = ['takeover', 'handback', 'left'];
+
+/** Most people in a face stack; the assistant comes on top of these. */
+export const STACK_PEOPLE_MAX = 4;
+
+export const ONLINE_NOW = 'Online now';
+export const REPLY_SOON = "We'll reply soon";
+
+/**
+ * The AI assistant's face when it answers this widget (config.assistant_online): its name (the agent
+ * name) and an https picture (theme.logo_url) or null (the chat icon then). Null when the AI is off.
+ */
+export function assistantFrom(config) {
+  if (!config || config.assistant_online !== true) return null;
+  return {
+    name: String(config.agent_name || '').trim() || 'AI assistant',
+    avatarUrl: safeHttpsUrl(config.theme?.logo_url),
+  };
+}
+
+/**
+ * The person handling the chat now, as their public sender, or null: the latest person event (a reply
+ * from a rep, or their "Take over") in the last 12 h, unless an AI message or a "handback" came after it.
+ * The server's rule (WidgetChatTakeover::handlerId); unknown times count as recent.
+ */
+export function handlingRep(messages, now = Date.now()) {
+  let handler = null;
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (!m || m.from !== 'team') continue;
+    if (m.isAi || m.event === 'handback' || m.event === 'left') handler = null;
+    else if (m.sender) handler = m;
+  }
+  if (!handler) return null;
+  if (handler.sentAt instanceof Date && now - handler.sentAt.getTime() >= AI_RUN_GAP_MS) return null;
+  return handler.sender;
+}
+
+const personKey = (p) => `${p.name}|${p.avatarUrl || ''}|${p.initials}`;
+
+/**
+ * The faces to stack, front first: the rep handling the chat, then the online team (each person once),
+ * at most `max` people, then the assistant last. Each is { person } or { assistant }.
+ * While someone handles the chat only they are shown (+ the assistant when its AI is on): Chris, 10 Nov 2026,
+ * "the widget header shows only the current person".
+ */
+export function teamStack({ team = [], handler = null, assistant = null, max = STACK_PEOPLE_MAX } = {}) {
+  const seen = new Set();
+  const people = [];
+  const candidates = handler && typeof handler.name === 'string' ? [handler] : (Array.isArray(team) ? team : []);
+  for (const p of candidates) {
+    if (!p || typeof p.name !== 'string' || seen.has(personKey(p))) continue;
+    seen.add(personKey(p));
+    people.push(p);
+  }
+  const faces = people.slice(0, Math.max(0, max)).map((person) => ({ person }));
+  if (assistant) faces.push({ assistant });
+  return faces;
+}
+
+/** The header's title: the business's name (Chris: "Stasht Support"), else the agent's, else "Chat with us". */
+export function headerTitle(config) {
+  for (const value of [config?.business_name, config?.agent_name]) {
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  }
+  return 'Chat with us';
+}
+
+/**
+ * "Online now" with anyone online, the assistant included (it always answers); else "We'll reply soon".
+ * Outside business hours (config.team_back_at, Chris 11 Nov 2026) with nobody online: "Team back at 7:00 AM EST
+ * today" — the same time the assistant gives — so the header never claims the team is in.
+ */
+export function headerStatusText(team, assistant, backAt = null) {
+  const people = (team || []).length > 0;
+  const back = typeof backAt === 'string' ? backAt.trim().slice(0, 60) : '';
+  if (!people && back) return `Team back at ${back}`;
+  return people || assistant ? ONLINE_NOW : REPLY_SOON;
+}
+
+/** The teaser's line beside the faces: "2 online" (people only), "Online now" for the assistant alone, else ''. */
+export function teaserOnlineText(team, assistant) {
+  const people = (team || []).length;
+  if (people > 0) return onlineCountText(team);
+  return assistant ? ONLINE_NOW : '';
+}
+
+/** People the header has room for: two on a narrow (phone) panel, else four. */
+export function stackPeopleMax(panelW) {
+  return Number(panelW) > 0 && Number(panelW) < 360 ? 2 : STACK_PEOPLE_MAX;
+}
+
+// --- Links in chat bubbles (ClickUp wdy2xh1tdp) ---------------------------------------------------
+// The AI gives the business's own page links ("our hours are at https://…/hours"), so every bubble
+// makes https:// URLs clickable. Split here as plain data; the embed builds text nodes and <a>s.
+
+// ONE strict ASCII URL grammar, character for character the same as WidgetAiLinks::URL_GRAMMAR on the
+// server (and components/leads/LinkifiedText.tsx), so the server's link guard and the browser always
+// read the same URL: it ends at whitespace, quotes, <, >, `, a backslash or anything non-ASCII, and
+// its authority is only letters, digits, dots and hyphens (plus a port).
+export const URL_GRAMMAR = 'https?://([A-Za-z0-9.\\-]+)(?::[0-9]+)?(?:[/?#][!#-&(-;=?-\\[\\]-_a-z~%]*)?';
+// Sentence punctuation after a URL that isn't part of it (same set as WidgetAiLinks::TRAILING).
+const URL_TRAILING = /[.,;:!?)]+$/;
+
+/**
+ * Text split into plain parts and https links: [{ text }, { text, href }, …]. A link's text is the
+ * URL without "https://"; its href is the full URL. Only https: URLs become links, and never one
+ * whose authority runs into "\" or "@" or that the browser would read as another host.
+ */
+export function linkParts(body) {
+  const text = String(body ?? '');
+  const parts = [];
+  const re = new RegExp(URL_GRAMMAR, 'gi');
+  let last = 0;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    const after = text[match.index + match[0].length];
+    if (after === '\\' || after === '@') {
+      // Browsers would read another host here: the whole run stays plain text.
+      const run = /^\S*/.exec(text.slice(match.index))[0];
+      re.lastIndex = match.index + Math.max(run.length, 1);
+      continue;
+    }
+    const raw = match[0].replace(URL_TRAILING, '');
+    const href = linkHref(raw, match[1]);
+    if (!href) continue;
+    if (match.index > last) parts.push({ text: text.slice(last, match.index) });
+    parts.push({ text: raw.replace(/^https:\/\//i, ''), href });
+    last = match.index + raw.length;
+  }
+  if (last < text.length || parts.length === 0) parts.push({ text: text.slice(last) });
+  return parts;
+}
+
+/** The https URL to link, or null when it isn't https or the browser reads a different host than the text shows. */
+function linkHref(raw, literalHost) {
+  if (raw.includes('\\') || !/^https:\/\//i.test(raw)) return null;
+  try {
+    const url = new URL(raw);
+    // The host capture can swallow a sentence's full stop ("…at https://site.com."): URL_TRAILING already took it
+    // off raw, so take it off the compared host too (5 Dec 2026: such links stayed plain text).
+    const shown = String(literalHost).toLowerCase().replace(/\.+$/, '');
+    if (url.protocol !== 'https:' || url.hostname !== shown) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** Lowercase hostname without a leading www. (www.site.com and site.com are one site), or ''. */
+export function siteHost(urlOrOrigin) {
+  try {
+    const host = new URL(String(urlOrOrigin)).hostname.toLowerCase().replace(/\.$/, '');
+    return host.startsWith('www.') ? host.slice(4) : host;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * How a chat link opens. A page on the site the widget is running on replaces that page (target
+ * _top: the visitor's site navigates and the chat carries on there); anything else opens a new tab.
+ */
+export function linkTarget(href, hostPageOrigin) {
+  const host = siteHost(href);
+  if (host && host === siteHost(hostPageOrigin)) return { target: '_top' };
+  return { target: '_blank', rel: 'noopener noreferrer' };
+}
+
+/** How long after following a same-site chat link the next page reopens the chat panel. */
+export const REOPEN_AFTER_LINK_MS = 60 * 1000;
+
+/** Whether the panel should open by itself: a same-site chat link was followed a moment ago (stored ms). */
+export function shouldReopenChat(stored, now = Date.now()) {
+  const at = Number(stored);
+  return Number.isFinite(at) && at > 0 && now - at >= 0 && now - at <= REOPEN_AFTER_LINK_MS;
+}
+
+// --- Click-through around the widget (wdy2xh1tjc) -------------------------------------------
+// The iframe is a rectangle, but most of it is transparent: the shadow padding, and when closed
+// the empty space beside the launcher under the callout. An iframe takes every click inside its
+// rectangle, so the host page's links there went dead. The embed reports the parts that are
+// actually visible ("hit rects", in iframe coordinates) and the loader clips the iframe to them
+// with clip-path, which also takes the clipped-out area out of hit-testing.
+//
+// sanitizeHitRects and hitClipPath are copied verbatim into widget-loader.js (a classic script on
+// the customer's page, so it can't import this module); the tests check the two copies match.
+
+/** Room kept around each visible part so rounded corners and the near shadow aren't cut. Bottom is largest: shadows fall down. */
+export const HIT_PAD = { top: 6, x: 8, bottom: 16 };
+export const HIT_RECTS_MAX = 6;
+
+/** One visible part's hit rect from its bounding box (iframe coordinates) and corner radius. */
+export function hitRectFor(box, radius = 0, pad = HIT_PAD) {
+  const x = Math.floor(box.left - pad.x);
+  const y = Math.floor(box.top - pad.top);
+  const right = Math.ceil(box.left + box.width + pad.x);
+  const bottom = Math.ceil(box.top + box.height + pad.bottom);
+  return { x, y, w: right - x, h: bottom - y, r: Math.max(0, Math.round(radius + Math.min(pad.x, pad.top))) };
+}
+
+/**
+ * The embed's hit rects, checked before they shape the iframe on the customer's page: an array of
+ * 1..6 { x, y, w, h, r? } plain numbers, clamped to the frame. Anything unexpected returns null,
+ * which means "no clip" (the whole iframe stays clickable, as before this fix).
+ */
+export function sanitizeHitRects(raw, frameW, frameH) {
+  var MAX = 6;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX) return null;
+  var W = frameW, H = frameH;
+  if (typeof W !== 'number' || typeof H !== 'number' || !(W > 0) || !(H > 0) || !isFinite(W) || !isFinite(H)) return null;
+  var num = function (n) { return typeof n === 'number' && isFinite(n); };
+  var clamp = function (n, max) { return Math.max(0, Math.min(max, n)); };
+  var round = function (n) { return Math.round(n * 100) / 100; };
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    var r = raw[i];
+    if (!r || typeof r !== 'object') return null;
+    var rad = r.r === undefined ? 0 : r.r;
+    if (!num(r.x) || !num(r.y) || !num(r.w) || !num(r.h) || !num(rad) || r.w < 0 || r.h < 0) return null;
+    var x0 = clamp(r.x, W), y0 = clamp(r.y, H), x1 = clamp(r.x + r.w, W), y1 = clamp(r.y + r.h, H);
+    if (x1 - x0 < 1 || y1 - y0 < 1) continue; // nothing of it inside the frame
+    out.push({
+      x: round(x0), y: round(y0), w: round(x1 - x0), h: round(y1 - y0),
+      r: round(Math.max(0, Math.min(rad, (x1 - x0) / 2, (y1 - y0) / 2))),
+    });
+  }
+  return out.length ? out : null;
+}
+
+/** CSS clip-path for sanitized hit rects: one clockwise (rounded) rectangle subpath each, so they add up. */
+export function hitClipPath(rects) {
+  var f = function (n) { return String(Math.round(n * 100) / 100); };
+  var d = [];
+  for (var i = 0; i < rects.length; i++) {
+    var x = rects[i].x, y = rects[i].y, w = rects[i].w, h = rects[i].h, r = rects[i].r || 0;
+    if (r > 0) {
+      var a = 'A' + f(r) + ' ' + f(r) + ' 0 0 1 ';
+      d.push('M' + f(x + r) + ' ' + f(y) + 'H' + f(x + w - r) + a + f(x + w) + ' ' + f(y + r)
+        + 'V' + f(y + h - r) + a + f(x + w - r) + ' ' + f(y + h)
+        + 'H' + f(x + r) + a + f(x) + ' ' + f(y + h - r)
+        + 'V' + f(y + r) + a + f(x + r) + ' ' + f(y) + 'Z');
+    } else {
+      d.push('M' + f(x) + ' ' + f(y) + 'H' + f(x + w) + 'V' + f(y + h) + 'H' + f(x) + 'Z');
+    }
+  }
+  return "path('" + d.join(' ') + "')";
+}
+
+// --- Where the widget shows ------------------------------------------------------------------
+// Chris, 2026-10-06: a customer's site template is also used by their admin pages, so the widget
+// showed inside their admin; "it should be for front end only".
+//
+// 1. Admin pages are always skipped. The loader checks this before it injects anything (no frame,
+//    no request). ADMIN_PATH_SEGMENTS and isAdminPath are copied verbatim into widget-loader.js
+//    between <admin-skip> markers (tests/widget/widget-paths.test.mjs checks they match), so they
+//    stay ES5 and DOM-free.
+// <admin-skip>
+var ADMIN_PATH_SEGMENTS = ['admin', 'wp-admin', 'administrator', 'wp-login.php'];
+
+function isAdminPath(pathname) {
+  if (typeof pathname !== 'string') return false;
+  var first = pathname.split('/')[1] || '';
+  try { first = decodeURIComponent(first); } catch (e) { /* malformed escape: compare as is */ }
+  return ADMIN_PATH_SEGMENTS.indexOf(first.toLowerCase()) !== -1;
+}
+// </admin-skip>
+export { ADMIN_PATH_SEGMENTS, isAdminPath };
+
+// 2. Owner decision 2026-10-15 (ClickUp wdy2xh28hp), replacing "Don't show on these pages": a widget
+//    shows on its website's home page only, plus the pages in its "Also show on these pages" list
+//    (config.shown_paths): "/contact", or "/inventory/*" for a whole section. Rules match the
+//    server's WidgetShownPaths and the builder's shownPathFromInput (components/widgets/widgetHelpers.ts).
+//    The old config.hidden_paths is ignored.
+export const SHOWN_PATHS_MAX = 20;
+export const SHOWN_PATH_LENGTH_MAX = 200;
+
+const withoutTrailingSlash = (p) => (p.length > 1 ? p.replace(/\/+$/, '') || '/' : p);
+const escapeRegex = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+
+/** The path and, when it differs, its percent-decoded form, each without a trailing slash. */
+function pathCandidates(path) {
+  const candidates = [withoutTrailingSlash(path)];
+  try {
+    const decoded = withoutTrailingSlash(decodeURIComponent(path));
+    if (decoded !== candidates[0]) candidates.push(decoded);
+  } catch { /* malformed escape: raw path only */ }
+  return candidates;
+}
+
+const HOME_PAGE = /^\/(?:index\.(?:html?|php))?$/i;
+
+/** "/", "/index.html", "/index.htm" or "/index.php" (any case, trailing slash ignored). */
+export function isHomePath(path) {
+  if (typeof path !== 'string' || !path.startsWith('/')) return false;
+  return pathCandidates(path).some((c) => HOME_PAGE.test(c));
+}
+
+/** A pattern as a whole-path, case-insensitive regex; null for an entry that can't be a page address. */
+function pagePatternRegex(raw) {
+  if (typeof raw !== 'string') return null;
+  const pattern = withoutTrailingSlash(raw.trim());
+  if (!pattern.startsWith('/') || pattern.length > SHOWN_PATH_LENGTH_MAX) return null;
+  // "/inventory/*" also covers "/inventory" itself: a section includes its own front page.
+  if (pattern.length > 2 && pattern.endsWith('/*')) {
+    return new RegExp('^' + pattern.slice(0, -2).split('*').map(escapeRegex).join('.*') + '(?:/.*)?$', 'i');
+  }
+  // Elsewhere * matches any characters, "/" included.
+  return new RegExp('^' + pattern.split('*').map(escapeRegex).join('.*') + '$', 'i');
+}
+
+/** True when the path matches one of the patterns: whole path, case-insensitive, trailing slash ignored, raw or decoded. */
+export function pathMatchesAny(path, patterns) {
+  if (typeof path !== 'string' || !path.startsWith('/') || !Array.isArray(patterns)) return false;
+  const candidates = pathCandidates(path);
+  return patterns.some((raw) => {
+    const re = pagePatternRegex(raw);
+    return !!re && candidates.some((c) => re.test(c));
+  });
+}
+
+/**
+ * Should the widget show on the host page whose path (location.pathname) the loader passed as ?path=?
+ * - Admin pages: never, even when listed (the loader already skips them; this is the backstop).
+ * - The home page: always.
+ * - Any other page: only when it matches one of the widget's shown_paths.
+ * - No usable path: shown (fail open). Every loader since 2026-10-06 passes ?path=, and
+ *   widget-loader.js is served with a 5-minute cache (public/.htaccess), so a request without it can
+ *   only come from a loader copy someone saved and hosts themselves. Hiding there would make the
+ *   widget vanish everywhere with no way for the owner to tell why; showing keeps the old behaviour.
+ */
+export function pathShown(path, patterns) {
+  if (typeof path !== 'string' || !path.startsWith('/')) return true;
+  if (isAdminPath(path)) return false;
+  if (isHomePath(path)) return true;
+  return pathMatchesAny(path, patterns);
+}
+
+// 3. "Hide on these pages" (Chris 11 Nov 2026: no chat on a shop's catalogue page). config.hide_paths
+//    uses the same page addresses and matching as shown_paths, and wins over everything: a listed page
+//    never shows the widget, even the home page. An API without the setting sends none: nothing hidden.
+
+/**
+ * Should the widget show on this host page (location.pathname) with this config? The home page and
+ * shown_paths say where it may show (pathShown); hide_paths then removes pages. No usable path: as
+ * pathShown (shown). The loader reports SPA navigation, so the embed calls this again on each new path.
+ */
+export function widgetShownOn(path, config) {
+  if (!pathShown(path, config?.shown_paths)) return false;
+  return !pathMatchesAny(path, config?.hide_paths);
+}
+
+// ---- Front Desk context flows (Dec 2026) ---------------------------------------------------------------
+// A widget's scripted conversation: its questions arrive as team messages carrying `flow_step`
+// ({run_id, step_id, type, options[{id, label}], answered}). Radio and button questions show their answers
+// as chips under the bubble, a checkbox question a checklist with "Continue"; tapping posts
+// /widgets/{id}/flow-answer. A text question has no chips: the visitor's next typed message is its answer.
+// Typing instead of tapping a choice ends the flow on the server (D4), so the typing box always works.
+//
+// The embed reaches all of these through `import * as core` (never a named import), guarded: with an older
+// cached widget-core.js, messages have no `flowStep` and the questions read as plain bubbles.
+
+export const FLOW_STEP_TYPES = ['radio', 'buttons', 'checkbox', 'text'];
+export const FLOW_CHOICE_TYPES = ['radio', 'buttons', 'checkbox'];
+export const FLOW_CONTINUE = 'Continue';
+// How the server writes a choice answer into the visitor's bubble: the chosen labels, in the step's order.
+export const FLOW_ANSWER_JOIN = ', ';
+
+/** A scripted question's choices from the API, or null when it isn't one (or is malformed). */
+export function flowStepFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!Number.isInteger(raw.run_id) || raw.run_id <= 0) return null;
+  if (typeof raw.step_id !== 'string' || raw.step_id === '') return null;
+  if (!FLOW_STEP_TYPES.includes(raw.type)) return null;
+  const options = (Array.isArray(raw.options) ? raw.options : [])
+    .filter((o) => o && typeof o.id === 'string' && o.id !== '' && typeof o.label === 'string' && o.label.trim() !== '')
+    .map((o) => ({ id: o.id, label: o.label }));
+  if (FLOW_CHOICE_TYPES.includes(raw.type) && options.length === 0) return null;
+  return { runId: raw.run_id, stepId: raw.step_id, type: raw.type, options, answered: raw.answered === true };
+}
+
+/**
+ * One question of one run: "{runId}:{stepId}". Step ids come from the flow's snapshot, so the same flow run
+ * again (a new chat in the same page view) repeats them; anything the page remembers per question is keyed by this.
+ */
+export function flowStepKey(step) {
+  return `${step.runId}:${step.stepId}`;
+}
+
+/** POST: a tapped answer to a scripted question. Built like messagesUrl. */
+export function flowAnswerUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/flow-answer`;
+}
+
+/** The fetch() options for /flow-answer: the chat headers (token included) plus a JSON body. */
+export function flowAnswerRequest(headers, { runId, stepId, optionIds = undefined, text = undefined }) {
+  const body = { run_id: runId, step_id: stepId };
+  if (Array.isArray(optionIds)) body.option_ids = optionIds;
+  if (typeof text === 'string') body.text = text;
+  return { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+/** The visitor's first message after messages[index], or null. */
+function visitorMessageAfter(messages, index) {
+  for (let i = index + 1; i < messages.length; i += 1) {
+    if (messages[i].from === 'visitor') return messages[i];
+  }
+  return null;
+}
+
+/**
+ * Has the question at messages[index] been answered? The server says so (`answered`), or the visitor has
+ * written since (tapped, or typed: D4 ends the flow), or this page marked it (`done`, flowStepKey()s: a 409 said it's no
+ * longer the current question).
+ */
+export function flowStepAnswered(messages, index, done = null) {
+  const step = messages[index]?.flowStep;
+  if (!step) return false;
+  return step.answered || (done ? done.has(flowStepKey(step)) : false) || visitorMessageAfter(messages, index) !== null;
+}
+
+/**
+ * Which options an answered question's chips show as chosen: matched by label against the visitor's
+ * message that follows it, which the server writes as the chosen labels joined with ", " in the step's
+ * option order. A radio/buttons answer is one whole label; a checklist answer is the subset of labels (in
+ * order) that joins to exactly that text, so labels containing ", " still match. Anything else (the
+ * visitor typed instead) highlights nothing.
+ */
+export function flowChosenIds(messages, index) {
+  const step = messages[index]?.flowStep;
+  if (!step) return [];
+  const answer = visitorMessageAfter(messages, index);
+  if (!answer) return [];
+  const body = answer.body.trim();
+  if (step.type !== 'checkbox') {
+    const hit = step.options.find((o) => o.label.trim() === body);
+    return hit ? [hit.id] : [];
+  }
+  const opts = step.options;
+  const walk = (from, rest) => {
+    for (let i = from; i < opts.length; i += 1) {
+      const label = opts[i].label.trim();
+      if (rest === label) return [opts[i].id];
+      if (rest.startsWith(label + FLOW_ANSWER_JOIN)) {
+        const tail = walk(i + 1, rest.slice(label.length + FLOW_ANSWER_JOIN.length));
+        if (tail) return [opts[i].id, ...tail];
+      }
+    }
+    return null;
+  };
+  return walk(0, body) || [];
+}
+
+/** The newest choice question still waiting for the visitor, or null. Its first chip takes the focus once. */
+export function activeFlowStep(messages, done = null) {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const step = messages[i].flowStep;
+    if (!step) continue;
+    if (!FLOW_CHOICE_TYPES.includes(step.type) || flowStepAnswered(messages, i, done)) return null;
+    return messages[i];
+  }
+  return null;
+}
+
+/**
+ * The chips (or checklist) under a scripted question, built with the embed's own DOM builder `h` (never
+ * innerHTML), or null for a text question. Options:
+ * - answered (or the step's own `answered`): render disabled; `chosen` (option ids) shows pressed / ticked.
+ * - sending: the ids on their way; every chip is disabled and those show pressed.
+ * - onPick(optionIds): a chip tapped, or the checklist's Continue.
+ * - onToggle(optionId, checked): a checklist box ticked or unticked (the embed keeps the ticks across redraws,
+ *   passing them back as `chosen` while the question is open).
+ * The colours are the widget's brand colour (--brand in widget-embed.html).
+ */
+export function flowStepView(h, message, {
+  answered: answeredHere = false, chosen = [], sending = null, onPick = () => {}, onToggle = () => {},
+} = {}) {
+  const step = message?.flowStep;
+  if (!step || !FLOW_CHOICE_TYPES.includes(step.type)) return null;
+  const answered = answeredHere || step.answered;
+  const locked = answered || Array.isArray(sending);
+  const on = new Set(Array.isArray(sending) ? sending : chosen);
+
+  if (step.type === 'checkbox') {
+    const inputs = [];
+    const cont = !answered && h('button', {
+      class: 'send fcontinue', type: 'button', disabled: !on.size || locked,
+      onclick: () => onPick(inputs.filter((i) => i.checked).map((i) => i.value)),
+    }, FLOW_CONTINUE);
+    const rows = step.options.map((o) => {
+      const input = h('input', {
+        type: 'checkbox', value: o.id, checked: on.has(o.id), disabled: locked,
+        onchange: () => {
+          onToggle(o.id, input.checked);
+          if (cont) cont.disabled = !inputs.some((i) => i.checked);
+        },
+      });
+      input.value = o.id;
+      inputs.push(input);
+      return h('label', { class: 'fbox' }, input, h('span', {}, o.label));
+    });
+    return h('fieldset', { class: answered ? 'flow fcheck done' : 'flow fcheck', 'data-flow-step': flowStepKey(step) },
+      h('legend', { class: 'sr' }, message.body), rows, cont);
+  }
+
+  const radio = step.type === 'radio';
+  return h('div', { class: answered ? 'flow done' : 'flow', role: 'group', 'aria-label': message.body, 'data-flow-step': flowStepKey(step) },
+    step.options.map((o) => h('button', {
+      class: radio ? 'fchip radio' : 'fchip', type: 'button', 'aria-pressed': on.has(o.id) ? 'true' : 'false', disabled: locked,
+      onclick: () => onPick([o.id]),
+    }, radio && h('span', { class: 'fdot' }), h('span', {}, o.label))));
+}
+
+// ---- Page-triggered context flows (Chris, 7 Dec 2026) ------------------------------------------------------------
+// A flow the owner set to start "On specific pages": the config's `page_flows` ({id, pages, ask_details, steps}).
+// On a matching page the greeting card pops up with the flow's first question instead. "Ask first": the form opens
+// when the visitor taps it, and /submit starts the flow (flow_id, flow_answers, page_path). "Ask after answers": the
+// questions are asked here first, locally, and the form comes before the first step that needs the server (an AI step,
+// a team handoff, or the end). The server replays the collected answers, so the routing below mirrors FlowRunner
+// (resolveAnswer + target) exactly. The embed reaches all of these through `core.` with typeof guards: a cached older
+// widget-core.js has none, and the widget then behaves as before (no page pop-ups).
+
+export const PAGE_FLOWS_MAX = 10;
+export const PAGE_FLOW_CHIPS_MAX = 4;
+export const PAGE_FLOW_ANSWERS_MAX = 25;
+export const PAGE_FLOW_DETAILS_PROMPT = 'Almost done. How can we reach you?';
+const PAGE_FLOW_STEP_TYPES = ['message', 'radio', 'checkbox', 'buttons', 'text', 'ai', 'handoff'];
+const PAGE_FLOW_SERVER_TYPES = ['ai', 'handoff'];
+
+function pageFlowStepFrom(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || raw.id === '') return null;
+  if (!PAGE_FLOW_STEP_TYPES.includes(raw.type)) return null;
+  const options = (Array.isArray(raw.options) ? raw.options : [])
+    .filter((o) => o && typeof o.id === 'string' && o.id !== '' && typeof o.label === 'string' && o.label.trim() !== '')
+    .map((o) => ({ id: o.id, label: o.label, next: typeof o.next === 'string' && o.next !== '' ? o.next : 'next' }));
+  const step = {
+    id: raw.id,
+    type: raw.type,
+    // An AI step's prompt is the owner's private instruction, and the embed never shows an AI or handoff step's text
+    // (the form comes first): ignored here even if an API sends it.
+    prompt: typeof raw.prompt === 'string' && !PAGE_FLOW_SERVER_TYPES.includes(raw.type) ? raw.prompt : '',
+    next: typeof raw.next === 'string' && raw.next !== '' ? raw.next : 'next',
+    options,
+  };
+  if (typeof raw.segment_id === 'string' && raw.segment_id !== '') step.segment_id = raw.segment_id;
+  return step;
+}
+
+/** The config's page flows, checked: each {id, pages, askDetails: 'first' | 'after', steps}. [] for an older API. */
+export function pageFlowsFrom(config) {
+  const list = Array.isArray(config?.page_flows) ? config.page_flows : [];
+  const flows = [];
+  for (const raw of list) {
+    if (!raw || !Number.isInteger(raw.id) || raw.id <= 0) continue;
+    const pages = (Array.isArray(raw.pages) ? raw.pages : []).filter((p) => typeof p === 'string' && p.trim() !== '');
+    const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(pageFlowStepFrom).filter(Boolean);
+    // A choice question without answers can't be shown: such a flow is left out rather than half-asked.
+    if (!pages.length || !steps.length || steps.some((s) => FLOW_CHOICE_TYPES.includes(s.type) && !s.options.length)) continue;
+    flows.push({ id: raw.id, pages, askDetails: raw.ask_details === 'after' ? 'after' : 'first', steps });
+    if (flows.length >= PAGE_FLOWS_MAX) break;
+  }
+  return flows;
+}
+
+/** The first page flow whose pages match this host-page path (pathMatchesAny), or null. */
+export function pageFlowFor(path, config) {
+  return pageFlowsFrom(config).find((f) => pathMatchesAny(path, f.pages)) || null;
+}
+
+/**
+ * Where a route from step `fromId` leads, exactly as FlowRunner::target(): 'end' (or an unknown step) → null; 'next' →
+ * the next step with the same segment_id (main-path steps skip branch steps; a branch ends after its own last step); a
+ * step id → that step if it comes later, else null.
+ */
+export function flowNextStepId(steps, fromId, route) {
+  const list = Array.isArray(steps) ? steps : [];
+  const from = list.findIndex((s) => s?.id === fromId);
+  if (from === -1 || route === 'end') return null;
+  if (route === 'next') {
+    const segment = list[from].segment_id ?? null;
+    for (let i = from + 1; i < list.length; i += 1) {
+      if ((list[i].segment_id ?? null) === segment) return list[i].id ?? null;
+    }
+    return null;
+  }
+  const to = list.findIndex((s) => s?.id === route);
+  return to !== -1 && to > from ? route : null;
+}
+
+/**
+ * The route an answer takes, as FlowRunner::resolveAnswer(): radio / buttons follow the chosen option's route, and an
+ * option left at 'next' follows the step's own; checkbox, text and message steps follow the step.
+ */
+export function flowRouteFor(step, optionIds = []) {
+  const stepRoute = typeof step?.next === 'string' && step.next !== '' ? step.next : 'next';
+  if (step?.type === 'radio' || step?.type === 'buttons') {
+    const chosen = (step.options || []).find((o) => o.id === (Array.isArray(optionIds) ? optionIds[0] : undefined));
+    const optionRoute = chosen && typeof chosen.next === 'string' && chosen.next !== '' ? chosen.next : 'next';
+    if (optionRoute !== 'next') return optionRoute;
+  }
+  return stepRoute;
+}
+
+/** True when the visitor's details are needed before this step: an AI step, a team handoff, or the end (no step). */
+export function pageFlowNeedsDetails(step) {
+  return !step || PAGE_FLOW_SERVER_TYPES.includes(step.type);
+}
+
+/**
+ * "Ask after answers", from step `startId` on: the steps shown (message steps show and move on; a question shows and
+ * waits), the question waiting for the visitor (or null), and whether the contact form comes next (`details`).
+ */
+export function pageFlowWalk(steps, startId) {
+  const list = Array.isArray(steps) ? steps : [];
+  const shown = [];
+  let id = startId;
+  for (let guard = 0; guard <= list.length; guard += 1) {
+    const step = id == null ? null : list.find((s) => s.id === id) || null;
+    if (pageFlowNeedsDetails(step)) return { shown, waiting: null, details: true };
+    shown.push(step);
+    if (FLOW_STEP_TYPES.includes(step.type)) return { shown, waiting: step, details: false };
+    id = flowNextStepId(list, step.id, flowRouteFor(step));
+  }
+  return { shown, waiting: null, details: true };
+}
+
+/** The visitor's answer as the server writes it: the chosen labels (in the step's order, joined ", ") or the text. */
+export function pageFlowAnswerText(step, optionIds = [], text = '') {
+  if (step?.type === 'text') return String(text || '').trim();
+  const ids = new Set(Array.isArray(optionIds) ? optionIds : []);
+  return (step?.options || []).filter((o) => ids.has(o.id)).map((o) => o.label).join(FLOW_ANSWER_JOIN);
+}
+
+/** One collected answer for /submit's flow_answers: {step_id, option_ids} or {step_id, text}. */
+export function pageFlowAnswer(step, optionIds = [], text = '') {
+  if (step?.type === 'text') return { step_id: step.id, text: String(text || '').trim().slice(0, 1000) };
+  return { step_id: step.id, option_ids: (Array.isArray(optionIds) ? optionIds : []).slice(0, 8) };
+}
+
+/**
+ * A step shown locally, in chatMessageFrom()'s shape so the chat's bubbles and chips draw it. `id` is negative (never
+ * a server id); a question carries `flowStep` with runId 'page-{flowId}' (so flowStepKey()s never meet a real run's).
+ */
+export function pageFlowStepMessage(step, id, flowId) {
+  const message = {
+    id, from: 'team', body: step.prompt, sentAt: null, attachments: [], sender: null,
+    isAi: false, autoReply: false, campaign: null, products: [], event: null,
+  };
+  if (FLOW_STEP_TYPES.includes(step.type)) {
+    message.flowStep = {
+      runId: `page-${flowId}`, stepId: step.id, type: step.type,
+      options: step.options.map((o) => ({ id: o.id, label: o.label })), answered: false,
+    };
+  }
+  return message;
+}
+
+/** The visitor's local answer bubble, in chatMessageFrom()'s shape (negative id). */
+export function pageFlowAnswerMessage(step, optionIds, text, id) {
+  return {
+    id, from: 'visitor', body: pageFlowAnswerText(step, optionIds, text), sentAt: null, attachments: [], sender: null,
+    isAi: false, autoReply: false, campaign: null, products: [], event: null,
+  };
+}
+
+/** The text a step may show a visitor: its prompt, but never an AI or handoff step's (''). */
+function pageFlowShownPrompt(step) {
+  if (!step || PAGE_FLOW_SERVER_TYPES.includes(step.type)) return '';
+  return typeof step.prompt === 'string' ? step.prompt.trim() : '';
+}
+
+/**
+ * The flow's opening line (the pop-up's title, the Ask first form's welcome row): the first step's prompt, or '' when
+ * it has none to show (an AI or handoff step first, or an empty prompt). The caller then uses the widget's greeting.
+ */
+export function pageFlowTitle(flow) {
+  return pageFlowShownPrompt(flow?.steps?.[0]);
+}
+
+/**
+ * The pop-up for a page flow: its first question as the title and, for radio / buttons, up to 4 answers as chips.
+ * `fallback` is the widget's greeting, used when the flow has no opening line (`greeting: true` then). `session` is the
+ * visitor's unsent conversation for this flow ({answers, waitingId, details}): once answers were given the pop-up
+ * resumes it, with no chips (a chip would answer the first question again); Ask after answers shows the question
+ * waiting now, or "Almost done…" before the form.
+ */
+export function pageFlowCallout(flow, { fallback = '', session = null } = {}) {
+  const first = flow?.steps?.[0];
+  if (!first) return null;
+  const opening = pageFlowTitle(flow);
+  const resumed = Boolean(session && Array.isArray(session.answers) && session.answers.length);
+  let title = opening;
+  if (resumed && flow.askDetails === 'after') {
+    const waiting = flow.steps.find((x) => x.id === session.waitingId);
+    title = session.details ? PAGE_FLOW_DETAILS_PROMPT : pageFlowShownPrompt(waiting) || opening;
+  }
+  const chips = !resumed && opening && (first.type === 'radio' || first.type === 'buttons')
+    ? first.options.slice(0, PAGE_FLOW_CHIPS_MAX) : [];
+  return { title: title || fallback, step: first, chips, greeting: !title };
+}
+
+/** The visitor's side of a page-flow form sent with no message, as the server writes it ("Started from /financing"). */
+export function pageFlowStartedText(path) {
+  return typeof path === 'string' && path.startsWith('/') ? `Started from ${path.slice(0, SHOWN_PATH_LENGTH_MAX)}` : 'Started from your website';
+}
+
+/** /submit's extra keys for a page flow: flow_id, flow_answers (max 25) and page_path (max 200 characters). */
+export function pageFlowSubmitFields({ flowId, answers = [], path = '' } = {}) {
+  const fields = { flow_id: flowId, flow_answers: (Array.isArray(answers) ? answers : []).slice(0, PAGE_FLOW_ANSWERS_MAX) };
+  if (typeof path === 'string' && path.startsWith('/')) fields.page_path = path.slice(0, SHOWN_PATH_LENGTH_MAX);
+  return fields;
+}
+
+/** sessionStorage key: this page flow's pop-up was dismissed (×) for this visit. */
+export function pageFlowDismissKey(widgetId, flowId) {
+  return `stasht-widget-pageflow-dismissed:${widgetId}:${flowId}`;
+}
+
+/**
+ * The form's fields during a page flow: "Ask first" keeps the message box (if the widget shows it) but never requires
+ * it; "Ask after answers" hides it (the answers are the message).
+ */
+export function pageFlowFormFields(fields, askDetails) {
+  const list = Array.isArray(fields) ? fields : [];
+  if (askDetails === 'after') return list.filter((f) => f.key !== 'message');
+  return list.map((f) => (f.key === 'message' ? { ...f, required: false, optionalHint: true } : f));
+}
