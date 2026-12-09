@@ -1,8 +1,8 @@
 ﻿import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
-import { Calendar, MapPin, MessageSquare, ArrowLeft, Clock, Lock, Circle, X, ChevronLeft, ChevronRight, Send, Link, Facebook, Linkedin, Code, Eye, Globe, ChevronDown, Download, Mail, FileText, Heart, Search, Play, Pause, Phone, Share2, Copy, MoreVertical, BookOpen, ArrowRight, ExternalLink, ShoppingCart, Star, Gift, Pointer, Quote, Plus, Upload, Loader2, Camera, Image as ImageIcon } from "lucide-react";
-import BeforeAfterCard, { beforeAfterFromRaw } from "../components/BeforeAfterCard";
+import { Calendar, MapPin, MessageSquare, ArrowLeft, Clock, Lock, Circle, X, ChevronLeft, ChevronRight, Send, Link, Facebook, Linkedin, Code, Eye, Globe, ChevronDown, Download, Mail, FileText, Heart, Search, Play, Pause, Phone, Share2, Copy, MoreVertical, BookOpen, ArrowRight, ExternalLink, ShoppingCart, Star, Gift, Pointer, Quote, Plus, Upload, Loader2, Camera, Image as ImageIcon, Columns2 } from "lucide-react";
+import BeforeAfterCard, { beforeAfterFromRaw, beforeAfterTitle } from "../components/BeforeAfterCard";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
@@ -1710,7 +1710,7 @@ export default function PublishedMemoryPage() {
     list.map((w: any) => (
       withAnchor
         ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} /></div>
-        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} />
+        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} />
     ));
   // The combined timeline actually rendered by both feeds. Falls back to a
   // post-only list before the API's unified_order has been merged in.
@@ -1720,8 +1720,12 @@ export default function PublishedMemoryPage() {
   // "N moments" in the Timeline header should count linked memories (incl. car listings) too,
   // not just this memory's own posts — otherwise a memory made entirely of linked items shows 0.
   // Chris, 26 Nov 2026: YouTube videos count too, and the header shows just the number ("Timeline • 4"), as on the card.
+  // Chris, 9 Dec 2026: "The before and after is a moment." — a Before & After card counts too.
+  const isBeforeAfterShown = (w: any) => w?.widget_type === 'before_after' && !!w?.widget_data?.before_url && !!w?.widget_data?.after_url;
   const totalMomentsCount = sortedPosts.length + (memoryData?.linked_memories?.length || 0)
-    + publishedTimelineWidgets.filter((w: any) => w?.widget_type === 'youtube').length;
+    + publishedTimelineWidgets.filter((w: any) => w?.widget_type === 'youtube' || isBeforeAfterShown(w)).length;
+  // The timeline is not empty while it shows a widget card (a Before & After, a video...): no "No moments to display".
+  const timelineHasContent = publishedTimelineItems.length > 0 || publishedTimelineWidgets.length > 0;
 
   const openRequestMoment = (afterPostId?: string | null) => {
     setRequestMomentAfterPostId(afterPostId || null);
@@ -1749,6 +1753,8 @@ export default function PublishedMemoryPage() {
       case 'html': return { title: d.title || 'Note', subtitle: '', Icon: FileText };
       case 'youtube': return { title: d.title || 'Video', subtitle: '', Icon: Play };
       case 'product': return { title: d.title || 'Product', subtitle: d.price ? (d.currency ? `${d.currency} ${d.price}` : String(d.price)) : '', Icon: ShoppingCart };
+      // Named like a moment: its caption (or "Before & After"), and its date (Chris 9 Dec 2026).
+      case 'before_after': { const ba = beforeAfterFromRaw(w); return { title: beforeAfterTitle(ba), subtitle: ba.dateText || '', Icon: Columns2 }; }
       default: return { title: 'Widget', subtitle: '', Icon: Circle };
     }
   };
@@ -1762,6 +1768,7 @@ export default function PublishedMemoryPage() {
     return (
       <div
         key={`sidebar-widget-${w.id}`}
+        data-pub-timeline-entry={`widget-${w.id}`}
         ref={(el) => { sidebarWidgetRefs.current[String(w.id)] = el; }}
         className={`relative pl-8 pb-4 cursor-pointer transition-all duration-200 ml-3 ${showBorder ? 'border-l-2 border-gray-200' : ''}`}
         onClick={() => {
@@ -2423,7 +2430,7 @@ export default function PublishedMemoryPage() {
             <div className="text-white text-lg">
               <span className="font-semibold">Timeline</span>
               <span className="mx-2 text-white/70">•</span>
-              <span className="text-white/80">{totalMomentsCount}</span>
+              <span className="text-white/80" data-pub-mobile-count>{totalMomentsCount}</span>
             </div>
             <button
               className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg"
@@ -2439,7 +2446,7 @@ export default function PublishedMemoryPage() {
           </div>
           <div ref={mobileFirstContentRef} />
           {renderWidgets(topWidgetList, false)}
-          {publishedTimelineItems.length > 0 ? (
+          {timelineHasContent ? (
             publishedTimelineItems.map((item: any, combinedIndex: number) => {
               if (item.type === 'linked') {
                 const lm = (memoryData?.linked_memories || []).find((l: any) => String(l.id) === item.id);
@@ -2774,7 +2781,7 @@ export default function PublishedMemoryPage() {
                   <div className="flex items-center justify-between pb-4 mb-4 border-b" style={{ borderColor: '#BFBFBF' }}>
                     <div>
                       <h3 className="font-semibold text-gray-900 text-lg">Timeline</h3>
-                      <p className="text-base text-gray-500">{totalMomentsCount}</p>
+                      <p className="text-base text-gray-500" data-pub-timeline-count>{totalMomentsCount}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {/* Share Button */}
@@ -2813,7 +2820,7 @@ export default function PublishedMemoryPage() {
                   </div>
 
                   {/* Timeline Items - Scrollable */}
-                  <div className="space-y-0 flex-1 overflow-y-auto pr-2">
+                  <div className="space-y-0 flex-1 overflow-y-auto pr-2" data-pub-timeline-list>
                     {/* Introduction Item */}
                     <div
                       className="relative pl-8 pb-4 cursor-pointer transition-all duration-200 border-l-2 border-gray-200 ml-3"
@@ -2852,7 +2859,7 @@ export default function PublishedMemoryPage() {
                       </div>
                     </div>
 
-                    {topWidgetList.map((w: any) => renderSidebarWidgetNode(w, true))}
+                    {topWidgetList.map((w: any, wi: number) => renderSidebarWidgetNode(w, publishedTimelineItems.length > 0 || bottomWidgetList.length > 0 || wi !== topWidgetList.length - 1))}
                     {publishedTimelineItems.map((item: any, combinedSidebarIndex: number) => {
                       const totalItems = publishedTimelineItems.length;
                       if (item.type === 'linked') {
@@ -2865,6 +2872,7 @@ export default function PublishedMemoryPage() {
                         return (
                           <div
                             key={`lm-sidebar-${lm.id}`}
+                            data-pub-timeline-entry={`linked-${lm.id}`}
                             className={`relative pl-8 pb-4 cursor-pointer transition-all duration-200 ml-3 ${combinedSidebarIndex === totalItems - 1 ? '' : 'border-l-2 border-gray-200'}`}
                             onClick={() => {
                               const el = document.querySelector(`[data-pub-lm-id="${lm.id}"]`) as HTMLElement | null;
@@ -2899,6 +2907,7 @@ export default function PublishedMemoryPage() {
                         <React.Fragment key={post.id}>
                         <div
                           ref={(el) => { timelineItemRefs.current[index] = el; }}
+                          data-pub-timeline-entry={`post-${post.id}`}
                           className={`relative pl-8 pb-4 cursor-pointer transition-all duration-200 ml-3 ${
                             (isLastItem && postWidgets.length === 0) ? '' : 'border-l-2 border-gray-200'
                           }`}
@@ -3008,7 +3017,7 @@ export default function PublishedMemoryPage() {
                     <div className="text-gray-900 text-lg">
                       <span className="font-semibold">Timeline</span>
                       <span className="mx-2 text-gray-400">•</span>
-                      <span className="text-gray-500">{totalMomentsCount} moments</span>
+                      <span className="text-gray-500" data-pub-moments-count>{totalMomentsCount} moments</span>
                     </div>
                     <button className="px-4 py-2 bg-gray-100 text-gray-800 text-base font-medium rounded-lg hover:bg-gray-200 transition-colors" onClick={() => { if (firstContentRef.current) firstContentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
                       Continue
@@ -3113,7 +3122,7 @@ export default function PublishedMemoryPage() {
                       <div className="text-gray-900 text-lg">
                         <span className="font-semibold text-white">Timeline</span>
                         <span className="mx-2 text-gray-400 text-white">•</span>
-                        <span className="text-gray-500 text-white">{totalMomentsCount} moments</span>
+                        <span className="text-gray-500 text-white" data-pub-moments-count>{totalMomentsCount} moments</span>
                       </div>
                       <button className="px-4 py-2 bg-gray-100 text-gray-800 text-base font-medium rounded-lg hover:bg-gray-200 transition-colors" onClick={() => { if (firstContentRef.current) firstContentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
                         Continue
@@ -3121,7 +3130,7 @@ export default function PublishedMemoryPage() {
                     </div>
                 <div ref={firstContentRef} />
                 {renderWidgets(topWidgetList, true)}
-                {publishedTimelineItems.length > 0 ? (
+                {timelineHasContent ? (
                   publishedTimelineItems.map((item: any, combinedIndex: number) => {
                     if (item.type === 'linked') {
                       const lm = (memoryData?.linked_memories || []).find((l: any) => String(l.id) === item.id);

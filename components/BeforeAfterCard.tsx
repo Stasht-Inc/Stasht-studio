@@ -33,6 +33,11 @@ export function beforeAfterFromRaw(w: any): BeforeAfterItem {
   };
 }
 
+/** Its name in a timeline list, like a moment's caption: the Before caption, else the After one, else "Before & After". */
+export function beforeAfterTitle(w: Pick<BeforeAfterItem, 'beforeCaption' | 'afterCaption'>): string {
+  return (w.beforeCaption || '').trim() || (w.afterCaption || '').trim() || 'Before & After';
+}
+
 const SECONDS_PER_SIDE = 5;
 const STEPS = 100;
 
