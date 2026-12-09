@@ -26,6 +26,7 @@ import type { AfterHoursValue } from './AfterHoursSettings';
 import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 import { LeadRecipientsPanel } from './LeadRecipientsPanel';
 import ContextFlowsSection from './flows/ContextFlowsSection';
+import type { ContextFlow } from './flows/flowModel';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
 import {
   DEFAULT_BRAND, DEFAULT_CALLOUT, DEFAULT_WELCOME, DEFAULT_FORM_FIELD_SETTINGS, FORM_FIELD_KEYS, FORM_FIELD_LABEL_MAX, FORM_FIELD_NAMES, WELCOME_MAX, copyText,
@@ -288,6 +289,18 @@ function WidgetBuilder({
   const [previewDomain, setPreviewDomain] = useState<string | null>(null);
   const lastPreviewRef = useRef<string | null>(null);
   const closePreview = useCallback(() => setPreviewDomain(null), []);
+  // Context flows in the preview (Chris, 9 Dec 2026: show prospects the flow working): the saved flows, the page the
+  // preview opens on, and the shown flows' pages for its address bar.
+  const [savedFlows, setSavedFlows] = useState<ContextFlow[]>([]);
+  const [previewPath, setPreviewPath] = useState('/');
+  const shownFlows = savedFlows.filter((f) => f.is_enabled && (f.trigger_pages?.length ?? 0) > 0);
+  const flowPages = Array.from(new Set(shownFlows.flatMap((f) => f.trigger_pages ?? [])));
+  const flowForPage = (path: string) => shownFlows.find((f) => (f.trigger_pages ?? []).includes(path)) ?? null;
+  const previewFlowPage = useCallback((path: string) => {
+    if (!form.domains[0]) return;
+    setPreviewPath(path);
+    setPreviewDomain(form.domains[0]);
+  }, [form.domains]);
   useEffect(() => {
     onPreviewChange?.(!!previewDomain);
     if (previewDomain) {
@@ -713,7 +726,9 @@ function WidgetBuilder({
         look={look}
         publicId={saved?.id ?? null}
         onBack={closePreview}
-        renderChat={(slot) => <FrontDeskPreviewChat {...slot} />}
+        pages={flowPages}
+        initialPath={previewPath}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} />}
       />
     )}
     <div className={previewDomain ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>
@@ -1032,7 +1047,7 @@ function WidgetBuilder({
               </fieldset>
             </div>
 
-            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} />
+            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} />
 
             <div>
               <label htmlFor={id('domain')} className="block text-sm font-medium text-gray-800 mb-1.5">Allowed domains</label>
@@ -1071,7 +1086,7 @@ function WidgetBuilder({
                     <AllowedDomainRow
                       key={d}
                       domain={d}
-                      onPreview={() => setPreviewDomain(d)}
+                      onPreview={() => { setPreviewPath('/'); setPreviewDomain(d); }}
                       onRemove={() => set('domains', form.domains.filter((x) => x !== d))}
                     />
                   ))}

@@ -3,7 +3,7 @@
 // The caller saves: onSave gets the trimmed flow and resolves (optionally with the saved flow, whose id and
 // updated_at are kept), or throws an Error whose message is shown as the toast (e.g. the server's 422 message).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, GitBranch, Play, Save, Sparkles } from 'lucide-react';
+import { ArrowLeft, GitBranch, Monitor, Play, Save, Sparkles } from 'lucide-react';
 import { toast, type ExternalToast } from 'sonner';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
@@ -38,13 +38,19 @@ export interface ContextFlowBuilderProps {
   /** keepOpen: "Save segment" saves the flow but stays in the builder (Chris's prototype). */
   onSave(flow: ContextFlow, keepOpen?: boolean): Promise<ContextFlow | void>;
   onClose(): void;
+  /** Preview (Chris, 9 Dec 2026): show the saved flow on its page in the homepage preview, as a visitor sees it. */
+  onPreview?(path: string): void;
 }
+
+/** Shown when Preview is pressed before the latest changes are saved, or on a hidden flow. */
+export const PREVIEW_SAVE_FIRST = 'Save the flow to preview it.';
+export const PREVIEW_HIDDEN = 'Show this flow to preview it.';
 
 type Tab = 'edit' | 'test';
 
 const clone = (f: ContextFlow, domains: string[] = []): ContextFlow => withPageFields(normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow)), domains);
 
-export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], otherPages = [], onSave, onClose }: ContextFlowBuilderProps) {
+export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], otherPages = [], onSave, onClose, onPreview }: ContextFlowBuilderProps) {
   // What the Trigger's Page URL is checked against (Chris's prototype: one flow per page).
   const pageCtx = { domains, otherPages };
   const [flow, setFlow] = useState<ContextFlow>(() => clone(initial, domains));
@@ -224,6 +230,12 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
   };
 
   const openTest = () => { setTestRun((n) => n + 1); setTab('test'); };
+  const openPreview = () => {
+    if (!onPreview) return;
+    if (dirty) { toast.error(PREVIEW_SAVE_FIRST, placed()); return; }
+    if (flow.is_enabled === false) { toast.error(PREVIEW_HIDDEN, placed()); return; }
+    onPreview(flow.trigger_pages?.[0] || '/');
+  };
 
   return (
     <div
@@ -243,6 +255,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
           <p className="mt-1 text-sm text-slate-300">Script the conversation. Let AI handle the rest.</p>
         </div>
         <DarkGhostButton onClick={openTest} className="ml-auto border border-[#3C3C48]"><Play className={ICON} />Test flow</DarkGhostButton>
+        {onPreview && <DarkGhostButton onClick={openPreview} className="border border-[#3C3C48]"><Monitor className={ICON} />Preview</DarkGhostButton>}
         <Button onClick={save} disabled={saving} className="min-h-11 rounded-lg bg-[#6C60FF] px-5 text-white hover:bg-[#5A4FE5]">
           <Save className={ICON} />Save flow
         </Button>
