@@ -4,12 +4,14 @@
 // (only used to tell visitors when the team is in) and the notes it answers from. Same inputs,
 // SelectField, labels and help text as the rest of the builder.
 import { useState } from 'react';
+import type { Ref } from 'react';
 import { Switch } from '../ui/switch';
 import type { WeekdayKey } from '../../services/widgetsAPI';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
 import { AI_NOTES_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, browserTimeZone, timeLabel, timeZoneOptions } from './widgetHelpers';
 import type { DayHours, WeekHours } from './widgetHelpers';
 import { AiKnowledge } from './AiKnowledge';
+import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 
 export interface AfterHoursValue {
   hoursOn: boolean; // false = no hours set: the widget counts as always open (the AI answers either way)
@@ -21,7 +23,7 @@ export interface AfterHoursValue {
 
 export const AI_NOTES_NUDGE = 'Add a few notes so the AI can answer questions accurately.';
 
-export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId, firstDomain, ensurePublicId }: {
+export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId, firstDomain, ensurePublicId, knowledgeRef, onImportNeededChange }: {
   value: AfterHoursValue;
   onChange: (patch: Partial<AfterHoursValue>) => void;
   errors: Record<string, string>;
@@ -31,6 +33,9 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
   firstDomain?: string;
   // First setup: saves the new widget so files and the website can be added before it exists (see AiKnowledge).
   ensurePublicId?: () => Promise<string | null>;
+  // The builder's "Import your website" alert (Chris 9 Dec 2026): its button and show/hide state.
+  knowledgeRef?: Ref<AiKnowledgeHandle>;
+  onImportNeededChange?: (state: WebsiteImportState) => void;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   // Files/website feed the AI alongside notes; the nudge below should only fire when all three
@@ -177,7 +182,9 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
         publicId={publicId}
         firstDomain={firstDomain}
         onHasContentChange={setHasKnowledgeContent}
+        onImportNeededChange={onImportNeededChange}
         ensurePublicId={ensurePublicId}
+        ref={knowledgeRef}
       />
     </section>
   );

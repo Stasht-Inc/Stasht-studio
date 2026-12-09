@@ -2,7 +2,7 @@
 // contrastInk/safeColor/safeHttpsUrl are duplicated from public/widget-core.js on purpose:
 // the embed page ships as plain static JS and is not importable from the app bundle. Keep in sync.
 
-import type { BusinessHours, FormFieldKey, FormFieldSetting, FormFieldSettings, WeekdayKey } from '../../services/widgetsAPI';
+import type { BusinessHours, FormFieldKey, FormFieldSetting, FormFieldSettings, KnowledgeSource, WeekdayKey } from '../../services/widgetsAPI';
 
 // Mirrors public/widget-core.js (Chris's ContactWidget design).
 export const DEFAULT_BRAND = '#6C60FF';
@@ -386,3 +386,14 @@ export function timeZoneOptions(current: string): string[] {
 export const POWERED_BY_URL = 'https://stasht.com/?utm_source=contact-widget&utm_medium=referral&utm_campaign=powered-by';
 export const STASHT_MARK_VIEWBOX = '0 0 78.99 52.48';
 export const STASHT_MARK_PATH = 'M75.57,52.48h3.42c-5.63-1.56-12.32-2.8-19.72-3.6.58-1.96.88-4.15.88-6.55,0-3.19-.46-5.9-1.37-8.12-.91-2.23-2.34-4.16-4.28-5.81-1.94-1.65-4.89-3.33-8.83-5.05-5.31-2.21-8.52-3.67-9.63-4.39-1.11-.72-1.67-1.58-1.67-2.6,0-1.65,1.59-2.47,4.78-2.47,1.82,0,4.18.43,7.07,1.29,2.89.86,5.62,1.9,8.21,3.13l5.27-13.25c-3.52-1.65-6.91-2.9-10.17-3.76-3.27-.86-6.76-1.29-10.47-1.29-7.4,0-13.12,1.54-17.17,4.63-4.05,3.08-6.07,7.4-6.07,12.94,0,4.38,1.03,8,3.09,10.86,2.06,2.86,5.67,5.41,10.85,7.65,5.67,2.38,9.1,3.99,10.27,4.81,1.18.82,1.77,1.76,1.77,2.81,0,2.04-2.11,3.05-6.32,3.05-2.82,0-6.03-.45-9.63-1.37-3.6-.91-6.91-2.07-9.93-3.47v7.43c-5.9.78-11.27,1.85-15.91,3.14h1.99c10.72-1.33,23.32-2.1,36.79-2.1s26.06.77,36.79,2.1Z';
+
+// Chris, 9 Dec 2026: Front Desk needs the website imported to answer questions, so the builder puts an
+// "Import your website" alert at the top until it is. sources = the widget's knowledge sources once loaded
+// (a brand-new widget: []); null = not loaded yet or the load failed (no alert: we don't know).
+// Needed when there is no website source, or it isn't ready with text (importing, failed, blocked, empty).
+export function needsWebsiteImport(sources: readonly Pick<KnowledgeSource, 'kind' | 'status' | 'chars'>[] | null): boolean {
+  if (sources === null) return false;
+  const website = sources.find((s) => s.kind === 'website');
+  // An import already running over good text (the nightly refresh, or another tab) keeps that text: no alert.
+  return !website || !(website.chars > 0) || (website.status !== 'ready' && website.status !== 'importing');
+}
