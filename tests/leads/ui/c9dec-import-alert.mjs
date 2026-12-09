@@ -129,6 +129,11 @@ try {
     expect(await section.getByLabel('Your website').inputValue() === 'https://body.example', `${tag}: the address is filled from the domain`);
     await page.screenshot({ path: `${OUT}/${tag}-1-alert.png` });
 
+    // Chris 9 Dec 2026 (second round): "we are over using purple" — a secondary button in the alert's own colours.
+    const btn = await alert.getByRole('button', { name: 'Import now' }).evaluate((b) => { const c = getComputedStyle(b); return { bg: c.backgroundColor, color: c.color, border: c.borderTopColor }; });
+    expect(btn.bg === 'rgb(255, 255, 255)', `${tag}: Import now is a secondary (white) button, not purple (${btn.bg})`);
+    expect(btn.color === 'rgb(120, 53, 15)', `${tag}: its text is the alert's dark amber (${btn.color})`);
+    expect(btn.border === 'rgb(252, 211, 77)', `${tag}: its border is amber (${btn.border})`);
     await alert.getByRole('button', { name: 'Import now' }).click();
     await page.waitForTimeout(100);
     const busyShown = await alert.getByRole('button', { name: 'Importing…' }).isVisible().catch(() => false);
