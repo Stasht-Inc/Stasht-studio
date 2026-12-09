@@ -95,6 +95,16 @@ try {
     await page.getByText('Lead 2', { exact: true }).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 40000 });
     await page.waitForTimeout(1200);
 
+    if (tag === 'd') {
+      // The table row's red dot carries the lead's unread number (Chris 9 Dec 2026), sized as a small round pill.
+      const row = page.locator('tr', { has: page.getByText('(724) 801-3801') }).filter({ visible: true }).first();
+      const dDot = row.locator('[aria-label="2 unread"]');
+      const box = (await dDot.count()) ? await dDot.first().boundingBox() : null;
+      expect(box && (await dDot.first().innerText()).trim() === '2', 'd0: row red dot shows 2');
+      expect(box && box.height === 20 && box.width >= 20 && box.width <= 24, `d0: dot 20px round (${box && `${box.width}x${box.height}`})`);
+      expect(await page.locator('tr', { has: page.getByText('Lead 2', { exact: true }) }).locator('[aria-label$=" unread"]').count() === 0, 'd0: read row has no dot');
+      await shot(page, 'lv-d0-row-unread-count');
+    }
     if (tag === 'm') {
       // 1. Unread card is yellow; read card is white.
       const unreadCard = page.locator('div.rounded-xl', { has: page.getByText('(724) 801-3801') }).filter({ visible: true }).last();
@@ -102,7 +112,10 @@ try {
       const ub = await bg(unreadCard);
       expect(ub === 'rgb(255, 251, 235)', `m1: unread card yellow (${ub})`);
       expect((await bg(readCard)) === 'rgb(255, 255, 255)', 'm1: read card white');
-      expect(await unreadCard.locator('[aria-label="Unread"]').count() > 0, 'm1: unread dot kept');
+      // The red dot carries the lead's unread number (Chris 9 Dec 2026): 2 unread messages → "2".
+      const mDot = unreadCard.locator('[aria-label="2 unread"]');
+      expect(await mDot.count() > 0 && (await mDot.first().innerText()).trim() === '2', 'm1: red dot shows 2');
+      expect(await readCard.locator('[aria-label$=" unread"]').count() === 0, 'm1: read card has no dot');
       await shot(page, 'lv-m1-unread-yellow');
 
       // 2. Bottom nav at the very bottom after scrolling to the end of the list.

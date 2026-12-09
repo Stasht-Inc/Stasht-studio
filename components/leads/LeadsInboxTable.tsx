@@ -18,7 +18,7 @@ import TextsOffTag from './TextsOffTag';
 import OpenBadge, { openTitle } from './OpenBadge';
 import ClaimedBadge, { claimedTitle } from './ClaimedBadge';
 import {
-  formatInboxDate, formatInboxDateMedium, formatInboxDateShort, inboxExcerpt, isUnread, leadEmail, leadPhone,
+  formatInboxDate, formatInboxDateMedium, formatInboxDateShort, inboxExcerpt, isUnread, leadEmail, unreadDotLabel, unreadTotal, leadPhone,
 } from '../../utils/leadInbox';
 
 // Compact inbox-style Leads list, modelled on Toolbox's Messages table (Chris,
@@ -121,9 +121,18 @@ function rowBackground(selected: boolean, unread: boolean, chosen = false): stri
   return 'hover:bg-gray-50 focus-visible:bg-gray-50';
 }
 
-// Red, on the desktop table and the phone cards (yellow unread cards, Chris 14 Nov 2026).
-function UnreadDot({ className = 'bg-red-500' }: { className?: string }) {
-  return <span role="img" className={`shrink-0 h-2 w-2 rounded-full ${className}`} aria-label="Unread" />;
+// Red, on the desktop table and the phone cards (yellow unread cards, Chris 14 Nov 2026), with the row's unread
+// number inside (Chris 9 Dec 2026), so the rows add up to the sidebar's red count.
+function UnreadDot({ count }: { count: number }) {
+  return (
+    <span
+      role="img"
+      aria-label={`${count} unread`}
+      className="shrink-0 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[12px] leading-none font-bold tabular-nums"
+    >
+      {unreadDotLabel(count)}
+    </span>
+  );
 }
 
 // Phone card: white with a light border. Unread = the desktop rows' yellow (Chris 14 Nov 2026: "This needs yellow
@@ -398,7 +407,7 @@ export default function LeadsInboxTable(props: Props) {
                       <StatusIndicator status={lead.status} />
                       <WantsMoreTag lead={lead} />
                       <TextsOffTag lead={lead} />
-                      {unread && <UnreadDot />}
+                      {unread && <UnreadDot count={unreadTotal(lead)} />}
                     </span>
                   </td>
                   <td className={`${CELL} truncate`}>
@@ -456,7 +465,7 @@ export default function LeadsInboxTable(props: Props) {
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className={`flex items-center gap-1.5 min-w-0 text-[15px] text-gray-900 ${unread ? 'font-bold' : 'font-medium'}`}>
                   {box(lead)}
-                  {unread && <UnreadDot />}
+                  {unread && <UnreadDot count={unreadTotal(lead)} />}
                   <span className="truncate">{name || contact}</span>
                   <StatusIndicator status={lead.status} />
                 </div>
