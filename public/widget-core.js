@@ -1368,6 +1368,64 @@ export function sanitizeHitRects(raw, frameW, frameH) {
   return out.length ? out : null;
 }
 
+// --- Shadows drawn on the host page (Chris's Front Desk design, 9 Dec 2026) ----------------------------------------
+// The design's soft shadows reach up to ~54 px beyond the panel, the callout and the launcher. Inside the clipped frame
+// they needed that much room (HIT_PAD and the embed's own pads), and every padded pixel swallowed the host page's
+// clicks: up to 48 px around the widget. A loader that says so (?shade=1, only where it can clip) draws those shadows
+// on the host page instead, in a layer under the frame that never takes a click; the frame is then clipped to the
+// visible parts with only a few pixels for focus rings and the callout's tail (SHADE_HIT_PAD), and the embed draws no
+// shadows of its own. SHADE_SHADOWS and sanitizeShadeRects are copied verbatim into widget-loader.js (<host-shade>).
+
+/** Room around a visible part when the host page draws its shadow: focus rings (2 px + 2 px offset) and hover lifts. */
+export const SHADE_HIT_PAD = { top: 6, x: 6, bottom: 6 };
+/** The callout's: its tail hangs about 10 px below the card. */
+export const SHADE_CALLOUT_HIT_PAD = { top: 6, x: 6, bottom: 12 };
+
+/** One visible part's shadow rect (iframe coordinates), its corner radius and kind (SHADE_SHADOWS). */
+export function shadeRectFor(box, radius, kind) {
+  const round = (n) => Math.round(n * 100) / 100;
+  return { x: round(box.left), y: round(box.top), w: round(box.width), h: round(box.height), r: round(radius), k: kind };
+}
+
+/**
+ * The shadows of widget-embed.html's .panel, .callout and .launcher, by kind. The loader draws only these, picked by
+ * kind: the iframe never sends CSS text to the customer's page.
+ */
+export var SHADE_SHADOWS = {
+  panel: '0 20px 46px -12px rgba(20, 17, 14, .34), 0 3px 10px -4px rgba(20, 17, 14, .14)',
+  callout: '0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12)',
+  launcher: '0 12px 26px -8px rgba(20, 17, 14, .45)',
+};
+
+/**
+ * The embed's shadow rects, checked before the loader draws them on the customer's page: up to 6 { x, y, w, h, r, k }
+ * with plain numbers clamped to the frame and k one of SHADE_SHADOWS's kinds; `pop` marks the callout's entrance.
+ * Anything unexpected returns [] (no shadows drawn).
+ */
+export function sanitizeShadeRects(raw, frameW, frameH) {
+  var MAX = 6;
+  if (!Array.isArray(raw) || raw.length > MAX) return [];
+  var W = frameW, H = frameH;
+  if (typeof W !== 'number' || typeof H !== 'number' || !(W > 0) || !(H > 0) || !isFinite(W) || !isFinite(H)) return [];
+  var num = function (n) { return typeof n === 'number' && isFinite(n); };
+  var clamp = function (n, max) { return Math.max(0, Math.min(max, n)); };
+  var round = function (n) { return Math.round(n * 100) / 100; };
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    var r = raw[i];
+    if (!r || typeof r !== 'object') return [];
+    if (!Object.prototype.hasOwnProperty.call(SHADE_SHADOWS, r.k)) return [];
+    if (!num(r.x) || !num(r.y) || !num(r.w) || !num(r.h) || !num(r.r) || r.w < 0 || r.h < 0) return [];
+    var x0 = clamp(r.x, W), y0 = clamp(r.y, H), x1 = clamp(r.x + r.w, W), y1 = clamp(r.y + r.h, H);
+    if (x1 - x0 < 1 || y1 - y0 < 1) continue;
+    out.push({
+      x: round(x0), y: round(y0), w: round(x1 - x0), h: round(y1 - y0),
+      r: round(Math.max(0, Math.min(r.r, (x1 - x0) / 2, (y1 - y0) / 2))), k: r.k, pop: r.pop === true,
+    });
+  }
+  return out;
+}
+
 /** CSS clip-path for sanitized hit rects: one clockwise (rounded) rectangle subpath each, so they add up. */
 export function hitClipPath(rects) {
   var f = function (n) { return String(Math.round(n * 100) / 100); };

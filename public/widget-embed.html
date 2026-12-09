@@ -313,6 +313,9 @@
       /* ---- Phones (host page below 620 px, html.narrow): 16 px fields so iOS Safari never zooms ---- */
       .narrow .field, .narrow .num, .narrow .cc, .narrow .bar textarea { font-size: 16px; }
 
+      /* A loader since 9 Dec 2026 draws these three shadows on the host page (?shade=1): the frame is clipped tight. */
+      .host-shade .panel, .host-shade .callout, .host-shade .launcher { box-shadow: none; }
+
       @media (prefers-reduced-motion: reduce) {
         .callout.pop { animation: none; }
         .callout, .launcher, .launch-label, .thread { transition: none; }

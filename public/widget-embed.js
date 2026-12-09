@@ -43,6 +43,11 @@ root.style.padding = `${ROOT_PAD.top}px ${ROOT_PAD.x}px ${ROOT_PAD.bottom}px`;
 // A loader since Chris's Front Desk design puts the frame at the viewport's corner and says so: the embed then pads
 // itself to the design's insets (widgetLayout). An older loader keeps the frame 16 px in: the previous padding.
 const EDGE = params.get('edge') === '1';
+// A loader since 9 Dec 2026 draws the widget's shadows on the host page (?shade=1, only where it can clip): the frame is
+// then clipped tight to the visible parts and this page draws no shadows of its own (html.host-shade). Through `core`:
+// a cached older widget-core.js lacks the helpers, and the frame keeps its own shadows and padding as before.
+const HOST_SHADE = params.get('shade') === '1' && typeof core.shadeRectFor === 'function' && !!core.SHADE_HIT_PAD;
+if (HOST_SHADE) document.documentElement.classList.add('host-shade');
 const HOST_VW = Number(params.get('vw'));
 const HOST_VH = Number(params.get('vh'));
 
@@ -224,12 +229,20 @@ const HIT_PARTS = [
   ['.callout', 18, { top: 8, x: 28, bottom: 48 }],
   ['#w-launcher', 18],
 ];
+// With the shadows on the host page (HOST_SHADE) only focus rings, hover lifts and the callout's tail need room.
+const SHADE_PARTS = HOST_SHADE ? [
+  ['.panel', 16, core.SHADE_HIT_PAD, 'panel'],
+  ['.callout', 18, core.SHADE_CALLOUT_HIT_PAD || core.SHADE_HIT_PAD, 'callout'],
+  ['#w-launcher', 18, core.SHADE_HIT_PAD, 'launcher'],
+] : null;
 
 // The launcher grows into an "Ask Front Desk" pill on hover / keyboard focus (and while the callout is hovered or
 // focused). Its hit rect covers the full pill from the moment that starts, so the loader's clip never cuts the label;
 // it shrinks back once the label has slid in again (.launch-label's 280 ms).
 let launcherWide = false;
 let launcherWideTimer = null;
+// Whether the pill is (growing) open right now: its shadow on the host page follows this at once (shadeRects).
+let launcherPill = false;
 const LAUNCHER_NARROW_AFTER_MS = 320;
 // The pill beyond the label: 16 px padding each side, the 25 px glyph and the 9 px gap (widget-embed.html .launcher).
 const LAUNCHER_PILL_EXTRA = 16 * 2 + 25 + 9;
@@ -237,13 +250,16 @@ const LAUNCHER_PILL_EXTRA = 16 * 2 + 25 + 9;
 function setLauncherWide(on) {
   clearTimeout(launcherWideTimer);
   launcherWideTimer = null;
+  const pillChanged = launcherPill !== on;
+  launcherPill = on;
   if (on) {
     if (!launcherWide) {
       launcherWide = true;
       reportSize();
-    }
+    } else if (pillChanged && HOST_SHADE) reportSize();
     return;
   }
+  if (pillChanged && HOST_SHADE) reportSize(); // the shadow narrows with the pill; the clip waits for the label
   launcherWideTimer = setTimeout(() => {
     launcherWideTimer = null;
     launcherWide = false;
@@ -265,13 +281,54 @@ function launcherBox(el) {
 // transparent rest of it lets clicks through to the customer's page (wdy2xh1tjc).
 function hitRects() {
   const rects = [];
-  for (const [selector, radius, pad] of HIT_PARTS) {
+  for (const [selector, radius, pad] of SHADE_PARTS || HIT_PARTS) {
     const el = root.querySelector(selector);
     if (!el) continue;
-    const box = selector === '#w-launcher' ? launcherBox(el) : el.getBoundingClientRect();
+    // The callout's resting place, not its entrance's (it starts 10 px lower and 3% smaller): the clip never cuts it.
+    const box = selector === '#w-launcher' ? launcherBox(el) : layoutBox(el);
     if (box.width > 0 && box.height > 0) rects.push(pad ? hitRectFor(box, radius, pad) : hitRectFor(box, radius));
   }
   return rects.slice(0, HIT_RECTS_MAX);
+}
+
+// A part's layout box in this frame's viewport, without CSS transforms: the callout's entrance (lift + scale) and its
+// hover lift move only the card, so its shadow is drawn where the card comes to rest.
+function layoutBox(el) {
+  let left = 0;
+  let top = 0;
+  for (let node = el; node; node = node.offsetParent) {
+    left += node.offsetLeft;
+    top += node.offsetTop;
+  }
+  return { left: left - window.scrollX, top: top - window.scrollY, width: el.offsetWidth, height: el.offsetHeight };
+}
+
+// The launcher's shadow box: the full pill while it is open (or opening), else the square, so the shadow on the host
+// page grows and shrinks with it (the loader eases it at the label's pace). It grows towards the page's middle.
+function launcherShadeBox(el) {
+  const box = layoutBox(el);
+  const label = el.querySelector('.launch-label');
+  const square = parseFloat(getComputedStyle(el).minWidth) || 58;
+  const width = launcherPill && label ? Math.max(square, LAUNCHER_PILL_EXTRA + label.scrollWidth) : square;
+  const left = isLeft() ? box.left : box.left + box.width - width;
+  return { left, top: box.top, width, height: box.height };
+}
+
+// The shadows the loader draws on the host page (HOST_SHADE): one rect per visible part, by kind; `pop` while the
+// callout plays its entrance, so its shadow fades in with it.
+function shadeRects() {
+  if (!SHADE_PARTS) return null;
+  const out = [];
+  for (const [selector, radius, , kind] of SHADE_PARTS) {
+    const el = root.querySelector(selector);
+    if (!el) continue;
+    const box = kind === 'launcher' ? launcherShadeBox(el) : layoutBox(el);
+    if (!(box.width > 0 && box.height > 0)) continue;
+    const rect = core.shadeRectFor(box, radius, kind);
+    if (kind === 'callout' && el.classList.contains('pop') && state.calloutPop) rect.pop = true;
+    out.push(rect);
+  }
+  return out;
 }
 
 const isLeft = () => clampPosition(state.config?.theme?.bubble_position) === 'bottom-left';
@@ -299,10 +356,11 @@ function reportSize() {
   const height = Math.ceil(rect.height);
   const position = clampPosition(state.config?.theme?.bubble_position);
   const hit = hitRects();
-  const key = JSON.stringify([width, height, position, hit]);
+  const shade = shadeRects();
+  const key = JSON.stringify([width, height, position, hit, shade]);
   if (key === lastReport) return;
   lastReport = key;
-  tell('resize', { width, height, position, hit });
+  tell('resize', shade ? { width, height, position, hit, shade } : { width, height, position, hit });
 }
 
 // The chat log sticks to the newest message unless the visitor scrolled up to read.

@@ -82,3 +82,82 @@ for (const [label, { hitClipPath }] of impls) {
     assert.match(d, /^path\('[MHVAZ0-9. -]+'\)$/);
   });
 }
+
+// --- Shadows drawn on the host page (Chris's Front Desk design, 9 Dec 2026) -----------------------------------------
+// With ?shade=1 the loader draws the panel's, callout's and launcher's shadows under the frame, and the frame is
+// clipped tight to the visible parts: clicks a few pixels from them reach the customer's page.
+
+const shadeBlock = loaderSrc.match(/\/\/ <host-shade>[^\n]*\n([\s\S]*?)\n\s*\/\/ <\/host-shade>/);
+assert.ok(shadeBlock, 'widget-loader.js has a <host-shade> block');
+const loaderShade = new Function(`${shadeBlock[1]}\nreturn { SHADE_SHADOWS, sanitizeShadeRects };`)();
+const embedHtml = readFileSync(new URL('../../public/widget-embed.html', import.meta.url), 'utf8');
+const embedJs = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+
+test('the loader copies of the host-shade helpers match widget-core.js', () => {
+  assert.deepEqual(loaderShade.SHADE_SHADOWS, core.SHADE_SHADOWS);
+  assert.equal(squash(loaderShade.sanitizeShadeRects.toString()), squash(core.sanitizeShadeRects.toString()));
+});
+
+test('SHADE_SHADOWS are exactly the shadows widget-embed.html gives the panel, the callout and the launcher', () => {
+  const shadowOf = (selector) => {
+    const at = embedHtml.indexOf(`\n      ${selector} {`);
+    assert.ok(at !== -1, selector);
+    return /box-shadow: ([^;]+);/.exec(embedHtml.slice(at, embedHtml.indexOf('}', at)))[1].trim();
+  };
+  assert.equal(core.SHADE_SHADOWS.panel, shadowOf('.panel'));
+  assert.equal(core.SHADE_SHADOWS.callout, shadowOf('.callout'));
+  assert.equal(core.SHADE_SHADOWS.launcher, shadowOf('.launcher'));
+  assert.match(embedHtml, /\.host-shade \.panel, \.host-shade \.callout, \.host-shade \.launcher \{ box-shadow: none; \}/,
+    'the frame draws none of them itself when the host page does');
+});
+
+test('shadeRectFor and the tight pads', () => {
+  assert.deepEqual(core.shadeRectFor({ left: 28.004, top: 12.5, width: 360, height: 612.456 }, 16, 'panel'),
+    { x: 28, y: 12.5, w: 360, h: 612.46, r: 16, k: 'panel' });
+  assert.deepEqual(core.SHADE_HIT_PAD, { top: 6, x: 6, bottom: 6 });
+  assert.deepEqual(core.SHADE_CALLOUT_HIT_PAD, { top: 6, x: 6, bottom: 12 }, 'room for the callout\'s tail');
+  for (const pad of [core.SHADE_HIT_PAD, core.SHADE_CALLOUT_HIT_PAD]) {
+    for (const side of ['top', 'x', 'bottom']) assert.ok(pad[side] < HIT_PAD[side] || side === 'top', `${side} tighter than HIT_PAD`);
+  }
+});
+
+for (const [label, { sanitizeShadeRects }] of [['core', core], ['loader', loaderShade]]) {
+  test(`sanitizeShadeRects (${label}) keeps known kinds, clamps to the frame, and flags only a real pop`, () => {
+    assert.deepEqual(sanitizeShadeRects([{ x: 28, y: 12, w: 360, h: 600, r: 16, k: 'panel' }], 416, 640),
+      [{ x: 28, y: 12, w: 360, h: 600, r: 16, k: 'panel', pop: false }]);
+    assert.deepEqual(sanitizeShadeRects([{ x: 28, y: 12, w: 318, h: 130, r: 18, k: 'callout', pop: true }, { x: 300, y: 160, w: 58, h: 58, r: 18, k: 'launcher', pop: 'yes' }], 374, 242),
+      [{ x: 28, y: 12, w: 318, h: 130, r: 18, k: 'callout', pop: true }, { x: 300, y: 160, w: 58, h: 58, r: 18, k: 'launcher', pop: false }]);
+    assert.deepEqual(sanitizeShadeRects([{ x: -4, y: 0, w: 100, h: 50, r: 40, k: 'panel' }], 50, 40), [{ x: 0, y: 0, w: 50, h: 40, r: 20, k: 'panel', pop: false }]);
+    assert.deepEqual(sanitizeShadeRects([{ x: 500, y: 0, w: 5, h: 5, r: 0, k: 'panel' }], 100, 100), [], 'outside the frame: dropped');
+    assert.deepEqual(sanitizeShadeRects([], 100, 100), []);
+  });
+
+  test(`sanitizeShadeRects (${label}) draws nothing for anything unexpected, and never passes text through`, () => {
+    const ok = { x: 0, y: 0, w: 10, h: 10, r: 2, k: 'panel' };
+    for (const raw of [undefined, null, 'x', {}, [null], ['rect'], [{ ...ok, k: 'evil' }], [{ ...ok, k: '__proto__' }], [{ ...ok, k: 'toString' }],
+      [{ ...ok, x: '0' }], [{ ...ok, r: undefined }], [{ ...ok, w: -1 }], [{ ...ok, h: Infinity }], Array.from({ length: 7 }, () => ok)]) {
+      assert.deepEqual(sanitizeShadeRects(raw, 100, 100), [], JSON.stringify(raw));
+    }
+    assert.deepEqual(sanitizeShadeRects([ok], 0, 100), []);
+    const [out] = sanitizeShadeRects([{ ...ok, extra: "'); background:url(x)", k: 'launcher' }], 100, 100);
+    assert.deepEqual(Object.keys(out).sort(), ['h', 'k', 'pop', 'r', 'w', 'x', 'y']);
+  });
+}
+
+test('the loader asks for host shadows only where it can clip, and draws them in a layer that takes no clicks', () => {
+  assert.match(loaderSrc, /\+ \(canClip \? '&shade=1' : ''\)/);
+  assert.ok(loaderSrc.indexOf('var canClip') < loaderSrc.indexOf("'&shade=1'"), 'canClip is known before the frame src is built');
+  assert.match(loaderSrc, /'pointer-events': 'none'/);
+  assert.match(loaderSrc, /'z-index': '2147482999'/, 'just under the frame (2147483000)');
+  assert.match(loaderSrc, /drawShade\(rects \? sanitizeShadeRects\(msg\.shade, width, height\) : \[\]\)/, 'no clip: no shadows (an unclipped frame draws its own)');
+  assert.match(loaderSrc, /clearShade\(\);/, 'a soft hide clears them');
+  assert.match(loaderSrc, /shadeLayer\.remove\(\);/, 'a removed frame takes them with it');
+});
+
+test('the embed draws its own shadows unless the loader says it does (?shade=1) and widget-core.js has the helpers', () => {
+  assert.match(embedJs, /const HOST_SHADE = params\.get\('shade'\) === '1' && typeof core\.shadeRectFor === 'function'/);
+  assert.match(embedJs, /if \(HOST_SHADE\) document\.documentElement\.classList\.add\('host-shade'\);/);
+  assert.match(embedJs, /tell\('resize', shade \? \{ width, height, position, hit, shade \} : \{ width, height, position, hit \}\)/);
+  const named = /import\s*\{([^}]*)\}\s*from\s*'\.\/widget-core\.js'/.exec(embedJs)[1];
+  for (const name of ['shadeRectFor', 'SHADE_HIT_PAD', 'SHADE_CALLOUT_HIT_PAD', 'SHADE_SHADOWS']) assert.doesNotMatch(named, new RegExp(`\\b${name}\\b`), name);
+});
