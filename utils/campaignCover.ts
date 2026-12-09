@@ -195,13 +195,15 @@ export function campaignCover({ chosen, brand, ownerAvatar }: {
   brand?: string | null;
   /** The owner's profile image, which the API may have put in last_update_img. */
   ownerAvatar?: string | null;
-}): { src: string | null; isBrand: boolean } {
+}): { src: string | null; isBrand: boolean; brand: string | null } {
   const c = present(chosen);
   const b = present(brand);
   const avatar = present(ownerAvatar);
-  if (c && c !== b && c !== avatar) return { src: c, isBrand: false };
+  // `brand`: what to show if a chosen cover fails to load (its file is missing — Chris 9 Dec 2026: the KHB Electric
+  // campaign showed a plain pink cover although the account has a logo). Pass it to CampaignCover as brandSrc.
+  if (c && c !== b && c !== avatar) return { src: c, isBrand: false, brand: b || avatar };
   const shown = b || avatar || c;
-  return shown ? { src: shown, isBrand: true } : { src: null, isBrand: false };
+  return shown ? { src: shown, isBrand: true, brand: null } : { src: null, isBrand: false, brand: null };
 }
 
 // Read-only inventory cards bring their own pictures (a car, a product, a Shopify collection).

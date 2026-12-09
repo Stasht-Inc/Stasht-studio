@@ -32,6 +32,9 @@ export interface CampaignCoverProps {
   /** Shown when there is no picture or it fails to load. Default: the profile colour. */
   fallback?: React.ReactNode;
   onError?: () => void;
+  /** A chosen cover that fails to load shows this brand picture (account / property logo) instead of the plain
+   *  profile colour (Chris 9 Dec 2026). Ignored when `src` is already the brand. */
+  brandSrc?: string | null;
   loading?: 'lazy' | 'eager';
   /** Behind a contained picture: a blurred copy of it (headers, preview) or just the profile colour (cards — cheaper
    *  in big grids) — for a small CHOSEN picture only: a brand is always drawn plain on its own background (Chris 7 Nov). */
@@ -102,7 +105,7 @@ function useBrandPicture(src: string | null): BrandPicture | null | undefined {
 }
 
 export default function CampaignCover({
-  src, alt = '', isFallback = false, color, className = '', fallback, onError, loading, backdrop = 'blur', centerY, judgeBox, brandFraction, textHeight, fitArea, scrim = true,
+  src, alt = '', isFallback = false, color, className = '', fallback, onError, brandSrc, loading, backdrop = 'blur', centerY, judgeBox, brandFraction, textHeight, fitArea, scrim = true,
 }: CampaignCoverProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -134,6 +137,12 @@ export default function CampaignCover({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, showImage]);
 
+  if (failed && !isFallback && brandSrc && String(brandSrc).trim() && brandSrc !== src) {
+    return (
+      <CampaignCover src={brandSrc} alt={alt} isFallback color={color} className={className} fallback={fallback} loading={loading}
+        backdrop={backdrop} centerY={centerY} judgeBox={judgeBox} brandFraction={brandFraction} textHeight={textHeight} fitArea={fitArea} scrim={scrim} />
+    );
+  }
   if (!showImage) {
     return fallback !== undefined && fallback !== null
       ? <>{fallback}</>
