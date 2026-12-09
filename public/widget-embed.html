@@ -5,6 +5,29 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
     <title>Contact us</title>
+    <!-- The bubble shows sooner (Chris 9 Dec 2026): both scripts download together, not one after the other. -->
+    <link rel="modulepreload" href="/widget-embed.js" />
+    <link rel="modulepreload" href="/widget-core.js" />
+    <script>
+      // ...and the widget's settings are asked for now, while they download. widget-embed.js uses this answer only
+      // if it asked for the same address (configUrl in widget-core.js); otherwise it asks again.
+      (function () {
+        try {
+          var p = new URLSearchParams(location.search);
+          var w = p.get('w') || '';
+          if (!/^w_[a-z0-9]{10}$/.test(w)) return;
+          var host = '';
+          var candidates = [p.get('host'), document.referrer];
+          for (var i = 0; i < candidates.length && !host; i++) {
+            try { if (candidates[i]) host = new URL(candidates[i]).origin; } catch (e) { /* try the next one */ }
+          }
+          var url = location.origin + '/api/react/widget-embed/' + encodeURIComponent(w) + '/config' + (host ? '?host=' + encodeURIComponent(host) : '');
+          var response = fetch(url, { headers: { Accept: 'application/json' } });
+          response.catch(function () { /* widget-embed.js asks again */ });
+          window.__stashtWidgetConfig = { url: url, response: response };
+        } catch (e) { /* widget-embed.js asks as before */ }
+      })();
+    </script>
     <style>
       /* Layout and look follow Chris's ContactWidget frames (Stasht Design Kit, Figma), scaled up ~12% (Chris, 2026-09-28). */
       :root { --brand: #6C60FF; --brand-ink: #ffffff; --panel-w: 420px; --panel-max-h: 696px; }
