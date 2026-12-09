@@ -23,8 +23,11 @@ Options -MultiViews
 </FilesMatch>
 
 # Compress text files (9 Dec 2026: nothing was compressed; the widget scripts went out at full size).
+# Both modules guarded: AddOutputFilterByType comes from mod_filter, and without it Apache would fail every request.
 <IfModule mod_deflate.c>
-    AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml
+    <IfModule mod_filter.c>
+        AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml
+    </IfModule>
 </IfModule>
 
 # The embed page is loaded inside an iframe on other companies' websites.
