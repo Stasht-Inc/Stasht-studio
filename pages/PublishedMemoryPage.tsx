@@ -1725,7 +1725,7 @@ export default function PublishedMemoryPage() {
   const totalMomentsCount = sortedPosts.length + (memoryData?.linked_memories?.length || 0)
     + publishedTimelineWidgets.filter((w: any) => w?.widget_type === 'youtube' || isBeforeAfterShown(w)).length;
   // The timeline is not empty while it shows a widget card (a Before & After, a video...): no "No moments to display".
-  const timelineHasContent = publishedTimelineItems.length > 0 || publishedTimelineWidgets.length > 0;
+  const timelineHasContent = publishedTimelineItems.length > 0 || publishedTimelineWidgets.some((w: any) => w?.widget_type !== 'before_after' || isBeforeAfterShown(w));
 
   const openRequestMoment = (afterPostId?: string | null) => {
     setRequestMomentAfterPostId(afterPostId || null);

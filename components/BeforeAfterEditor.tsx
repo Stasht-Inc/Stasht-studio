@@ -213,12 +213,14 @@ function PhotoSlotEditor({ label, slot, onChange, memoryId, disabled }: {
 
 /** Editor for a Before & After widget: one photo before, one after, each with a caption. Same shell as the other
  *  widget editors (WidgetEditorDialogs, RequestMomentModal): white panel, full screen on phones with a pinned footer. */
-export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterPostId, widgetOrder, onSaved }: {
+export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterPostId, widgetOrder, onSaved, postWidget }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   memoryId: string | number;
   afterPostId: string | number | null;
   widgetOrder: number;
+  /** The page's own widget POST, which places the widget at the "+" it came from. Without it: a plain POST. */
+  postWidget?: (body: { widget_type: string; after_post_id: string | null; widget_order: number; widget_data?: unknown }) => Promise<any>;
   onSaved?: () => void;
 }) {
   const [before, setBefore] = useState<Slot>(emptySlot());
@@ -243,9 +245,7 @@ export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterP
     try {
       const beforeUrl = await uploadWidgetPhoto(memoryId, before.file);
       const afterUrl = await uploadWidgetPhoto(memoryId, after.file);
-      const res = await apiRequest(`/memories/${memoryId}/widgets`, {
-        method: 'POST',
-        body: JSON.stringify({
+      const body = {
           widget_type: 'before_after',
           after_post_id: afterPostId,
           widget_order: widgetOrder,
@@ -256,8 +256,10 @@ export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterP
             after_caption: after.caption,
             date: new Date().toISOString().slice(0, 10),
           },
-        }),
-      });
+        };
+      const res = postWidget
+        ? await postWidget(body as Parameters<typeof postWidget>[0])
+        : await apiRequest(`/memories/${memoryId}/widgets`, { method: 'POST', body: JSON.stringify(body) });
       if (!res.success) { toast.error('Failed to add Before & After'); return; }
       toast.success('Before & After added');
       onSaved?.();

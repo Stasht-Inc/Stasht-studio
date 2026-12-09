@@ -6854,7 +6854,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         style={{ order: slotRanks.get(String(widget.id)) ?? 0 }}
         className="relative pl-10 pb-4 transition-all duration-200 cursor-pointer"
         data-tl-entry={`widget-${widget.id}`}
-        onClick={() => { const el = beforeAfterCardRefs.current[widget.id]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}
+        onClick={() => {
+          // The card is rendered in every card column (desktop and the hidden phone one): scroll to the visible copy.
+          const el = Array.from(document.querySelectorAll<HTMLElement>(`[data-ba-card="${widget.id}"]`)).find(e => e.offsetParent !== null) ?? beforeAfterCardRefs.current[widget.id];
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }}
       >
         <div className="absolute left-0 top-7 bottom-8 w-0.5 bg-[#D1D5DC]" style={{ transform: 'translateX(-1px)' }} />
         <div className="absolute -left-3.5 top-0 w-7 h-7 rounded-full flex items-center justify-center transition-all bg-[#6C60FF]/10 text-[#6C60FF]">
@@ -6876,9 +6880,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     onClick={(e) => {
                       e.stopPropagation();
                       apiRequest(`/memories/${memoryId}/widgets/${widget.id}`, { method: 'DELETE' })
-                        .then(() => setBeforeAfterWidgets(prev => prev.filter(w => w.id !== widget.id)))
+                        .then(() => { setBeforeAfterWidgets(prev => prev.filter(w => w.id !== widget.id)); toast.success("Before & After deleted"); })
                         .catch(() => toast.error("Failed to delete Before & After"));
-                      toast.success("Before & After deleted");
                     }}
                   >
                     <Trash2 className="w-4 h-4 text-red-500" />
@@ -8788,8 +8791,10 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         afterPostId={beforeAfterAfterPostId}
         // Show the new card right away (it used to appear only after a reload).
         onSaved={() => { void fetchWidgets(); }}
+        // Saved at the "+" it came from (after_widget_id), like every other widget.
+        postWidget={postNewWidget}
         widgetOrder={(() => {
-          const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === beforeAfterAfterPostId);
+          const sameGroup = timelineSlotWidgets().filter(w => (w.afterPostId ?? null) === (beforeAfterAfterPostId ?? null));
           return sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
         })()}
       />
