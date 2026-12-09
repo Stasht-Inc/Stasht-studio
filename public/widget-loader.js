@@ -47,7 +47,10 @@
     + '&host=' + encodeURIComponent(window.location.origin)
     + '&vw=' + encodeURIComponent(window.innerWidth)
     + '&vh=' + encodeURIComponent(window.innerHeight)
-    + '&path=' + encodeURIComponent(window.location.pathname);
+    + '&path=' + encodeURIComponent(window.location.pathname)
+    // The frame sits at the viewport's corner (Chris's Front Desk design, 9 Dec 2026) and the embed pads itself to
+    // its insets: 28 px from the corner, or 12 / 16 px below 620 px. An older embed ignores this and pads as before.
+    + '&edge=1';
 
   var frame = document.createElement('iframe');
   frame.id = frameId;
@@ -57,9 +60,9 @@
   // Hidden and zero-sized until the embed page reports how big it wants to be. Applied with
   // !important so host-page CSS (e.g. `iframe { border: 1px solid }`) can't override the essentials.
   var styles = {
-    'position': 'fixed', 'bottom': '16px', 'right': '16px', 'width': '0', 'height': '0', 'border': '0',
+    'position': 'fixed', 'bottom': '0', 'right': '0', 'width': '0', 'height': '0', 'border': '0',
     'background': 'transparent', 'z-index': '2147483000', 'color-scheme': 'normal',
-    'max-width': 'calc(100vw - 32px)', 'max-height': 'calc(100vh - 32px)', 'visibility': 'hidden'
+    'max-width': '100vw', 'max-height': '100vh', 'visibility': 'hidden'
   };
   function setStyles(map) {
     for (var k in map) {
@@ -172,14 +175,15 @@
     }
 
     if (msg.type === 'resize') {
-      var width = Math.max(0, Math.min(Number(msg.width) || 0, 480));
-      var height = Math.max(0, Math.min(Number(msg.height) || 0, 720));
+      // FRAME_MAX_W / FRAME_MAX_H in widget-core.js: a phone-wide panel, and the tall thread with room for its shadow.
+      var width = Math.max(0, Math.min(Number(msg.width) || 0, 640));
+      var height = Math.max(0, Math.min(Number(msg.height) || 0, 800));
       var next = { 'width': width + 'px', 'height': height + 'px', 'visibility': 'visible' };
       if (msg.position === 'bottom-left') {
-        next.left = '16px';
+        next.left = '0';
         next.right = 'auto';
       } else {
-        next.right = '16px';
+        next.right = '0';
         next.left = 'auto';
       }
       var rects = canClip ? sanitizeHitRects(msg.hit, width, height) : null;
