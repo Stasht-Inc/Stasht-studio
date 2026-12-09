@@ -391,9 +391,9 @@ export function isPlausibleSplitPhone(dialCode, national) {
 // Copy from Chris's ContactWidget design.
 export const DEFAULT_CALLOUT = 'Hi there! Have a question?';
 export const CALLOUT_SUBTEXT = 'Chat with us here.';
-// Chris, 6 Dec 2026: the greeting card must not be there the moment the page loads. It pops up a few seconds later,
+// Chris, 6 Dec 2026: the greeting card must not be there the moment the page loads. It pops up a few seconds later (5 s since 9 Dec),
 // so it reads as a new message. The launcher button shows straight away.
-export const CALLOUT_DELAY_MS = 3000;
+export const CALLOUT_DELAY_MS = 5000;
 export const DEFAULT_WELCOME = 'Enter your question below and a representative will get right back to you.';
 const MESSAGE_PLACEHOLDER = 'I want to know more...';
 

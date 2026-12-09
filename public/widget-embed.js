@@ -1191,7 +1191,7 @@ function schedulePageCallout() {
     render();
   }
   if (!flow) return;
-  const delay = typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 3000;
+  const delay = typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 5000;
   pageCalloutTimer = setTimeout(() => {
     pageCalloutTimer = null;
     const now = popupFlow();
@@ -1771,9 +1771,9 @@ async function start() {
 }
 
 // The greeting card pops up a moment after the page loads (Chris, 6 Dec 2026). A cached older widget-core.js has no
-// delay constant: 3 seconds then too. Nothing to show when the chat is already open or the card was dismissed.
+// delay constant: 5 seconds then too. Nothing to show when the chat is already open or the card was dismissed.
 function scheduleCallout() {
-  const delay = typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 3000;
+  const delay = typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 5000;
   setTimeout(() => {
     state.calloutShown = true;
     // A page flow's pop-up takes this page's card (schedulePageCallout, same delay): no greeting flash before it.

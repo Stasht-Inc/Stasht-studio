@@ -35,6 +35,11 @@ export async function run({ open, shot, expectVisible, expect }) {
   await expectVisible(stashtLink, 'Stasht logo link');
   expect(await stashtLink.getAttribute('href') === 'https://stasht.com', 'the logo links to stasht.com');
   expect(await stashtLink.locator('img').evaluate((i) => i.complete && i.naturalWidth > 0), 'the logo image loads');
+  // Chris 9 Dec: subtle, one line: "Powered by [logo]", the logo 16 px tall (it was 130x34 on its own line).
+  const logoBox = await stashtLink.locator('img').boundingBox();
+  const wordsBox = await f.locator('[data-nl-powered-by]').boundingBox();
+  expect(logoBox && Math.round(logoBox.height) === 16, `logo is 16 px tall (got ${logoBox && logoBox.height})`);
+  expect(wordsBox && wordsBox.height <= 20, `Powered by and the logo share one line (row ${wordsBox && wordsBox.height} px tall)`);
   await f.getByLabel('Business address').fill('4505 Steeles Ave W, Toronto, ON');
   await f.getByRole('button', { name: 'Save address' }).click();
   await expectVisible(f.getByText('4505 Steeles Ave W, Toronto, ON'), 'address shown');
