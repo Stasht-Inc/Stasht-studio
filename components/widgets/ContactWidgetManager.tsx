@@ -786,8 +786,8 @@ function WidgetBuilder({
                   type="button"
                   onClick={() => knowledgeRef.current?.importWebsite()}
                   disabled={websiteImport.busy}
-                  className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60 flex-shrink-0"
-                  style={{ background: BRAND }}
+                  // Secondary button in the alert's own colours (Chris 9 Dec 2026: "we are over using purple").
+                  className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:opacity-60 flex-shrink-0"
                 >
                   {websiteImport.busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                   {websiteImport.busy ? 'Importing…' : 'Import now'}

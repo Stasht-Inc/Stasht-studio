@@ -9236,7 +9236,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 />
               );
               // centerY: this phone header carries its title in the middle, so the brand sits higher.
-              return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="absolute inset-0 w-full h-full" centerY={0.2} />;
+              return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} brandSrc={sharedCover.brand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="absolute inset-0 w-full h-full" centerY={0.2} />;
             })()}
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent pointer-events-none" />
             {/* Cover video play/pause — shared-view cover previously relied on bare native
@@ -9691,7 +9691,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
                           />
                         );
-                        return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="w-full h-full" />;
+                        return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} brandSrc={sharedCover.brand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="w-full h-full" />;
                       })()}
                       <div className="absolute inset-0 pointer-events-none" style={{ background: 'linear-gradient(0deg,rgba(0,0,0,0.80) 11.54%,rgba(0,0,0,0.30) 55.77%,rgba(0,0,0,0.00) 100%)' }} />
                       {/* Cover video play/pause — shared-view cover previously relied on bare native
@@ -11532,6 +11532,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               src={coverImageSrc}
                               alt={uiMemory.title}
                               isFallback={ownerCover.isBrand}
+                              brandSrc={ownerCover.brand}
                               color={profileColor}
                               className="w-full h-full"
                               fallback={
@@ -13511,6 +13512,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 src={coverImageSrc}
                                 alt={uiMemory.title}
                                 isFallback={ownerCover.isBrand}
+                              brandSrc={ownerCover.brand}
                                 color={profileColor}
                                 className="w-full h-full"
                                 fallback={

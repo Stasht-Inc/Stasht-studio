@@ -62,7 +62,8 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
           <div key={i} className="space-y-3">
             <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{h.prompt}</p>
             {h.note && <p data-handed-to className={NOTE}>{h.note}</p>}
-            <p className="ml-8 whitespace-pre-wrap break-words rounded-xl rounded-tr-sm bg-[#6C60FF] p-3 text-sm leading-6 text-white">{h.answer}</p>
+            {/* The visitor's answer: a purple tint, not solid purple, so it doesn't read as a button (Chris 9 Dec 2026). */}
+            <p data-flow-answer className="ml-8 whitespace-pre-wrap break-words rounded-xl rounded-tr-sm border border-[#6C60FF]/40 bg-[#6C60FF]/20 p-3 text-sm leading-6 text-white">{h.answer}</p>
           </div>
         ))}
         {!step ? (

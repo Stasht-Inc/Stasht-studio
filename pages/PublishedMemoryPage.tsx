@@ -2180,6 +2180,7 @@ export default function PublishedMemoryPage() {
                 src={coverSrc}
                 alt={memoryData.title}
                 isFallback={publishedCover.isBrand}
+                brandSrc={publishedCover.brand}
                 color={memoryData.user?.profile_color}
                 className="w-full h-full absolute inset-0 rounded-b-3xl"
                 fallback={publishedCoverFallback('rounded-b-3xl')}
@@ -3070,6 +3071,7 @@ export default function PublishedMemoryPage() {
                           src={coverSrc}
                           alt={memoryData.title}
                           isFallback={publishedCover.isBrand}
+                brandSrc={publishedCover.brand}
                           color={memoryData.user?.profile_color}
                           className="w-full h-full"
                           fallback={publishedCoverFallback('')}
