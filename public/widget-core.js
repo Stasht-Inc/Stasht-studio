@@ -60,24 +60,73 @@ export function alphaColor(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${Math.round(clamp01(alpha) * 1000) / 1000})`;
 }
 
+// WCAG 2 relative luminance and contrast ratio (1–21).
+const channelLum = (v) => {
+  const c = v / 255;
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+const luminanceOf = (hex) => {
+  const [r, g, b] = rgbOf(hex).map(channelLum);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/** WCAG contrast ratio between two colours (1 to 21). */
+export function contrastRatio(a, b) {
+  const [x, y] = [luminanceOf(a), luminanceOf(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+}
+
+// Ink (Chris's token table): body text, and what a pale brand is darkened toward for text on white.
+export const INK = '#14110E';
+// WCAG AA for normal text.
+export const TEXT_CONTRAST_MIN = 4.5;
+
+/**
+ * The brand as a foreground on white (the callout's count, the AI tag, the selected Phone / Email label, glyphs on
+ * tints, chips, card hover borders, focus borders): the brand itself when it already reaches 4.5:1 against white,
+ * else the brand mixed toward ink just enough to reach it. A pale brand (#F5E663) would otherwise vanish on the white
+ * panel; solid brand fills keep the brand with contrastInk on them.
+ */
+export function brandText(hex) {
+  const brand = safeColor(hex);
+  if (contrastRatio(brand, '#ffffff') >= TEXT_CONTRAST_MIN) return brand;
+  // The least ink that passes: halve the interval, then step past any rounding of the channels.
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (contrastRatio(mixColors(INK, brand, mid), '#ffffff') >= TEXT_CONTRAST_MIN) hi = mid;
+    else lo = mid;
+  }
+  let weight = hi;
+  let color = mixColors(INK, brand, weight);
+  while (contrastRatio(color, '#ffffff') < TEXT_CONTRAST_MIN && weight < 1) {
+    weight = Math.min(1, weight + 0.002);
+    color = mixColors(INK, brand, weight);
+  }
+  return color;
+}
+
 /**
  * Every derived colour of the widget for one brand colour (Chris's token table): tints at 8% (prompt and AI discs,
- * disclosure bar), 12% / 22% (stack discs), 13% (visitor bubble), 24% (AI bubble border), the focus ring (brand at
- * 14%), the ink on the brand (contrastInk: dark on pale brands) and the header's status line (that ink at 88% over
- * the brand).
+ * disclosure bar), 12% / 22% (stack discs), 13% (visitor bubble), 24% (AI bubble border), the brand as text on white
+ * (brandText: darkened only when too pale to read), the focus ring (that text colour at 14%), the ink on the brand
+ * (contrastInk: dark on pale brands) and the header's status line (that ink at 88% over the brand).
  */
 export function brandTokens(hex) {
   const brand = safeColor(hex);
   const ink = contrastInk(brand);
+  const text = brandText(brand);
   return {
     brand,
     ink,
+    text,
     tint8: tint(brand, 0.08),
     tint12: tint(brand, 0.12),
     tint13: tint(brand, 0.13),
     tint22: tint(brand, 0.22),
     tint24: tint(brand, 0.24),
-    ring: alphaColor(brand, 0.14),
+    ring: alphaColor(text, 0.14),
     headSub: mixColors(ink, brand, 0.88),
   };
 }

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import * as core from '../../public/widget-core.js';
 
 const {
-  tint, mixColors, alphaColor, brandTokens, contrastInk, validateValues, VALIDATION_MESSAGES, BAD_MOBILE, BAD_EMAIL,
+  tint, mixColors, alphaColor, brandTokens, brandText, contrastRatio, INK, TEXT_CONTRAST_MIN, contrastInk, validateValues, VALIDATION_MESSAGES, BAD_MOBILE, BAD_EMAIL,
   productsFrom, productSpecLine, chatMessageFrom, PRODUCT_CARDS_MAX, PRODUCT_CARDS_LABEL, queueIntakeFiles, intakeFilesToSend,
   CHAT_MAX_FILES, calloutCountText, ONLINE_NOW, widgetLayout, isNarrow, ROOT_PAD, FRAME_MAX_W, FRAME_MAX_H, THREAD_H,
   CALLOUT_DELAY_MS, PAGE_FLOW_POPUP_DELAY_MS, LAUNCHER_LABEL, fieldsForMethod,
@@ -46,16 +46,77 @@ test('mixColors and alphaColor', () => {
 
 test('brandTokens: every derived colour of the token table, with dark ink on a pale brand', () => {
   const green = brandTokens('#1F5742');
-  assert.deepEqual(Object.keys(green).sort(), ['brand', 'headSub', 'ink', 'ring', 'tint12', 'tint13', 'tint22', 'tint24', 'tint8']);
+  assert.deepEqual(Object.keys(green).sort(), ['brand', 'headSub', 'ink', 'ring', 'text', 'tint12', 'tint13', 'tint22', 'tint24', 'tint8']);
   assert.equal(green.ink, '#ffffff');
   assert.equal(green.tint13, '#e2e9e6');
+  assert.equal(green.text, '#1F5742', 'a dark brand is its own text colour');
   assert.equal(green.ring, 'rgba(31, 87, 66, 0.14)');
   assert.equal(green.headSub, '#e4ebe8', 'white at 88% over the brand');
   const pale = brandTokens('#F5E663');
   assert.equal(pale.ink, contrastInk('#F5E663'));
   assert.equal(pale.ink, '#111111');
   assert.equal(pale.headSub, mixColors('#111111', '#F5E663', 0.88), 'the dark ink at 88% over a pale brand');
+  assert.equal(pale.text, brandText('#F5E663'));
+  assert.equal(pale.ring, alphaColor(pale.text, 0.14), 'the focus ring follows the readable brand');
   assert.equal(brandTokens(null).brand, '#6C60FF', 'no colour set: Stasht purple');
+});
+
+// --- brandText(): the brand as a foreground on white (pale brands darkened toward ink) -------------------------------
+
+const rgbDistance = (a, b) => Math.hypot(...[1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)));
+
+test('contrastRatio is WCAG\'s', () => {
+  assert.equal(contrastRatio('#000000', '#ffffff'), 21);
+  assert.equal(contrastRatio('#ffffff', '#ffffff'), 1);
+  assert.equal(contrastRatio('#ffffff', '#000000'), contrastRatio('#000000', '#ffffff'), 'order does not matter');
+  assert.ok(Math.abs(contrastRatio('#767676', '#ffffff') - 4.54) < 0.01);
+  assert.equal(INK, '#14110E');
+  assert.equal(TEXT_CONTRAST_MIN, 4.5);
+});
+
+test('brandText leaves a brand that already reads on white alone', () => {
+  assert.equal(brandText('#1F5742'), '#1F5742', 'the demo green: 8.4:1');
+  assert.equal(brandText('#111111'), '#111111');
+});
+
+test('brandText: Stasht purple (4.41:1) is darkened by a hair to pass', () => {
+  const purple = brandText('#6C60FF');
+  assert.ok(contrastRatio(purple, '#ffffff') >= 4.5);
+  assert.ok(rgbDistance(purple, '#6c60ff') < 8, `near the brand (got ${purple})`);
+});
+
+test('brandText darkens a pale brand toward ink just enough to reach 4.5:1 on white', () => {
+  const text = brandText('#F5E663');
+  const ratio = contrastRatio(text, '#ffffff');
+  assert.ok(contrastRatio('#F5E663', '#ffffff') < 2, 'the brand itself is unreadable on white');
+  assert.ok(ratio >= 4.5, `reaches 4.5:1 (got ${ratio.toFixed(2)})`);
+  assert.ok(ratio < 4.7, `only just (got ${ratio.toFixed(2)}): it keeps as much of the brand as it can`);
+  assert.notEqual(text, '#14110e', 'still the brand, not plain ink');
+  for (const pale of ['#FFFFFF', '#FFD400', '#22C55E', '#00BFFF', '#F97316', '#FDE2E4']) {
+    const r = contrastRatio(brandText(pale), '#ffffff');
+    assert.ok(r >= 4.5 && r < 4.7, `${pale} -> ${brandText(pale)} at ${r.toFixed(2)}:1`);
+  }
+  assert.equal(brandText('nope'), brandText('#6C60FF'), 'anything not #rrggbb: Stasht purple');
+});
+
+test('the page draws brand-coloured text, icons and borders on white in --brand-text; solid fills keep --brand', () => {
+  // The rule whose whole selector list is `selector` (at the start of a line).
+  const rule = (selector) => {
+    const at = html.indexOf(`\n      ${selector} {`);
+    assert.ok(at !== -1, `rule ${selector}`);
+    return html.slice(at, html.indexOf('}', at));
+  };
+  for (const selector of ['.count', '.disc.mark', '.disc.ai', '.prompt .pdisc', '.seg input:checked + span', '.attach:hover:not([disabled])',
+    '.meta .ai-tag', '.pc:hover, .camp:hover', '.camp-cta', '.fchip', '.field:focus', '.phonebox:focus-within', '.sendbtn[disabled]']) {
+    assert.match(rule(selector), /var\(--brand-text\)/, selector);
+    assert.doesNotMatch(rule(selector), /var\(--brand\)/, `${selector} never the raw brand`);
+  }
+  assert.match(rule('.thumb'), /color: var\(--brand-text\)/, 'the bag icon');
+  for (const selector of ['.launcher', '.send', '.sendbtn', '.callout .disc.mark', '.fchip[aria-pressed="true"]']) {
+    assert.match(rule(selector), /background: var\(--brand\); color: var\(--brand-ink\)/, `${selector}: brand fill, contrastInk on it`);
+  }
+  assert.match(html, /--brand-text: var\(--brand\)/, 'falls back to the brand with a cached older widget-core.js');
+  assert.match(embed, /\['--brand-text', t\.text\]/, 'set from brandTokens');
 });
 
 // --- Validation wording (Chris's table; plan decision 14) ---------------------------------------------------------
@@ -242,7 +303,7 @@ test('widgetLayout with an older loader (frame 16 px in, 480 x 720) keeps the pr
 
 test('the embed reaches the new helpers through core., guarded, never a named import', () => {
   const named = /import\s*\{([^}]*)\}\s*from\s*'\.\/widget-core\.js'/.exec(embed)[1];
-  const names = ['tint', 'brandTokens', 'widgetLayout', 'queueIntakeFiles', 'intakeFilesToSend', 'calloutCountText', 'productSpecLine',
+  const names = ['tint', 'brandTokens', 'brandText', 'contrastRatio', 'widgetLayout', 'queueIntakeFiles', 'intakeFilesToSend', 'calloutCountText', 'productSpecLine',
     'PRODUCT_CARDS_LABEL', 'PAGE_FLOW_POPUP_DELAY_MS', 'LAUNCHER_LABEL', 'VALIDATION_MESSAGES'];
   for (const name of names) assert.doesNotMatch(named, new RegExp(`\\b${name}\\b`), name);
   for (const name of ['brandTokens', 'widgetLayout', 'queueIntakeFiles', 'calloutCountText']) {

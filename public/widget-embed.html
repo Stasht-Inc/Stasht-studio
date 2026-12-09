@@ -38,10 +38,11 @@
          drives every coloured surface: widget-embed.js sets --brand, --brand-ink and the tints from it (brandTokens in
          widget-core.js); the color-mix() fallbacks cover a cached older widget-core.js. Everything else is fixed. */
       :root {
-        --brand: #6C60FF; --brand-ink: #ffffff;
+        /* --brand-text: the brand as text / icons / borders on white, darkened when too pale to read (brandText). */
+        --brand: #6C60FF; --brand-ink: #ffffff; --brand-text: var(--brand);
         --tint-8: color-mix(in srgb, var(--brand) 8%, #fff); --tint-12: color-mix(in srgb, var(--brand) 12%, #fff);
         --tint-13: color-mix(in srgb, var(--brand) 13%, #fff); --tint-22: color-mix(in srgb, var(--brand) 22%, #fff);
-        --tint-24: color-mix(in srgb, var(--brand) 24%, #fff); --ring: color-mix(in srgb, var(--brand) 14%, transparent);
+        --tint-24: color-mix(in srgb, var(--brand) 24%, #fff); --ring: color-mix(in srgb, var(--brand-text) 14%, transparent);
         --head-sub: color-mix(in srgb, var(--brand-ink) 88%, var(--brand));
         --ink: #14110E; --quiet: #5C554D; --quiet-2: #6B635B; --faint: #8A8178; --thread: #F8FAF9; --field: #DCE4E0;
         --hair: #E2EAE6; --hair-2: #E7EDEA; --presence: #3F9A6B; --error: #B3261E; --stasht: #6C60FF;
@@ -57,7 +58,7 @@
       #root { display: inline-block; width: max-content; padding: 12px 16px 24px; }
       button, input, select, textarea { font: inherit; color: inherit; }
       button { cursor: pointer; }
-      a:focus-visible, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+      a:focus-visible, button:focus-visible { outline: 2px solid var(--brand-text); outline-offset: 2px; }
       .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
       svg { display: block; flex: none; }
 
@@ -88,9 +89,9 @@
       .closed.left .callout::after { right: auto; left: 26px; }
       /* The whole card opens the chat: a transparent button over it, with the × and any answers above it. */
       .callout-hit { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 18px; background: transparent; }
-      .callout-hit:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+      .callout-hit:focus-visible { outline: 2px solid var(--brand-text); outline-offset: 2px; }
       .ctop { display: flex; align-items: center; gap: 11px; margin-bottom: 13px; }
-      .count { display: flex; align-items: center; gap: 6px; margin-right: auto; color: var(--brand); font-size: 13px; font-weight: 600; white-space: nowrap; }
+      .count { display: flex; align-items: center; gap: 6px; margin-right: auto; color: var(--brand-text); font-size: 13px; font-weight: 600; white-space: nowrap; }
       .closed.left .count { margin-right: auto; }
       .count .cdot { width: 7px; height: 7px; border-radius: 50%; background: var(--presence); }
       .dismiss { position: relative; z-index: 3; display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px;
@@ -109,9 +110,9 @@
       .disc:first-child { margin-inline-start: 0; }
       .disc img, .disc .ini { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: inherit;
         object-fit: cover; font-size: 11px; font-weight: 600; }
-      .disc.mark { width: 32px; height: 32px; border-radius: 8px; background: var(--tint-8); color: var(--brand); overflow: hidden; }
+      .disc.mark { width: 32px; height: 32px; border-radius: 8px; background: var(--tint-8); color: var(--brand-text); overflow: hidden; }
       .disc.mark svg { width: 18px; height: 18px; }
-      .disc.ai { background: var(--tint-8); color: var(--brand); }
+      .disc.ai { background: var(--tint-8); color: var(--brand-text); }
       .disc.ai svg { width: 15px; height: 15px; }
       .disc .dot { position: absolute; inset-inline-end: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--presence);
         box-shadow: 0 0 0 2px var(--ring-bg, #fff); }
@@ -140,7 +141,7 @@
       .intro { display: flex; flex-direction: column; gap: 10px; }
       .prompt { display: flex; align-items: flex-start; gap: 10px; }
       .prompt .pdisc { display: flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; margin-top: 2px;
-        border-radius: 50%; background: var(--tint-8); color: var(--brand); }
+        border-radius: 50%; background: var(--tint-8); color: var(--brand-text); }
       .prompt .pdisc svg { width: 15px; height: 15px; }
       .prompt p { margin: 0; padding: 10px 12px; border-radius: 10px; background: #F4F2EF; color: var(--ink); font-size: 13px; line-height: 1.5;
         white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -149,13 +150,13 @@
         background: #fff; color: var(--ink); font-size: 14px; line-height: 1.35; }
       textarea.field { resize: none; min-height: 0; }
       .field::placeholder, .num::placeholder, .composer textarea::placeholder { color: var(--faint); opacity: 1; }
-      .field:focus { border-color: var(--brand); box-shadow: 0 0 0 3px var(--ring); }
+      .field:focus { border-color: var(--brand-text); box-shadow: 0 0 0 3px var(--ring); }
       .field.is-err, .phonebox.is-err { border-color: var(--error); }
       .field.is-err:focus, .phonebox.is-err:focus-within { border-color: var(--error); box-shadow: 0 0 0 3px rgba(179, 38, 30, .15); }
       .err { margin: -4px 0 0; color: var(--error); font-size: 12.5px; font-weight: 500; line-height: 1.35; }
       /* Mobile number: the country code and the number in one bordered box, the focus ring round both. */
       .phonebox { display: flex; align-items: stretch; overflow: hidden; border: 1px solid var(--field); border-radius: 11px; background: #fff; }
-      .phonebox:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px var(--ring); }
+      .phonebox:focus-within { border-color: var(--brand-text); box-shadow: 0 0 0 3px var(--ring); }
       .cc { flex: none; margin: 0; padding: 0 30px 0 13px; border: 0; border-right: 1px solid #E6ECE9; border-radius: 0; outline: none;
         background: #F6F8F7 url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%234A433C' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 11px center;
         color: var(--ink); font-size: 14px; font-weight: 600; -webkit-appearance: none; appearance: none; cursor: pointer; }
@@ -169,13 +170,13 @@
       .seg span { display: flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 8px; border-radius: 8px;
         color: #4A433C; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .seg span svg { width: 14px; height: 14px; }
-      .seg input:checked + span { background: #fff; color: var(--brand); box-shadow: 0 1px 3px rgba(20, 17, 14, .16); }
+      .seg input:checked + span { background: #fff; color: var(--brand-text); box-shadow: 0 1px 3px rgba(20, 17, 14, .16); }
       .seg input:focus-visible + span { box-shadow: 0 0 0 3px var(--ring), 0 1px 3px rgba(20, 17, 14, .16); }
       .legal { margin: 0; color: var(--quiet-2); font-size: 11.5px; line-height: 1.45; }
       .actions { display: flex; align-items: center; gap: 10px; }
       .attach { display: flex; align-items: center; justify-content: center; flex: none; width: 46px; height: 46px; padding: 0;
         border: 1px solid var(--field); border-radius: 11px; background: #fff; color: #4A433C; }
-      .attach:hover:not([disabled]) { border-color: var(--brand); color: var(--brand); }
+      .attach:hover:not([disabled]) { border-color: var(--brand-text); color: var(--brand-text); }
       .attach svg { width: 17px; height: 17px; }
       .send { flex: 1 1 auto; height: 46px; padding: 0 16px; border: 0; border-radius: 11px; background: var(--brand); color: var(--brand-ink);
         font: 600 15px/1 var(--display); }
@@ -196,7 +197,7 @@
       .bubble a { color: inherit; text-decoration: underline; text-underline-offset: 2px; font-weight: 500; }
       .bubble a:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; border-radius: 2px; }
       .meta { display: flex; align-items: center; gap: 5px; padding: 0 3px; color: var(--faint); font-size: 10px; line-height: 1.3; }
-      .meta .ai-tag { color: var(--brand); font-weight: 600; letter-spacing: .06em; }
+      .meta .ai-tag { color: var(--brand-text); font-weight: 600; letter-spacing: .06em; }
       .meta .who-name { color: var(--quiet-2); font-weight: 600; }
       .msg.pending { opacity: .7; }
       /* The AI disclosure (spec part 2 §3) as Chris's brand-tint bar; joined / left lines quiet and centred. */
@@ -213,9 +214,9 @@
       .cards-label { padding-left: 2px; color: #6B7F77; font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
       .pc, .camp { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 1px solid var(--hair); border-radius: 10px;
         background: #fff; color: var(--ink); text-decoration: none; }
-      .pc:hover, .camp:hover { border-color: var(--brand); }
+      .pc:hover, .camp:hover { border-color: var(--brand-text); }
       .thumb { display: flex; align-items: center; justify-content: center; flex: none; width: 42px; height: 42px; overflow: hidden; border-radius: 7px;
-        background: var(--tint-8); color: var(--brand); }
+        background: var(--tint-8); color: var(--brand-text); }
       .thumb svg { width: 20px; height: 20px; }
       .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
       .pc-main { display: flex; flex-direction: column; min-width: 0; margin-right: auto; }
@@ -223,7 +224,7 @@
       .pc-spec { color: var(--quiet-2); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .pc-price { flex: none; font: 700 13px/1 var(--display); white-space: nowrap; }
       .camps { display: flex; flex-direction: column; gap: 7px; width: 100%; }
-      .camp-cta { color: var(--brand); font-size: 11.5px; font-weight: 600; }
+      .camp-cta { color: var(--brand-text); font-size: 11.5px; font-weight: 600; }
       .camp-go { display: flex; flex: none; color: var(--faint); }
       .camp-go svg { width: 16px; height: 16px; }
 
@@ -233,7 +234,7 @@
       .att-img img { display: block; width: 100%; max-height: 240px; object-fit: cover; }
       .att-file { display: flex; align-items: center; gap: 10px; max-width: 240px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px;
         background: #fff; color: var(--ink); font-size: 12.5px; font-weight: 500; text-decoration: none; }
-      .att-file:hover { border-color: var(--brand); }
+      .att-file:hover { border-color: var(--brand-text); }
       .ficon { display: flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: 7px; background: #FDECEA; color: var(--error); }
       .ficon svg { width: 16px; height: 16px; }
       .fname, .cname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -259,7 +260,9 @@
       .clip svg { width: 17px; height: 17px; }
       .sendbtn { background: var(--brand); color: var(--brand-ink); }
       .sendbtn svg { width: 15px; height: 15px; }
-      .sendbtn[disabled], .clip[disabled] { opacity: .45; cursor: default; }
+      /* Nothing to send yet: the brand tint with the arrow in the readable brand (a faded brand fill hid it on pale brands). */
+      .sendbtn[disabled] { background: var(--tint-24); color: var(--brand-text); cursor: default; }
+      .clip[disabled] { opacity: .45; cursor: default; }
       .composer .err { margin: 8px 2px 0; }
       .composer.ended { display: flex; flex-direction: column; gap: 9px; text-align: center; }
       .endedtext { margin: 0; color: var(--quiet); font-size: 13px; }
@@ -280,12 +283,12 @@
       .endcard p { margin: 0 0 6px; color: var(--quiet); font-size: 13px; line-height: 1.45; }
       .endcard .send { flex: none; width: 100%; }
       .keep { width: 100%; height: 46px; border: 1px solid var(--field); border-radius: 11px; background: #fff; color: var(--ink); font: 600 15px/1 var(--display); }
-      .keep:hover { border-color: var(--brand); }
+      .keep:hover { border-color: var(--brand-text); }
 
       /* ---- Front Desk context flows (Dec 2026): a question's answers under its bubble ---- */
       .flow { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin: 2px 0 0; padding: 0; border: 0; }
-      .fchip { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 12px; border: 1px solid var(--brand); border-radius: 999px;
-        background: #fff; color: var(--brand); font-size: 13px; font-weight: 600; line-height: 1.3; text-align: left; }
+      .fchip { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 12px; border: 1px solid var(--brand-text); border-radius: 999px;
+        background: #fff; color: var(--brand-text); font-size: 13px; font-weight: 600; line-height: 1.3; text-align: left; }
       .fchip:hover:not([disabled]) { background: var(--tint-8); }
       .fchip[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); }
       .fchip[disabled] { cursor: default; }
@@ -297,7 +300,7 @@
       .fbox input { -webkit-appearance: none; appearance: none; display: grid; place-content: center; flex: none; width: 17px; height: 17px; margin: 0;
         border: 1.5px solid var(--field); border-radius: 5px; background: #fff; cursor: pointer; }
       .fbox input::before { content: ''; width: 9px; height: 5px; margin-top: -2px; border: solid var(--brand-ink); border-width: 0 0 2px 2px; transform: rotate(-45deg) scale(0); }
-      .fbox input:checked { border-color: var(--brand); background: var(--brand); }
+      .fbox input:checked { border-color: var(--brand-text); background: var(--brand); }
       .fbox input:checked::before { transform: rotate(-45deg) scale(1); }
       .fbox input:focus-visible { box-shadow: 0 0 0 3px var(--ring); }
       .fbox input[disabled] { cursor: default; }

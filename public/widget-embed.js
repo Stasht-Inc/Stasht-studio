@@ -1919,12 +1919,14 @@ async function start() {
   style.setProperty('--brand-ink', contrastInk(state.config.theme?.primary_color));
   style.setProperty('--panel-w', `${panelWidth(Number(params.get('vw')))}px`);
   style.setProperty('--panel-max-h', `${panelMaxHeight(Number(params.get('vh')))}px`);
-  // Every derived colour from the brand colour (Chris's token table). A cached older widget-core.js lacks brandTokens:
-  // the page's color-mix() fallbacks then.
+  // Every derived colour from the brand colour (Chris's token table), and the brand as text on white (darkened when a
+  // pale brand would not read). A cached older widget-core.js lacks brandTokens: the page's color-mix() fallbacks then.
   if (typeof core.brandTokens === 'function') {
     const t = core.brandTokens(state.config.theme?.primary_color);
     for (const [name, value] of [['--tint-8', t.tint8], ['--tint-12', t.tint12], ['--tint-13', t.tint13], ['--tint-22', t.tint22],
-      ['--tint-24', t.tint24], ['--ring', t.ring], ['--head-sub', t.headSub]]) style.setProperty(name, value);
+      ['--tint-24', t.tint24], ['--ring', t.ring], ['--head-sub', t.headSub], ['--brand-text', t.text]]) {
+      if (value) style.setProperty(name, value);
+    }
   }
 
   await resumeChat();
