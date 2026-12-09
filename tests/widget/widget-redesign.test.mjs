@@ -240,9 +240,9 @@ test('calloutCountText counts people only; one person or the assistant alone rea
   assert.equal(calloutCountText(undefined, null), '');
 });
 
-test('the callout waits 3.5 s, a page flow\'s pop-up 3 s; the launcher\'s label', () => {
-  assert.equal(CALLOUT_DELAY_MS, 3500);
-  assert.equal(PAGE_FLOW_POPUP_DELAY_MS, 3000);
+test('the callout and a page flow\'s pop-up both wait 5 s (production since Chris, 9 Dec); the launcher\'s label', () => {
+  assert.equal(CALLOUT_DELAY_MS, 5000);
+  assert.equal(PAGE_FLOW_POPUP_DELAY_MS, 5000);
   assert.equal(LAUNCHER_LABEL, 'Ask Front Desk');
 });
 

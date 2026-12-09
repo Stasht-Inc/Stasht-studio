@@ -554,10 +554,11 @@ export function isPlausibleSplitPhone(dialCode, national) {
 export const DEFAULT_CALLOUT = 'Hi there! Have a question?';
 export const CALLOUT_SUBTEXT = 'Chat with us here.';
 // Chris, 6 Dec 2026: the greeting card must not be there the moment the page loads. It pops up a few seconds later, so
-// it reads as a new message; the launcher button shows straight away. 3.5 s in Chris's Front Desk design (9 Dec 2026,
-// plan decision 7); a page flow's pop-up keeps 3 s (Chris, 7 Dec 2026).
-export const CALLOUT_DELAY_MS = 3500;
-export const PAGE_FLOW_POPUP_DELAY_MS = 3000;
+// it reads as a new message; the launcher button shows straight away. 5 s since Chris's 9 Dec request (production,
+// d7513fe6), for the greeting and a page flow's pop-up alike: the Front Desk design's 3.5 s was only a design guess.
+// Equal delays also mean the greeting never flashes before a page flow's pop-up takes its place.
+export const CALLOUT_DELAY_MS = 5000;
+export const PAGE_FLOW_POPUP_DELAY_MS = CALLOUT_DELAY_MS;
 // The launcher's label when it grows into a pill on hover or keyboard focus (Chris's Front Desk design).
 export const LAUNCHER_LABEL = 'Ask Front Desk';
 export const DEFAULT_WELCOME = 'Enter your question below and a representative will get right back to you.';

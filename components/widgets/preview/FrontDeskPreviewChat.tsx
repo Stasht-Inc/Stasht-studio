@@ -39,7 +39,7 @@ export function brandOf(color: string): { brand: string; ink: string } {
 }
 
 export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null }: HomepageChatSlot & {
-  // This page's context flow (Chris, 9 Dec 2026): it pops up 3 s after the page opens, and runs as on the live widget.
+  // This page's context flow (Chris, 9 Dec 2026): it pops up 5 s after the page opens, and runs as on the live widget.
   pageFlow?: ContextFlow | null;
 }) {
   const [open, setOpen] = useState(false);

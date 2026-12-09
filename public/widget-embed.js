@@ -1326,8 +1326,8 @@ function pageFlowFields() {
   return core.pageFlowSubmitFields({ flowId: s.flow.id, answers: s.answers, path: state.hostPath });
 }
 
-// The pop-up for the page's flow, PAGE_FLOW_POPUP_DELAY_MS after the page (or an SPA navigation to it). Leaving the page puts
-// the greeting card back.
+// The pop-up for the page's flow, PAGE_FLOW_POPUP_DELAY_MS (5 s) after the page (or an SPA navigation to it). Leaving
+// the page puts the greeting card back.
 let pageCalloutTimer = null;
 
 function schedulePageCallout() {
@@ -1340,8 +1340,8 @@ function schedulePageCallout() {
     render();
   }
   if (!flow) return;
-  // 3 s (Chris, 7 Dec 2026); the greeting card waits 3.5 s, so it never flashes before this one. A cached older
-  // widget-core.js: the greeting's delay, as before.
+  // 5 s, the greeting card's delay (Chris, 9 Dec 2026): the greeting's timer (scheduleCallout) fires first and stands
+  // aside for this one, so it never flashes before it. A cached older widget-core.js: the greeting's delay, as before.
   const delay = typeof core.PAGE_FLOW_POPUP_DELAY_MS === 'number' ? core.PAGE_FLOW_POPUP_DELAY_MS
     : (typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 5000);
   pageCalloutTimer = setTimeout(() => {

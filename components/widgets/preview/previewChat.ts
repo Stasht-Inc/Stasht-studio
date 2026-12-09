@@ -145,7 +145,8 @@ export function start(form: Record<string, string>, flow: ContextFlow | null, te
 /** widget-core PAGE_FLOW_DETAILS_PROMPT / PAGE_FLOW_CHIPS_MAX / CALLOUT_DELAY_MS. */
 export const PAGE_FLOW_DETAILS_PROMPT = 'Almost done. How can we reach you?';
 export const PAGE_FLOW_CHIPS_MAX = 4;
-export const PAGE_FLOW_POPUP_DELAY_MS = 3000;
+// 5 s, as the live widget's greeting and page-flow pop-up since Chris's 9 Dec request.
+export const PAGE_FLOW_POPUP_DELAY_MS = 5000;
 
 /** The flow's opening line: its first step's prompt, never an AI or handoff step's (widget-core pageFlowTitle). */
 export function pageFlowTitle(flow: ContextFlow | null): string {
