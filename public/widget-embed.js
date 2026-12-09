@@ -1682,7 +1682,12 @@ async function init() {
   if (!/^w_[a-z0-9]{10}$/.test(widgetId)) return tell('hide');
 
   try {
-    const res = await fetch(configUrl(API, widgetId, HOST_PAGE), { headers: { Accept: 'application/json' } });
+    const url = configUrl(API, widgetId, HOST_PAGE);
+    const load = () => fetch(url, { headers: { Accept: 'application/json' } });
+    // widget-embed.html already asked for the config while this file downloaded (9 Dec 2026). Through `core`: a
+    // cached older widget-core.js lacks the helper, and then the request starts here as before.
+    const early = typeof core.earlyConfigResponse === 'function' ? core.earlyConfigResponse(window.__stashtWidgetConfig, url) : null;
+    const res = early ? await early.catch(load) : await load();
     if (!res.ok) return tell('hide');
     const body = await res.json();
     if (!body || !body.data) return tell('hide');

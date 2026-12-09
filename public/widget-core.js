@@ -49,6 +49,15 @@ export function configUrl(api, widgetId, host) {
 }
 
 /**
+ * The config request widget-embed.html started while the scripts downloaded (9 Dec 2026: the bubble waited for four
+ * files in a row and then this request). Used only when it asked for exactly this URL; otherwise null (fetch again).
+ */
+export function earlyConfigResponse(early, url) {
+  if (!early || typeof early !== 'object' || early.url !== url || !early.response || typeof early.response.then !== 'function') return null;
+  return early.response;
+}
+
+/**
  * Who's online only (GET /widget-embed/{id}/team), refreshed every TEAM_REFRESH_MS while the page is visible so a
  * team member who signs out drops off the faces promptly (Chris, 10 Nov 2026).
  */

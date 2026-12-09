@@ -86,6 +86,8 @@ async function widget(file, { cfg = config(), messages = null, open = false, wid
   // The page behind the widget, so its shadows read as they do on a website.
   await page.addStyleTag({ content: 'html, body { background: #eef0f5 !important; }' });
   await page.waitForSelector('#w-launcher, .panel');
+  // Closed: the greeting card pops up CALLOUT_DELAY_MS (5 s) after the bubble (Chris 9 Dec 2026) — wait for it.
+  if (!open) await page.waitForSelector('.callout', { timeout: 10000 });
   if (open) {
     await page.click('#w-launcher');
     await page.waitForSelector('.panel');
