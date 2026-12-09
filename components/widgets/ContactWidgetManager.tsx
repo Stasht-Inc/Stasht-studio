@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { toUploadableImage } from '../../utils/uploadFiles';
 import { widgetsAPI } from '../../services/widgetsAPI';
@@ -23,6 +23,7 @@ import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
 import { AfterHoursSettings } from './AfterHoursSettings';
 import type { AfterHoursValue } from './AfterHoursSettings';
+import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 import { LeadRecipientsPanel } from './LeadRecipientsPanel';
 import ContextFlowsSection from './flows/ContextFlowsSection';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
@@ -329,6 +330,10 @@ function WidgetBuilder({
   const savedIdRef = useRef<string | null>(widget?.id ?? null);
   const createdHereRef = useRef(false);
   const creatingRef = useRef<Promise<ContactWidget | null> | null>(null);
+  // "Import your website" alert at the top (Chris 9 Dec 2026: "they need to do this for Front Desk to work
+  // properly so we need the alert in their face"). AiKnowledge, at the bottom, owns the import and reports here.
+  const knowledgeRef = useRef<AiKnowledgeHandle>(null);
+  const [websiteImport, setWebsiteImport] = useState<WebsiteImportState>({ needed: false, busy: false });
 
   const onAvatarPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
@@ -754,6 +759,27 @@ function WidgetBuilder({
 
       <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] gap-8 p-6">
+          {websiteImport.needed && (
+            <div role="status" data-testid="website-import-alert" className="lg:col-span-2 rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3">
+              <AlertTriangle className="w-6 h-6 text-amber-500 flex-shrink-0" aria-hidden="true" />
+              <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-amber-900">Import your website</p>
+                  <p className="text-sm text-amber-900">Front Desk needs it to answer questions.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => knowledgeRef.current?.importWebsite()}
+                  disabled={websiteImport.busy}
+                  className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60 flex-shrink-0"
+                  style={{ background: BRAND }}
+                >
+                  {websiteImport.busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                  {websiteImport.busy ? 'Importing…' : 'Import now'}
+                </button>
+              </div>
+            </div>
+          )}
           {/* Form column */}
           <form
             className="space-y-5 min-w-0"
@@ -1236,6 +1262,8 @@ function WidgetBuilder({
               publicId={saved?.id ?? null}
               firstDomain={form.domains[0]}
               ensurePublicId={saved ? undefined : ensureSavedForKnowledge}
+              knowledgeRef={knowledgeRef}
+              onImportNeededChange={setWebsiteImport}
             />
 
             {/* Submit on Enter from single-line inputs */}
