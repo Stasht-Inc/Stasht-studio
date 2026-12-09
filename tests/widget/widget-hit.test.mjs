@@ -23,12 +23,13 @@ test('the loader copies of the hit-area helpers match widget-core.js', () => {
 });
 
 test('hitRectFor pads a box (more below, for the shadow) and rounds outward', () => {
-  assert.deepEqual(HIT_PAD, { top: 6, x: 8, bottom: 16 });
-  assert.deepEqual(hitRectFor({ left: 270.4, top: 196.6, width: 62, height: 62 }, 31),
-    { x: 262, y: 190, w: 79, h: 85, r: 37 });
+  // Wider since Chris's Front Desk design (9 Dec 2026): its softer shadows reach further.
+  assert.deepEqual(HIT_PAD, { top: 8, x: 18, bottom: 28 });
+  assert.deepEqual(hitRectFor({ left: 270.4, top: 196.6, width: 58, height: 58 }, 18),
+    { x: 252, y: 188, w: 95, h: 95, r: 26 });
   assert.deepEqual(hitRectFor({ left: 16, top: 12, width: 316, height: 120 }, 16, { top: 0, x: 0, bottom: 0 }),
     { x: 16, y: 12, w: 316, h: 120, r: 16 });
-  assert.equal(hitRectFor({ left: 0, top: 0, width: 10, height: 10 }).r, 6); // no radius: just the pad's corner
+  assert.equal(hitRectFor({ left: 0, top: 0, width: 10, height: 10 }).r, 8); // no radius: just the pad's corner
 });
 
 for (const [label, { sanitizeHitRects }] of impls) {

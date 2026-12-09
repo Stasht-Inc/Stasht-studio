@@ -14,8 +14,8 @@ test('vehicle products become cards to the vehicle pages on the dealer site', ()
     { title: '2024 Porsche Macan', url: MACAN, image: PHOTO },
     { title: '2026 Jeep Wrangler Sahara', url: JEEP, image: PHOTO },
   ]), [
-    { title: '2024 Porsche Macan', url: MACAN, linkText: MACAN, image: PHOTO },
-    { title: '2026 Jeep Wrangler Sahara', url: JEEP, linkText: JEEP, image: PHOTO },
+    { title: '2024 Porsche Macan', url: MACAN, linkText: MACAN, image: PHOTO, sku: null, spec: null, price: null },
+    { title: '2026 Jeep Wrangler Sahara', url: JEEP, linkText: JEEP, image: PHOTO, sku: null, spec: null, price: null },
   ]);
   assert.equal(PRODUCT_CARD_TEXT, 'View product');
 });
