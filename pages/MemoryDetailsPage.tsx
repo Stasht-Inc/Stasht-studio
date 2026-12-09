@@ -8729,6 +8729,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
         onOpenChange={setIsBeforeAfterOpen}
         memoryId={memoryId}
         afterPostId={beforeAfterAfterPostId}
+        // Show the new card right away (it used to appear only after a reload).
+        onSaved={() => { void fetchWidgets(); }}
         widgetOrder={(() => {
           const sameGroup = [...htmlWidgets, ...youtubeWidgets, ...quoteWidgets, ...ctaWidgets].filter(w => w.afterPostId === beforeAfterAfterPostId);
           return sameGroup.length > 0 ? Math.max(...sameGroup.map(w => w.widget_order)) + 1 : 0;
