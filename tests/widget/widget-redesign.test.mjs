@@ -3,6 +3,7 @@
 // layout an edge loader gets (28 px from the corner; inset 12 / 16 px below 620 px).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as core from '../../public/widget-core.js';
 
 const {
@@ -11,6 +12,10 @@ const {
   CHAT_MAX_FILES, calloutCountText, ONLINE_NOW, widgetLayout, isNarrow, ROOT_PAD, FRAME_MAX_W, FRAME_MAX_H, THREAD_H,
   CALLOUT_DELAY_MS, PAGE_FLOW_POPUP_DELAY_MS, LAUNCHER_LABEL, fieldsForMethod,
 } = core;
+
+const embed = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../../public/widget-embed.html', import.meta.url), 'utf8');
+const loader = readFileSync(new URL('../../public/widget-loader.js', import.meta.url), 'utf8');
 
 // --- tint(): the brand mixed into white -------------------------------------------------------------------------
 
@@ -231,4 +236,31 @@ test('widgetLayout with an older loader (frame 16 px in, 480 x 720) keeps the pr
   assert.equal(l.panelMaxH, 684);
   assert.equal(widgetLayout({ vw: 390, vh: 844 }).panelW, 326);
   assert.equal(widgetLayout().edge, false);
+});
+
+// --- Source checks: cache safety, the loader, the page ----------------------------------------------------------------
+
+test('the embed reaches the new helpers through core., guarded, never a named import', () => {
+  const named = /import\s*\{([^}]*)\}\s*from\s*'\.\/widget-core\.js'/.exec(embed)[1];
+  const names = ['tint', 'brandTokens', 'widgetLayout', 'queueIntakeFiles', 'intakeFilesToSend', 'calloutCountText', 'productSpecLine',
+    'PRODUCT_CARDS_LABEL', 'PAGE_FLOW_POPUP_DELAY_MS', 'LAUNCHER_LABEL', 'VALIDATION_MESSAGES'];
+  for (const name of names) assert.doesNotMatch(named, new RegExp(`\\b${name}\\b`), name);
+  for (const name of ['brandTokens', 'widgetLayout', 'queueIntakeFiles', 'calloutCountText']) {
+    assert.match(embed, new RegExp(`typeof core\\.${name} === 'function'`), `${name} is checked before use`);
+  }
+});
+
+test('the loader puts the frame at the corner, says so (?edge=1), and caps it as widget-core does', () => {
+  assert.match(loader, /\+ '&edge=1'/);
+  assert.match(loader, /'bottom': '0', 'right': '0'/);
+  assert.match(loader, new RegExp(`Math\\.min\\(Number\\(msg\\.width\\) \\|\\| 0, ${FRAME_MAX_W}\\)`));
+  assert.match(loader, new RegExp(`Math\\.min\\(Number\\(msg\\.height\\) \\|\\| 0, ${FRAME_MAX_H}\\)`));
+  assert.match(embed, /params\.get\('edge'\) === '1'/);
+});
+
+test('the page loads Archivo and Source Sans 3 from Google Fonts, with system fallbacks', () => {
+  assert.match(html, /https:\/\/fonts\.googleapis\.com\/css2\?family=Archivo:wght@600;700&(amp;)?family=Source\+Sans\+3:wght@400;500(;600)?&(amp;)?display=swap/);
+  assert.match(html, /"Source Sans 3", system-ui/);
+  assert.match(html, /--display: Archivo, system-ui/);
+  assert.match(html, /prefers-reduced-motion: reduce/);
 });
