@@ -20,7 +20,7 @@ const TYPING_CSS = '@keyframes fdpTdot{0%,60%,100%{opacity:.35;transform:transla
   + '.fdp-tdot{animation:fdpTdot 1.2s infinite ease-in-out}@media (prefers-reduced-motion:reduce){.fdp-tdot{animation:none;opacity:.6}}';
 
 export default function PreviewChatThread({
-  brand, ink, photo, pendingMessage, chat, typing, onAnswer,
+  brand, ink, photo, pendingMessage, chat, typing, onAnswer, composer = true,
 }: {
   brand: string;
   ink: string;
@@ -29,6 +29,8 @@ export default function PreviewChatThread({
   chat: ChatState | null;
   typing: boolean;
   onAnswer: (input: { optionIds?: string[]; text?: string }) => void;
+  // false = no message box: a page flow's questions before its contact form (Ask after answers), as on the live widget.
+  composer?: boolean;
 }) {
   const [draft, setDraft] = useState('');
   const [ticks, setTicks] = useState<Record<string, string[]>>({}); // an open checklist's ticks, by step id
@@ -84,7 +86,7 @@ export default function PreviewChatThread({
           </AgentRow>
         )}
       </div>
-      <div className="flex shrink-0 items-end gap-2 border-t border-gray-100 px-3 pb-3 pt-2.5">
+      {composer && <div className="flex shrink-0 items-end gap-2 border-t border-gray-100 px-3 pb-3 pt-2.5">
         <textarea
           rows={1}
           aria-label="Message"
@@ -105,7 +107,7 @@ export default function PreviewChatThread({
         >
           <SendHorizontal className={icon} />
         </button>
-      </div>
+      </div>}
     </>
   );
 }

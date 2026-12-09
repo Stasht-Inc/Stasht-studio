@@ -2,7 +2,7 @@
 // flow's steps the way the server's FlowRunner does (shared routing from flowModel: answerRoute / routeTarget) and
 // says what to send to POST /widgets/{id}/test-chat/reply next. Nothing here talks to the network or persists.
 import {
-  answerRoute, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
+  answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
 
 export interface Product { title: string; url: string; image: string | null }
@@ -30,6 +30,10 @@ export interface ChatState {
   pending: PendingAi | null;
   nextId: number;
   teams?: FlowTeam[] | null; // the owner's properties (flow-targets), to name a handoff's team; null = not loaded
+  // A page flow set to "Ask after answers" (Chris, 9 Dec 2026): its questions run before the contact form. `details`
+  // = the form is showing now (a step needs the server, or the flow ended); stepIndex is that step, or null at the end.
+  askAfter?: boolean;
+  details?: boolean;
 }
 
 /** Shown under a handoff step's message (D5 happens only on the live widget). */
@@ -77,6 +81,8 @@ function advance(state: ChatState, index: number | null): ChatState {
   let s = state;
   for (let i = index; i !== null && i < steps.length; i = routeTarget(steps, i, steps[i].next)) {
     const step = steps[i];
+    // Ask after answers: an AI step or a team handoff needs the visitor's details first (widget-core pageFlowWalk).
+    if (s.askAfter && (step.type === 'ai' || step.type === 'handoff')) return askForDetails(s, i);
     if (step.type === 'ai') {
       return {
         ...s, running: true, stepIndex: i,
@@ -94,7 +100,15 @@ function advance(state: ChatState, index: number | null): ChatState {
     s = push(s, { kind: 'agent', body: step.prompt });
     if (step.type === 'text') return { ...s, running: true, stepIndex: i };
   }
+  if (s.askAfter) return askForDetails(s, null);
   return { ...s, running: false, stepIndex: null };
+}
+
+// Ask after answers: "Almost done. How can we reach you?" and the form. With nothing answered yet (the flow opens with
+// an AI step) the form asks on its own, as the live widget's formIntro() does.
+function askForDetails(state: ChatState, index: number | null): ChatState {
+  const s = state.items.length ? push(state, { kind: 'agent', body: PAGE_FLOW_DETAILS_PROMPT }) : state;
+  return { ...s, askAfter: false, details: true, running: false, stepIndex: index };
 }
 
 function answersPayload(answers: FlowAnswer[]): FlowAnswer[] {
@@ -124,9 +138,97 @@ export function start(form: Record<string, string>, flow: ContextFlow | null, te
   return { ...s, flow: null, pending: { fromStep: null, flowPayload: null } };
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Page flows in the preview (Chris, 9 Dec 2026: "it needs to work in preview mode so I can show potential customers").
+// The same steps as the live widget (public/widget-embed.js openForPageFlow / pageFlowWalk), nothing sent or saved.
+
+/** widget-core PAGE_FLOW_DETAILS_PROMPT / PAGE_FLOW_CHIPS_MAX / CALLOUT_DELAY_MS. */
+export const PAGE_FLOW_DETAILS_PROMPT = 'Almost done. How can we reach you?';
+export const PAGE_FLOW_CHIPS_MAX = 4;
+export const PAGE_FLOW_POPUP_DELAY_MS = 3000;
+
+/** The flow's opening line: its first step's prompt, never an AI or handoff step's (widget-core pageFlowTitle). */
+export function pageFlowTitle(flow: ContextFlow | null): string {
+  const first = flow?.steps?.[0];
+  if (!first || first.type === 'ai' || first.type === 'handoff') return '';
+  return (first.prompt ?? '').trim();
+}
+
+/** The pop-up over the page (widget-core pageFlowCallout): the opening line (else the greeting) and up to 4 chips. */
+export function pageFlowPopup(flow: ContextFlow, fallback: string): { title: string; chips: FlowOption[]; radio: boolean; greeting: boolean } {
+  const first = flow.steps[0];
+  const title = pageFlowTitle(flow);
+  const chips = title && first && (first.type === 'radio' || first.type === 'buttons') ? first.options.slice(0, PAGE_FLOW_CHIPS_MAX) : [];
+  return { title: title || fallback, chips, radio: first?.type === 'radio', greeting: !title };
+}
+
+/** The visitor's side of a page-flow form sent with no message (widget-core pageFlowStartedText). */
+export function pageFlowStartedText(path: string): string {
+  return path.startsWith('/') ? `Started from ${path}` : 'Started from your website';
+}
+
+/** The form's fields during a page flow: Ask first never requires the message; Ask after hides it (pageFlowFormFields). */
+export function pageFlowFields<T extends { key: string; required: boolean }>(fields: T[], flow: ContextFlow): T[] {
+  if (askDetailsOf(flow) === 'after') return fields.filter((f) => f.key !== 'message');
+  return fields.map((f) => (f.key === 'message' ? { ...f, required: false } : f));
+}
+
+/** Send is ready on a page flow's form: every required field, and one of mobile / email when both are shown. */
+export function canSendPageForm(fields: { key: string; required: boolean }[], values: Record<string, string>, contactChoice: boolean): boolean {
+  const filled = (key: string) => !!values[key]?.trim();
+  return fields.every((f) => !f.required || filled(f.key)) && (!contactChoice || filled('mobile') || filled('email'));
+}
+
+function emptyChat(flow: ContextFlow, teams: FlowTeam[] | null): ChatState {
+  return { items: [], flow, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: 1, teams };
+}
+
+// The pop-up's chip answers the first question (when that question is the one waiting).
+function withChip(state: ChatState, chipIds: string[] | undefined): ChatState {
+  return chipIds?.length && state.stepIndex === 0 ? answer(state, { optionIds: chipIds }) : state;
+}
+
+/**
+ * Ask after answers: the panel opens on the flow's questions (and the pop-up's chip, if one was tapped); the contact
+ * form comes when a step needs the server or the flow ends (state.details).
+ */
+export function openAskAfter(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
+  return withChip(advance({ ...emptyChat(flow, teams), askAfter: true }, 0), chipIds);
+}
+
+/** Ask after answers: the form was sent. The flow carries on from the step that needed the details. */
+export function withDetails(state: ChatState, path: string): ChatState {
+  if (!state.details) return state;
+  let s: ChatState = { ...state, details: false };
+  // The server needs the visitor last (and something to answer): as live, "Started from /page" when nothing was typed.
+  if (!s.items.some((it) => it.kind === 'visitor')) s = push(s, { kind: 'visitor', body: pageFlowStartedText(path) });
+  return s.stepIndex === null ? { ...s, running: false } : advance(s, s.stepIndex);
+}
+
+/**
+ * Ask first: the form was sent. The first question and the pop-up's chip (if tapped), the visitor's message (or
+ * "Started from /page"), then the flow's steps.
+ */
+export function startPageFlow(form: Record<string, string>, flow: ContextFlow, path: string, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
+  let s = emptyChat(flow, teams);
+  const first = flow.steps[0];
+  const chosen = chipIds?.length && first && isChoiceType(first.type) ? first.options.filter((o) => chipIds.includes(o.id)) : [];
+  if (chosen.length) {
+    const label = chosen.map((o) => o.label).join(', ');
+    s = push(s, { kind: 'agent', body: first.prompt, step: { stepId: first.id, type: first.type, options: first.options, answered: true, chosen: chosen.map((o) => o.id) } });
+    s = push(s, { kind: 'visitor', body: label });
+    s = { ...s, answers: [{ prompt: first.prompt, answer: label }] };
+  }
+  const message = clip((form.message ?? '').trim());
+  const opening = message || (chosen.length ? '' : pageFlowStartedText(path));
+  if (opening) s = push(s, { kind: 'visitor', body: opening });
+  if (!flow.steps.length) return { ...s, pending: { fromStep: null, flowPayload: null } };
+  return advance(s, chosen.length ? routeTarget(flow.steps, 0, answerRoute(first, chosen.map((o) => o.id))) : 0);
+}
+
 /** The visitor tapped chips (optionIds) or typed (text). Ignored while an AI reply is pending. */
 export function answer(state: ChatState, input: { optionIds?: string[]; text?: string }): ChatState {
-  if (state.pending) return state;
+  if (state.pending || state.details) return state;
   const step = state.running && state.stepIndex !== null ? state.flow?.steps[state.stepIndex] : undefined;
   const text = clip((input.text ?? '').trim());
 

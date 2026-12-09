@@ -15,6 +15,15 @@ export interface HomepageChatSlot {
   publicId: string | null;
   position: WidgetBubblePosition;
   fullscreen: boolean;
+  // The page shown (Chris, 9 Dec 2026): '/' or a flow's page, so its page flow can pop up. `visit` changes on every
+  // page change and reload: a new visit, so the chat starts over.
+  path: string;
+  visit: number;
+}
+
+/** The address a page pattern loads in the frame: a whole section (/inventory/*) opens at its start (/inventory/). */
+export function framePath(path: string): string {
+  return path.endsWith('*') ? path.slice(0, -1) : path;
 }
 
 const icon = 'h-4 w-4 shrink-0';
@@ -25,6 +34,8 @@ export default function FrontDeskHomepagePreview({
   publicId,
   onBack,
   renderChat,
+  pages = [],
+  initialPath = '/',
 }: {
   domain: string;
   look: WidgetPreviewValues;
@@ -32,8 +43,12 @@ export default function FrontDeskHomepagePreview({
   onBack: () => void;
   // The test chat (Task 16) — rendered over the frame at the widget's bottom corner. Nothing is shown without it.
   renderChat?: (slot: HomepageChatSlot) => ReactNode;
+  // Pages with a context flow (besides the home page), offered in the address bar so a flow can be shown in a demo.
+  pages?: string[];
+  initialPath?: string;
 }) {
   const [reloadKey, setReloadKey] = useState(0);
+  const [path, setPath] = useState(initialPath);
   const [fullscreen, setFullscreen] = useState(false);
   const backRef = useRef<HTMLButtonElement>(null);
   const regionRef = useRef<HTMLElement>(null);
@@ -42,7 +57,9 @@ export default function FrontDeskHomepagePreview({
   const nativeFullscreenRef = useRef(false); // the browser's full screen was on for our region
   const wasFullscreenRef = useRef(false);
   const host = domain.replace(/^https?:\/\//i, '').replace(/\/$/, '');
-  const url = homepageUrl(host);
+  const url = homepageUrl(host) + framePath(path).replace(/^\//, '');
+  const choices = ['/', ...pages.filter((p) => p !== '/')];
+  const openLabel = path === '/' ? 'Open homepage' : 'Open page';
   const left = look.position === 'bottom-left';
 
   useEffect(() => { backRef.current?.focus(); }, []);
@@ -113,13 +130,13 @@ export default function FrontDeskHomepagePreview({
         <span className="rounded-full border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-medium text-violet-800">Preview · not installed</span>
         <Button variant="link" asChild className="min-h-11 text-gray-900">
           <a href={url} target="_blank" rel="noopener noreferrer">
-            Open homepage
+            {openLabel}
             <ExternalLink className={icon} />
           </a>
         </Button>
       </header>
       <div className={fullscreen ? 'hidden' : 'shrink-0 border-b border-amber-200 bg-amber-50 px-6 py-2 text-sm leading-6 text-amber-950'}>
-        Some websites block embedded previews. If the page doesn't appear, use Open homepage. This preview does not change your website.
+        Some websites block embedded previews. If the page doesn't appear, use {openLabel}. This preview does not change your website.
       </div>
       <main
         ref={regionRef}
@@ -140,9 +157,18 @@ export default function FrontDeskHomepagePreview({
             <Button type="button" variant="ghost" aria-label="Reload homepage preview" className="h-11 w-11 p-0" onClick={() => setReloadKey((k) => k + 1)}>
               <RotateCcw className={icon} />
             </Button>
-            <div className="mx-auto flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-600">
+            <div className="mx-auto flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-600 focus-within:ring-2 focus-within:ring-[#6C60FF]">
               <LockKeyhole className={icon} />
-              <span className="truncate">{url}</span>
+              {choices.length > 1 ? (
+                <select
+                  aria-label="Page"
+                  value={path}
+                  onChange={(e) => { setPath(e.target.value); setReloadKey((k) => k + 1); }}
+                  className="min-w-0 flex-1 cursor-pointer truncate bg-transparent text-center text-sm text-gray-600 focus-visible:outline-none"
+                >
+                  {choices.map((p) => <option key={p} value={p}>{homepageUrl(host) + p.replace(/^\//, '')}</option>)}
+                </select>
+              ) : <span className="truncate">{url}</span>}
             </div>
             <span className="flex items-center gap-2 text-xs text-gray-600">
               <Monitor className={icon} />
@@ -193,7 +219,7 @@ export default function FrontDeskHomepagePreview({
                   left ? 'left-4 items-start' : 'right-4 items-end'
                 }`}
               >
-                {renderChat({ look, publicId, position: look.position, fullscreen })}
+                {renderChat({ look, publicId, position: look.position, fullscreen, path, visit: reloadKey })}
               </div>
             )}
           </div>
