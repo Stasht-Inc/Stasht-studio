@@ -162,6 +162,24 @@ export function brandCoverColor(color?: string | null): string {
   return '#6C60FF';
 }
 
+const profileHex = (color?: string | null): string | null => {
+  const c = String(color ?? '').trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(c)) return c;
+  if (/^[0-9a-f]{6}$/i.test(c)) return `#${c}`;
+  return null;
+};
+
+/**
+ * The colour of a campaign's brand cover when it has no cover (the initial on a colour, or behind the brand): the
+ * OWNER's avatar colour — their profile_color, the colour every avatar of theirs is drawn in (Chris, 9 Dec 2026,
+ * point 3: "the background color is supposed to take the colour from the avatar"). Never the campaign's category
+ * colour or the shared-campaign red. The campaign page's payload (GET /memories/{id}) doesn't carry the owner's
+ * profile_color, so on the viewer's own campaign the signed-in account's is used; else Studio purple.
+ */
+export function ownerCoverColor(ownerColor?: string | null, viewerColor?: string | null, viewerIsOwner = false): string {
+  return profileHex(ownerColor) ?? (viewerIsOwner ? profileHex(viewerColor) : null) ?? brandCoverColor(null);
+}
+
 // ---- Which picture is the cover ("Brand everywhere", Deepak, 4 Nov 2026) ----
 // A campaign with NO chosen cover (last_update_img empty) shows the brand everywhere — preview, owner campaign page,
 // shared view, published page, cards — never its first moment photo. The brand is the property's image in the

@@ -13,7 +13,7 @@ import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from "../compon
 import { ImageWithFallback } from "../components/figma/ImageWithFallback";
 import CampaignCover from "../components/ui/CampaignCover";
 import { categoryDisplayName } from "../utils/products";
-import { campaignCover } from "../utils/campaignCover";
+import { campaignCover, ownerCoverColor } from "../utils/campaignCover";
 import { PdfThumbnail } from "../components/PdfThumbnail";
 import MemoryCard from "../components/MemoryCard";
 import { isCarCampaign } from "../utils/memoryUtils";
@@ -1815,7 +1815,7 @@ export default function PublishedMemoryPage() {
           <img src={memoryData.user.profile_image} className="w-full h-full object-cover" alt={memoryData.user?.name || 'User'} />
         </div>
       ) : (
-        <div className="w-28 h-28 rounded-full bg-gradient-to-br from-[#6C60FF] to-purple-600 flex items-center justify-center text-white text-4xl font-semibold border-4 border-white/60">
+        <div className="w-28 h-28 rounded-full flex items-center justify-center text-white text-4xl font-semibold border-4 border-white/60" style={{ backgroundColor: ownerCoverColor(memoryData.user?.profile_color) }}>
           {memoryData.user?.name?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}
         </div>
       )}

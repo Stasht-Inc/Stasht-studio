@@ -13,7 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
 import { ImageWithFallback } from "../components/figma/ImageWithFallback";
 import CampaignCover from "../components/ui/CampaignCover";
-import { campaignCover } from "../utils/campaignCover";
+import { campaignCover, ownerCoverColor } from "../utils/campaignCover";
 import { ArrowUpDown, Clapperboard } from "lucide-react"; // Media panel sort button (Chris 20 Nov 2026); Clapperboard: "+" → Video (P5)
 import { formatStoredSize, momentInsertAtStart, readMediaColumns, saveMediaColumns, type MediaColumns, mediaInTimelineOrder, nextMediaSort, planMediaDrop, type MediaSortBy } from "../utils/campaignMoments";
 import { campaignMomentsAPI } from "../services/campaignMomentsAPI";
@@ -9155,7 +9155,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           <div ref={sharedMobileHeaderImgRef} className="relative w-full" style={{ height: 'calc(75vh - 64px)' }}>
             {(() => {
               const coverSrc = sharedCover.src;
-              if (!coverSrc) return <div className="absolute inset-0 bg-[#6C60FF] flex items-center justify-center"><span className="text-white font-bold text-6xl uppercase">{apiMemoryData?.title?.charAt(0) || 'M'}</span></div>;
+              if (!coverSrc) return <div className="absolute inset-0 flex items-center justify-center" style={{ backgroundColor: ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner) }}><span className="text-white font-bold text-6xl uppercase">{apiMemoryData?.title?.charAt(0) || 'M'}</span></div>;
               if (isYoutubeUrl(coverSrc)) return <iframe src={getYoutubeEmbedUrl(coverSrc) || ''} className="absolute inset-0 w-full h-full" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen style={{ border: 'none' }} />;
               if (isVideoUrl(coverSrc)) return (
                 <video
@@ -9172,7 +9172,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 />
               );
               // centerY: this phone header carries its title in the middle, so the brand sits higher.
-              return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={apiMemoryData?.user?.profile_color} className="absolute inset-0 w-full h-full" centerY={0.2} />;
+              return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="absolute inset-0 w-full h-full" centerY={0.2} />;
             })()}
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent pointer-events-none" />
             {/* Cover video play/pause — shared-view cover previously relied on bare native
@@ -9611,7 +9611,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                     <div ref={sharedHeaderImgRef} className="relative rounded-3xl overflow-hidden mx-2" style={{ height: 'min(800px, calc(100vh - 80px))' }}>
                       {(() => {
                         const coverSrc = sharedCover.src;
-                        if (!coverSrc) return <div className="w-full h-full bg-[#6C60FF] flex items-center justify-center"><span className="text-white font-bold text-8xl uppercase">{apiMemoryData?.title?.charAt(0) || 'M'}</span></div>;
+                        if (!coverSrc) return <div className="w-full h-full flex items-center justify-center" style={{ backgroundColor: ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner) }}><span className="text-white font-bold text-8xl uppercase">{apiMemoryData?.title?.charAt(0) || 'M'}</span></div>;
                         if (isYoutubeUrl(coverSrc)) return <iframe src={getYoutubeEmbedUrl(coverSrc) || ''} className="w-full h-full" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen style={{ border: 'none' }} />;
                         if (isVideoUrl(coverSrc)) return (
                           <video
@@ -9627,7 +9627,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
                           />
                         );
-                        return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={apiMemoryData?.user?.profile_color} className="w-full h-full" />;
+                        return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="w-full h-full" />;
                       })()}
                       <div className="absolute inset-0 pointer-events-none" style={{ background: 'linear-gradient(0deg,rgba(0,0,0,0.80) 11.54%,rgba(0,0,0,0.30) 55.77%,rgba(0,0,0,0.00) 100%)' }} />
                       {/* Cover video play/pause — shared-view cover previously relied on bare native
@@ -11414,10 +11414,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                   <div className="relative md:rounded-2xl overflow-hidden md:shadow-lg bg-white">
                     <div className="relative h-[90vh] md:h-[24rem] lg:h-[28rem]">
                       {(() => {
-                        const rawColor = apiMemoryData?.user?.profile_color || (user as any)?.profile_color;
-                        const profileColor = rawColor
-                          ? (rawColor.startsWith('#') ? rawColor : `#${rawColor}`)
-                          : '#6C60FF';
+                        // The owner's avatar colour (Chris 9 Dec 2026, point 3) — utils/campaignCover.ts ownerCoverColor
+                        const profileColor = ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner);
                         const userInitial = apiMemoryData?.user?.name?.charAt(0) || apiMemoryData?.user?.username?.charAt(0) || (user as any)?.name?.charAt(0) || 'U';
                         // No chosen cover → the brand (property image in the property view, else the owner's avatar). utils/campaignCover.ts
                         const ownerCover = campaignCover({ chosen: apiMemoryData?.last_update_img, brand: (viewType === 'property' ? currentProperty?.image : null) || apiMemoryData?.user?.profile_image, ownerAvatar: apiMemoryData?.user?.profile_image });
@@ -13394,9 +13392,8 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                           // No chosen cover → the brand (property image in the property view, else the owner's avatar). utils/campaignCover.ts
                         const ownerCover = campaignCover({ chosen: apiMemoryData?.last_update_img, brand: (viewType === 'property' ? currentProperty?.image : null) || apiMemoryData?.user?.profile_image, ownerAvatar: apiMemoryData?.user?.profile_image });
                         const coverImageSrc = ownerCover.src;
-                          const profileColor = apiMemoryData?.user?.profile_color
-                            ? (apiMemoryData.user.profile_color.startsWith('#') ? apiMemoryData.user.profile_color : `#${apiMemoryData.user.profile_color}`)
-                            : categoryColorHex || '#6C60FF';
+                          // The owner's avatar colour, never the category colour / shared red (Chris 9 Dec 2026, point 3).
+                          const profileColor = ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner);
                           const userInitial = apiMemoryData?.user?.name?.charAt(0) || apiMemoryData?.user?.username?.charAt(0) || 'U';
 
                           return isYoutubeUrl(coverImageSrc) ? (
