@@ -5,7 +5,8 @@ import {
   answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
 
-export interface Product { title: string; url: string; image: string | null }
+// sku / spec / price (a display string such as "$148") when the reply carries them, as on the live widget's cards.
+export interface Product { title: string; url: string; image: string | null; sku?: string | null; spec?: string | null; price?: string | null }
 export interface FlowAnswer { prompt: string; answer: string }
 
 export type ChatItem =

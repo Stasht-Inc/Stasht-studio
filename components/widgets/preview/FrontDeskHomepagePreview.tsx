@@ -214,9 +214,10 @@ export default function FrontDeskHomepagePreview({
               />
             </div>
             {renderChat && (
+              // The widget's corner, 28 px from the page's edges as on a customer's site (Chris's Front Desk design).
               <div
-                className={`absolute bottom-4 z-10 flex max-h-[calc(100%-2rem)] w-[360px] max-w-[calc(100%-2rem)] flex-col gap-3 ${
-                  left ? 'left-4 items-start' : 'right-4 items-end'
+                className={`absolute bottom-7 z-10 flex max-h-[calc(100%-3.5rem)] w-[360px] max-w-[calc(100%-3.5rem)] flex-col ${
+                  left ? 'left-7 items-start' : 'right-7 items-end'
                 }`}
               >
                 {renderChat({ look, publicId, position: look.position, fullscreen, path, visit: reloadKey })}
