@@ -26,4 +26,7 @@ test('a website that is not ready: alert', () => {
 test('an imported website: no alert', () => {
   assert.equal(needsWebsiteImport([website()]), false);
   assert.equal(needsWebsiteImport([file({ status: 'failed' }), website()]), false);
+  // The nightly refresh (or another tab) re-reading a site that already has text: still no alert.
+  assert.equal(needsWebsiteImport([website({ status: 'importing', chars: 5000 })]), false);
+  assert.equal(needsWebsiteImport([website({ status: 'failed', chars: 5000 })]), true, 'failed: import again');
 });

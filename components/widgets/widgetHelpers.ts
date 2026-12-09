@@ -394,5 +394,6 @@ export const STASHT_MARK_PATH = 'M75.57,52.48h3.42c-5.63-1.56-12.32-2.8-19.72-3.
 export function needsWebsiteImport(sources: readonly Pick<KnowledgeSource, 'kind' | 'status' | 'chars'>[] | null): boolean {
   if (sources === null) return false;
   const website = sources.find((s) => s.kind === 'website');
-  return !website || website.status !== 'ready' || !(website.chars > 0);
+  // An import already running over good text (the nightly refresh, or another tab) keeps that text: no alert.
+  return !website || !(website.chars > 0) || (website.status !== 'ready' && website.status !== 'importing');
 }
