@@ -703,6 +703,8 @@ export default function PublishedMemoryPage() {
           unified_order: newMemory?.unified_order ?? rawData?.unified_order ?? null,
           widgets: newMemory?.widgets ?? rawData?.widgets ?? [],
           enquire_products: newMemory?.enquire_products ?? rawData?.enquire_products ?? [],
+          // Ask us… (Chris 9 Dec 2026): the owner's Front Desk + the askable product ids, sent beside the memory.
+          front_desk: newMemory?.front_desk ?? rawData?.front_desk ?? null,
         });
         setCombinedPublishedTimeline(null);
         setActivePubLmId(null);
@@ -1198,6 +1200,8 @@ export default function PublishedMemoryPage() {
               widgets: memory?.widgets ?? actualData?.widgets ?? [],
               // Product moments with an "Enquire" button (Chris 16 Nov 2026).
               enquire_products: memory?.enquire_products ?? actualData?.enquire_products ?? [],
+              // Ask us… (Chris 9 Dec 2026): the owner's Front Desk + the askable product ids, sent beside the memory.
+              front_desk: memory?.front_desk ?? actualData?.front_desk ?? null,
             });
             setSortOrder(actualData.order_by || 'asc');
             setRequiresToken(false);
