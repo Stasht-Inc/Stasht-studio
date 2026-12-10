@@ -1712,7 +1712,7 @@ export default function PublishedMemoryPage() {
     list.map((w: any) => (
       withAnchor
         ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} /></div>
-        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} />
+        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} />
     ));
   // The combined timeline actually rendered by both feeds. Falls back to a
   // post-only list before the API's unified_order has been merged in.
