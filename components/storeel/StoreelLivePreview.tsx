@@ -283,7 +283,10 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
 }) {
   const chip = 'flex items-center justify-center bg-black/25 text-white backdrop-blur-sm';
   return (
-    <div className="relative overflow-hidden" style={{ height }} data-testid="storeel-preview-cover" data-cover-kind={m.coverKind ?? 'none'}>
+    <>
+    {/* The photo stays at the top while the title, buttons and moments scroll up over it (as the published page). */}
+    <div className="sticky top-0 z-0 h-0">
+    <div className="absolute inset-x-0 top-0 overflow-hidden" style={{ height }}>
       {m.coverKind === 'video' && m.cover ? (
         <>
           <video src={VIDEO_FRAME(m.cover)} muted playsInline preload="metadata" className="h-full w-full object-cover" />
@@ -299,6 +302,9 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           judgeBox={{ width, height: width }} />
       ) : initialCover}
       <div className="pointer-events-none absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0) 38%, rgba(0,0,0,0.45) 62%, rgba(0,0,0,0.82) 100%)' }} />
+    </div>
+    </div>
+    <div className="relative" style={{ height }} data-testid="storeel-preview-cover" data-cover-kind={m.coverKind ?? 'none'}>
       {/* Edit Cover: the form's Cover photo / Intro video pickers (Chris, 7 Nov 2026). The design's ✕ closes the app's
           screen, which means nothing here, so it is not drawn. */}
       <div className="absolute left-[27px] top-[18px] flex items-center">
@@ -372,6 +378,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
         <div className="mt-[25px]"><Divider controls={controls} label="Add a moment at the start" anchorKey={null} onAdd={() => controls?.onAddAfter(null)} /></div>
       </div>
     </div>
+    </>
   );
 }
 
