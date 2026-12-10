@@ -122,6 +122,13 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   // gives way.
   const focusFirst = useRef(false);
   const askProduct = useRef<number | null>(null);
+  const queuedAsks = useRef<{ text: string; productId?: number }[]>([]);
+  // A queued tap goes in as soon as the reply it waited for has arrived.
+  useEffect(() => {
+    if (!chat || chat.pending || chat.details || !queuedAsks.current.length) return;
+    const next = queuedAsks.current.shift()!;
+    setChat((c) => (c ? answer(c, next) : c));
+  }, [chat]);
   useEffect(() => {
     const opener = ask ? askOpenerText(ask.name) : '';
     if (!ask) return;
@@ -129,7 +136,9 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     setOpen(true);
     if (!opener) return;
     if (phase === 'chat' && chat && !chat.details) {
-      setChat((c) => (c ? answer(c, { text: opener, productId: ask.productId }) : c));
+      // While the AI is still replying, the tap waits its turn (answer() ignores input then).
+      if (chat.pending) queuedAsks.current.push({ text: opener, productId: ask.productId });
+      else setChat((c) => (c ? answer(c, { text: opener, productId: ask.productId }) : c));
       return;
     }
     if (phase === 'chat') return; // a reply is still being picked: leave it
@@ -145,6 +154,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   const discard = () => {
     session.current += 1;
     askProduct.current = null;
+    queuedAsks.current = [];
     replying.current = false;
     setChat(null);
     setPicking(false);
