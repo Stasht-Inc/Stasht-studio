@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import WidgetCommentsSheet from './WidgetCommentsSheet';
 import { apiRequest } from '../utils/authUtils';
+import { toast } from 'sonner';
 
 export type BeforeAfterItem = {
   id: string;
@@ -10,6 +11,8 @@ export type BeforeAfterItem = {
   afterCaption: string;
   /** The saved date, shown like a moment's date ("Dec 7, 2026"). */
   dateText: string | null;
+  /** The saved date (yyyy-mm-dd), for editing. */
+  date?: string | null;
   afterPostId: string | null;
   widget_order: number;
   createdAt: number;
@@ -47,7 +50,7 @@ const STEPS = 100;
  * avatar and name, the date, and the caption for the side showing. Segmented bars at the top of the photo: the
  * current one fills over 5 seconds, then the other photo shows, and the cycle repeats. Tapping the photo switches sides.
  */
-export default function BeforeAfterCard({ widget, authorName, authorAvatar, location, memoryId, isAuthenticated, currentUser }: {
+export default function BeforeAfterCard({ widget, authorName, authorAvatar, location, memoryId, isAuthenticated, currentUser, onEdit, shareUrl }: {
   widget: BeforeAfterItem;
   authorName?: string | null;
   authorAvatar?: string | null;
@@ -57,6 +60,10 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar, loca
   memoryId?: string | number | null;
   isAuthenticated?: boolean;
   currentUser?: { name?: string | null; avatar?: string | null } | null;
+  /** The owner's Edit (opens the editor). Omitted when the viewer can't edit. */
+  onEdit?: () => void;
+  /** The campaign's public link, for Share. Omitted when the campaign isn't published. */
+  shareUrl?: string | null;
 }) {
   const [showComments, setShowComments] = useState(false);
   const [commentCount, setCommentCount] = useState(0);
@@ -93,6 +100,17 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar, loca
   const url = showAfter ? widget.afterUrl : widget.beforeUrl;
   const caption = showAfter ? widget.afterCaption : widget.beforeCaption;
   const current = showAfter ? 1 : 0;
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Share: the system share sheet where there is one, else copy the link.
+  const shareCard = async (url: string) => {
+    try {
+      if (navigator.share) { await navigator.share({ url, title: authorName || 'Stasht' }); return; }
+      await navigator.clipboard.writeText(url);
+      toast.success('Link copied');
+    } catch {
+      // Cancelled or blocked: nothing to do.
+    }
+  };
   const initials = (authorName || '').split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2) || 'U';
 
   return (
@@ -141,6 +159,23 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar, loca
               </svg>
               <span>{commentCount}</span>
             </button>
+          )}
+          {(onEdit || shareUrl) && (
+            <div className="relative shrink-0">
+              <button type="button" onClick={() => setMenuOpen((v) => !v)} aria-label="More" className="w-8 h-8 flex items-center justify-center rounded-full text-gray-600 hover:bg-gray-100">
+                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" /></svg>
+              </button>
+              {menuOpen && (
+                <div className="absolute right-0 top-9 z-20 w-40 rounded-xl bg-white shadow-lg border border-gray-100 py-1">
+                  {onEdit && (
+                    <button type="button" className="w-full text-left px-3 py-2 text-sm text-gray-800 hover:bg-gray-50" onClick={() => { setMenuOpen(false); onEdit(); }}>Edit</button>
+                  )}
+                  {shareUrl && (
+                    <button type="button" className="w-full text-left px-3 py-2 text-sm text-gray-800 hover:bg-gray-50" onClick={() => { setMenuOpen(false); void shareCard(shareUrl); }}>Share</button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
         {memoryId && (
