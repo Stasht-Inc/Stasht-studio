@@ -83,8 +83,12 @@ function pubNormalizeUrl(url: string): string {
 
 // Renders a single widget by its widget_type. `widget` is the raw API object
 // ({ id, widget_type, widget_data, ... }). memoryId is used for CTA click tracking.
-function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author }: {
+function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author, campaignLocation, isAuthenticated, currentUser }: {
   widget: any;
+  isAuthenticated?: boolean;
+  currentUser?: { name?: string | null; avatar?: string | null } | null;
+  // The campaign's location, shown on a Before & After card like a moment's.
+  campaignLocation?: string | null;
   // The campaign owner, shown on a Before & After card like a moment's author.
   author?: { name?: string; profile_image?: string } | null;
   memoryId?: string | number | null;
@@ -112,7 +116,7 @@ function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author
       );
     case 'before_after':
       if (!data.before_url || !data.after_url) return null;
-      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} authorName={author?.name} authorAvatar={author?.profile_image} />;
+      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} authorName={author?.name} authorAvatar={author?.profile_image} location={campaignLocation} memoryId={memoryId} isAuthenticated={isAuthenticated} currentUser={currentUser} />;
     case 'quote':
       return (
         <div className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]">
@@ -1709,8 +1713,8 @@ export default function PublishedMemoryPage() {
   const renderWidgets = (list: any[], withAnchor: boolean) =>
     list.map((w: any) => (
       withAnchor
-        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} /></div>
-        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} />
+        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} isAuthenticated={isAuthenticated} currentUser={user} /></div>
+        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} isAuthenticated={isAuthenticated} currentUser={user} />
     ));
   // The combined timeline actually rendered by both feeds. Falls back to a
   // post-only list before the API's unified_order has been merged in.
@@ -2176,7 +2180,12 @@ export default function PublishedMemoryPage() {
               </div>
             ) : (
               // No cover of its own → the brand (the author's avatar), shown like the campaign page (CampaignCover).
-              <CampaignCover
+              (publishedCover.isBrand && memoryData.user?.profile_image ? (
+                <div className="w-full h-full absolute inset-0 rounded-b-3xl overflow-hidden">
+                  <img src={memoryData.user.profile_image} alt="" className="w-full h-full object-cover" />
+                </div>
+              ) : (
+                <CampaignCover
                 src={coverSrc}
                 alt={memoryData.title}
                 isFallback={publishedCover.isBrand}
@@ -2185,6 +2194,7 @@ export default function PublishedMemoryPage() {
                 className="w-full h-full absolute inset-0 rounded-b-3xl"
                 fallback={publishedCoverFallback('rounded-b-3xl')}
               />
+              ))
             );
           })()}
 
@@ -2425,7 +2435,7 @@ export default function PublishedMemoryPage() {
         </div>
 
         {/* Memory Cards - Vertical Stack overlapping header */}
-        <div className="relative px-4 pb-4 -mt-20 space-y-4 z-30">
+        <div className="relative px-4 pb-4 -mt-20 space-y-8 z-30">
           {/* Timeline Info - outside header so play/pause button cannot interfere */}
           <div className="flex items-center justify-between">
             <div className="text-white text-lg">
@@ -3067,7 +3077,12 @@ export default function PublishedMemoryPage() {
                           )}
                         </div>
                       ) : (
-                        <CampaignCover
+                        (publishedCover.isBrand && memoryData.user?.profile_image ? (
+                          <div className="w-full h-full overflow-hidden">
+                            <img src={memoryData.user.profile_image} alt="" className="w-full h-full object-cover" />
+                          </div>
+                        ) : (
+                          <CampaignCover
                           src={coverSrc}
                           alt={memoryData.title}
                           isFallback={publishedCover.isBrand}
@@ -3076,6 +3091,7 @@ export default function PublishedMemoryPage() {
                           className="w-full h-full"
                           fallback={publishedCoverFallback('')}
                         />
+                        ))
                       );
                     })()}
                     {/* Black Gradient Overlay */}
@@ -3118,7 +3134,7 @@ export default function PublishedMemoryPage() {
                   </div>
 
                   {/* Memory Cards - Scrolls over the header image */}
-                  <div className="relative z-10 space-y-6 -mt-48 px-4 mx-2">
+                  <div className="relative z-10 space-y-8 -mt-48 px-4 mx-2">
                     {/* Timeline Info Bar - Top of memory cards */}
                     <div className="flex items-center justify-between rounded-2xl">
                       <div className="text-gray-900 text-lg">
