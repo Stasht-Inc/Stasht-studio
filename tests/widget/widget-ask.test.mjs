@@ -178,11 +178,19 @@ test('loader: StashtFrontDesk.ask queues until the embed has spoken, then posts 
   assert.equal(env.posted.filter((p) => p.msg.type === 'ask').at(-1).msg.surface, 'site', 'after that, straight away');
 });
 
-test('loader: another live instance\'s StashtFrontDesk is kept; a dead one is replaced', () => {
-  const live = { ask() {}, isAlive: () => true };
-  assert.equal(runLoader({ pre: live }).window.StashtFrontDesk, live);
-  const dead = { ask() {}, isAlive: () => false };
-  assert.notEqual(runLoader({ pre: dead }).window.StashtFrontDesk, dead);
+test('loader: a page\'s own StashtFrontDesk is never replaced; asks go to the named widget, else the first alive', () => {
+  const foreign = { ask() { return 'theirs'; } };
+  assert.equal(runLoader({ pre: foreign }).window.StashtFrontDesk, foreign);
+
+  const env = runLoader();
+  const sent = [];
+  env.window.__stashtFrontDesk.unshift({ widgetId: 'w_otherother', ask: (o) => { sent.push(o.id); return true; }, isAlive: () => true });
+  env.fromEmbed({ type: 'resize', width: 10, height: 10 });
+  assert.equal(env.window.StashtFrontDesk.ask({ id: 5, name: 'Oak', widget: 'w_abcdefghij' }), true);
+  assert.equal(env.posted.filter((p) => p.msg.type === 'ask').length, 1, 'the named widget got it');
+  assert.equal(env.window.StashtFrontDesk.ask({ id: 6, name: 'Elm' }), true);
+  assert.deepEqual(sent, [6], 'no name: the first one');
+  assert.equal(env.window.StashtFrontDesk.ask({ id: 6, widget: 'w_missingxxx' }), false);
 });
 
 // --- The embed (source checks: it runs only in a browser) ------------------------------------------------------------

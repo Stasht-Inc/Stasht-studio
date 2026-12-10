@@ -396,15 +396,21 @@
   (document.body || document.documentElement).appendChild(shadeLayer);
   (document.body || document.documentElement).appendChild(frame);
 
+  // Every loader on the page registers here; window.StashtFrontDesk.ask (defined once, never over another script's)
+  // hands an ask to the widget it names ({ widget: 'w_…' }), else to the first one still on the page.
   try {
-    var existing = window.StashtFrontDesk;
-    var taken = existing && typeof existing.ask === 'function'
-      && !(typeof existing.isAlive === 'function' && !existing.isAlive());
-    if (!taken) {
+    var registry = window.__stashtFrontDesk || (window.__stashtFrontDesk = []);
+    registry.push({ widgetId: widgetId, ask: ask, isAlive: function () { return frame.isConnected; } });
+    if (!window.StashtFrontDesk || typeof window.StashtFrontDesk.ask !== 'function') {
       window.StashtFrontDesk = {
-        widgetId: widgetId,
-        ask: ask,
-        isAlive: function () { return frame.isConnected; }
+        ask: function (options) {
+          var list = window.__stashtFrontDesk || [];
+          var want = options && typeof options.widget === 'string' ? options.widget : null;
+          for (var i = 0; i < list.length; i++) {
+            if (list[i].isAlive() && (!want || list[i].widgetId === want)) return list[i].ask(options);
+          }
+          return false;
+        }
       };
     }
   } catch (e) { /* a page that froze window: no Ask us… there */ }
