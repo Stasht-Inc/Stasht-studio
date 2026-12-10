@@ -2173,7 +2173,12 @@ export default function PublishedMemoryPage() {
               </div>
             ) : (
               // No cover of its own → the brand (the author's avatar), shown like the campaign page (CampaignCover).
-              <CampaignCover
+              (publishedCover.isBrand && memoryData.user?.profile_image ? (
+                <div className="w-full h-full absolute inset-0 rounded-b-3xl overflow-hidden">
+                  <img src={memoryData.user.profile_image} alt="" className="w-full h-full object-cover" />
+                </div>
+              ) : (
+                <CampaignCover
                 src={coverSrc}
                 alt={memoryData.title}
                 isFallback={publishedCover.isBrand}
@@ -2181,6 +2186,7 @@ export default function PublishedMemoryPage() {
                 className="w-full h-full absolute inset-0 rounded-b-3xl"
                 fallback={publishedCoverFallback('rounded-b-3xl')}
               />
+              ))
             );
           })()}
 
@@ -3061,7 +3067,12 @@ export default function PublishedMemoryPage() {
                           )}
                         </div>
                       ) : (
-                        <CampaignCover
+                        (publishedCover.isBrand && memoryData.user?.profile_image ? (
+                          <div className="w-full h-full overflow-hidden">
+                            <img src={memoryData.user.profile_image} alt="" className="w-full h-full object-cover" />
+                          </div>
+                        ) : (
+                          <CampaignCover
                           src={coverSrc}
                           alt={memoryData.title}
                           isFallback={publishedCover.isBrand}
@@ -3069,6 +3080,7 @@ export default function PublishedMemoryPage() {
                           className="w-full h-full"
                           fallback={publishedCoverFallback('')}
                         />
+                        ))
                       );
                     })()}
                     {/* Black Gradient Overlay */}
