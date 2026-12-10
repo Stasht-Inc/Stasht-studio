@@ -11394,6 +11394,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           isOwner={isOwner}
           currentUserRole={currentUserRole}
           setApiMemoryData={setApiMemoryData}
+          onUnpublish={() => { void handlePublish(); }}
         />
 
         {/* Website Catalogue: "N items changed on your website" + Refresh (renders nothing otherwise) */}
