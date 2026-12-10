@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
-import { apiRequest, getApiBaseUrl, tokenUtils } from '../utils/authUtils';
+import { apiRequest, dashboardAPI, getApiBaseUrl, tokenUtils } from '../utils/authUtils';
 
 type Slot = { file: File | null; preview: string | null; caption: string };
 
@@ -24,10 +24,22 @@ async function uploadWidgetPhoto(memoryId: string | number, file: File): Promise
   return url as string;
 }
 
-function PhotoSlotEditor({ label, slot, onChange }: {
+/** Reads a picked photo as a data URL, the form the AI description endpoint takes. */
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function PhotoSlotEditor({ label, slot, onChange, busy, onAssist }: {
   label: 'Before' | 'After';
   slot: Slot;
   onChange: (next: Slot) => void;
+  busy: boolean;
+  onAssist: () => void;
 }) {
   const today = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   return (
@@ -60,13 +72,25 @@ function PhotoSlotEditor({ label, slot, onChange }: {
         </label>
       )}
       {slot.preview && <p className="text-xs text-gray-500">{today}</p>}
-      <input
-        type="text"
-        value={slot.caption}
-        placeholder="Add caption..."
-        onChange={(e) => onChange({ ...slot, caption: e.target.value })}
-        className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:border-[#6C60FF]"
-      />
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          value={slot.caption}
+          placeholder="Add caption..."
+          onChange={(e) => onChange({ ...slot, caption: e.target.value })}
+          className="flex-1 min-w-0 rounded-lg border border-gray-200 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:border-[#6C60FF]"
+        />
+        {slot.preview && slot.caption.trim() === '' && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onAssist}
+            className="shrink-0 text-sm font-medium text-[#6C60FF] disabled:opacity-50"
+          >
+            {busy ? 'Thinking…' : 'AI Assist'}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -83,10 +107,29 @@ export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterP
   const [before, setBefore] = useState<Slot>(emptySlot());
   const [after, setAfter] = useState<Slot>(emptySlot());
   const [saving, setSaving] = useState(false);
+  const [beforeBusy, setBeforeBusy] = useState(false);
+  const [afterBusy, setAfterBusy] = useState(false);
 
   useEffect(() => {
     if (open) { setBefore(emptySlot()); setAfter(emptySlot()); }
   }, [open]);
+
+  /** AI Assist: writes a caption for this photo (the same request the moment modal uses). */
+  const assist = async (slot: Slot, setSlot: (next: Slot) => void, setBusy: (b: boolean) => void) => {
+    if (!slot.file) return;
+    setBusy(true);
+    try {
+      const dataUrl = await readAsDataUrl(slot.file);
+      const res = await dashboardAPI.getSuggestedDescription(dataUrl, 'personal', String(memoryId));
+      const text = res.success ? String(res.data?.description ?? '').trim() : '';
+      if (!text) { toast.error('No suggestion came back. Try again.'); return; }
+      setSlot({ ...slot, caption: text });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'AI Assist failed. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const canSave = !!before.file && !!after.file && !saving;
 
@@ -129,8 +172,20 @@ export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterP
           <DialogTitle className="text-xl font-semibold text-gray-900">Add Before & After</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-6 max-h-[70vh] overflow-y-auto pr-1">
-          <PhotoSlotEditor label="Before" slot={before} onChange={setBefore} />
-          <PhotoSlotEditor label="After" slot={after} onChange={setAfter} />
+          <PhotoSlotEditor
+            label="Before"
+            slot={before}
+            onChange={setBefore}
+            busy={beforeBusy}
+            onAssist={() => assist(before, setBefore, setBeforeBusy)}
+          />
+          <PhotoSlotEditor
+            label="After"
+            slot={after}
+            onChange={setAfter}
+            busy={afterBusy}
+            onAssist={() => assist(after, setAfter, setAfterBusy)}
+          />
         </div>
         <div className="flex justify-end gap-3 pt-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
