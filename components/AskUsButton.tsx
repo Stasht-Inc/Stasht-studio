@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { CSSProperties } from 'react';
 import { outlineColors } from '../utils/buttonColor';
 import { ASK_LABEL_DEFAULT, askUsName, type AskVariant } from './widgets/askUs';
@@ -37,7 +37,6 @@ export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFA
   /** A sample (the builder's): not focusable, hidden from screen readers, does nothing. */
   preview?: boolean;
 }) {
-  const [hover, setHover] = useState(false);
   const archivo = useMemo(archivoLoaded, []);
   const brand = outlineColors(brandColor);
   const text = label.trim() || ASK_LABEL_DEFAULT;
@@ -47,6 +46,8 @@ export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFA
     fontWeight: 600,
     fontSize: 14,
     ['--tw-ring-color' as string]: brand.border,
+    ['--ask-brand' as string]: brand.border,
+    ['--ask-brand-text' as string]: brand.text,
   };
   const click = (e: React.MouseEvent) => { e.stopPropagation(); if (!preview) onAsk(); };
   const sample = preview ? { tabIndex: -1, 'aria-hidden': true as const } : {};
@@ -60,10 +61,8 @@ export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFA
         aria-label={name}
         {...sample}
         onClick={click}
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={() => setHover(false)}
-        className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-[9px] bg-transparent px-1 underline-offset-4 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${className}`}
-        style={{ ...base, color: hover ? brand.text : '#14110E' }}
+        className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-[9px] bg-transparent px-1 text-[#14110E] underline-offset-4 hover:text-[var(--ask-brand-text)] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${className}`}
+        style={base}
       >
         <ChatGlyph />
         {text}
@@ -80,10 +79,8 @@ export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFA
       {...sample}
       title={variant === 'icon' ? name : undefined}
       onClick={click}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      className={`inline-flex h-[42px] flex-none items-center justify-center gap-1.5 rounded-[9px] border bg-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${variant === 'icon' ? 'w-[42px] px-0' : 'px-[13px]'} ${className}`}
-      style={{ ...base, borderColor: hover ? brand.border : '#D6CFC5', color: hover ? brand.text : '#14110E' }}
+      className={`inline-flex h-[42px] flex-none items-center justify-center gap-1.5 rounded-[9px] border border-[#D6CFC5] bg-white text-[#14110E] transition-colors hover:border-[var(--ask-brand)] hover:text-[var(--ask-brand-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${variant === 'icon' ? 'w-[42px] px-0' : 'px-[13px]'} ${className}`}
+      style={base}
     >
       <ChatGlyph />
       {variant !== 'icon' && text}
