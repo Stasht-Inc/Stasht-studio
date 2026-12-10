@@ -1227,6 +1227,7 @@ function WidgetBuilder({
 
             <AskUsSettings
               info={saved?.ask_us}
+              unsaved={!saved}
               value={{ askEnabled: form.askEnabled, askLabel: form.askLabel, askVariant: form.askVariant }}
               onChange={(patch) => (Object.keys(patch) as (keyof typeof patch)[]).forEach((key) => set(key, patch[key] as never))}
               error={errors.ask_label}

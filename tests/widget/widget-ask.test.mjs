@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as core from '../../public/widget-core.js';
-import { askUsState, askLabelProblem, ASK_LABEL_DEFAULT, ASK_LABEL_MAX, askStatsLine, askUsName, catalogItemIdOf, askViewIds } from '../../components/widgets/askUs.ts';
+import { askUsState, askLabelProblem, ASK_LABEL_DEFAULT, ASK_LABEL_MAX, askStatsLine, askUsName, catalogItemIdOf, askViewIds, askableProduct, frontDeskOf } from '../../components/widgets/askUs.ts';
 
 const {
   askOpener, askFromSearch, askProductFrom, askProductId, askSurfaceFrom, askConfigFrom, askEventBody, askSendFields, askAction,
-  askProductUrl, askProductNameFrom, askEventsUrl, ASK_EVENT_IDS_MAX,
+  askProductUrl, askProductNameFrom, askEventsUrl, ASK_EVENT_IDS_MAX, askThrottle, askSubmitFields,
 } = core;
 
 // --- widget-core helpers ----------------------------------------------------------------------------------------------
@@ -201,7 +201,11 @@ test('embed: asks go through core with guards, and only with config.ask', () => 
   assert.match(embedSrc, /const ASK_READY = typeof core\.askProductFrom === 'function'/);
   assert.match(embedSrc, /core\.askConfigFrom\(state\.config\)\) return;/);
   assert.match(embedSrc, /msg\.type !== 'ask'/);
-  assert.match(embedSrc, /\.\.\.\(state\.ask && typeof core\.askSendFields === 'function' \? core\.askSendFields\(state\.ask\) : \{\}\)/, '/submit carries product_id');
+  assert.match(embedSrc, /core\.askSubmitFields\(state\.ask, \{ hasMessage: shown\.some/, '/submit carries product_id while the opener is there');
+  assert.match(embedSrc, /event\.origin !== HOST_PAGE/, 'only the host page may ask');
+  assert.match(embedSrc, /product: \{ id: product\.id, name: '' \}/, 'the page\'s name is never used');
+  assert.match(embedSrc, /if \(!opener && !hostShown\) return;/, 'unknown product on a hidden page: nothing');
+  assert.match(embedSrc, /state\.sending \|\| state\.provisional\); i\+\+/, 'waits for a /submit in flight');
   assert.match(embedSrc, /options\?\.ask && typeof core\.askSendFields === 'function'/, '/messages carries product_id');
 });
 
@@ -238,4 +242,51 @@ test('askUsName, catalogItemIdOf and askViewIds', () => {
   assert.equal(catalogItemIdOf({ type_id: 'catalog_123_9', catalog_item_id: 77 }), 77);
   assert.equal(catalogItemIdOf({ type_id: 'car_1' }), null);
   assert.deepEqual(askViewIds([{ type_id: 'catalog_1_a' }, { type_id: 'x' }, { type_id: 'catalog_1_b' }, { type_id: 'catalog_2_' }]), [1, 2]);
+});
+
+test('askUsName starts with the visible label (WCAG 2.5.3)', () => {
+  assert.equal(askUsName('Oak', 'Ask us…'), 'Ask us about Oak');
+  assert.equal(askUsName('Oak', 'Ask a pro'), 'Ask a pro — Oak');
+});
+
+test('askUsState: an unsaved widget says "Save the widget first"', () => {
+  assert.equal(askUsState(undefined, { unsaved: true }).reasonText, 'Save the widget first');
+});
+
+test('askableProduct: own, active website imports only', () => {
+  assert.equal(askableProduct({ origin: 'website', read_only: false, status: 'active' }), true);
+  for (const p of [{ origin: 'manual', status: 'active' }, { origin: 'shopify', status: 'active' }, { origin: 'website', status: 'draft' },
+    { origin: 'website', status: 'active', read_only: true }, { origin: 'website', status: 'active', availability: 'retired' }, null]) {
+    assert.equal(askableProduct(p), false, JSON.stringify(p));
+  }
+});
+
+test('frontDeskOf: product_ids decide which moments get the button; no list, none', () => {
+  const fd = frontDeskOf({ front_desk: { widget_id: 'w_abcdefghij', ask: { label: 'Ask us…', variant: 'icon' }, product_ids: [3, '4', 'x', -1] } });
+  assert.deepEqual([...fd.productIds], [3, 4]);
+  assert.equal(frontDeskOf({ front_desk: { widget_id: 'w_abcdefghij', ask: {} } }).productIds.size, 0);
+  assert.equal(frontDeskOf({}), null);
+});
+
+test('askThrottle: same product within 3 s is a repeat; 5 a minute', () => {
+  let h = [];
+  let t = askThrottle(h, 1, 1000); assert.equal(t.allow, true); h = t.history;
+  t = askThrottle(h, 1, 2500); assert.equal(t.allow, false, 'repeat');
+  t = askThrottle(h, 1, 4500); assert.equal(t.allow, true); h = t.history;
+  for (const [id, at] of [[2, 5000], [3, 6000], [4, 7000]]) { t = askThrottle(h, id, at); assert.equal(t.allow, true); h = t.history; }
+  assert.equal(askThrottle(h, 9, 8000).allow, false, 'the sixth within a minute');
+  assert.equal(askThrottle(h, 9, 70000).allow, true, 'a minute later');
+});
+
+test('askSubmitFields: only while the form still carries the opener', () => {
+  const ask = { productId: 9, surface: 'storeel', opener: 'I want to know more about Oak.' };
+  assert.deepEqual(askSubmitFields(ask, { hasMessage: true, message: 'I want to know more about Oak. In stock?' }), { product_id: 9, ask_surface: 'storeel' });
+  assert.deepEqual(askSubmitFields(ask, { hasMessage: true, message: 'Do you deliver?' }), {});
+  assert.deepEqual(askSubmitFields(ask, { hasMessage: false }), { product_id: 9, ask_surface: 'storeel' });
+  assert.deepEqual(askSubmitFields(null, { hasMessage: false }), {});
+});
+
+test('loader: history is wrapped once per page however often the script is added', () => {
+  assert.match(loaderSrc, /if \(!window\.__stashtWidgetNav\) \{/);
+  assert.match(loaderSrc, /frame\.focus\(\)/, 'focus moves into the frame during the tap');
 });

@@ -22,7 +22,7 @@ import AskAlvinLink from '../components/alvin/AskAlvinLink';
 import { ASK_ALVIN_SUGGESTIONS } from '../components/alvin/askAlvinSuggestions';
 import { openAlvin } from '../components/alvin/useAlvinEnabled';
 import { widgetsAPI, type ContactWidget } from '../services/widgetsAPI';
-import { askWidgetOf } from '../components/widgets/askUs';
+import { askableProduct, askWidgetOf } from '../components/widgets/askUs';
 import AskUsPreview from '../components/products/AskUsPreview';
 
 /**
@@ -329,7 +329,7 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 xl:grid-cols-4">
             {items.map((p) => (
-              <ProductCard key={p.id} product={p} selectable={!p.read_only} selected={selected.includes(p.id)} onToggle={() => toggle(p)} onOpen={() => openProduct(p.id)} websiteCategoryIds={websiteCategoryIds} shopifyCategoryIds={shopifyCategoryIds} ask={cardAsk} />
+              <ProductCard key={p.id} product={p} selectable={!p.read_only} selected={selected.includes(p.id)} onToggle={() => toggle(p)} onOpen={() => openProduct(p.id)} websiteCategoryIds={websiteCategoryIds} shopifyCategoryIds={shopifyCategoryIds} ask={askableProduct(p) ? cardAsk : undefined} />
             ))}
           </div>
         )}

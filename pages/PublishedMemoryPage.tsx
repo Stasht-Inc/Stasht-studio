@@ -581,7 +581,7 @@ export default function PublishedMemoryPage() {
   // here and every product moment gets the button. No front_desk (an older API, or it's off): nothing new on the page.
   // Not inside an iframe (the embed HTML): the host page has its own.
   const frontDesk = useMemo(() => (isEmbedded ? null : frontDeskOf(memoryData)), [isEmbedded, memoryData]);
-  const askViewList = useMemo(() => (frontDesk ? askViewIds((memoryData?.posts || []).filter((p: any) => isProductPost(p))) : []), [frontDesk, memoryData]);
+  const askViewList = useMemo(() => (frontDesk ? askViewIds((memoryData?.posts || []).filter((p: any) => isProductPost(p))).filter((id) => frontDesk.productIds.has(id)) : []), [frontDesk, memoryData]);
   const askFrontDesk = useFrontDeskAsk(frontDesk?.widgetId ?? null, askViewList);
   const [isLoadingSubMemory, setIsLoadingSubMemory] = useState(false);
   const sortedPostsRef = useRef<any[]>([]);
@@ -1687,7 +1687,9 @@ export default function PublishedMemoryPage() {
     const data = w ? productButtonData(w as any) : null;
     const enquireTitle = enquirePosts.get(String(postId));
     // Ask us… beside the product's button (the demo's row: the buy button grows, Ask us… sized to its words).
-    const askId = frontDesk && post && isProductPost(post) ? catalogItemIdOf(post) : null;
+    // Only the products the API will answer for (front_desk.product_ids: browsable website imports).
+    const catalogId = frontDesk && post && isProductPost(post) ? catalogItemIdOf(post) : null;
+    const askId = catalogId !== null && frontDesk?.productIds.has(catalogId) ? catalogId : null;
     const askName = String(post?.title || enquireTitle || '').trim();
     const ask = askId !== null && frontDesk ? (
       <AskUsButton

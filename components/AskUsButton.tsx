@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { outlineColors } from '../utils/buttonColor';
+import { brandText } from './widgets/preview/frontDeskLook';
 import { ASK_LABEL_DEFAULT, askUsName, type AskVariant } from './widgets/askUs';
 
 /**
@@ -40,16 +41,25 @@ export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFA
   const archivo = useMemo(archivoLoaded, []);
   const brand = outlineColors(brandColor);
   const text = label.trim() || ASK_LABEL_DEFAULT;
-  const name = askUsName(productName);
+  const name = askUsName(productName, text);
+  const lastTap = useRef(0);
   const base: CSSProperties = {
     fontFamily: archivo ? 'Archivo, system-ui, sans-serif' : undefined,
     fontWeight: 600,
     fontSize: 14,
-    ['--tw-ring-color' as string]: brand.border,
+    // The focus ring in the brand as text (darkened until it reads at 4.5:1 on white), not the raw brand colour.
+    ['--tw-ring-color' as string]: brandText(brand.border),
     ['--ask-brand' as string]: brand.border,
     ['--ask-brand-text' as string]: brand.text,
   };
-  const click = (e: React.MouseEvent) => { e.stopPropagation(); if (!preview) onAsk(); };
+  const click = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (preview) return;
+    const now = Date.now();
+    if (now - lastTap.current < 1000) return; // a double click asks once
+    lastTap.current = now;
+    onAsk();
+  };
   const sample = preview ? { tabIndex: -1, 'aria-hidden': true as const } : {};
 
   if (variant === 'link') {

@@ -38,7 +38,10 @@ const REASON_TEXT: Record<string, string> = {
  * What the builder shows: `available` (the API knows Ask us…), `ready` (Storefront connected, first import done, ≥1
  * product), the reason in plain words when not ready, and how many products it can go on.
  */
-export function askUsState(info: AskUsInfo | null | undefined): { available: boolean; ready: boolean; reasonText: string; productCount: number } {
+export const ASK_UNSAVED_TEXT = 'Save the widget first';
+
+export function askUsState(info: AskUsInfo | null | undefined, { unsaved = false }: { unsaved?: boolean } = {}): { available: boolean; ready: boolean; reasonText: string; productCount: number } {
+  if (unsaved) return { available: false, ready: false, reasonText: ASK_UNSAVED_TEXT, productCount: 0 };
   if (!info || typeof info !== 'object') return { available: false, ready: false, reasonText: REASON_TEXT.not_connected, productCount: 0 };
   const ready = info.ready === true;
   const count = Math.max(0, Number(info.product_count) || 0);
@@ -74,10 +77,20 @@ export function askStatsLine(stats: AskStats | null | undefined): string {
     + `${plural(ask, 'lead', 'leads')} from Ask us… vs ${launcher} from the chat button`;
 }
 
-/** The button's accessible name (spec: per product, never just "Ask us"). */
-export function askUsName(name: string | null | undefined): string {
-  const t = (name ?? '').trim();
-  return `Ask us about ${t || 'this product'}`;
+/**
+ * The button's accessible name (spec: per product, never just "Ask us"), starting with the visible label (WCAG 2.5.3):
+ * "Ask us about 4x8 White Oak" for the default label, "{label} — {name}" for a custom one.
+ */
+export function askUsName(name: string | null | undefined, label: string | null | undefined = ASK_LABEL_DEFAULT): string {
+  const t = (name ?? '').trim() || 'this product';
+  const l = (label ?? '').trim() || ASK_LABEL_DEFAULT;
+  if (l === ASK_LABEL_DEFAULT || l.replace(/[.…\s]+$/, '').toLowerCase() === 'ask us') return `Ask us about ${t}`;
+  return `${l} — ${t}`;
+}
+
+/** A Products card the API will answer for (askable = a browsable website import): website origin, own, active. */
+export function askableProduct(p: { origin?: string; read_only?: boolean; status?: string; availability?: string } | null | undefined): boolean {
+  return !!p && p.origin === 'website' && p.read_only !== true && p.status === 'active' && p.availability !== 'retired';
 }
 
 /** A product moment's catalogue item id (contract D): `catalog_item_id` when sent, else from type_id `catalog_<id>_…`. */
@@ -101,7 +114,7 @@ export function askViewIds(posts: readonly { type_id?: unknown; catalog_item_id?
 }
 
 /** The published campaign payload's Front Desk (contract D), or null when absent / unusable. */
-export function frontDeskOf(payload: unknown): { widgetId: string; label: string; variant: AskVariant } | null {
+export function frontDeskOf(payload: unknown): { widgetId: string; label: string; variant: AskVariant; productIds: Set<number> } | null {
   const fd = payload && typeof payload === 'object' ? (payload as { front_desk?: unknown }).front_desk : null;
   if (!fd || typeof fd !== 'object') return null;
   const widgetId = (fd as { widget_id?: unknown }).widget_id;
@@ -109,7 +122,10 @@ export function frontDeskOf(payload: unknown): { widgetId: string; label: string
   const ask = (fd as { ask?: { label?: unknown; variant?: unknown } }).ask;
   if (!ask || typeof ask !== 'object') return null;
   const label = typeof ask.label === 'string' && ask.label.trim() ? ask.label.trim().slice(0, ASK_LABEL_MAX) : ASK_LABEL_DEFAULT;
-  return { widgetId, label, variant: askVariantOf(ask.variant) };
+  // The catalogue items the API will answer for on this page (front_desk.product_ids). No list: no buttons.
+  const raw = (fd as { product_ids?: unknown }).product_ids;
+  const productIds = new Set<number>(Array.isArray(raw) ? raw.map(Number).filter((n) => Number.isInteger(n) && n > 0) : []);
+  return { widgetId, label, variant: askVariantOf(ask.variant), productIds };
 }
 
 /** The widget whose Ask us… is on and ready, most recently updated first (plan decision 3), or null. */

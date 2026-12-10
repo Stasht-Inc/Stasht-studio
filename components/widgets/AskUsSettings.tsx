@@ -18,8 +18,10 @@ export interface AskUsValue {
 
 const WHERE = ['Storeel pages', 'Newsletters', 'Studio Products'];
 
-export default function AskUsSettings({ info, value, onChange, error, idPrefix, brandColor }: {
+export default function AskUsSettings({ info, value, onChange, error, idPrefix, brandColor, unsaved = false }: {
   info: AskUsInfo | null | undefined;
+  /** A new widget not saved yet: Ask us… comes after the first save. */
+  unsaved?: boolean;
   value: AskUsValue;
   onChange(patch: Partial<AskUsValue>): void;
   error?: string;
@@ -27,7 +29,7 @@ export default function AskUsSettings({ info, value, onChange, error, idPrefix, 
   brandColor?: string | null;
 }) {
   const id = (name: string) => `${idPrefix}-ask-${name}`;
-  const state = askUsState(info);
+  const state = askUsState(info, { unsaved });
   const usable = state.available && state.ready;
   const stats = askStatsLine(info?.stats_30d);
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -61,9 +63,9 @@ export default function AskUsSettings({ info, value, onChange, error, idPrefix, 
           : (
             <>
               {state.reasonText}.{' '}
-              <button type="button" onClick={openProducts} className="font-medium text-[#6C60FF] hover:underline focus:outline-none focus-visible:underline">
+              {!unsaved && <button type="button" onClick={openProducts} className="font-medium text-[#6C60FF] hover:underline focus:outline-none focus-visible:underline">
                 Go to Products
-              </button>
+              </button>}
             </>
           )}
       </p>
