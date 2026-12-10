@@ -5,7 +5,8 @@ import {
   answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
 
-export interface Product { title: string; url: string; image: string | null }
+// sku / spec / price (a display string such as "$148") when the reply carries them, as on the live widget's cards.
+export interface Product { title: string; url: string; image: string | null; sku?: string | null; spec?: string | null; price?: string | null }
 export interface FlowAnswer { prompt: string; answer: string }
 
 export type ChatItem =
@@ -145,7 +146,8 @@ export function start(form: Record<string, string>, flow: ContextFlow | null, te
 /** widget-core PAGE_FLOW_DETAILS_PROMPT / PAGE_FLOW_CHIPS_MAX / CALLOUT_DELAY_MS. */
 export const PAGE_FLOW_DETAILS_PROMPT = 'Almost done. How can we reach you?';
 export const PAGE_FLOW_CHIPS_MAX = 4;
-export const PAGE_FLOW_POPUP_DELAY_MS = 3000;
+// 5 s, as the live widget's greeting and page-flow pop-up since Chris's 9 Dec request.
+export const PAGE_FLOW_POPUP_DELAY_MS = 5000;
 
 /** The flow's opening line: its first step's prompt, never an AI or handoff step's (widget-core pageFlowTitle). */
 export function pageFlowTitle(flow: ContextFlow | null): string {

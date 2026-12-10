@@ -714,6 +714,7 @@ function WidgetBuilder({
     position: form.position,
     formFields: form.formFields,
     online: previewOnline,
+    assistant: form.aiEnabled, // the AI answers: its disc ends the stack, as on the live widget
     // Same as the server: the widget's dealership, else the owner's name.
     businessName: teamOptions.find((t) => t.id === form.propertyId)?.name ?? propertyName ?? user?.name,
   };

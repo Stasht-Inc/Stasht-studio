@@ -1,215 +1,236 @@
-import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
-import { ChevronRight, MessageCircle, SendHorizontal, ShoppingBag } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { ChatItem, ChatState, Product } from './previewChat';
 import { TEXT_MAX } from './previewChat';
+import { AI_NOTICE, COMPOSER_PLACEHOLDER, FLOW_CONTINUE, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_MAX, productSpecLine } from './frontDeskLook';
+import { BagIcon, ClipIcon, SendIcon } from './FrontDeskParts';
 
-// The live test chat's thread and composer, in the live widget's look (public/widget-embed.html: .bubble, .sys,
-// .bubble.typing, .flow/.fchip/.fcheck from Task 11, .camp product cards) translated to Tailwind, in the editor's
-// current brand colour.
+// The live test chat's thread and composer, drawn with the live widget's own markup (public/widget-embed.js chatLog(),
+// messageRow(), flowChoices() / widget-core flowStepView(), productCards(), composer()) inside the preview's .fdw
+// wrapper: the AI disclosure bar, visitor bubbles on the brand tint, the assistant's white bubbles with the AI tag,
+// product rows under "From the stock list", the thread growing once a reply carries cards.
 
-type Item = ChatItem;
 type AgentItem = Extract<ChatItem, { kind: 'agent' }>;
-const icon = 'h-4 w-4 shrink-0';
-const bubble = 'whitespace-pre-wrap break-words rounded-2xl px-4 py-3 text-base leading-6 [overflow-wrap:anywhere]';
-// widget-core FLOW_CONTINUE / PRODUCT_CARD_TEXT, and the live composer's placeholder.
-const CONTINUE = 'Continue';
-const PRODUCT_CTA = 'View product';
-const PLACEHOLDER = 'Type a message…';
-const TYPING_CSS = '@keyframes fdpTdot{0%,60%,100%{opacity:.35;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}'
-  + '.fdp-tdot{animation:fdpTdot 1.2s infinite ease-in-out}@media (prefers-reduced-motion:reduce){.fdp-tdot{animation:none;opacity:.6}}';
+
+const clock = (date: Date) => date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** When each message showed (the live widget prints the server's time under each bubble). */
+function useItemTimes(items: ChatItem[]): (id: number) => string {
+  const times = useRef(new Map<number, string>());
+  if (!items.length) times.current.clear();
+  return (id: number) => {
+    let t = times.current.get(id);
+    if (!t) {
+      t = clock(new Date());
+      times.current.set(id, t);
+    }
+    return t;
+  };
+}
+
+/**
+ * The thread's rows. `assistantSpeaks` false while an "Ask after answers" flow runs before its form: those questions
+ * are the widget's own, not yet the assistant's (live: no AI tag, no disclosure). `locked` disables every answer.
+ */
+export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {}, onTick, onAnswer, timeOf }: {
+  items: ChatItem[];
+  assistantSpeaks: boolean;
+  locked?: boolean;
+  ticks?: Record<string, string[]>;
+  onTick?: (stepId: string, ids: string[]) => void;
+  onAnswer?: (input: { optionIds?: string[]; text?: string }) => void;
+  timeOf: (id: number) => string;
+}) {
+  const firstAgent = assistantSpeaks ? items.find((it) => it.kind === 'agent')?.id : undefined;
+  return (
+    <>
+      {items.map((it) => {
+        if (it.kind === 'system') return <div key={it.id} className="sys joined" role="note">{it.body}</div>;
+        if (it.kind === 'visitor') {
+          return (
+            <div key={it.id} className="msg me">
+              {it.body.trim() !== '' && <div className="bubble">{it.body}</div>}
+              {timeOf(it.id) && <span className="meta">{timeOf(it.id)}</span>}
+            </div>
+          );
+        }
+        const products = (it.products ?? []).filter((p) => /^https?:\/\//i.test(p.url)).slice(0, PRODUCT_CARDS_MAX);
+        return [
+          it.id === firstAgent && <p key={`n${it.id}`} className="sys" role="note">{AI_NOTICE}</p>,
+          <div key={it.id} className={products.length > 0 ? 'msg bot wide' : 'msg bot'}>
+            {it.body.trim() !== '' && <div className="bubble">{it.body}</div>}
+            {it.step && (
+              <Choices item={it} locked={locked} ticks={ticks[it.step.stepId] ?? []}
+                onTick={(ids) => onTick?.(it.step!.stepId, ids)} onPick={(ids) => onAnswer?.({ optionIds: ids })} />
+            )}
+            {products.length > 0 && (
+              <div className="cards">
+                <span className="cards-label">{PRODUCT_CARDS_LABEL}</span>
+                {products.map((p, i) => <ProductCard key={`${p.url}-${i}`} product={p} />)}
+              </div>
+            )}
+            {(assistantSpeaks || timeOf(it.id)) && (
+              <span className="meta">
+                {assistantSpeaks && <span className="ai-tag">AI</span>}
+                {assistantSpeaks && timeOf(it.id) && <span aria-hidden="true">·</span>}
+                {timeOf(it.id) && <span>{timeOf(it.id)}</span>}
+              </span>
+            )}
+          </div>,
+        ];
+      })}
+    </>
+  );
+}
 
 export default function PreviewChatThread({
-  brand, ink, photo, pendingMessage, chat, typing, onAnswer, composer = true,
+  pendingMessage, chat, typing, onAnswer, composer = true, agentName = '',
 }: {
-  brand: string;
-  ink: string;
-  photo: string | null;
   pendingMessage: string | null; // the form message while pick-flow runs (before the chat state exists)
   chat: ChatState | null;
   typing: boolean;
   onAnswer: (input: { optionIds?: string[]; text?: string }) => void;
   // false = no message box: a page flow's questions before its contact form (Ask after answers), as on the live widget.
   composer?: boolean;
+  agentName?: string;
 }) {
   const [draft, setDraft] = useState('');
   const [ticks, setTicks] = useState<Record<string, string[]>>({}); // an open checklist's ticks, by step id
   const listRef = useRef<HTMLDivElement>(null);
-  const items: Item[] = chat?.items ?? (pendingMessage !== null ? [{ id: 0, kind: 'visitor', body: pendingMessage }] : []);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const tallRef = useRef(false);
+  const inputId = useId();
+  const items: ChatItem[] = chat?.items ?? (pendingMessage !== null ? [{ id: 0, kind: 'visitor', body: pendingMessage }] : []);
+  const timeOf = useItemTimes(items);
   const busy = typing || !chat;
+  // The thread grows once a reply carries product cards, and stays tall for the session (live threadTall()).
+  if (!tallRef.current && items.some((it) => it.kind === 'agent' && (it.products ?? []).length > 0)) tallRef.current = true;
+  const assistantSpeaks = !(chat?.askAfter || chat?.details);
 
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [items.length, typing]);
 
+  const grow = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  };
   const submit = () => {
     const text = draft.trim();
     if (!text || busy) return;
     onAnswer({ text });
     setDraft('');
+    requestAnimationFrame(grow);
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
   };
-  const tint: CSSProperties = { backgroundColor: `color-mix(in srgb, ${brand} 7%, #fff)` };
 
   return (
     <>
-      <style>{TYPING_CSS}</style>
-      <div ref={listRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" aria-live="polite">
-        {items.map((it) => {
-          if (it.kind === 'system') {
-            return <p key={it.id} className="mx-auto max-w-[92%] rounded-xl px-3.5 py-2 text-center text-[13px] leading-5 text-gray-600" style={tint}>{it.body}</p>;
-          }
-          if (it.kind === 'visitor') {
-            return (
-              <div key={it.id} className="flex justify-end">
-                <p className={`${bubble} max-w-[82%]`} style={{ backgroundColor: brand, color: ink }}>{it.body}</p>
-              </div>
-            );
-          }
-          return (
-            <AgentRow key={it.id} brand={brand} ink={ink} photo={photo}>
-              <p className={`${bubble} bg-gray-100 text-gray-800`}>{it.body}</p>
-              {it.step && <Choices item={it} brand={brand} ink={ink} ticks={ticks[it.step.stepId] ?? []} disabled={busy}
-                onTick={(ids) => setTicks((t) => ({ ...t, [it.step!.stepId]: ids }))} onPick={(ids) => onAnswer({ optionIds: ids })} />}
-              {(it.products ?? []).filter((p) => /^https?:\/\//i.test(p.url)).map((p, i) => <ProductCard key={`${p.url}-${i}`} product={p} brand={brand} />)}
-            </AgentRow>
-          );
-        })}
+      <div ref={listRef} className={tallRef.current ? 'thread log tall' : 'thread log'} aria-live="polite">
+        {/* An Ask after flow's own questions carry no time (live: they aren't sent yet); the server's thread does. */}
+        <ThreadRows items={items} assistantSpeaks={assistantSpeaks} locked={busy} ticks={ticks} timeOf={assistantSpeaks ? timeOf : () => ''}
+          onTick={(stepId, ids) => setTicks((t) => ({ ...t, [stepId]: ids }))} onAnswer={onAnswer} />
         {typing && (
-          <AgentRow brand={brand} ink={ink} photo={photo}>
-            <span role="status" aria-label="Typing" className="inline-flex w-max items-center gap-[5px] rounded-2xl bg-gray-100 px-[18px] py-4">
-              {[0, 0.15, 0.3].map((d) => <span key={d} className="fdp-tdot h-[7px] w-[7px] rounded-full bg-gray-400" style={{ animationDelay: `${d}s` }} />)}
-            </span>
-          </AgentRow>
+          <div className="msg bot">
+            <div className="bubble typing" role="status" aria-label={`${agentName.trim() || 'The team'} is typing`}>
+              <span className="tdot" /><span className="tdot" /><span className="tdot" />
+            </div>
+          </div>
         )}
       </div>
-      {composer && <div className="flex shrink-0 items-end gap-2 border-t border-gray-100 px-3 pb-3 pt-2.5">
-        <textarea
-          rows={1}
-          aria-label="Message"
-          placeholder={PLACEHOLDER}
-          maxLength={TEXT_MAX}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKey}
-          className="max-h-28 min-h-11 flex-1 resize-none rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-gray-900 placeholder:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fd-brand,#6C60FF)]"
-        />
-        <button
-          type="button"
-          aria-label="Send"
-          disabled={busy || !draft.trim()}
-          onClick={submit}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl disabled:opacity-45"
-          style={{ backgroundColor: brand, color: ink }}
-        >
-          <SendHorizontal className={icon} />
-        </button>
-      </div>}
+      {composer && (
+        <div className="composer">
+          <div className="bar">
+            {/* Files never leave the preview: the paperclip is drawn as on the live widget, and does nothing. */}
+            <button className="clip" type="button" aria-label="Attach a photo or PDF (not in the preview)" aria-disabled="true"><ClipIcon /></button>
+            <label className="sr" htmlFor={inputId}>Type a message</label>
+            <textarea
+              ref={inputRef}
+              id={inputId}
+              rows={1}
+              placeholder={COMPOSER_PLACEHOLDER}
+              maxLength={TEXT_MAX}
+              value={draft}
+              onChange={(e) => { setDraft(e.target.value); grow(); }}
+              onKeyDown={onKey}
+            />
+            <button className="sendbtn" type="button" aria-label="Send message" disabled={busy || !draft.trim()} onClick={submit}><SendIcon /></button>
+          </div>
+        </div>
+      )}
     </>
   );
 }
 
-function AgentRow({ brand, ink, photo, children }: { brand: string; ink: string; photo: string | null; children: ReactNode }) {
-  return (
-    <div className="flex items-end gap-2">
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full" style={{ backgroundColor: brand, color: ink }} aria-hidden="true">
-        {photo ? <img src={photo} alt="" className="h-full w-full object-cover" /> : <MessageCircle className={icon} />}
-      </span>
-      <div className="grid min-w-0 max-w-[82%] gap-2">{children}</div>
-    </div>
-  );
-}
-
-// A scripted question's answers: chips for radio / buttons (radio with its dot), a checklist + Continue for checkbox.
-function Choices({ item, brand, ink, ticks, disabled, onTick, onPick }: {
-  item: AgentItem; brand: string; ink: string; ticks: string[]; disabled: boolean;
-  onTick: (ids: string[]) => void; onPick: (ids: string[]) => void;
+// A scripted question's answers (widget-core flowStepView): chips for radio / buttons (radio with its dot), a
+// checklist + Continue for checkbox. Answered ones stay, disabled, with the visitor's answer pressed.
+function Choices({ item, locked: busy, ticks, onTick, onPick }: {
+  item: AgentItem; locked: boolean; ticks: string[]; onTick: (ids: string[]) => void; onPick: (ids: string[]) => void;
 }) {
   const step = item.step!;
-  const locked = step.answered || disabled;
-  const on = new Set(step.answered ? step.chosen : ticks);
+  const answered = step.answered;
+  const locked = answered || busy;
+  const on = new Set(answered ? step.chosen : ticks);
 
   if (step.type === 'checkbox') {
     return (
-      <fieldset className="grid w-[264px] max-w-full gap-2 rounded-[14px] border border-gray-200 bg-white px-3.5 py-3">
-        <legend className="sr-only">{item.body}</legend>
+      <fieldset className={answered ? 'flow fcheck done' : 'flow fcheck'} data-flow-step={step.stepId}>
+        <legend className="sr">{item.body}</legend>
         {step.options.map((o) => (
-          <label key={o.id} className={`flex items-center gap-2.5 text-[15px] ${step.answered ? 'text-gray-500' : 'cursor-pointer text-gray-800'}`}>
+          <label key={o.id} className="fbox">
             <input
               type="checkbox"
+              value={o.id}
               checked={on.has(o.id)}
               disabled={locked}
-              className="h-[18px] w-[18px] shrink-0"
-              style={{ accentColor: brand }}
               onChange={(e) => onTick(e.target.checked ? [...ticks, o.id] : ticks.filter((x) => x !== o.id))}
             />
-            <span className={step.answered && on.has(o.id) ? 'font-medium text-gray-800' : ''}>{o.label}</span>
+            <span>{o.label}</span>
           </label>
         ))}
-        {!step.answered && (
-          <button type="button" disabled={locked || !ticks.length} onClick={() => onPick(ticks)}
-            className="mt-1 h-10 rounded-xl text-[15px] font-semibold disabled:opacity-45" style={{ backgroundColor: brand, color: ink }}>
-            {CONTINUE}
-          </button>
+        {!answered && (
+          <button className="send fcontinue" type="button" disabled={locked || !ticks.length} onClick={() => onPick(ticks)}>{FLOW_CONTINUE}</button>
         )}
       </fieldset>
     );
   }
 
+  const radio = step.type === 'radio';
   return (
-    <div role="group" aria-label={item.body} className="flex min-w-0 flex-wrap gap-2">
-      {step.options.map((o) => {
-        const pressed = on.has(o.id);
-        return (
-          <button
-            key={o.id}
-            type="button"
-            aria-pressed={pressed}
-            disabled={locked}
-            onClick={() => onPick([o.id])}
-            className={`inline-flex min-h-10 items-center gap-2 rounded-full border-[1.5px] px-3.5 py-2 text-left text-[15px] font-semibold leading-tight ${
-              locked && !pressed ? 'opacity-45' : ''} ${locked ? 'cursor-default' : ''}`}
-            style={pressed ? { borderColor: brand, backgroundColor: brand, color: ink } : { borderColor: brand, backgroundColor: '#fff', color: brand }}
-          >
-            {step.type === 'radio' && (
-              <span className="grid h-4 w-4 shrink-0 place-content-center rounded-full border-2 border-current">
-                {pressed && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
-              </span>
-            )}
-            <span className="min-w-0 break-words">{o.label}</span>
-          </button>
-        );
-      })}
+    <div className={answered ? 'flow done' : 'flow'} role="group" aria-label={item.body} data-flow-step={step.stepId}>
+      {step.options.map((o) => (
+        <button key={o.id} className={radio ? 'fchip radio' : 'fchip'} type="button" aria-pressed={on.has(o.id)} disabled={locked} onClick={() => onPick([o.id])}>
+          {radio && <span className="fdot" />}
+          <span>{o.label}</span>
+        </button>
+      ))}
     </div>
   );
 }
 
-// One product the AI found: photo (bag icon when none or it fails), title, "View product"; opens in a new tab.
-function ProductCard({ product, brand }: { product: Product; brand: string }) {
+// One product the AI found (productCard()): photo (the bag icon when none or it fails), name, "SKU · spec" and the
+// price when known; the whole row opens the product's page in a new tab.
+function ProductCard({ product }: { product: Product }) {
   const [failed, setFailed] = useState(false);
-  const tint = `color-mix(in srgb, ${brand} 12%, #fff)`;
-  const hasImg = !!product.image && !failed;
+  const spec = productSpecLine(product);
+  const price = typeof product.price === 'string' ? product.price : '';
   return (
-    <a
-      href={product.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="flex w-[264px] max-w-full items-center gap-3 rounded-[14px] border border-gray-200 bg-white py-3 pl-3.5 pr-3 text-gray-800 no-underline shadow-sm hover:bg-gray-50"
-    >
-      <span className={`flex shrink-0 items-center justify-center overflow-hidden rounded-[10px] ${hasImg ? 'h-12 w-12 bg-gray-100' : 'h-[38px] w-[38px]'}`}
-        style={hasImg ? undefined : { backgroundColor: tint, color: brand }} aria-hidden="true">
-        {hasImg
-          ? <img src={product.image!} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-full w-full object-cover" />
-          : <ShoppingBag className="h-5 w-5 shrink-0" />}
+    <a className="pc" href={product.url} target="_blank" rel="noopener noreferrer">
+      <span className="thumb" aria-hidden="true">
+        {product.image && !failed
+          ? <img src={product.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+          : <BagIcon />}
       </span>
-      <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="line-clamp-2 text-[15px] font-semibold leading-tight">{product.title}</span>
-        <span className="text-[13.5px] font-semibold" style={{ color: brand }}>{PRODUCT_CTA}</span>
+      <span className="pc-main">
+        <span className="pc-name">{product.title}</span>
+        {spec && <span className="pc-spec">{spec}</span>}
       </span>
-      <ChevronRight className="h-[18px] w-[18px] shrink-0 text-gray-400" aria-hidden="true" />
+      {price && <span className="pc-price">{price}</span>}
     </a>
   );
 }

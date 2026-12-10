@@ -30,6 +30,107 @@ export function contrastInk(hex) {
   return luminance > 0.6 ? '#111111' : '#ffffff';
 }
 
+// --- Brand tints (Chris's Front Desk design, 9 Dec 2026) ----------------------------------------------
+// One brand colour drives the whole widget: every coloured surface is the brand mixed into white at render time
+// (tint), so bubbles and discs stay in key with whatever colour the builder's picker holds. The embed reads these
+// through `import * as core` (a cached older widget-core.js lacks them; the CSS then falls back to color-mix).
+
+const rgbOf = (hex) => {
+  const h = safeColor(hex).slice(1);
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+};
+const hexOf = (rgb) => `#${rgb.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')}`;
+const clamp01 = (n) => (Number.isFinite(Number(n)) ? Math.max(0, Math.min(1, Number(n))) : 0);
+
+/** `a` mixed with `b`, `weight` (0–1) of `a`: mix('#000000', '#ffffff', 0.25) is a light grey. Lowercase #rrggbb. */
+export function mixColors(a, b, weight) {
+  const w = clamp01(weight);
+  const [x, y] = [rgbOf(a), rgbOf(b)];
+  return hexOf(x.map((v, i) => v * w + y[i] * (1 - w)));
+}
+
+/** The brand mixed into white: tint('#1F5742', 0.13) is the visitor bubble's #e2e9e6. `amount` 0–1 (0 white, 1 the brand). */
+export function tint(hex, amount) {
+  return mixColors(hex, '#ffffff', amount);
+}
+
+/** A hex colour at an alpha, as rgba() (the focus ring: the brand at 14%). */
+export function alphaColor(hex, alpha) {
+  const [r, g, b] = rgbOf(hex);
+  return `rgba(${r}, ${g}, ${b}, ${Math.round(clamp01(alpha) * 1000) / 1000})`;
+}
+
+// WCAG 2 relative luminance and contrast ratio (1–21).
+const channelLum = (v) => {
+  const c = v / 255;
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+const luminanceOf = (hex) => {
+  const [r, g, b] = rgbOf(hex).map(channelLum);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/** WCAG contrast ratio between two colours (1 to 21). */
+export function contrastRatio(a, b) {
+  const [x, y] = [luminanceOf(a), luminanceOf(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+}
+
+// Ink (Chris's token table): body text, and what a pale brand is darkened toward for text on white.
+export const INK = '#14110E';
+// WCAG AA for normal text.
+export const TEXT_CONTRAST_MIN = 4.5;
+
+/**
+ * The brand as a foreground on white (the callout's count, the AI tag, the selected Phone / Email label, glyphs on
+ * tints, chips, card hover borders, focus borders): the brand itself when it already reaches 4.5:1 against white,
+ * else the brand mixed toward ink just enough to reach it. A pale brand (#F5E663) would otherwise vanish on the white
+ * panel; solid brand fills keep the brand with contrastInk on them.
+ */
+export function brandText(hex) {
+  const brand = safeColor(hex);
+  if (contrastRatio(brand, '#ffffff') >= TEXT_CONTRAST_MIN) return brand;
+  // The least ink that passes: halve the interval, then step past any rounding of the channels.
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (contrastRatio(mixColors(INK, brand, mid), '#ffffff') >= TEXT_CONTRAST_MIN) hi = mid;
+    else lo = mid;
+  }
+  let weight = hi;
+  let color = mixColors(INK, brand, weight);
+  while (contrastRatio(color, '#ffffff') < TEXT_CONTRAST_MIN && weight < 1) {
+    weight = Math.min(1, weight + 0.002);
+    color = mixColors(INK, brand, weight);
+  }
+  return color;
+}
+
+/**
+ * Every derived colour of the widget for one brand colour (Chris's token table): tints at 8% (prompt and AI discs,
+ * disclosure bar), 12% / 22% (stack discs), 13% (visitor bubble), 24% (AI bubble border), the brand as text on white
+ * (brandText: darkened only when too pale to read), the focus ring (that text colour at 14%), the ink on the brand
+ * (contrastInk: dark on pale brands) and the header's status line (that ink at 88% over the brand).
+ */
+export function brandTokens(hex) {
+  const brand = safeColor(hex);
+  const ink = contrastInk(brand);
+  const text = brandText(brand);
+  return {
+    brand,
+    ink,
+    text,
+    tint8: tint(brand, 0.08),
+    tint12: tint(brand, 0.12),
+    tint13: tint(brand, 0.13),
+    tint22: tint(brand, 0.22),
+    tint24: tint(brand, 0.24),
+    ring: alphaColor(text, 0.14),
+    headSub: mixColors(ink, brand, 0.88),
+  };
+}
+
 /** Best guess at the customer's page origin, sent to the API as host_origin. */
 export function hostOrigin({ hostParam, referrer }) {
   for (const candidate of [hostParam, referrer]) {
@@ -91,7 +192,7 @@ export function clampPosition(value) {
  */
 export const ROOT_PAD = { top: 12, x: 16, bottom: 24 };
 
-const PANEL_MAX_W = 420; // Chris, 2026-09-28: "make chatbox and text slightly bigger" (was 380)
+const PANEL_MAX_W = 360; // Chris's Front Desk design, 9 Dec 2026 (was 420 since 2026-09-28)
 
 /** Panel width that fits the host page's viewport (passed in by the loader as ?vw=). */
 export function panelWidth(viewportWidth) {
@@ -107,6 +208,54 @@ export function panelMaxHeight(viewportHeight) {
   const cap = !Number.isFinite(vh) || vh <= 0 ? 720 : Math.min(720, Math.floor(vh) - 32);
   // The loader caps the iframe at min(720, vh - 32); #root adds the top and bottom padding.
   return Math.max(200, cap - ROOT_PAD.top - ROOT_PAD.bottom);
+}
+
+// --- Where the widget sits (Chris's Front Desk design, 9 Dec 2026) ------------------------------------------------
+// 28 px from the corner on desktop. Below 620 px the panel spans the viewport inset 12 px and the launcher sits 16 px
+// from the edges. A loader since this design puts the frame at the viewport's corner (?edge=1) and the embed pads to
+// those insets; an older loader (frame 16 px in, 480 x 720 at most) gets the layout above (ROOT_PAD, panelWidth).
+// FRAME_MAX_W / FRAME_MAX_H are the new loader's caps (copied there; tests/widget/widget-layout.test.mjs checks).
+
+export const NARROW_VW = 620;
+export const WIDGET_INSET = 28;
+export const NARROW_LAUNCHER_INSET = 16;
+export const NARROW_PANEL_INSET = 12;
+export const FRAME_MAX_W = 640;
+export const FRAME_MAX_H = 800;
+// Shadow room above the widget (its shadows fall down).
+const EDGE_TOP_PAD = 12;
+// The thread (Chris): 318 px while it is text only; once a reply carries product cards, min(560, viewport - 215).
+export const THREAD_H = 318;
+const THREAD_TALL_MAX = 560;
+const THREAD_TALL_ROOM = 215;
+
+/** A phone-width host page (below 620 px). Unknown width: desktop. */
+export function isNarrow(viewportWidth) {
+  const vw = Number(viewportWidth);
+  return Number.isFinite(vw) && vw > 0 && vw < NARROW_VW;
+}
+
+/**
+ * The embed's geometry for the host viewport (?vw, ?vh from the loader): `pad` around the visible parts (#root's
+ * padding, which is also the gap to the viewport's edges with an edge loader), the panel's width and max height, and
+ * the thread's tall height. `edge`: the loader put the frame at the corner (?edge=1); `open`: the panel is showing.
+ */
+export function widgetLayout({ vw, vh, edge = false, open = false } = {}) {
+  const narrow = isNarrow(vw);
+  const height = Number(vh);
+  const knownH = Number.isFinite(height) && height > 0 ? Math.floor(height) : 0;
+  const tallFor = knownH ? Math.min(THREAD_TALL_MAX, knownH - THREAD_TALL_ROOM) : THREAD_TALL_MAX;
+  const threadTall = Math.max(THREAD_H, tallFor);
+  if (!edge) {
+    return { narrow, edge: false, pad: { ...ROOT_PAD }, panelW: panelWidth(vw), panelMaxH: panelMaxHeight(vh), threadTall };
+  }
+  const inset = narrow ? (open ? NARROW_PANEL_INSET : NARROW_LAUNCHER_INSET) : WIDGET_INSET;
+  const pad = { top: EDGE_TOP_PAD, x: inset, bottom: inset };
+  const width = Number(vw);
+  const panelW = narrow ? Math.max(240, Math.floor(width) - NARROW_PANEL_INSET * 2) : PANEL_MAX_W;
+  const capH = Math.min(FRAME_MAX_H, knownH || FRAME_MAX_H);
+  const panelMaxH = Math.max(200, capH - pad.top - pad.bottom);
+  return { narrow, edge: true, pad, panelW, panelMaxH, threadTall };
 }
 
 // --- Form fields -----------------------------------------------------------------------------
@@ -140,13 +289,17 @@ export function isPlausibleEmail(raw) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(raw || '').trim());
 }
 
-const REQUIRED_MESSAGES = {
-  name: 'Enter your name.',
-  mobile: 'Enter a valid phone number, including the area code.',
-  email: 'Enter your email address.',
-  company: 'Enter your company name.',
-  message: 'Enter a message.',
+// Chris's validation table (Front Desk design, 9 Dec 2026). A number too short for its country (the per-country rule
+// below, not Chris's North-America 10-digit floor) is BAD_MOBILE.
+export const VALIDATION_MESSAGES = {
+  name: 'Enter your name',
+  mobile: 'Enter a mobile number we can reply to',
+  email: 'Enter an email address we can reply to',
+  company: 'Enter your company name',
+  message: 'Enter your question',
 };
+export const BAD_MOBILE = 'Enter a valid mobile number';
+export const BAD_EMAIL = 'That email address doesn’t look right';
 
 /**
  * Errors keyed by field for the shown fields only. With `mobileCode` (the country-code picker) the mobile
@@ -162,11 +315,11 @@ export function validateValues(fields, values, { mobileCode } = {}) {
       return isPlausibleSplitPhone(split.countryCode, split.number);
     };
     if (!value) {
-      if (field.required) errors[field.key] = REQUIRED_MESSAGES[field.key];
+      if (field.required) errors[field.key] = VALIDATION_MESSAGES[field.key];
     } else if (field.key === 'mobile' && !phoneOk(value)) {
-      errors.mobile = 'Enter a valid phone number, including the area code.';
+      errors.mobile = BAD_MOBILE;
     } else if (field.key === 'email' && !isPlausibleEmail(value)) {
-      errors.email = 'Enter a valid email address.';
+      errors.email = BAD_EMAIL;
     }
   }
   return errors;
@@ -400,9 +553,14 @@ export function isPlausibleSplitPhone(dialCode, national) {
 // Copy from Chris's ContactWidget design.
 export const DEFAULT_CALLOUT = 'Hi there! Have a question?';
 export const CALLOUT_SUBTEXT = 'Chat with us here.';
-// Chris, 6 Dec 2026: the greeting card must not be there the moment the page loads. It pops up a few seconds later (5 s since 9 Dec),
-// so it reads as a new message. The launcher button shows straight away.
+// Chris, 6 Dec 2026: the greeting card must not be there the moment the page loads. It pops up a few seconds later, so
+// it reads as a new message; the launcher button shows straight away. 5 s since Chris's 9 Dec request (production,
+// d7513fe6), for the greeting and a page flow's pop-up alike: the Front Desk design's 3.5 s was only a design guess.
+// Equal delays also mean the greeting never flashes before a page flow's pop-up takes its place.
 export const CALLOUT_DELAY_MS = 5000;
+export const PAGE_FLOW_POPUP_DELAY_MS = CALLOUT_DELAY_MS;
+// The launcher's label when it grows into a pill on hover or keyboard focus (Chris's Front Desk design).
+export const LAUNCHER_LABEL = 'Ask Front Desk';
 export const DEFAULT_WELCOME = 'Enter your question below and a representative will get right back to you.';
 const MESSAGE_PLACEHOLDER = 'I want to know more...';
 
@@ -675,6 +833,23 @@ export function acceptChatFiles(queuedCount, picked) {
   return { accepted, error };
 }
 
+/**
+ * Files picked on the intake form's paperclip (Chris's Front Desk design, 9 Dec 2026): the chat's own limits
+ * (acceptChatFiles), added to those already queued. They go out as the visitor's first chat message once /submit
+ * has made the conversation. Returns the new queue and the first problem to show (or null).
+ */
+export function queueIntakeFiles(queued, picked) {
+  const list = Array.isArray(queued) ? queued : [];
+  const { accepted, error } = acceptChatFiles(list.length, Array.from(picked || []));
+  return { queued: list.concat(accepted), error };
+}
+
+/** The queued intake files to send after /submit: null when there are none or no conversation came back. */
+export function intakeFilesToSend(queued, token) {
+  const list = Array.isArray(queued) ? queued.slice(0, CHAT_MAX_FILES) : [];
+  return list.length > 0 && typeof token === 'string' && token !== '' ? list : null;
+}
+
 /** Why the message can't be sent yet, or null. Characters are counted like the server (not UTF-16 units). */
 export function chatSendProblem(text, fileCount) {
   const body = String(text || '').trim();
@@ -794,8 +969,27 @@ export function bodyWithoutLink(body, linkText) {
 // widget-embed.js cache separately for 5 minutes, and a named import missing from an older cached core
 // would stop the whole embed from loading. With an older core, messages simply have no `products`.
 
-export const PRODUCT_CARDS_MAX = 4;
+// At most three cards under a reply (Chris's Front Desk design, 9 Dec 2026; four before), each a row with the
+// product's SKU · spec and price when the API sends them, under "From the stock list".
+export const PRODUCT_CARDS_MAX = 3;
 export const PRODUCT_CARD_TEXT = 'View product';
+export const PRODUCT_CARDS_LABEL = 'From the stock list';
+const PRODUCT_SKU_MAX = 40;
+const PRODUCT_SPEC_MAX = 80;
+const PRODUCT_PRICE_MAX = 24;
+
+/** An optional short text from the API (sku, spec, price): trimmed, one line, cut to `max`; null when absent. */
+function shortText(value, max) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  return [...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text;
+}
+
+/** A product card's second line: "SKU · spec", either alone, or '' with neither. */
+export function productSpecLine(product) {
+  return [product?.sku, product?.spec].filter((v) => typeof v === 'string' && v.trim() !== '').join(' · ');
+}
 
 /**
  * An http(s) link for a product card, or null. Unlike safeHttpsUrl, http: is allowed: the card opens the
@@ -816,9 +1010,10 @@ export function safeWebUrl(value) {
 }
 
 /**
- * The AI's product cards, or []: at most 4 { title, url, linkText, image }, one per page. url is an http(s)
- * link (safeWebUrl), title a trimmed non-empty string, image an https photo or null (the bag icon then);
- * linkText is the page exactly as the reply's text spells it, for bodyWithoutProducts().
+ * The AI's product cards, or []: at most 3 { title, url, linkText, image, sku, spec, price }, one per page. url is
+ * an http(s) link (safeWebUrl), title a trimmed non-empty string, image an https photo or null (the bag icon then);
+ * linkText is the page exactly as the reply's text spells it, for bodyWithoutProducts(). sku, spec and price (a
+ * display string such as "$148") are optional, newer keys: short one-line text, or null when the API sends none.
  */
 export function productsFrom(raw) {
   if (!Array.isArray(raw)) return [];
@@ -829,7 +1024,10 @@ export function productsFrom(raw) {
     const url = safeWebUrl(p.url);
     const title = typeof p.title === 'string' ? p.title.trim() : '';
     if (!url || !title || cards.some((c) => c.url === url)) continue;
-    cards.push({ title, url, linkText: String(p.url).trim(), image: safeHttpsUrl(p.image) });
+    cards.push({
+      title, url, linkText: String(p.url).trim(), image: safeHttpsUrl(p.image),
+      sku: shortText(p.sku, PRODUCT_SKU_MAX), spec: shortText(p.spec, PRODUCT_SPEC_MAX), price: shortText(p.price, PRODUCT_PRICE_MAX),
+    });
   }
   return cards;
 }
@@ -1013,6 +1211,16 @@ export function teaserOnlineText(team, assistant) {
   return assistant ? ONLINE_NOW : '';
 }
 
+/**
+ * The callout's count beside the stack (Chris's Front Desk design): people only, "3 online"; one person reads
+ * "Online now" (a count of one means little), as does the assistant alone; nobody: ''.
+ */
+export function calloutCountText(team, assistant) {
+  const people = (team || []).length;
+  if (people > 1) return onlineCountText(team);
+  return people === 1 || assistant ? ONLINE_NOW : '';
+}
+
 /** People the header has room for: two on a narrow (phone) panel, else four. */
 export function stackPeopleMax(panelW) {
   return Number(panelW) > 0 && Number(panelW) < 360 ? 2 : STACK_PEOPLE_MAX;
@@ -1114,8 +1322,12 @@ export function shouldReopenChat(stored, now = Date.now()) {
 // sanitizeHitRects and hitClipPath are copied verbatim into widget-loader.js (a classic script on
 // the customer's page, so it can't import this module); the tests check the two copies match.
 
-/** Room kept around each visible part so rounded corners and the near shadow aren't cut. Bottom is largest: shadows fall down. */
-export const HIT_PAD = { top: 6, x: 8, bottom: 16 };
+/**
+ * Room kept around each visible part so rounded corners and the near shadow aren't cut. Bottom is largest: shadows
+ * fall down. Wider since Chris's Front Desk design (9 Dec 2026): its panel and callout shadows are softer and reach
+ * further (0 20px 46px -12px), and a cut there shows as a hard line on the host page.
+ */
+export const HIT_PAD = { top: 8, x: 18, bottom: 28 };
 export const HIT_RECTS_MAX = 6;
 
 /** One visible part's hit rect from its bounding box (iframe coordinates) and corner radius. */
@@ -1154,6 +1366,64 @@ export function sanitizeHitRects(raw, frameW, frameH) {
     });
   }
   return out.length ? out : null;
+}
+
+// --- Shadows drawn on the host page (Chris's Front Desk design, 9 Dec 2026) ----------------------------------------
+// The design's soft shadows reach up to ~54 px beyond the panel, the callout and the launcher. Inside the clipped frame
+// they needed that much room (HIT_PAD and the embed's own pads), and every padded pixel swallowed the host page's
+// clicks: up to 48 px around the widget. A loader that says so (?shade=1, only where it can clip) draws those shadows
+// on the host page instead, in a layer under the frame that never takes a click; the frame is then clipped to the
+// visible parts with only a few pixels for focus rings and the callout's tail (SHADE_HIT_PAD), and the embed draws no
+// shadows of its own. SHADE_SHADOWS and sanitizeShadeRects are copied verbatim into widget-loader.js (<host-shade>).
+
+/** Room around a visible part when the host page draws its shadow: focus rings (2 px + 2 px offset) and hover lifts. */
+export const SHADE_HIT_PAD = { top: 6, x: 6, bottom: 6 };
+/** The callout's: its tail hangs about 10 px below the card. */
+export const SHADE_CALLOUT_HIT_PAD = { top: 6, x: 6, bottom: 12 };
+
+/** One visible part's shadow rect (iframe coordinates), its corner radius and kind (SHADE_SHADOWS). */
+export function shadeRectFor(box, radius, kind) {
+  const round = (n) => Math.round(n * 100) / 100;
+  return { x: round(box.left), y: round(box.top), w: round(box.width), h: round(box.height), r: round(radius), k: kind };
+}
+
+/**
+ * The shadows of widget-embed.html's .panel, .callout and .launcher, by kind. The loader draws only these, picked by
+ * kind: the iframe never sends CSS text to the customer's page.
+ */
+export var SHADE_SHADOWS = {
+  panel: '0 20px 46px -12px rgba(20, 17, 14, .34), 0 3px 10px -4px rgba(20, 17, 14, .14)',
+  callout: '0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12)',
+  launcher: '0 12px 26px -8px rgba(20, 17, 14, .45)',
+};
+
+/**
+ * The embed's shadow rects, checked before the loader draws them on the customer's page: up to 6 { x, y, w, h, r, k }
+ * with plain numbers clamped to the frame and k one of SHADE_SHADOWS's kinds; `pop` marks the callout's entrance.
+ * Anything unexpected returns [] (no shadows drawn).
+ */
+export function sanitizeShadeRects(raw, frameW, frameH) {
+  var MAX = 6;
+  if (!Array.isArray(raw) || raw.length > MAX) return [];
+  var W = frameW, H = frameH;
+  if (typeof W !== 'number' || typeof H !== 'number' || !(W > 0) || !(H > 0) || !isFinite(W) || !isFinite(H)) return [];
+  var num = function (n) { return typeof n === 'number' && isFinite(n); };
+  var clamp = function (n, max) { return Math.max(0, Math.min(max, n)); };
+  var round = function (n) { return Math.round(n * 100) / 100; };
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    var r = raw[i];
+    if (!r || typeof r !== 'object') return [];
+    if (!Object.prototype.hasOwnProperty.call(SHADE_SHADOWS, r.k)) return [];
+    if (!num(r.x) || !num(r.y) || !num(r.w) || !num(r.h) || !num(r.r) || r.w < 0 || r.h < 0) return [];
+    var x0 = clamp(r.x, W), y0 = clamp(r.y, H), x1 = clamp(r.x + r.w, W), y1 = clamp(r.y + r.h, H);
+    if (x1 - x0 < 1 || y1 - y0 < 1) continue;
+    out.push({
+      x: round(x0), y: round(y0), w: round(x1 - x0), h: round(y1 - y0),
+      r: round(Math.max(0, Math.min(r.r, (x1 - x0) / 2, (y1 - y0) / 2))), k: r.k, pop: r.pop === true,
+    });
+  }
+  return out;
 }
 
 /** CSS clip-path for sanitized hit rects: one clockwise (rounded) rectangle subpath each, so they add up. */

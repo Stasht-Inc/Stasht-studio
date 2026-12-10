@@ -13,7 +13,7 @@ const kinds = (s) => s.items.map((i) => [i.kind, i.body]);
 const last = (s) => s.items[s.items.length - 1];
 
 test('the pop-up: the first question and up to 4 chips; an AI first step falls back to the greeting', () => {
-  assert.equal(PAGE_FLOW_POPUP_DELAY_MS, 3000);
+  assert.equal(PAGE_FLOW_POPUP_DELAY_MS, 5000);
   const q = newStep('radio');
   q.prompt = 'What are you shopping for?';
   q.options = ['A', 'B', 'C', 'D', 'E'].map((l, i) => ({ id: `o${i}`, label: l, next: 'next' }));

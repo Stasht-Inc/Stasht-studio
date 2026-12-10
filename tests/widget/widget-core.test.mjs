@@ -59,9 +59,10 @@ test('clampPosition defaults to bottom-right', () => {
 });
 
 test('panel plus its shadow padding fits inside the loader-capped iframe (vw - 32 wide)', () => {
-  assert.equal(panelWidth(undefined), 420);
-  assert.equal(panelWidth(0), 420);
-  assert.equal(panelWidth(1440), 420);
+  // 360 since Chris's Front Desk design (9 Dec 2026); this is the layout for an older loader (widgetLayout, edge: false).
+  assert.equal(panelWidth(undefined), 360);
+  assert.equal(panelWidth(0), 360);
+  assert.equal(panelWidth(1440), 360);
   assert.equal(panelWidth(400), 336);
   assert.equal(panelWidth(320), 256);
   assert.equal(panelWidth(250), 240);
@@ -131,10 +132,10 @@ test('isPlausibleEmail is a light early check (the server is authoritative)', ()
 test('validateValues checks only the shown fields: required ones filled, contact details well-formed', () => {
   assert.deepEqual(validateValues(EMAIL_ONLY, { name: 'Sam', email: 'sam@example.com', message: '' }), {});
   assert.deepEqual(validateValues(EMAIL_ONLY, { name: '', email: 'nope', mobile: 'ignored' }), {
-    name: 'Enter your name.', email: 'Enter a valid email address.',
+    name: 'Enter your name', email: 'That email address doesn\u2019t look right',
   });
   assert.deepEqual(validateValues(DEFAULT_FORM_FIELDS, { name: 'Sam', mobile: '123', message: 'Hi' }), {
-    mobile: 'Enter a valid phone number, including the area code.',
+    mobile: 'Enter a valid mobile number',
   });
   const optionalMobile = [{ key: 'mobile', label: 'Mobile', required: false }, { key: 'email', label: 'Email', required: true }];
   assert.deepEqual(validateValues(optionalMobile, { mobile: '', email: 'sam@example.com' }), {});
@@ -175,9 +176,9 @@ test('fieldsForMethod keeps only the chosen contact field, required; one-field f
 test('the chosen contact field is required and checked; the other is ignored', () => {
   const values = { name: 'Sam', mobile: '', email: 'nope', message: 'Hi' };
   assert.deepEqual(validateValues(fieldsForMethod(CHOICE, 'mobile'), values), {
-    mobile: 'Enter a valid phone number, including the area code.',
+    mobile: 'Enter a mobile number we can reply to',
   });
-  assert.deepEqual(validateValues(fieldsForMethod(CHOICE, 'email'), values), { email: 'Enter a valid email address.' });
+  assert.deepEqual(validateValues(fieldsForMethod(CHOICE, 'email'), values), { email: 'That email address doesn\u2019t look right' });
   assert.deepEqual(validateValues(fieldsForMethod(CHOICE, 'mobile'), { ...values, mobile: '416 818 1235' }), {});
 });
 

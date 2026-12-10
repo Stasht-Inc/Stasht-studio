@@ -28,247 +28,300 @@
         } catch (e) { /* widget-embed.js asks as before */ }
       })();
     </script>
+    <!-- Chris's Front Desk type (9 Dec 2026): Archivo for names, headings and buttons, Source Sans 3 for the rest. Inside
+         this frame only; the system fonts stand in until they load (display=swap) or if they never do. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&amp;family=Source+Sans+3:wght@400;500;600&amp;display=swap" />
     <style>
-      /* Layout and look follow Chris's ContactWidget frames (Stasht Design Kit, Figma), scaled up ~12% (Chris, 2026-09-28). */
-      :root { --brand: #6C60FF; --brand-ink: #ffffff; --panel-w: 420px; --panel-max-h: 696px; }
+      /* Chris's Front Desk design (9 Dec 2026; the Floor Company demo is one saved configuration of it). One brand colour
+         drives every coloured surface: widget-embed.js sets --brand, --brand-ink and the tints from it (brandTokens in
+         widget-core.js); the color-mix() fallbacks cover a cached older widget-core.js. Everything else is fixed. */
+      :root {
+        /* --brand-text: the brand as text / icons / borders on white, darkened when too pale to read (brandText). */
+        --brand: #6C60FF; --brand-ink: #ffffff; --brand-text: var(--brand);
+        --tint-8: color-mix(in srgb, var(--brand) 8%, #fff); --tint-12: color-mix(in srgb, var(--brand) 12%, #fff);
+        --tint-13: color-mix(in srgb, var(--brand) 13%, #fff); --tint-22: color-mix(in srgb, var(--brand) 22%, #fff);
+        --tint-24: color-mix(in srgb, var(--brand) 24%, #fff); --ring: color-mix(in srgb, var(--brand-text) 14%, transparent);
+        --head-sub: color-mix(in srgb, var(--brand-ink) 88%, var(--brand));
+        --ink: #14110E; --quiet: #5C554D; --quiet-2: #6B635B; --faint: #8A8178; --thread: #F8FAF9; --field: #DCE4E0;
+        --hair: #E2EAE6; --hair-2: #E7EDEA; --presence: #3F9A6B; --error: #B3261E; --stasht: #6C60FF;
+        --display: Archivo, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --panel-w: 360px; --panel-max-h: 696px; --thread-tall: 560px;
+      }
       * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
       html, body { margin: 0; background: transparent; }
-      body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1f2937; }
-      /* Padding is ROOT_PAD in widget-core.js (applied by widget-embed.js); this is the no-JS fallback. */
+      body { font: 13px/1.5 "Source Sans 3", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+      /* Padding is set by widget-embed.js (widgetLayout in widget-core.js): the gap to the viewport's edges with a
+         loader since 9 Dec 2026, else room for the shadows. This is the no-JS fallback. */
       #root { display: inline-block; width: max-content; padding: 12px 16px 24px; }
-      button { font: inherit; }
-      button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+      button, input, select, textarea { font: inherit; color: inherit; }
+      button { cursor: pointer; }
+      a:focus-visible, button:focus-visible { outline: 2px solid var(--brand-text); outline-offset: 2px; }
+      .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+      svg { display: block; flex: none; }
 
-      /* ---- Closed: callout card + round launcher ---- */
-      .closed { display: flex; flex-direction: column; align-items: flex-end; }
+      /* ---- Closed: the callout card above a square launcher ---- */
+      /* min-width: room for the launcher's "Ask Front Desk" pill inside the frame (the loader's clip shows it only on hover). */
+      .closed { display: flex; flex-direction: column; align-items: flex-end; gap: 14px; min-width: 196px; }
       .closed.left { align-items: flex-start; }
-      .callout { position: relative; width: min(316px, var(--panel-w)); /* --panel-w fits the phone's width */ margin-bottom: 16px; padding: 16px 18px 18px; background: #fff; border-radius: 16px;
-        box-shadow: 0 0 0 1px rgba(16, 24, 40, .05), 0 6px 16px -4px rgba(16, 24, 40, .18); }
-      .callout.pop { animation: callout-pop .38s cubic-bezier(.2, .9, .3, 1.25) both; transform-origin: bottom right; }
-      .closed.left .callout.pop { transform-origin: bottom left; }
-      @keyframes callout-pop { from { opacity: 0; transform: translateY(10px) scale(.94); } to { opacity: 1; transform: none; } }
-      @media (prefers-reduced-motion: reduce) { .callout.pop { animation: none; } }
-      .callout::after { content: ''; position: absolute; bottom: -7px; right: 24px; width: 14px; height: 14px; background: #fff;
-        transform: rotate(45deg); box-shadow: 3px 3px 4px -2px rgba(16, 24, 40, .10); }
-      .closed.left .callout::after { right: auto; left: 24px; }
-      .callout-body { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; color: inherit; }
-      .callout .team { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
-      .callout .count { font-size: 13.5px; font-weight: 600; color: #16a34a; }
-      .callout .title { display: block; padding-right: 20px; font-size: 17px; font-weight: 700; color: #111827; }
-      .callout .sub { display: block; margin-top: 3px; font-size: 15px; color: #4b5563; }
-      .dismiss { position: absolute; top: 9px; right: 9px; width: 28px; height: 28px; border: 0; border-radius: 50%; background: none;
-        color: #9ca3af; font-size: 20px; line-height: 1; cursor: pointer; }
-      .dismiss:hover { background: #f3f4f6; color: #4b5563; }
-      .launcher { display: flex; align-items: center; justify-content: center; width: 62px; height: 62px; border: 0; border-radius: 50%;
-        background: var(--brand); color: var(--brand-ink); cursor: pointer;
-        box-shadow: 0 6px 16px -2px color-mix(in srgb, var(--brand) 55%, transparent); }
-      .launcher svg { width: 28px; height: 28px; }
+      .launcher { position: relative; display: flex; align-items: center; justify-content: center; gap: 0; height: 58px; min-width: 58px;
+        padding: 0 16px; border: 0; border-radius: 18px; background: var(--brand); color: var(--brand-ink);
+        box-shadow: 0 12px 26px -8px rgba(20, 17, 14, .45); transition: gap .22s ease; }
+      .launcher > svg { width: 25px; height: 25px; }
+      .launch-label { max-width: 0; overflow: hidden; white-space: nowrap; font: 600 14px/1 var(--display);
+        transition: max-width .28s cubic-bezier(.2, .8, .3, 1); }
+      .launcher:hover, .launcher:focus-visible, .callout:hover ~ .launcher, .callout:focus-within ~ .launcher { gap: 9px; }
+      .launcher:hover .launch-label, .launcher:focus-visible .launch-label,
+      .callout:hover ~ .launcher .launch-label, .callout:focus-within ~ .launcher .launch-label { max-width: 180px; }
+      .launcher .unread { position: absolute; top: -4px; right: -4px; width: 15px; height: 15px; border-radius: 50%; background: #ef4444; border: 2.5px solid #fff; }
+      .closed.left .launcher .unread { right: auto; left: -4px; }
 
-      /* Online faces (callout) */
-      .faces { display: flex; }
-      .face { position: relative; width: 32px; height: 32px; margin-left: -8px; border-radius: 50%; border: 2px solid #fff; background: #fff; }
-      .face:first-child { margin-left: 0; }
-      .face:nth-child(1) { z-index: 4; } .face:nth-child(2) { z-index: 3; } .face:nth-child(3) { z-index: 2; } .face:nth-child(4) { z-index: 1; }
-      .face img, .face .ini { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;
-        border-radius: 50%; object-fit: cover; font-size: 11.5px; font-weight: 700; }
-      .face .dot { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; background: #22c55e; border: 2px solid #fff; }
-      /* The AI assistant's face, last in the stack (wdy2xh2upu): its picture, else the chat icon on the brand colour. */
-      .face .icon { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%;
-        background: var(--brand); color: var(--brand-ink); }
-      .face .icon svg { width: 15px; height: 15px; }
+      .callout { position: relative; width: min(318px, var(--panel-w)); padding: 18px 20px 20px; background: #fff; border-radius: 18px;
+        box-shadow: 0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12); transition: transform .2s ease; }
+      .callout:hover { transform: translateY(-2px); }
+      .callout.pop { animation: callout-in .34s cubic-bezier(.2, .8, .3, 1.1) backwards; transform-origin: bottom right; }
+      .closed.left .callout.pop { transform-origin: bottom left; }
+      @keyframes callout-in { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
+      .callout::after { content: ''; position: absolute; right: 26px; bottom: -7px; width: 16px; height: 16px; background: #fff;
+        border-radius: 3px; transform: rotate(45deg); }
+      .closed.left .callout::after { right: auto; left: 26px; }
+      /* The whole card opens the chat: a transparent button over it, with the × and any answers above it. */
+      .callout-hit { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 18px; background: transparent; }
+      .callout-hit:focus-visible { outline: 2px solid var(--brand-text); outline-offset: 2px; }
+      .ctop { display: flex; align-items: center; gap: 11px; margin-bottom: 13px; }
+      .count { display: flex; align-items: center; gap: 6px; margin-right: auto; color: var(--brand-text); font-size: 13px; font-weight: 600; white-space: nowrap; }
+      .closed.left .count { margin-right: auto; }
+      .count .cdot { width: 7px; height: 7px; border-radius: 50%; background: var(--presence); }
+      .dismiss { position: relative; z-index: 3; display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px;
+        margin-left: auto; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--faint); }
+      .dismiss:hover { background: #F1F4F2; color: #4A433C; }
+      .dismiss svg { width: 14px; height: 14px; }
+      .ctitle { font: 700 19px/1.2 var(--display); letter-spacing: -.02em; color: var(--ink); overflow-wrap: anywhere; }
+      .ctitle.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+      .csub { margin-top: 4px; font-size: 15px; line-height: 1.45; color: var(--quiet); }
+
+      /* ---- The avatar stack: business mark, online people, the AI last; each over the next, ringed in what's behind ---- */
+      .stack { display: flex; align-items: center; flex: none; }
+      .left .stack { direction: rtl; } /* docked left: the order mirrors */
+      .disc { position: relative; display: flex; align-items: center; justify-content: center; flex: none; width: 29px; height: 29px;
+        margin-inline-start: -5px; border-radius: 50%; box-shadow: 0 0 0 2px var(--ring-bg, #fff); background: var(--tint-12); }
+      .disc:first-child { margin-inline-start: 0; }
+      .disc img, .disc .ini { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: inherit;
+        object-fit: cover; font-size: 11px; font-weight: 600; }
+      .disc.mark { width: 32px; height: 32px; border-radius: 8px; background: var(--tint-8); color: var(--brand-text); overflow: hidden; }
+      .disc.mark svg { width: 18px; height: 18px; }
+      .disc.ai { background: var(--tint-8); color: var(--brand-text); }
+      .disc.ai svg { width: 15px; height: 15px; }
+      .disc .dot { position: absolute; inset-inline-end: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--presence);
+        box-shadow: 0 0 0 2px var(--ring-bg, #fff); }
+      .head { --ring-bg: var(--brand); }
+      .callout { --ring-bg: #fff; }
+      .callout .disc { width: 30px; height: 30px; }
+      .callout .disc.mark { width: 30px; height: 30px; background: var(--brand); color: var(--brand-ink); }
+      .callout .disc.mark svg { width: 17px; height: 17px; }
 
       /* ---- Open panel ---- */
-      .panel { position: relative; width: var(--panel-w); background: #fff; border-radius: 18px; max-height: var(--panel-max-h); overflow-x: hidden; overflow-y: auto;
-        box-shadow: 0 0 0 1px rgba(16, 24, 40, .06), 0 8px 20px -6px rgba(16, 24, 40, .28), 0 2px 6px rgba(16, 24, 40, .08); }
-      .head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; padding: 16px 14px 16px 18px;
-        background: var(--brand); color: var(--brand-ink); }
-      .hav { position: relative; flex: none; width: 42px; height: 42px; border-radius: 50%; }
-      .hav img, .hav .icon { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%;
-        object-fit: cover; background: rgba(255, 255, 255, .22); }
-      .hav svg { width: 21px; height: 21px; }
-      .hav .dot { position: absolute; top: -1px; right: -1px; width: 12px; height: 12px; border-radius: 50%; background: #22c55e; border: 2px solid var(--brand); }
-      /* Team faces stacked in the header (Chris, 2026-10-29, wdy2xh2upu): overlapping, a green dot each, the assistant last. */
-      .hfaces { flex: none; display: flex; }
-      .hface { position: relative; width: 40px; height: 40px; margin-left: -11px; border-radius: 50%; border: 2px solid #fff; background: #fff; }
-      .hface:first-child { margin-left: 0; }
-      .hface img, .hface .ini, .hface .icon { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;
-        border-radius: 50%; object-fit: cover; font-size: 13px; font-weight: 700; }
-      .hface .icon { background: rgba(255, 255, 255, .22); color: var(--brand-ink); }
-      /* No agent picture: the white icon on the brand colour, never on the face's white fill (c28d). */
-      .hface.ai { background: var(--brand); }
-      .hface svg { width: 19px; height: 19px; }
-      .hface .dot { position: absolute; right: -2px; bottom: -1px; width: 12px; height: 12px; border-radius: 50%; background: #22c55e; border: 2px solid var(--brand); }
-      .who { min-width: 0; }
-      .who h2 { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .who p { display: flex; align-items: center; gap: 6px; margin: 2px 0 0; font-size: 14px; opacity: .92; }
-      .who p .on { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; }
-      .iconbtn { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 50%;
-        background: transparent; color: inherit; cursor: pointer; }
-      .iconbtn:hover { background: rgba(255, 255, 255, .18); }
-      .iconbtn svg { width: 22px; height: 22px; }
-      .head .close { margin-left: auto; }
+      .panel { position: relative; display: flex; flex-direction: column; width: var(--panel-w); max-height: var(--panel-max-h); overflow: hidden;
+        background: #fff; border-radius: 16px; box-shadow: 0 20px 46px -12px rgba(20, 17, 14, .34), 0 3px 10px -4px rgba(20, 17, 14, .14); }
+      .head { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: var(--brand); color: var(--brand-ink); }
+      .who { min-width: 0; margin-right: auto; }
+      .who h2 { margin: 0; font: 700 14px/1.3 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .who p { margin: 1px 0 0; font-size: 12px; line-height: 1.35; color: var(--head-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .close { display: flex; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px;
+        background: rgba(255, 255, 255, .16); background: color-mix(in srgb, var(--brand-ink) 16%, transparent); color: var(--brand-ink); }
+      .close:hover { background: rgba(255, 255, 255, .26); background: color-mix(in srgb, var(--brand-ink) 26%, transparent); }
+      .close svg { width: 13px; height: 13px; }
+      .head .close:focus-visible { outline-color: var(--brand-ink); }
+      .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
-      .body { display: grid; gap: 14px; padding: 18px; }
-      .row { display: flex; align-items: flex-start; gap: 12px; }
-      .row.me { justify-content: flex-end; }
-      .mini { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%;
-        background: var(--brand); color: var(--brand-ink); overflow: hidden; }
-      .mini svg { width: 16px; height: 16px; }
-      .mini img { width: 100%; height: 100%; object-fit: cover; }
-      .row.me .mini { background: #e5e7eb; color: #6b7280; font-size: 12px; font-weight: 700; margin-top: auto; }
-      .row.bot .mini { margin-top: auto; }
-      .row.bot.top .mini { margin-top: 0; }
-      .stack { display: grid; gap: 4px; max-width: 82%; }
-      .row.me .stack { justify-items: end; }
-      .bubble { padding: 12px 16px; border-radius: 16px; background: #f3f4f6; color: #1f2937; font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-      .row.me .bubble { background: var(--brand); color: var(--brand-ink); }
+      /* ---- Intake form ---- */
+      .intake { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+      .intro { display: flex; flex-direction: column; gap: 10px; }
+      .prompt { display: flex; align-items: flex-start; gap: 10px; }
+      .prompt .pdisc { display: flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; margin-top: 2px;
+        border-radius: 50%; background: var(--tint-8); color: var(--brand-text); }
+      .prompt .pdisc svg { width: 15px; height: 15px; }
+      .prompt p { margin: 0; padding: 10px 12px; border-radius: 10px; background: #F4F2EF; color: var(--ink); font-size: 13px; line-height: 1.5;
+        white-space: pre-wrap; overflow-wrap: anywhere; }
+      .prompt p a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+      .field { display: block; width: 100%; margin: 0; padding: 13px 14px; border: 1px solid var(--field); border-radius: 11px; outline: none;
+        background: #fff; color: var(--ink); font-size: 14px; line-height: 1.35; }
+      textarea.field { resize: none; min-height: 0; }
+      .field::placeholder, .num::placeholder, .composer textarea::placeholder { color: var(--faint); opacity: 1; }
+      .field:focus { border-color: var(--brand-text); box-shadow: 0 0 0 3px var(--ring); }
+      .field.is-err, .phonebox.is-err { border-color: var(--error); }
+      .field.is-err:focus, .phonebox.is-err:focus-within { border-color: var(--error); box-shadow: 0 0 0 3px rgba(179, 38, 30, .15); }
+      .err { margin: -4px 0 0; color: var(--error); font-size: 12.5px; font-weight: 500; line-height: 1.35; }
+      /* Mobile number: the country code and the number in one bordered box, the focus ring round both. */
+      .phonebox { display: flex; align-items: stretch; overflow: hidden; border: 1px solid var(--field); border-radius: 11px; background: #fff; }
+      .phonebox:focus-within { border-color: var(--brand-text); box-shadow: 0 0 0 3px var(--ring); }
+      .cc { flex: none; margin: 0; padding: 0 30px 0 13px; border: 0; border-right: 1px solid #E6ECE9; border-radius: 0; outline: none;
+        background: #F6F8F7 url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%234A433C' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 11px center;
+        color: var(--ink); font-size: 14px; font-weight: 600; -webkit-appearance: none; appearance: none; cursor: pointer; }
+      .cc:focus-visible { background-color: var(--tint-8); }
+      .num { flex: 1 1 auto; min-width: 0; margin: 0; padding: 13px 14px; border: 0; outline: none; background: transparent; color: var(--ink); font-size: 14px; line-height: 1.35; }
+      /* Phone / Email when the widget shows both (two real radios as a segmented control). */
+      .contact { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+      .seg { display: flex; gap: 4px; padding: 4px; border-radius: 11px; background: #F1F4F2; }
+      .seg label { flex: 1 1 0; display: block; min-width: 0; }
+      .seg input { position: absolute; width: 0; height: 0; margin: 0; opacity: 0; }
+      .seg span { display: flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 8px; border-radius: 8px;
+        color: #4A433C; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .seg span svg { width: 14px; height: 14px; }
+      .seg input:checked + span { background: #fff; color: var(--brand-text); box-shadow: 0 1px 3px rgba(20, 17, 14, .16); }
+      .seg input:focus-visible + span { box-shadow: 0 0 0 3px var(--ring), 0 1px 3px rgba(20, 17, 14, .16); }
+      .legal { margin: 0; color: var(--quiet-2); font-size: 11.5px; line-height: 1.45; }
+      .actions { display: flex; align-items: center; gap: 10px; }
+      .attach { display: flex; align-items: center; justify-content: center; flex: none; width: 46px; height: 46px; padding: 0;
+        border: 1px solid var(--field); border-radius: 11px; background: #fff; color: #4A433C; }
+      .attach:hover:not([disabled]) { border-color: var(--brand-text); color: var(--brand-text); }
+      .attach svg { width: 17px; height: 17px; }
+      .send { flex: 1 1 auto; height: 46px; padding: 0 16px; border: 0; border-radius: 11px; background: var(--brand); color: var(--brand-ink);
+        font: 600 15px/1 var(--display); }
+      .send[disabled], .attach[disabled] { opacity: .5; cursor: default; }
+
+      /* ---- Conversation ---- */
+      .thread { display: flex; flex-direction: column; gap: 11px; flex: 0 1 auto; min-height: 0; max-height: 318px; overflow-y: auto;
+        padding: 15px 16px; background: var(--thread); overscroll-behavior: contain; transition: max-height .3s ease; }
+      /* Once a reply carries product cards the thread grows to min(560px, viewport - 215px) (--thread-tall) for the session. */
+      .thread.tall { max-height: var(--thread-tall); }
+      .intake .thread-rows { display: flex; flex-direction: column; gap: 11px; }
+      .msg { display: flex; flex-direction: column; gap: 4px; max-width: 88%; align-self: flex-start; align-items: flex-start; }
+      .msg.me { align-self: flex-end; align-items: flex-end; }
+      .msg.wide { max-width: 100%; width: 100%; }
+      .bubble { padding: 9px 12px; border: 1px solid var(--tint-24); border-radius: 12px 12px 12px 3px; background: #fff; color: var(--ink);
+        font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .msg.me .bubble { border-color: transparent; border-radius: 12px 12px 3px 12px; background: var(--tint-13); }
       .bubble a { color: inherit; text-decoration: underline; text-underline-offset: 2px; font-weight: 500; }
       .bubble a:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; border-radius: 2px; }
-      .time { font-size: 12px; color: #9ca3af; }
-
-      form { display: grid; gap: 12px; }
-      input, textarea { width: 100%; padding: 12px 14px; border: 1px solid #d1d5db; border-radius: 11px; background: #fff; color: #1f2937; font: inherit; font-size: 16px; }
-      input::placeholder, textarea::placeholder { color: #9ca3af; }
-      textarea { min-height: 96px; resize: vertical; }
-      /* Mobile Number: country code beside the number, as Studio's CountrySelect (flag, dial code, caret; 7rem wide). */
-      .phone { display: flex; gap: 8px; }
-      .phone input { flex: 1; min-width: 0; }
-      .cc { position: relative; flex: none; display: flex; width: 112px; }
-      .cc select { width: 100%; margin: 0; padding: 0 32px 0 40px; border: 1px solid #d1d5db; border-radius: 11px; color: #1f2937; font: inherit; font-size: 16px;
-        -webkit-appearance: none; appearance: none; cursor: pointer;
-        background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23666' d='M6 9L1 4h10z'/%3E%3C/svg%3E") no-repeat right 12px center; }
-      .cc .flag { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); display: flex; pointer-events: none; }
-      .err { color: #b3261e; font-size: 13px; font-weight: 500; margin-top: -4px; }
-      .legal { margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; color: #6b7280; }
-      /* Mobile phone / Email choice (Chris, 2026-10-06): compact radios above the one contact box. */
-      .choice { display: flex; flex-wrap: wrap; gap: 6px 22px; min-width: 0; margin: 0; padding: 2px 2px 0; border: 0; }
-      .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-      .opt { display: inline-flex; align-items: center; gap: 9px; font-size: 15px; color: #4b5563; cursor: pointer; }
-      .opt input { -webkit-appearance: none; appearance: none; display: grid; place-content: center; flex: none; width: 18px; height: 18px;
-        margin: 0; padding: 0; border: 1.5px solid #d1d5db; border-radius: 50%; background: #fff; cursor: pointer; }
-      .opt input::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); transform: scale(0); transition: transform .12s ease-out; }
-      .opt input:checked { border-color: var(--brand); }
-      .opt input:checked::before { transform: scale(1); }
-      .opt input:checked + span { color: #1f2937; font-weight: 500; }
-      .opt:hover input:not(:checked) { border-color: #9ca3af; }
-      @media (prefers-reduced-motion: reduce) { .opt input::before { transition: none; } }
-      .send { height: 48px; border: 0; border-radius: 12px; background: var(--brand); color: var(--brand-ink); font-size: 16px; font-weight: 600; cursor: pointer; }
-      .send[disabled] { opacity: .45; cursor: default; }
-
-      /* ---- Live chat (spec 2026-09-29): the same bubbles and avatars, plus a typing box ---- */
-      .panel.chat { display: flex; flex-direction: column; height: min(var(--panel-max-h), 620px); overflow: hidden; }
-      .log { flex: 1; min-height: 0; overflow-y: auto; align-content: start; overscroll-behavior: contain; }
-      .mini.ini { font-size: 12px; font-weight: 700; }
-      .row.me .mini svg { width: 16px; height: 16px; }
-      .atts { display: grid; gap: 6px; }
-      .row.me .atts { justify-items: end; }
-      .att-img { display: block; width: 200px; max-width: 100%; border-radius: 14px; overflow: hidden; border: 1px solid #e5e7eb; background: #f3f4f6; }
-      .att-img img { display: block; width: 100%; max-height: 240px; object-fit: cover; }
-      .att-file { display: flex; align-items: center; gap: 10px; max-width: 240px; padding: 10px 12px; border: 1px solid #e5e7eb; border-radius: 14px;
-        background: #fff; color: #1f2937; font-size: 14px; font-weight: 500; text-decoration: none; }
-      .att-file:hover { background: #f9fafb; }
-      .ficon { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; background: #fef2f2; color: #ef4444; }
-      .ficon svg { width: 18px; height: 18px; }
-      .fname, .cname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-      .composer { flex: none; padding: 10px 12px 12px; border-top: 1px solid #eef0f3; background: #fff; }
-      .queue { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-      .chip { position: relative; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 32px 5px 5px; border-radius: 12px;
-        background: #f3f4f6; font-size: 13.5px; color: #374151; }
-      .chip img, .chip .ficon { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; }
-      .chip .x { position: absolute; top: 50%; right: 5px; transform: translateY(-50%); width: 24px; height: 24px; border: 0; border-radius: 50%;
-        background: none; color: #6b7280; font-size: 18px; line-height: 1; cursor: pointer; }
-      .chip .x:hover { background: #e5e7eb; color: #1f2937; }
-      .bar { display: flex; align-items: flex-end; gap: 6px; }
-      .bar textarea { flex: 1; min-height: 46px; max-height: 128px; padding: 12px 16px; border-radius: 23px; resize: none; line-height: 1.35; overflow-y: auto; }
-      .clip, .sendbtn { flex: none; display: flex; align-items: center; justify-content: center; width: 46px; height: 46px; border: 0; border-radius: 50%; cursor: pointer; }
-      .clip { background: none; color: #6b7280; }
-      .clip:hover { background: #f3f4f6; color: #374151; }
-      .sendbtn { background: var(--brand); color: var(--brand-ink); }
-      .sendbtn[disabled], .clip[disabled] { opacity: .45; cursor: default; }
-      .clip svg, .sendbtn svg { width: 22px; height: 22px; }
-      .composer .err { margin: 8px 4px 0; }
-      .composer.ended { display: flex; flex-direction: column; gap: 8px; align-items: stretch; text-align: center; }
-      .endedtext { margin: 0; color: #4b5563; font-size: 14px; }
-      .composer.ended .send { height: 40px; font-size: 15px; }
-
-      /* "Powered by Stasht" foot of the open panel (Chris, 2026-10-02) */
-      .powered { flex: none; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 2px 0 13px;
-        font-size: 12.5px; color: #9ca3af; text-decoration: none; }
-      .powered svg { width: 18px; height: 12px; }
-      .powered strong { color: #4b5563; font-weight: 700; }
-      .powered:hover strong { color: #6C60FF; }
-      .panel:not(.chat) .powered { padding-top: 0; margin-top: -4px; }
-
-      /* Unread dot on the closed launcher */
-      .launcher { position: relative; }
-      /* ✕ with a conversation: "Would you like to end this chat?" (Chris, 10 Nov 2026) */
-      .endask { position: absolute; inset: 0; z-index: 3; display: flex; align-items: flex-end; padding: 12px; border-radius: 18px;
-        background: rgba(17, 24, 39, .45); }
-      .endcard { display: grid; gap: 10px; width: 100%; padding: 20px 18px 18px; border-radius: 16px; background: #fff; text-align: center;
-        box-shadow: 0 10px 30px -8px rgba(16, 24, 40, .35); }
-      .endcard h3 { margin: 0; color: #111827; font-size: 18px; font-weight: 700; line-height: 1.3; }
-      .endcard p { margin: 0 0 6px; color: #4b5563; font-size: 14px; line-height: 1.45; }
-      .endcard .send { width: 100%; }
-      .keep { height: 48px; width: 100%; border: 1.5px solid #d1d5db; border-radius: 12px; background: #fff; color: #1f2937; font-size: 16px; font-weight: 600; cursor: pointer; }
-      .keep:hover { background: #f9fafb; }
-      .launcher .unread { position: absolute; top: 1px; right: 1px; width: 16px; height: 16px; border-radius: 50%; background: #ef4444; border: 2.5px solid #fff; }
-
-      /* ---- Widget AI (spec 2026-09-29 part 2): notice, "AI" tag, typing dots, campaign card, rep joined ---- */
-      .sys { justify-self: center; max-width: 92%; margin: 2px 0; padding: 8px 14px; border-radius: 12px;
-        background: color-mix(in srgb, var(--brand) 7%, #fff); color: #4b5563; font-size: 13px; line-height: 1.45; text-align: center; }
-      .sys.joined { background: transparent; padding: 2px 14px; color: #6b7280; font-size: 12.5px; font-weight: 500; }
-      .ai-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 6px; vertical-align: 1px;
-        background: color-mix(in srgb, var(--brand) 12%, #fff); color: var(--brand); font-size: 10.5px; font-weight: 700; letter-spacing: .04em; }
-      .bubble.typing { display: inline-flex; align-items: center; gap: 5px; width: max-content; padding: 16px 18px; }
-      .tdot { width: 7px; height: 7px; border-radius: 50%; background: #9ca3af; animation: tdot 1.2s infinite ease-in-out; }
+      .meta { display: flex; align-items: center; gap: 5px; padding: 0 3px; color: var(--faint); font-size: 10px; line-height: 1.3; }
+      .meta .ai-tag { color: var(--brand-text); font-weight: 600; letter-spacing: .06em; }
+      .meta .who-name { color: var(--quiet-2); font-weight: 600; }
+      .msg.pending { opacity: .7; }
+      /* The AI disclosure (spec part 2 §3) as Chris's brand-tint bar; joined / left lines quiet and centred. */
+      .sys { margin: 0; padding: 9px 11px; border-radius: 8px; background: var(--tint-8); color: var(--quiet); font-size: 11.5px; line-height: 1.5; }
+      .sys.joined { align-self: center; padding: 0 8px; background: transparent; color: var(--quiet-2); font-weight: 500; text-align: center; }
+      .bubble.typing { display: inline-flex; align-items: center; gap: 5px; padding: 13px 14px; }
+      .tdot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); animation: tdot 1.2s infinite ease-in-out; }
       .tdot:nth-child(2) { animation-delay: .15s; }
       .tdot:nth-child(3) { animation-delay: .3s; }
       @keyframes tdot { 0%, 60%, 100% { opacity: .35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
-      @media (prefers-reduced-motion: reduce) { .tdot { animation: none; opacity: .6; } }
-      .row.me.pending .stack { opacity: .7; }
-      .camp { display: flex; align-items: center; gap: 12px; width: 264px; max-width: 100%; padding: 12px 12px 12px 14px; border: 1px solid #e5e7eb;
-        border-radius: 14px; background: #fff; color: #1f2937; text-decoration: none; box-shadow: 0 1px 2px rgba(16, 24, 40, .05); }
-      .camp:hover { background: #f9fafb; }
-      .camp-icon { flex: none; display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 10px;
-        background: color-mix(in srgb, var(--brand) 12%, #fff); color: var(--brand); }
-      .camp-icon svg { width: 20px; height: 20px; }
-      .camp-photo.has-img { width: 48px; height: 48px; overflow: hidden; background: #f3f4f6; }
-      .camp-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
-      .camp-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
-      .camp-title { font-size: 15px; font-weight: 600; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-      .camp-cta { font-size: 13.5px; font-weight: 600; color: var(--brand); }
-      .camp-go { flex: none; display: flex; color: #9ca3af; }
-      .camp-go svg { width: 18px; height: 18px; }
-      .camps { display: grid; gap: 8px; } /* one product card each (wdy2xh2kp0) */
 
-      /* ---- Front Desk context flows (Dec 2026): a scripted question's answers under its bubble, in the brand colour ---- */
-      .flow { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 2px 0 0; padding: 0; border: 0; }
-      .fchip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 14px; border: 1.5px solid var(--brand);
-        border-radius: 999px; background: #fff; color: var(--brand); font: inherit; font-size: 15px; font-weight: 600; line-height: 1.3;
-        text-align: left; cursor: pointer; }
-      .fchip:hover:not([disabled]) { background: color-mix(in srgb, var(--brand) 8%, #fff); }
+      /* Product cards: "From the stock list", then one row each (photo, name, SKU · spec, price), the whole row a link. */
+      .cards { display: flex; flex-direction: column; gap: 7px; width: 100%; margin-top: 3px; }
+      .cards-label { padding-left: 2px; color: #6B7F77; font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+      .pc, .camp { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 1px solid var(--hair); border-radius: 10px;
+        background: #fff; color: var(--ink); text-decoration: none; }
+      .pc:hover, .camp:hover { border-color: var(--brand-text); }
+      .thumb { display: flex; align-items: center; justify-content: center; flex: none; width: 42px; height: 42px; overflow: hidden; border-radius: 7px;
+        background: var(--tint-8); color: var(--brand-text); }
+      .thumb svg { width: 20px; height: 20px; }
+      .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+      .pc-main { display: flex; flex-direction: column; min-width: 0; margin-right: auto; }
+      .pc-name { font: 700 12.5px/1.3 var(--display); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .pc-spec { color: var(--quiet-2); font-size: 11px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .pc-price { flex: none; font: 700 13px/1 var(--display); white-space: nowrap; }
+      .camps { display: flex; flex-direction: column; gap: 7px; width: 100%; }
+      .camp-cta { color: var(--brand-text); font-size: 11.5px; font-weight: 600; }
+      .camp-go { display: flex; flex: none; color: var(--faint); }
+      .camp-go svg { width: 16px; height: 16px; }
+
+      /* Attachments */
+      .atts { display: flex; flex-direction: column; gap: 6px; align-items: inherit; }
+      .att-img { display: block; width: 200px; max-width: 100%; overflow: hidden; border: 1px solid var(--hair); border-radius: 10px; background: #fff; }
+      .att-img img { display: block; width: 100%; max-height: 240px; object-fit: cover; }
+      .att-file { display: flex; align-items: center; gap: 10px; max-width: 240px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px;
+        background: #fff; color: var(--ink); font-size: 12.5px; font-weight: 500; text-decoration: none; }
+      .att-file:hover { border-color: var(--brand-text); }
+      .ficon { display: flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: 7px; background: #FDECEA; color: var(--error); }
+      .ficon svg { width: 16px; height: 16px; }
+      .fname, .cname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* Files waiting to go (the composer's, or the intake form's paperclip) */
+      .queue { display: flex; flex-wrap: wrap; gap: 6px; }
+      .composer .queue { margin-bottom: 9px; }
+      .chip { position: relative; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 30px 4px 4px; border: 1px solid var(--hair);
+        border-radius: 10px; background: #fff; color: var(--ink); font-size: 12px; }
+      .chip img, .chip .ficon { width: 30px; height: 30px; border-radius: 7px; object-fit: cover; }
+      .chip .x { position: absolute; top: 50%; right: 4px; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+        padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--faint); transform: translateY(-50%); }
+      .chip .x:hover { background: #F1F4F2; color: var(--ink); }
+      .chip .x svg { width: 12px; height: 12px; }
+
+      /* Composer: a borderless box and the brand send button; Enter sends. */
+      .composer { flex: none; padding: 11px 13px; border-top: 1px solid var(--hair-2); background: #fff; }
+      .bar { display: flex; align-items: flex-end; gap: 9px; }
+      .bar textarea { flex: 1 1 auto; min-width: 0; min-height: 32px; max-height: 128px; margin: 0; padding: 6px 0; border: 0; outline: none; resize: none;
+        background: transparent; color: var(--ink); font-size: 13px; line-height: 1.5; overflow-y: auto; }
+      .clip, .sendbtn { display: flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; }
+      .clip { background: transparent; color: #4A433C; }
+      .clip:hover:not([disabled]) { background: #F1F4F2; }
+      .clip svg { width: 17px; height: 17px; }
+      .sendbtn { background: var(--brand); color: var(--brand-ink); }
+      .sendbtn svg { width: 15px; height: 15px; }
+      /* Nothing to send yet: the brand tint with the arrow in the readable brand (a faded brand fill hid it on pale brands). */
+      .sendbtn[disabled] { background: var(--tint-24); color: var(--brand-text); cursor: default; }
+      .clip[disabled] { opacity: .45; cursor: default; }
+      .composer .err { margin: 8px 2px 0; }
+      .composer.ended { display: flex; flex-direction: column; gap: 9px; text-align: center; }
+      .endedtext { margin: 0; color: var(--quiet); font-size: 13px; }
+      .composer.ended .send { flex: none; height: 40px; font-size: 14px; }
+
+      /* "Powered by Stasht" (Chris, 2026-10-02): Stasht purple whatever the brand colour. */
+      .powered { flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 7px 0 9px; background: #fff;
+        color: #9A95AB; font-size: 10.5px; line-height: 1.2; text-decoration: none; }
+      .powered svg { width: 14px; height: 9px; }
+      .powered strong { color: var(--stasht); font-weight: 700; }
+      .powered:hover span { color: var(--quiet); }
+
+      /* ✕ with a conversation: "Would you like to end this chat?" (Chris, 10 Nov 2026) */
+      .endask { position: absolute; inset: 0; z-index: 3; display: flex; align-items: flex-end; padding: 12px; background: rgba(20, 17, 14, .45); }
+      .endcard { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 20px 18px 18px; border-radius: 14px; background: #fff; text-align: center;
+        box-shadow: 0 18px 44px -14px rgba(20, 17, 14, .36); }
+      .endcard h3 { margin: 0; color: var(--ink); font: 700 16px/1.3 var(--display); letter-spacing: -.01em; }
+      .endcard p { margin: 0 0 6px; color: var(--quiet); font-size: 13px; line-height: 1.45; }
+      .endcard .send { flex: none; width: 100%; }
+      .keep { width: 100%; height: 46px; border: 1px solid var(--field); border-radius: 11px; background: #fff; color: var(--ink); font: 600 15px/1 var(--display); }
+      .keep:hover { border-color: var(--brand-text); }
+
+      /* ---- Front Desk context flows (Dec 2026): a question's answers under its bubble ---- */
+      .flow { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin: 2px 0 0; padding: 0; border: 0; }
+      .fchip { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 12px; border: 1px solid var(--brand-text); border-radius: 999px;
+        background: #fff; color: var(--brand-text); font-size: 13px; font-weight: 600; line-height: 1.3; text-align: left; }
+      .fchip:hover:not([disabled]) { background: var(--tint-8); }
       .fchip[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); }
       .fchip[disabled] { cursor: default; }
       .fchip[disabled][aria-pressed="false"] { opacity: .45; }
-      .fdot { flex: none; display: grid; place-content: center; width: 16px; height: 16px; border: 2px solid currentColor; border-radius: 50%; }
+      .fdot { flex: none; display: grid; place-content: center; width: 14px; height: 14px; border: 1.5px solid currentColor; border-radius: 50%; }
       .fchip[aria-pressed="true"] .fdot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-      .fcheck { display: grid; gap: 8px; width: 264px; max-width: 100%; padding: 12px 14px; border: 1px solid #e5e7eb; border-radius: 14px; background: #fff; }
-      .fbox { display: flex; align-items: center; gap: 10px; font-size: 15px; color: #1f2937; cursor: pointer; }
-      .fbox input { -webkit-appearance: none; appearance: none; display: grid; place-content: center; flex: none; width: 18px; height: 18px;
-        margin: 0; border: 1.5px solid #d1d5db; border-radius: 5px; background: #fff; cursor: pointer; }
-      .fbox input::before { content: ''; width: 10px; height: 6px; margin-top: -2px; border: solid var(--brand-ink); border-width: 0 0 2px 2px;
-        transform: rotate(-45deg) scale(0); }
-      .fbox input:checked { border-color: var(--brand); background: var(--brand); }
+      .fcheck { display: flex; flex-direction: column; gap: 8px; width: 264px; max-width: 100%; padding: 12px; border: 1px solid var(--hair); border-radius: 10px; background: #fff; }
+      .fbox { display: flex; align-items: center; gap: 9px; color: var(--ink); font-size: 13px; cursor: pointer; }
+      .fbox input { -webkit-appearance: none; appearance: none; display: grid; place-content: center; flex: none; width: 17px; height: 17px; margin: 0;
+        border: 1.5px solid var(--field); border-radius: 5px; background: #fff; cursor: pointer; }
+      .fbox input::before { content: ''; width: 9px; height: 5px; margin-top: -2px; border: solid var(--brand-ink); border-width: 0 0 2px 2px; transform: rotate(-45deg) scale(0); }
+      .fbox input:checked { border-color: var(--brand-text); background: var(--brand); }
       .fbox input:checked::before { transform: rotate(-45deg) scale(1); }
+      .fbox input:focus-visible { box-shadow: 0 0 0 3px var(--ring); }
       .fbox input[disabled] { cursor: default; }
-      .fcheck.done .fbox { cursor: default; color: #6b7280; }
-      .fcheck.done .fbox input:checked + span { color: #1f2937; font-weight: 500; }
-      .fcontinue { height: 40px; margin-top: 4px; font-size: 15px; }
-      /* ---- Page-triggered flows (Chris, 7 Dec 2026): the pop-up shows the flow's first question (3 lines at most) and its answers ---- */
-      .callout .title.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-      .callout .pchips { margin-top: 12px; gap: 6px; }
-      .callout .pchips .fchip { min-height: 34px; padding: 6px 12px; font-size: 14px; }
+      .fcheck.done .fbox { cursor: default; color: var(--quiet-2); }
+      .fcheck.done .fbox input:checked + span { color: var(--ink); font-weight: 500; }
+      .fcontinue { flex: none; height: 38px; margin-top: 4px; font-size: 14px; }
+      /* A page flow's pop-up (Chris, 7 Dec 2026): the callout card, its question as the headline, the answers below. */
+      .callout .pchips { position: relative; z-index: 3; margin-top: 14px; }
+
+      /* ---- Phones (host page below 620 px, html.narrow): 16 px fields so iOS Safari never zooms ---- */
+      .narrow .field, .narrow .num, .narrow .cc, .narrow .bar textarea { font-size: 16px; }
+
+      /* A loader since 9 Dec 2026 draws these three shadows on the host page (?shade=1): the frame is clipped tight. */
+      .host-shade .panel, .host-shade .callout, .host-shade .launcher { box-shadow: none; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .callout.pop { animation: none; }
+        .callout, .launcher, .launch-label, .thread { transition: none; }
+        .callout:hover { transform: none; }
+        .tdot { animation: none; opacity: .6; }
+      }
     </style>
   </head>
   <body>
