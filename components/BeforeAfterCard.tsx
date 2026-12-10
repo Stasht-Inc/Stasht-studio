@@ -47,7 +47,7 @@ const STEPS = 100;
  * avatar and name, the date, and the caption for the side showing. Segmented bars at the top of the photo: the
  * current one fills over 5 seconds, then the other photo shows, and the cycle repeats. Tapping the photo switches sides.
  */
-export default function BeforeAfterCard({ widget, authorName, authorAvatar, location, memoryId }: {
+export default function BeforeAfterCard({ widget, authorName, authorAvatar, location, memoryId, isAuthenticated, currentUser }: {
   widget: BeforeAfterItem;
   authorName?: string | null;
   authorAvatar?: string | null;
@@ -55,6 +55,8 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar, loca
   location?: string | null;
   /** The campaign, for the card's own comments. */
   memoryId?: string | number | null;
+  isAuthenticated?: boolean;
+  currentUser?: { name?: string | null; avatar?: string | null } | null;
 }) {
   const [showComments, setShowComments] = useState(false);
   const [commentCount, setCommentCount] = useState(0);
@@ -148,6 +150,11 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar, loca
             memoryId={memoryId}
             widgetId={widget.id}
             onCountChange={setCommentCount}
+            authorName={authorName}
+            authorAvatar={authorAvatar}
+            description={caption}
+            isAuthenticated={isAuthenticated}
+            currentUser={currentUser}
           />
         )}
         {(location || widget.dateText) && (
