@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { CSSProperties, FormEvent } from 'react';
 import { Check, MessageCircle, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
@@ -24,7 +24,7 @@ import PreviewChatThread from './PreviewChatThread';
 // chat (or leaving the preview, which unmounts this) throws the conversation away.
 
 const icon = 'h-4 w-4 shrink-0';
-const fieldClass = 'min-h-11 rounded-xl border-gray-300 bg-white text-sm text-gray-900 placeholder:text-gray-600 focus-visible:ring-[#6C60FF]';
+const fieldClass = 'min-h-11 rounded-xl border-gray-300 bg-white text-sm text-gray-900 placeholder:text-gray-600 focus-visible:border-[var(--fd-brand)] focus-visible:ring-[var(--fd-brand)]';
 const FAILED = 'Something went wrong. Please try again.';
 // The live pop-up's entrance (widget-embed.html .callout.pop), still for reduced motion.
 const POP_CSS = '@keyframes fdpPop{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}'
@@ -196,7 +196,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     <>
       <style>{POP_CSS}</style>
       {open ? (
-        <section aria-label="Front Desk test chat" className="flex min-h-0 w-full flex-col overflow-hidden rounded-[20px] bg-white shadow-2xl ring-1 ring-black/10">
+        <section aria-label="Front Desk test chat" className="flex min-h-0 w-full flex-col overflow-hidden rounded-[20px] bg-white shadow-2xl ring-1 ring-black/10" style={{ '--fd-brand': brand } as CSSProperties}>
           <header className="flex shrink-0 items-center gap-3 px-4 py-3" style={{ backgroundColor: brand, color: ink }}>
             <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/20">
               {photo && !photoFailed
