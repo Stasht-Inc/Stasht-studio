@@ -82,7 +82,7 @@ import { InsufficientCreditsModal } from "../components/InsufficientCreditsModal
 import { guestName } from '../utils/guestAuthor';
 import RequestMomentModal from "../components/RequestMomentModal";
 import BeforeAfterEditor from "../components/BeforeAfterEditor";
-import BeforeAfterCard, { type BeforeAfterItem } from "../components/BeforeAfterCard";
+import BeforeAfterCard, { type BeforeAfterItem, beforeAfterFromRaw } from "../components/BeforeAfterCard";
 import CatalogRefreshBanner from "../components/CatalogRefreshBanner";
 import { catalogueAPI, type CatalogueItemDetail } from "../services/catalogueAPI";
 import { shopifyItemsAPI, SHOPIFY_PRODUCT_MARKER } from "../services/shopifyItemsAPI";
@@ -2136,7 +2136,18 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const [isBeforeAfterOpen, setIsBeforeAfterOpen] = useState(false);
   const [beforeAfterWidgets, setBeforeAfterWidgets] = useState<BeforeAfterItem[]>([]);
   const renderBeforeAfterWidgets = (afterPostId: string | null) =>
-    beforeAfterWidgets.filter(w => w.afterPostId === afterPostId).map(w => <BeforeAfterCard key={w.id} widget={w} />);
+    beforeAfterWidgets.filter(w => w.afterPostId === afterPostId).map(w => (
+      <BeforeAfterCard
+        key={w.id}
+        widget={w}
+        authorName={apiMemoryData?.user?.name}
+        authorAvatar={apiMemoryData?.user?.profile_image}
+        location={apiMemoryData?.location}
+        memoryId={apiMemoryData?.id}
+        isAuthenticated={!!user}
+        currentUser={user ? { name: user.name, avatar: user.avatar } : null}
+      />
+    ));
   const [beforeAfterAfterPostId, setBeforeAfterAfterPostId] = useState<string | null>(null);
   const [quoteText, setQuoteText] = useState('');
   const [quoteAuthor, setQuoteAuthor] = useState('');
@@ -3229,6 +3240,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             beforeCaption: w.widget_data.before_caption || '',
             afterCaption: w.widget_data.after_caption || '',
             afterPostId: w.after_post_id ? w.after_post_id.toString() : null,
+            dateText: beforeAfterFromRaw(w).dateText,
             widget_order: w.widget_order,
             createdAt: new Date(w.created_at).getTime(),
           }))
