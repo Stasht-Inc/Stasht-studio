@@ -19,7 +19,8 @@ export type ChatItem =
   | { id: number; kind: 'system'; body: string }; // a gray line (handoff note, errors); never sent to the AI
 
 // What test-chat/reply needs next: null = nothing; flowPayload null = no flow context.
-interface PendingAi { fromStep: number | null; flowPayload: { instructions?: string; answers?: FlowAnswer[] } | null }
+// productId: an Ask us… opener's turn (Products page): test-chat/reply answers about that catalogue item, its card first.
+interface PendingAi { fromStep: number | null; flowPayload: { instructions?: string; answers?: FlowAnswer[] } | null; productId?: number }
 
 export interface ChatState {
   items: ChatItem[];
@@ -133,10 +134,10 @@ function closeChips(state: ChatState, stepId: string, chosen: string[]): ChatSta
  * After "Send Message": the visitor's bubble, then the picked flow's first steps, or the AI with no flow.
  * teams = the owner's properties (flow-targets) so a handoff note can name its team; null when not loaded.
  */
-export function start(form: Record<string, string>, flow: ContextFlow | null, teams: FlowTeam[] | null = null): ChatState {
+export function start(form: Record<string, string>, flow: ContextFlow | null, teams: FlowTeam[] | null = null, productId?: number): ChatState {
   const s = push({ items: [], flow, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: 1, teams }, { kind: 'visitor', body: formMessage(form) });
   if (flow && flow.steps.length) return advance(s, 0);
-  return { ...s, flow: null, pending: { fromStep: null, flowPayload: null } };
+  return { ...s, flow: null, pending: { fromStep: null, flowPayload: null, ...(productId ? { productId } : {}) } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -229,7 +230,7 @@ export function startPageFlow(form: Record<string, string>, flow: ContextFlow, p
 }
 
 /** The visitor tapped chips (optionIds) or typed (text). Ignored while an AI reply is pending. */
-export function answer(state: ChatState, input: { optionIds?: string[]; text?: string }): ChatState {
+export function answer(state: ChatState, input: { optionIds?: string[]; text?: string; productId?: number }): ChatState {
   if (state.pending || state.details) return state;
   const step = state.running && state.stepIndex !== null ? state.flow?.steps[state.stepIndex] : undefined;
   const text = clip((input.text ?? '').trim());
@@ -256,11 +257,11 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
   // D4: typing during a choice step ends the flow; then (and after any flow, or with none) the AI answers.
   let s = step && isChoiceType(step.type) ? closeChips(state, step.id, []) : state;
   s = push({ ...s, running: false, stepIndex: null }, { kind: 'visitor', body: text });
-  return { ...s, pending: { fromStep: null, flowPayload: afterFlowPayload(s) } };
+  return { ...s, pending: { fromStep: null, flowPayload: afterFlowPayload(s), ...(input.productId ? { productId: input.productId } : {}) } };
 }
 
 /** The body for test-chat/reply, or null when nothing is waiting for the AI. */
-export function needsAi(state: ChatState): null | { transcript: { from: 'visitor' | 'agent'; body: string }[]; flow: PendingAi['flowPayload'] } {
+export function needsAi(state: ChatState): null | { transcript: { from: 'visitor' | 'agent'; body: string }[]; flow: PendingAi['flowPayload']; productId?: number } {
   if (!state.pending) return null;
   const turns = state.items
     .filter((it) => it.kind !== 'system' && it.body.trim())
@@ -270,7 +271,7 @@ export function needsAi(state: ChatState): null | { transcript: { from: 'visitor
   while (turns.length && turns[turns.length - 1].from !== 'visitor') turns.pop();
   // At most 20 turns: the form message (the visitor's question) stays first, then the latest 19.
   const transcript = turns.length > TRANSCRIPT_MAX_TURNS ? [turns[0], ...turns.slice(-(TRANSCRIPT_MAX_TURNS - 1))] : turns;
-  return { transcript, flow: state.pending.flowPayload };
+  return { transcript, flow: state.pending.flowPayload, ...(state.pending.productId ? { productId: state.pending.productId } : {}) };
 }
 
 // The flow moves on after its AI step (answered, fallback text, or failed: a flow never blocks).

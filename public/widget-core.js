@@ -1923,3 +1923,150 @@ export function pageFlowFormFields(fields, askDetails) {
   if (askDetails === 'after') return list.filter((f) => f.key !== 'message');
   return list.map((f) => (f.key === 'message' ? { ...f, required: false, optionalHint: true } : f));
 }
+
+// --- Ask us… on product cards (Chris, 9 Dec 2026; plan front-desk-ask-us-plan-20261210) --------------------------------
+// A product card's "Ask us…" button hands its product to Front Desk: window.StashtFrontDesk.ask({ id, name, surface })
+// on a page that loads widget-loader.js, or a link carrying ?stasht_ask=<itemId>&stasht_src=<surface> (newsletters).
+// The loader forwards it as { type: 'ask', product: { id, name }, surface } and the embed opens on the intake form with
+// the opener written in, or sends the opener into a running chat. A widget whose config has no `ask` ignores all of it.
+//
+// ASK_PARAM … askFromSearch are copied verbatim into widget-loader.js between <ask-params> markers
+// (tests/widget/widget-ask.test.mjs checks they match), so they stay ES5 and DOM-free.
+// <ask-params>
+var ASK_PARAM = 'stasht_ask';
+var ASK_SRC_PARAM = 'stasht_src';
+var ASK_SURFACES = ['storeel', 'newsletter', 'site', 'preview'];
+var ASK_NAME_MAX = 200;
+
+function askSurfaceFrom(value) {
+  return typeof value === 'string' && ASK_SURFACES.indexOf(value) !== -1 ? value : null;
+}
+
+function askProductId(value) {
+  var s = typeof value === 'number' ? String(value) : value;
+  if (typeof s !== 'string' || !/^[1-9][0-9]{0,15}$/.test(s)) return null;
+  return Number(s);
+}
+
+function askProductFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  var id = askProductId(raw.id);
+  if (id === null) return null;
+  var name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, ASK_NAME_MAX) : '';
+  return { id: id, name: name };
+}
+
+function askFromSearch(search) {
+  if (typeof search !== 'string' || search.length < 2) return null;
+  var parts = search.replace(/^\?/, '').split('&');
+  var id = null, surface = null, rest = [], found = false;
+  for (var i = 0; i < parts.length; i++) {
+    var part = parts[i];
+    if (!part) continue;
+    var eq = part.indexOf('=');
+    var key = eq === -1 ? part : part.slice(0, eq);
+    var value = eq === -1 ? '' : part.slice(eq + 1);
+    try { key = decodeURIComponent(key.replace(/\+/g, ' ')); } catch (e) { /* malformed escape: compare as is */ }
+    if (key !== ASK_PARAM && key !== ASK_SRC_PARAM) {
+      rest.push(part);
+      continue;
+    }
+    found = true;
+    try { value = decodeURIComponent(value.replace(/\+/g, ' ')); } catch (e) { value = ''; }
+    if (key === ASK_PARAM) id = askProductId(value);
+    else surface = askSurfaceFrom(value);
+  }
+  if (!found) return null;
+  return { id: id, surface: surface, search: rest.length ? '?' + rest.join('&') : '' };
+}
+// </ask-params>
+export { ASK_PARAM, ASK_SRC_PARAM, ASK_SURFACES, ASK_NAME_MAX, askSurfaceFrom, askProductId, askProductFrom, askFromSearch };
+
+/** The visitor's first words after a tap (spec: real text, editable): "I want to know more about 4x8 White Oak." */
+export function askOpener(name) {
+  const clean = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '') : '';
+  return clean ? `I want to know more about ${clean}.` : '';
+}
+
+/** The live config's Ask us… (B: present only when the merchant turned it on and Storefront is ready), else null. */
+export function askConfigFrom(config) {
+  const ask = config && typeof config === 'object' ? config.ask : null;
+  if (!ask || typeof ask !== 'object') return null;
+  const label = typeof ask.label === 'string' && ask.label.trim() ? ask.label.trim().slice(0, 20) : 'Ask us…';
+  const variant = ['button', 'icon', 'link'].includes(ask.variant) ? ask.variant : 'button';
+  return { label, variant };
+}
+
+/** GET /widgets/{publicId}/ask/products/{itemId} (C): a product's name when only its id is known (?stasht_ask). */
+export function askProductUrl(api, widgetId, itemId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/ask/products/${encodeURIComponent(String(itemId))}`;
+}
+
+/** The product's name from C's body ({ success, data: { id, name, … } }); '' when it isn't usable. */
+export function askProductNameFrom(body) {
+  const name = body && body.data && typeof body.data.name === 'string' ? body.data.name : '';
+  return name.replace(/\s+/g, ' ').trim().slice(0, ASK_NAME_MAX);
+}
+
+/** POST /widgets/{publicId}/ask-events (G). */
+export function askEventsUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/ask-events`;
+}
+
+export const ASK_EVENT_IDS_MAX = 50;
+
+/** G's body: { event: 'view' | 'tap', surface, product_ids ≤ 50 distinct ids }; null when there is nothing to send. */
+export function askEventBody(event, surface, ids) {
+  if (event !== 'view' && event !== 'tap') return null;
+  const where = askSurfaceFrom(surface);
+  if (!where) return null;
+  const seen = [];
+  for (const raw of Array.isArray(ids) ? ids : []) {
+    const id = askProductId(raw);
+    if (id !== null && !seen.includes(id)) seen.push(id);
+    if (seen.length === ASK_EVENT_IDS_MAX) break;
+  }
+  return seen.length ? { event, surface: where, product_ids: seen } : null;
+}
+
+/** E: what /submit and /messages carry for an Ask us… conversation ({} when none). */
+export function askSendFields(ask) {
+  const id = ask ? askProductId(ask.productId) : null;
+  if (id === null) return {};
+  const surface = askSurfaceFrom(ask.surface) || 'site';
+  return { product_id: id, ask_surface: surface };
+}
+
+/**
+ * What a tap does now (plan decision 7): 'form' (no conversation: the intake form with the opener in its message box,
+ * or held for after submit when the form has none), 'chat' (a conversation is running: the opener goes into it), or
+ * 'open' (the product is unknown: just open).
+ */
+export function askAction({ opener, phase, token, ended = false } = {}) {
+  if (!opener) return 'open';
+  return phase === 'chat' && token && !ended ? 'chat' : 'form';
+}
+
+export const ASK_REPEAT_MS = 3000;
+export const ASK_PER_MINUTE = 5;
+
+/**
+ * Whether a tap may run now: the same product again within 3 s is a repeat, and at most 5 asks a minute. `history` is
+ * [{ id, at }] of asks let through; returns the trimmed history with this one added when allowed.
+ */
+export function askThrottle(history, productId, now = Date.now()) {
+  const recent = (Array.isArray(history) ? history : []).filter((h) => h && now - h.at < 60000);
+  if (recent.some((h) => h.id === productId && now - h.at < ASK_REPEAT_MS)) return { allow: false, history: recent };
+  if (recent.length >= ASK_PER_MINUTE) return { allow: false, history: recent };
+  return { allow: true, history: [...recent, { id: productId, at: now }] };
+}
+
+/**
+ * /submit's Ask us… fields: only while the form still carries the opener (a form without a message box: always), so a
+ * visitor who replaced it with their own question, or a later launcher conversation, is not attributed.
+ */
+export function askSubmitFields(ask, { hasMessage, message = '' } = {}) {
+  if (!ask || !ask.opener) return {};
+  if (hasMessage && !String(message).includes(ask.opener)) return {};
+  return askSendFields(ask);
+}

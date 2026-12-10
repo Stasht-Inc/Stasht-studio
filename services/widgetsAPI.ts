@@ -10,6 +10,8 @@ import { testChatServerMessage } from '../components/widgets/preview/previewChat
 // The public embed endpoints (/widget-embed/*, /widgets/{id}/submit) are called by
 // public/widget-embed.js directly and are intentionally not wrapped here.
 
+import type { AskUsInfo, AskVariant } from '../components/widgets/askUs';
+
 export type WidgetStatus = 'draft' | 'live' | 'paused';
 export type WidgetBubblePosition = 'bottom-left' | 'bottom-right';
 
@@ -92,6 +94,9 @@ export interface ContactWidget {
   hide_paths?: string[];
   // "Who gets this widget's leads"; absent from the list endpoint and from older API builds.
   lead_recipients?: LeadRecipient[];
+  // Ask us… on product cards (Chris, 9 Dec 2026): on/off, label, variant, whether Storefront is ready and why not, the
+  // product count and the last 30 days. Absent from older API builds (shown as not available).
+  ask_us?: AskUsInfo | null;
 }
 
 // A dealership a widget's leads can go to (GET /widgets team_options).
@@ -171,6 +176,10 @@ export interface ContactWidgetInput {
   hide_paths?: string[];
   // Keys of unticked, unlocked lead_recipients rows. [] = everyone ticked; omit = no change.
   excluded_recipients?: string[];
+  // Ask us… (sent only when the API reports ask_us).
+  ask_enabled?: boolean;
+  ask_label?: string;
+  ask_variant?: AskVariant;
 }
 
 // Server bodies are {success, data}. apiRequest wraps a successful body as
@@ -496,6 +505,7 @@ export const widgetsAPI = {
     publicId: string,
     transcript: { from: 'visitor' | 'agent'; body: string }[],
     flow: { instructions?: string; answers?: FlowAnswer[] } | null,
+    productId?: number, // an Ask us… opener's turn: the reply answers about this catalogue item, its card first
   ) =>
-    runTestChat<{ reply: string; products: Product[]; ai: boolean }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, { transcript, flow }),
+    runTestChat<{ reply: string; products: Product[]; ai: boolean }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, { transcript, flow, ...(productId ? { product_id: productId } : {}) }),
 };

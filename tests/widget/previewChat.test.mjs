@@ -160,3 +160,17 @@ test('R2: the handoff note names the property when one is set and known', () => 
   assert.equal(handoffNote(null), HANDOFF_NOTE);
   assert.equal(handoffNote('Uptown'), "Your Uptown team is notified here when it's live.");
 });
+
+// Ask us… on the Products page: the opener's turn carries the catalogue item id to test-chat/reply, and only that turn.
+test('Ask us… opener: productId on its own reply only', async () => {
+  const { start: begin, answer: reply, needsAi: need, withAiReply: done } = await import('../../components/widgets/preview/previewChat.ts');
+  let s = begin({ name: 'Ann', message: 'I want to know more about Oak.' }, null, null, 11);
+  assert.equal(need(s).productId, 11);
+  s = done(s, { reply: 'Happy to help with Oak.', products: [] });
+  s = reply(s, { text: 'What sizes?' });
+  assert.equal(need(s).productId, undefined, 'the next turn is the visitor\'s own');
+  s = done(s, { reply: 'Two.', products: [] });
+  s = reply(s, { text: 'I want to know more about Pine.', productId: 12 });
+  assert.equal(need(s).productId, 12, 'a tap during a running test chat');
+  assert.equal(need(begin({ name: 'Ann', message: 'Hi' }, null)).productId, undefined);
+});
