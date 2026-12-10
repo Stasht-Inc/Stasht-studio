@@ -2153,8 +2153,10 @@ export default function PublishedMemoryPage() {
       {/* MOBILE LAYOUT */}
       <div className="lg:hidden min-h-screen bg-[#F8F8FA]" style={addMomentRoom}>
         {/* Header Image with Overlay - shorter height to allow cards to overlap */}
-        {/* Sticky: the cover stays at the top and the content scrolls up over it. */}
-        <div ref={mobileHeaderImageRef} className="sticky top-0 z-0" style={{ height: '78vh' }}>
+        {/* The photo stays at the top; the title and buttons scroll up over it. */}
+        <div className="relative">
+          <div className="sticky top-0 h-0 z-0">
+            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden" style={{ height: '78vh' }}>
           {(() => {
             const coverSrc = publishedCover.src;
             return isYoutubeUrl(coverSrc) ? (
@@ -2227,6 +2229,9 @@ export default function PublishedMemoryPage() {
             </svg>
           </div>
 
+            </div>
+          </div>
+          <div className="relative" style={{ height: '78vh' }}>
           {/* Content Overlay at Bottom */}
           <div className="absolute bottom-20 left-0 right-0 p-4 z-40">
             {/* Tags and Stats Row */}
@@ -2423,6 +2428,7 @@ export default function PublishedMemoryPage() {
               </div>
             )}
 
+          </div>
           </div>
         </div>
 
