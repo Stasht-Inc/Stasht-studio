@@ -1813,11 +1813,10 @@ export default function PublishedMemoryPage() {
   const publishedCover = campaignCover({ chosen: memoryData.last_update_img, brand: memoryData.user?.profile_image, ownerAvatar: memoryData.user?.profile_image });
   // When the cover can't load: the author's avatar, unless the avatar is what failed — then their initials.
   const publishedCoverFallback = (rounded: string) => (
-    <div className={`absolute inset-0 ${rounded} bg-gray-100 flex items-center justify-center`}>
-      {!publishedCover.isBrand && memoryData.user?.profile_image ? (
-        <div className="w-28 h-28 rounded-full overflow-hidden border-4 border-white/60">
-          <img src={memoryData.user.profile_image} className="w-full h-full object-cover" alt={memoryData.user?.name || 'User'} />
-        </div>
+    <div className={`absolute inset-0 ${rounded} bg-gray-100 flex items-center justify-center overflow-hidden`}>
+      {memoryData.user?.profile_image ? (
+        // The cover can't load: the owner's photo fills the background, as in the app.
+        <img src={memoryData.user.profile_image} className="absolute inset-0 w-full h-full object-cover" alt={memoryData.user?.name || 'User'} />
       ) : (
         <div className="w-28 h-28 rounded-full bg-gradient-to-br from-[#6C60FF] to-purple-600 flex items-center justify-center text-white text-4xl font-semibold border-4 border-white/60">
           {memoryData.user?.name?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}
