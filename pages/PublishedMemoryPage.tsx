@@ -2153,7 +2153,8 @@ export default function PublishedMemoryPage() {
       {/* MOBILE LAYOUT */}
       <div className="lg:hidden min-h-screen bg-[#F8F8FA]" style={addMomentRoom}>
         {/* Header Image with Overlay - shorter height to allow cards to overlap */}
-        <div ref={mobileHeaderImageRef} className="relative" style={{ height: '78vh' }}>
+        {/* Sticky: the cover stays at the top and the content scrolls up over it. */}
+        <div ref={mobileHeaderImageRef} className="sticky top-0 z-0" style={{ height: '78vh' }}>
           {(() => {
             const coverSrc = publishedCover.src;
             return isYoutubeUrl(coverSrc) ? (
