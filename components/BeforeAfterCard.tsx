@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import WidgetCommentsSheet from './WidgetCommentsSheet';
+import { apiRequest } from '../utils/authUtils';
 
 export type BeforeAfterItem = {
   id: string;
@@ -45,13 +47,29 @@ const STEPS = 100;
  * avatar and name, the date, and the caption for the side showing. Segmented bars at the top of the photo: the
  * current one fills over 5 seconds, then the other photo shows, and the cycle repeats. Tapping the photo switches sides.
  */
-export default function BeforeAfterCard({ widget, authorName, authorAvatar, location }: {
+export default function BeforeAfterCard({ widget, authorName, authorAvatar, location, memoryId }: {
   widget: BeforeAfterItem;
   authorName?: string | null;
   authorAvatar?: string | null;
   /** The campaign's location, shown on the left of the date row like a moment's. */
   location?: string | null;
+  /** The campaign, for the card's own comments. */
+  memoryId?: string | number | null;
 }) {
+  const [showComments, setShowComments] = useState(false);
+  const [commentCount, setCommentCount] = useState(0);
+  // The count shown on the card, loaded once the card appears.
+  useEffect(() => {
+    if (!memoryId) return;
+    let cancelled = false;
+    apiRequest(`/memory-images/widgets/${widget.id}/comments`, { method: 'GET' })
+      .then((res: any) => {
+        const list = res?.data?.data || res?.data || [];
+        if (!cancelled && Array.isArray(list)) setCommentCount(list.length);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [memoryId, widget.id]);
   const [showAfter, setShowAfter] = useState(false);
   const [progress, setProgress] = useState(0);
 
@@ -109,7 +127,29 @@ export default function BeforeAfterCard({ widget, authorName, authorAvatar, loca
             </div>
             <p className="text-base font-medium text-gray-900 truncate">{authorName || ''}</p>
           </div>
+          {memoryId && (
+            <button
+              type="button"
+              onClick={() => setShowComments(true)}
+              className="flex items-center gap-1 text-sm text-gray-600 hover:text-[#6C60FF] shrink-0"
+              aria-label="Comments"
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>{commentCount}</span>
+            </button>
+          )}
         </div>
+        {memoryId && (
+          <WidgetCommentsSheet
+            open={showComments}
+            onOpenChange={setShowComments}
+            memoryId={memoryId}
+            widgetId={widget.id}
+            onCountChange={setCommentCount}
+          />
+        )}
         {(location || widget.dateText) && (
           <div className="flex items-center justify-between gap-2 text-sm text-gray-600 mb-3">
             <div className="flex items-center gap-1.5 min-w-0">
