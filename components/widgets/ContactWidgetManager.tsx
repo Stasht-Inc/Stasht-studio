@@ -19,6 +19,8 @@ import type { WidgetPreviewValues } from './WidgetPreview';
 import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
 import AllowedDomainRow from './preview/AllowedDomainRow';
+import AskUsSettings from './AskUsSettings';
+import { ASK_LABEL_DEFAULT, askLabelProblem, askVariantOf, type AskVariant } from './askUs';
 import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
 import { AfterHoursSettings } from './AfterHoursSettings';
@@ -82,6 +84,10 @@ interface FormState extends AfterHoursValue {
   // Keys of unticked, unlocked "who gets this widget's leads" rows (spec 2026-09-30). Starts from
   // the widget's last-saved lead_recipients and is edited only by the panel's checkboxes.
   excludedRecipients: string[];
+  // Ask us… on product cards (Chris, 9 Dec 2026): off by default.
+  askEnabled: boolean;
+  askLabel: string;
+  askVariant: AskVariant;
 }
 
 const emptyForm: FormState = {
@@ -100,6 +106,9 @@ const emptyForm: FormState = {
   propertyId: null,
   chatTimeout: DEFAULT_CHAT_TIMEOUT,
   excludedRecipients: [],
+  askEnabled: false,
+  askLabel: ASK_LABEL_DEFAULT,
+  askVariant: 'button',
   hoursOn: false,
   hours: DEFAULT_WEEK_HOURS,
   timezone: '',
@@ -133,6 +142,9 @@ function formFromWidget(w: ContactWidget): FormState {
     propertyId: w.property_id ?? null,
     chatTimeout: CHAT_TIMEOUT_OPTIONS.some((o) => o.minutes === w.chat_timeout_minutes) ? (w.chat_timeout_minutes as number) : DEFAULT_CHAT_TIMEOUT,
     excludedRecipients: excludedKeysFrom(w.lead_recipients),
+    askEnabled: w.ask_us?.enabled === true,
+    askLabel: (w.ask_us?.label ?? '').trim() || ASK_LABEL_DEFAULT,
+    askVariant: askVariantOf(w.ask_us?.variant),
     hoursOn: week !== null,
     hours: week ?? DEFAULT_WEEK_HOURS,
     timezone: w.timezone || '',
@@ -145,8 +157,10 @@ function formFromWidget(w: ContactWidget): FormState {
 // withRecipients: true only once lead_recipients has actually been loaded for this widget (the
 // widget list/index response doesn't include it). Absent data must never be sent as "everyone
 // ticked" — that would silently clear whatever the owner had already unticked.
-function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hidePaths: string[], withTeam: boolean, withRecipients: boolean): ContactWidgetInput {
+// withAsk: only when the API reports ask_us (an older API has no Ask us…; a new widget gets it after its first save).
+function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hidePaths: string[], withTeam: boolean, withRecipients: boolean, withAsk = false): ContactWidgetInput {
   return {
+    ...(withAsk ? { ask_enabled: f.askEnabled, ask_label: f.askLabel.trim() || ASK_LABEL_DEFAULT, ask_variant: f.askVariant } : {}),
     ...(withTeam ? { property_id: f.propertyId } : {}),
     ...(withRecipients ? { excluded_recipients: f.excludedRecipients } : {}),
     name: f.name.trim(),
@@ -400,6 +414,7 @@ function WidgetBuilder({
         primaryColor: 'theme.primary_color', logoUrl: 'theme.logo_url', position: 'theme.bubble_position',
         domains: 'allowed_domains', shownPaths: 'shown_paths', hidePaths: 'hide_paths', status: 'status', formFields: 'form_fields', propertyId: 'property_id',
         excludedRecipients: 'excluded_recipients', chatTimeout: 'chat_timeout_minutes',
+        askEnabled: 'ask_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
         hoursOn: 'business_hours', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
       };
       if (!e[map[key]]) return e;
@@ -422,7 +437,7 @@ function WidgetBuilder({
       // A save that landed first already brought fresher recipients; this older read would revert them.
       if (savedSinceOpenRef.current) return;
       const recipients = res.data.lead_recipients;
-      setSaved((prev) => (prev ? { ...prev, lead_recipients: recipients } : res.data));
+      setSaved((prev) => (prev ? { ...prev, lead_recipients: recipients, ask_us: res.data?.ask_us ?? prev.ask_us } : res.data));
       if (!recipientsEditedRef.current) set('excludedRecipients', excludedKeysFrom(recipients));
     })();
     return () => { cancelled = true; };
@@ -524,6 +539,10 @@ function WidgetBuilder({
     const pagesProblem = shownPathsProblem(shownPaths);
     if (pagesProblem) e.shown_paths = pagesProblem;
     if (form.aiNotes.length > AI_NOTES_MAX) e.faq_notes = 'Notes for the AI can be up to 2,000 characters.';
+    if (saved?.ask_us && form.askEnabled) {
+      const askProblem = askLabelProblem(form.askLabel);
+      if (askProblem) e.ask_label = askProblem;
+    }
     return e;
   };
 
@@ -546,7 +565,7 @@ function WidgetBuilder({
 
     setSaving(true);
     const existingId = saved?.id ?? savedIdRef.current;
-    const payload = inputFromForm(form, domains, shownPaths, hidePaths, propertyId != null || teamOptions.length > 0, !!saved?.lead_recipients);
+    const payload = inputFromForm(form, domains, shownPaths, hidePaths, propertyId != null || teamOptions.length > 0, !!saved?.lead_recipients, !!saved?.ask_us);
     const res = existingId ? await widgetsAPI.update(existingId, payload) : await widgetsAPI.create(payload);
     setSaving(false);
 
@@ -1205,6 +1224,15 @@ function WidgetBuilder({
               </p>
               <FieldError id={id('hide-err')} message={hideError || errors.hide_paths} />
             </div>
+
+            <AskUsSettings
+              info={saved?.ask_us}
+              value={{ askEnabled: form.askEnabled, askLabel: form.askLabel, askVariant: form.askVariant }}
+              onChange={(patch) => (Object.keys(patch) as (keyof typeof patch)[]).forEach((key) => set(key, patch[key] as never))}
+              error={errors.ask_label}
+              idPrefix={uid}
+              brandColor={form.primaryColor}
+            />
 
             {propertyId != null ? (
               <div>

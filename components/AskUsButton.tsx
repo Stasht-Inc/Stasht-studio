@@ -26,7 +26,7 @@ function archivoLoaded(): boolean {
   }
 }
 
-export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFAULT, variant = 'button', brandColor, className = '' }: {
+export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFAULT, variant = 'button', brandColor, className = '', preview = false }: {
   productName: string;
   onAsk: () => void;
   label?: string;
@@ -34,6 +34,8 @@ export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFA
   /** The brand colour for hover (the product's / account's button colour); purple when none. */
   brandColor?: string | null;
   className?: string;
+  /** A sample (the builder's): not focusable, hidden from screen readers, does nothing. */
+  preview?: boolean;
 }) {
   const [hover, setHover] = useState(false);
   const archivo = useMemo(archivoLoaded, []);
@@ -46,7 +48,8 @@ export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFA
     fontSize: 14,
     ['--tw-ring-color' as string]: brand.border,
   };
-  const click = (e: React.MouseEvent) => { e.stopPropagation(); onAsk(); };
+  const click = (e: React.MouseEvent) => { e.stopPropagation(); if (!preview) onAsk(); };
+  const sample = preview ? { tabIndex: -1, 'aria-hidden': true as const } : {};
 
   if (variant === 'link') {
     return (
@@ -55,6 +58,7 @@ export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFA
         data-testid="ask-us-button"
         data-variant="link"
         aria-label={name}
+        {...sample}
         onClick={click}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
@@ -73,6 +77,7 @@ export default function AskUsButton({ productName, onAsk, label = ASK_LABEL_DEFA
       data-testid="ask-us-button"
       data-variant={variant}
       aria-label={name}
+      {...sample}
       title={variant === 'icon' ? name : undefined}
       onClick={click}
       onMouseEnter={() => setHover(true)}
