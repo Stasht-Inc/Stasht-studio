@@ -223,7 +223,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
               <Cover m={m} width={device.width} height={device.height} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
               {/* White from the cover's bottom edge down: the moments scroll over the sticky photo and cover it (as the published page). */}
-              <div className="relative z-10 bg-white" style={{ marginTop: -CARD_OVERLAP }}>
+              <div className="relative z-10 bg-white">
               <ul ref={momentsRef} data-testid="storeel-preview-moments" aria-label="Moments" className="px-4">
                 {/* The campaign's top widgets (before its first moment), as on the campaign page. */}
                 {widgetGroups.get(WIDGET_TOP)?.length ? <li data-moment-kind="widgets" className="-mt-3 mb-[18px]">{widgetStack(WIDGET_TOP)}</li> : null}
