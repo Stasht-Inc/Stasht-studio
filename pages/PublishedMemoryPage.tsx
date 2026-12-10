@@ -83,8 +83,10 @@ function pubNormalizeUrl(url: string): string {
 
 // Renders a single widget by its widget_type. `widget` is the raw API object
 // ({ id, widget_type, widget_data, ... }). memoryId is used for CTA click tracking.
-function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author }: {
+function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author, campaignLocation }: {
   widget: any;
+  // The campaign's location, shown on a Before & After card like a moment's.
+  campaignLocation?: string | null;
   // The campaign owner, shown on a Before & After card like a moment's author.
   author?: { name?: string; profile_image?: string } | null;
   memoryId?: string | number | null;
@@ -112,7 +114,7 @@ function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author
       );
     case 'before_after':
       if (!data.before_url || !data.after_url) return null;
-      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} authorName={author?.name} authorAvatar={author?.profile_image} />;
+      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} authorName={author?.name} authorAvatar={author?.profile_image} location={campaignLocation} />;
     case 'quote':
       return (
         <div className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]">
@@ -1709,7 +1711,7 @@ export default function PublishedMemoryPage() {
   const renderWidgets = (list: any[], withAnchor: boolean) =>
     list.map((w: any) => (
       withAnchor
-        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} /></div>
+        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} /></div>
         : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} />
     ));
   // The combined timeline actually rendered by both feeds. Falls back to a
