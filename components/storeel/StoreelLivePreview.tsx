@@ -172,7 +172,12 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
   };
 
   // The initial sits in the cover's upper part (as the brand logo does, centerY 0.3), clear of the details at its foot.
-  const initialCover = (
+  // The account's avatar fills the cover background (as in the app) when there is one; the initial on the profile colour otherwise.
+  const initialCover = avatarUrl ? (
+    <div className="relative h-full w-full" style={{ backgroundColor: color }}>
+      <img src={avatarUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+    </div>
+  ) : (
     <div className="relative h-full w-full" style={{ backgroundColor: color }}>
       <span className="absolute left-1/2 top-[30%] -translate-x-1/2 -translate-y-1/2 text-8xl font-bold uppercase text-white">{m.initial}</span>
     </div>
