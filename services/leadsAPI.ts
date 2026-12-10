@@ -181,6 +181,8 @@ export interface Lead {
   can_mark_unread?: boolean;
   // Answered YES to "Want to see more like this?" (Chris 14 Nov 2026): the "Wants more" tag.
   wants_more?: boolean;
+  // Ask us… (Chris, 9 Dec 2026): the product whose "Ask us…" button started this lead; null / absent otherwise.
+  ask_product?: { id: number; title: string; url: string | null } | null;
   // Opted out (texted STOP, said NO to a Storeel, or unsubscribed from Leads email): the API refuses texts and emails.
   opted_out?: boolean;
   opted_out_at?: string | null;
