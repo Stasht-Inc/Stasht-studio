@@ -308,20 +308,39 @@
     frame.contentWindow.postMessage({ source: 'stasht-widget-host', id: widgetId, type: 'path', path: path }, base);
   }
 
-  function onNavigate() { setTimeout(reportPath, 0); }
+  // history is wrapped once per page (an app that adds and removes this script, e.g. Studio's Storeel page, would
+  // otherwise stack a wrapper per visit); every loader on the page listens through it, until its frame is gone.
+  var installed = false; // the frame is on the page (set when it is appended)
+  function onNavigate() {
+    if (installed && !frame.isConnected) {
+      var hub = window.__stashtWidgetNav || [];
+      var at = hub.indexOf(onNavigate);
+      if (at !== -1) hub.splice(at, 1);
+      return;
+    }
+    setTimeout(reportPath, 0);
+  }
 
-  try {
-    ['pushState', 'replaceState'].forEach(function (name) {
-      var original = window.history[name];
-      if (typeof original !== 'function') return;
-      window.history[name] = function () {
-        var result = original.apply(this, arguments);
-        onNavigate();
-        return result;
-      };
-    });
-  } catch (e) { /* history locked down: pages that reload still get the right answer */ }
-  window.addEventListener('popstate', onNavigate);
+  if (!window.__stashtWidgetNav) {
+    window.__stashtWidgetNav = [];
+    var navAll = function () {
+      var list = (window.__stashtWidgetNav || []).slice();
+      for (var n = 0; n < list.length; n++) list[n]();
+    };
+    try {
+      ['pushState', 'replaceState'].forEach(function (name) {
+        var original = window.history[name];
+        if (typeof original !== 'function') return;
+        window.history[name] = function () {
+          var result = original.apply(this, arguments);
+          navAll();
+          return result;
+        };
+      });
+    } catch (e) { /* history locked down: pages that reload still get the right answer */ }
+    window.addEventListener('popstate', navAll);
+  }
+  window.__stashtWidgetNav.push(onNavigate);
 
   // Ask us… on a page's own product cards: window.StashtFrontDesk.ask({ id, name, surface }). Queued until the embed has
   // spoken (it may not be listening yet), then posted to it only. An older embed ignores the message. Defined once per
@@ -341,11 +360,18 @@
       surface: askSurfaceFrom(options.surface) || pageSurface || 'site'
     });
     if (askQueue.length > 5) askQueue.shift(); // a burst of taps before the widget is up: the latest few
+    // Focus into the frame now, inside the visitor's tap: browsers only let focus move into an iframe during a user
+    // action, and the embed then puts it on the form's first field.
+    try { if (frame.isConnected) frame.focus(); } catch (e) { /* focus stays on the page */ }
     flushAsks();
     return true;
   }
 
-  window.addEventListener('message', function (event) {
+  window.addEventListener('message', function onFrameMessage(event) {
+    if (installed && !frame.isConnected) { // this frame was taken off the page: stop listening
+      if (window.removeEventListener) window.removeEventListener('message', onFrameMessage);
+      return;
+    }
     // Only accept messages from our own iframe.
     if (event.origin !== base || event.source !== frame.contentWindow) return;
     var msg = event.data;
@@ -395,6 +421,7 @@
 
   (document.body || document.documentElement).appendChild(shadeLayer);
   (document.body || document.documentElement).appendChild(frame);
+  installed = true;
 
   // Every loader on the page registers here; window.StashtFrontDesk.ask (defined once, never over another script's)
   // hands an ask to the widget it names ({ widget: 'w_…' }), else to the first one still on the page.

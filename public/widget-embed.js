@@ -473,6 +473,9 @@ function openPanel() {
 
 function closePanel() {
   state.open = false;
+  // Ask us… is for this opening only: a later launcher conversation isn't attributed to the product.
+  state.ask = null;
+  state.askOpener = '';
   if (state.ended) forgetChat(); // the next open is a fresh start, never the old thread
   render();
   schedulePoll(); // closed: every 15 s for up to an hour after the last message
@@ -1838,7 +1841,9 @@ async function submit(ev) {
         ...submissionValues(all, v, state.contactMethod, phone),
         host_origin: HOST_PAGE,
         ...pageFlowFields(),
-        ...(state.ask && typeof core.askSendFields === 'function' ? core.askSendFields(state.ask) : {}),
+        ...(state.ask && typeof core.askSubmitFields === 'function'
+          ? core.askSubmitFields(state.ask, { hasMessage: shown.some((f) => f.key === 'message'), message: v.message })
+          : {}),
       }),
     });
 
@@ -1905,13 +1910,23 @@ async function submit(ev) {
 const askWaiting = [];
 let askConfigLoaded = false;
 
+let askHistory = [];
+
 window.addEventListener('message', (event) => {
-  if (!ASK_READY || event.source !== window.parent) return;
+  // Only the page the widget was loaded on (its loader), never another frame posting into it.
+  if (!ASK_READY || event.source !== window.parent || !HOST_PAGE || event.origin !== HOST_PAGE) return;
   const msg = event.data;
   if (!msg || msg.source !== 'stasht-widget-host' || msg.id !== widgetId || msg.type !== 'ask') return;
   const product = core.askProductFrom(msg.product);
   if (!product) return;
-  queueAsk({ product, surface: core.askSurfaceFrom(msg.surface) || PAGE_SURFACE || 'site' });
+  // The same product again within 3 s is a repeat; at most 5 asks a minute.
+  if (typeof core.askThrottle === 'function') {
+    const t = core.askThrottle(askHistory, product.id);
+    askHistory = t.history;
+    if (!t.allow) return;
+  }
+  // The page's name is never used: the server's lookup names it (and says it can be asked about).
+  queueAsk({ product: { id: product.id, name: '' }, surface: core.askSurfaceFrom(msg.surface) || PAGE_SURFACE || 'site' });
 });
 
 function queueAsk(item) {
@@ -1939,22 +1954,29 @@ function runAsk(item) {
 
 async function performAsk({ product, surface }) {
   if (!state.config || typeof core.askConfigFrom !== 'function' || !core.askConfigFrom(state.config)) return;
+  // Always the server's lookup: its name, and whether it can be asked about at all (404: unknown, retired, or not
+  // a browsable website import).
+  let name = '';
+  try {
+    const res = await fetch(core.askProductUrl(API, widgetId, product.id), { headers: { Accept: 'application/json' } });
+    name = res.ok ? core.askProductNameFrom(await res.json().catch(() => null)) : '';
+  } catch { name = ''; }
+  const opener = core.askOpener(name);
+  // Unknown product on a page the widget doesn't show on: nothing at all. Elsewhere it just opens (no opener).
+  if (!opener && !hostShown) return;
   // A tap shows the widget on any page (it was asked for), and starts it if this page hadn't.
   if (!hostShown) {
     hostShown = true;
     lastReport = '';
   }
   await start();
-  sendAskEvent('tap', surface, [product.id]);
-
-  let name = product.name;
-  if (!name) {
-    try {
-      const res = await fetch(core.askProductUrl(API, widgetId, product.id), { headers: { Accept: 'application/json' } });
-      name = res.ok ? core.askProductNameFrom(await res.json().catch(() => null)) : '';
-    } catch { name = ''; }
+  if (opener) sendAskEvent('tap', surface, [product.id]);
+  // A form on its way to /submit (or a chat message going out) decides first: then this tap knows whether a
+  // conversation is running.
+  for (let i = 0; i < 60 && (state.sending || state.provisional); i++) {
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
   }
-  const opener = core.askOpener(name);
+
   // A page flow's pop-up waiting on this page is dismissed (this visit only), and its form gives way to the normal one.
   clearTimeout(pageCalloutTimer);
   pageCalloutTimer = null;
@@ -1972,21 +1994,27 @@ async function performAsk({ product, surface }) {
     if (!state.open) openPanel();
     return;
   }
-  const ask = { productId: product.id, surface };
+  const ask = { productId: product.id, surface, opener };
   if (action === 'chat') {
     if (!state.open) openPanel();
     await sendOpener(opener, ask);
     return;
   }
   // No conversation yet: the intake form with the opener written in (editable), the focus on its first field. A form
-  // without a message box sends the opener as the first chat message after /submit (sendHeldOpener).
-  state.ask = ask;
+  // without a message box sends the opener as the first chat message after /submit (sendHeldOpener). A message the
+  // visitor typed themselves is kept as it is, and nothing is attributed to the product.
   const hasMessage = fields().some((f) => f.key === 'message');
-  if (hasMessage) {
+  const typed = state.values.message.trim();
+  if (hasMessage && typed && typed !== state.ask?.opener) {
+    state.ask = null;
+    state.askOpener = '';
+  } else if (hasMessage) {
+    state.ask = ask;
     state.values.message = opener.slice(0, MESSAGE_MAX);
     state.askOpener = '';
     if (state.errors.message) clearFieldError('message');
   } else {
+    state.ask = ask;
     state.askOpener = opener;
   }
   if (state.open) render();

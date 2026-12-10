@@ -2046,3 +2046,27 @@ export function askAction({ opener, phase, token, ended = false } = {}) {
   if (!opener) return 'open';
   return phase === 'chat' && token && !ended ? 'chat' : 'form';
 }
+
+export const ASK_REPEAT_MS = 3000;
+export const ASK_PER_MINUTE = 5;
+
+/**
+ * Whether a tap may run now: the same product again within 3 s is a repeat, and at most 5 asks a minute. `history` is
+ * [{ id, at }] of asks let through; returns the trimmed history with this one added when allowed.
+ */
+export function askThrottle(history, productId, now = Date.now()) {
+  const recent = (Array.isArray(history) ? history : []).filter((h) => h && now - h.at < 60000);
+  if (recent.some((h) => h.id === productId && now - h.at < ASK_REPEAT_MS)) return { allow: false, history: recent };
+  if (recent.length >= ASK_PER_MINUTE) return { allow: false, history: recent };
+  return { allow: true, history: [...recent, { id: productId, at: now }] };
+}
+
+/**
+ * /submit's Ask us… fields: only while the form still carries the opener (a form without a message box: always), so a
+ * visitor who replaced it with their own question, or a later launcher conversation, is not attributed.
+ */
+export function askSubmitFields(ask, { hasMessage, message = '' } = {}) {
+  if (!ask || !ask.opener) return {};
+  if (hasMessage && !String(message).includes(ask.opener)) return {};
+  return askSendFields(ask);
+}
