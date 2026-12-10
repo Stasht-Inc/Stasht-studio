@@ -49,6 +49,67 @@
   var canClip = false;
   try { canClip = !!(window.CSS && CSS.supports && CSS.supports('clip-path', "path('M0 0H1V1H0Z')")); } catch (e) { /* no clip */ }
 
+  // Ask us… (Chris, 9 Dec 2026): a link with ?stasht_ask=<itemId>&stasht_src=<surface> (a newsletter's product card) opens
+  // Front Desk on that product. Read once, passed to the embed, and taken out of the address (keeping every other
+  // parameter and the hash) so a reload doesn't ask again. A page without them is untouched.
+  // <ask-params> Copied verbatim from widget-core.js (tests/widget/widget-ask.test.mjs checks they match).
+  var ASK_PARAM = 'stasht_ask';
+  var ASK_SRC_PARAM = 'stasht_src';
+  var ASK_SURFACES = ['storeel', 'newsletter', 'site', 'preview'];
+  var ASK_NAME_MAX = 200;
+
+  function askSurfaceFrom(value) {
+    return typeof value === 'string' && ASK_SURFACES.indexOf(value) !== -1 ? value : null;
+  }
+
+  function askProductId(value) {
+    var s = typeof value === 'number' ? String(value) : value;
+    if (typeof s !== 'string' || !/^[1-9][0-9]{0,15}$/.test(s)) return null;
+    return Number(s);
+  }
+
+  function askProductFrom(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var id = askProductId(raw.id);
+    if (id === null) return null;
+    var name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, ASK_NAME_MAX) : '';
+    return { id: id, name: name };
+  }
+
+  function askFromSearch(search) {
+    if (typeof search !== 'string' || search.length < 2) return null;
+    var parts = search.replace(/^\?/, '').split('&');
+    var id = null, surface = null, rest = [], found = false;
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part) continue;
+      var eq = part.indexOf('=');
+      var key = eq === -1 ? part : part.slice(0, eq);
+      var value = eq === -1 ? '' : part.slice(eq + 1);
+      try { key = decodeURIComponent(key.replace(/\+/g, ' ')); } catch (e) { /* malformed escape: compare as is */ }
+      if (key !== ASK_PARAM && key !== ASK_SRC_PARAM) {
+        rest.push(part);
+        continue;
+      }
+      found = true;
+      try { value = decodeURIComponent(value.replace(/\+/g, ' ')); } catch (e) { value = ''; }
+      if (key === ASK_PARAM) id = askProductId(value);
+      else surface = askSurfaceFrom(value);
+    }
+    if (!found) return null;
+    return { id: id, surface: surface, search: rest.length ? '?' + rest.join('&') : '' };
+  }
+  // </ask-params>
+  var pageAsk = null;
+  try { pageAsk = askFromSearch(window.location.search); } catch (e) { pageAsk = null; }
+  if (pageAsk) {
+    try {
+      window.history.replaceState(window.history.state, '', window.location.pathname + pageAsk.search + (window.location.hash || ''));
+    } catch (e) { /* history locked down: the parameters stay, a reload asks again */ }
+  }
+  // Stasht's own pages (a published campaign, "storeel") say so: the widget shows there whatever its page lists say.
+  var pageSurface = askSurfaceFrom(script.getAttribute('data-surface'));
+
   var src = base + '/widget-embed.html'
     + '?w=' + encodeURIComponent(widgetId)
     + '&host=' + encodeURIComponent(window.location.origin)
@@ -60,7 +121,10 @@
     + '&edge=1'
     // Where the frame can be clipped, this page draws the widget's shadows (drawShade): the frame is then clipped tight
     // to the visible parts, and clicks a few pixels from them reach the page. An older embed ignores this.
-    + (canClip ? '&shade=1' : '');
+    + (canClip ? '&shade=1' : '')
+    // Ask us…: an older embed ignores these.
+    + (pageSurface ? '&surface=' + encodeURIComponent(pageSurface) : '')
+    + (pageAsk && pageAsk.id ? '&ask=' + encodeURIComponent(pageAsk.id) + '&ask_src=' + encodeURIComponent(pageAsk.surface || 'site') : '');
 
   var frame = document.createElement('iframe');
   frame.id = frameId;
@@ -259,6 +323,28 @@
   } catch (e) { /* history locked down: pages that reload still get the right answer */ }
   window.addEventListener('popstate', onNavigate);
 
+  // Ask us… on a page's own product cards: window.StashtFrontDesk.ask({ id, name, surface }). Queued until the embed has
+  // spoken (it may not be listening yet), then posted to it only. An older embed ignores the message. Defined once per
+  // page: with several widgets the first one answers, unless its frame has gone (then the next loader takes over).
+  var askQueue = [];
+
+  function flushAsks() {
+    if (!embedReady || !frame.isConnected || !frame.contentWindow) return;
+    while (askQueue.length) frame.contentWindow.postMessage(askQueue.shift(), base);
+  }
+
+  function ask(options) {
+    var product = askProductFrom(options);
+    if (!product) return false;
+    askQueue.push({
+      source: 'stasht-widget-host', id: widgetId, type: 'ask', product: product,
+      surface: askSurfaceFrom(options.surface) || pageSurface || 'site'
+    });
+    if (askQueue.length > 5) askQueue.shift(); // a burst of taps before the widget is up: the latest few
+    flushAsks();
+    return true;
+  }
+
   window.addEventListener('message', function (event) {
     // Only accept messages from our own iframe.
     if (event.origin !== base || event.source !== frame.contentWindow) return;
@@ -268,6 +354,7 @@
     if (!embedReady) {
       embedReady = true;
       onNavigate();
+      flushAsks();
     }
 
     if (msg.type === 'hide') {
@@ -308,4 +395,17 @@
 
   (document.body || document.documentElement).appendChild(shadeLayer);
   (document.body || document.documentElement).appendChild(frame);
+
+  try {
+    var existing = window.StashtFrontDesk;
+    var taken = existing && typeof existing.ask === 'function'
+      && !(typeof existing.isAlive === 'function' && !existing.isAlive());
+    if (!taken) {
+      window.StashtFrontDesk = {
+        widgetId: widgetId,
+        ask: ask,
+        isAlive: function () { return frame.isConnected; }
+      };
+    }
+  } catch (e) { /* a page that froze window: no Ask us… there */ }
 })();

@@ -50,6 +50,13 @@ const HOST_SHADE = params.get('shade') === '1' && typeof core.shadeRectFor === '
 if (HOST_SHADE) document.documentElement.classList.add('host-shade');
 const HOST_VW = Number(params.get('vw'));
 const HOST_VH = Number(params.get('vh'));
+// Ask us… (Chris, 9 Dec 2026). Through `core` with typeof guards: a cached older widget-core.js lacks the helpers, and
+// then every ask is ignored. A Stasht page (?surface=storeel, a published campaign) shows the widget whatever its page
+// lists say. ?ask=<itemId> came from a link (a newsletter's product card): only the id is known.
+const ASK_READY = typeof core.askProductFrom === 'function' && typeof core.askOpener === 'function';
+const PAGE_SURFACE = ASK_READY ? core.askSurfaceFrom(params.get('surface')) : null;
+const PAGE_ASK = ASK_READY ? core.askProductFrom({ id: params.get('ask'), name: '' }) : null;
+const PAGE_ASK_SURFACE = PAGE_ASK ? (core.askSurfaceFrom(params.get('ask_src')) || 'site') : null;
 
 const DISMISS_KEY = `stasht-widget-callout-dismissed:${widgetId}`;
 // Set just before a chat link takes the visitor to another page of the same site, so the chat panel
@@ -116,6 +123,10 @@ const state = {
   // The page flow being answered in the panel before the chat starts: { flow, answers, messages, waitingId, details,
   // ticks, text, nextId }. Kept while the panel is closed and reopened on the same page.
   flowSession: null,
+  // Ask us… (Chris, 9 Dec 2026): the product the visitor tapped, sent with /submit and the next chat message (E) so the
+  // lead records which product started it; and an opener to send after /submit when the form has no message box.
+  ask: null, // { productId, surface }
+  askOpener: '',
 };
 
 // Page flows dismissed this visit when sessionStorage is blocked.
@@ -517,7 +528,7 @@ function forgetChat() {
     token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false,
     unread: false, pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, lastActivity: 0, ended: false,
     sending: false, errors: {}, visitorName: '', values: { name: '', mobile: '', email: '', company: '', message: '' },
-    flowSending: null, flowTicks: {}, flowDone: new Set(), intakeFiles: [], intakeError: '',
+    flowSending: null, flowTicks: {}, flowDone: new Set(), intakeFiles: [], intakeError: '', ask: null, askOpener: '',
   });
 }
 
@@ -1517,6 +1528,9 @@ async function sendChat(options) {
   const text = state.draft.trim();
   if (text) body.append('body', text);
   for (const item of state.files) body.append('files[]', item.file, item.file.name);
+  // An Ask us… opener carries its product (E); taken once, so the visitor's own next message doesn't.
+  const askFields = options?.ask && typeof core.askSendFields === 'function' ? core.askSendFields(options.ask) : {};
+  for (const [k, v] of Object.entries(askFields)) body.append(k, String(v));
 
   // Shown at once: with the AI on, its reply is written inside this request (a few seconds).
   state.pending = { text, files: state.files };
@@ -1824,6 +1838,7 @@ async function submit(ev) {
         ...submissionValues(all, v, state.contactMethod, phone),
         host_origin: HOST_PAGE,
         ...pageFlowFields(),
+        ...(state.ask && typeof core.askSendFields === 'function' ? core.askSendFields(state.ask) : {}),
       }),
     });
 
@@ -1876,8 +1891,147 @@ async function submit(ev) {
     else if (focusTarget === 'send') focusId('f-send');
     else if (focusTarget === 'chat' && usingKeyboard) focusId('c-input');
     if (focusTarget === 'chat' && state.messages.some((m) => m.flowStep)) focusNewFlowStep(state.messages);
-    if (focusTarget === 'chat') sendIntakeFiles();
+    if (focusTarget === 'chat') {
+      sendIntakeFiles();
+      sendHeldOpener();
+    }
   }
+}
+
+// --- Ask us… on product cards (Chris, 9 Dec 2026; plan decision 7) ---------------------------------------------------
+// The loader posts { type: 'ask', product: { id, name }, surface } when a product card's button is tapped; a link's
+// ?ask=<itemId> does the same once the widget starts. Nothing happens unless the live config has `ask` (Storefront
+// ready and the merchant turned it on). Asks that arrive before the config are held until it loads.
+const askWaiting = [];
+let askConfigLoaded = false;
+
+window.addEventListener('message', (event) => {
+  if (!ASK_READY || event.source !== window.parent) return;
+  const msg = event.data;
+  if (!msg || msg.source !== 'stasht-widget-host' || msg.id !== widgetId || msg.type !== 'ask') return;
+  const product = core.askProductFrom(msg.product);
+  if (!product) return;
+  queueAsk({ product, surface: core.askSurfaceFrom(msg.surface) || PAGE_SURFACE || 'site' });
+});
+
+function queueAsk(item) {
+  if (!askConfigLoaded) {
+    askWaiting.push(item);
+    if (askWaiting.length > 5) askWaiting.shift();
+    return;
+  }
+  runAsk(item);
+}
+
+// The config has loaded (init): hold or drop what came before it.
+function releaseAsks() {
+  askConfigLoaded = true;
+  const waiting = askWaiting.splice(0);
+  if (PAGE_ASK) waiting.unshift({ product: PAGE_ASK, surface: PAGE_ASK_SURFACE });
+  waiting.forEach(runAsk);
+}
+
+let askChain = Promise.resolve();
+// One at a time, in order: a second product waits for the first exchange to go out.
+function runAsk(item) {
+  askChain = askChain.then(() => performAsk(item)).catch(() => {});
+}
+
+async function performAsk({ product, surface }) {
+  if (!state.config || typeof core.askConfigFrom !== 'function' || !core.askConfigFrom(state.config)) return;
+  // A tap shows the widget on any page (it was asked for), and starts it if this page hadn't.
+  if (!hostShown) {
+    hostShown = true;
+    lastReport = '';
+  }
+  await start();
+  sendAskEvent('tap', surface, [product.id]);
+
+  let name = product.name;
+  if (!name) {
+    try {
+      const res = await fetch(core.askProductUrl(API, widgetId, product.id), { headers: { Accept: 'application/json' } });
+      name = res.ok ? core.askProductNameFrom(await res.json().catch(() => null)) : '';
+    } catch { name = ''; }
+  }
+  const opener = core.askOpener(name);
+  // A page flow's pop-up waiting on this page is dismissed (this visit only), and its form gives way to the normal one.
+  clearTimeout(pageCalloutTimer);
+  pageCalloutTimer = null;
+  if (state.pageCalloutId !== null) dismissedFlows.add(state.pageCalloutId);
+  state.pageCalloutId = null;
+  if (state.phase === 'form' && !state.token && state.flowSession) {
+    dismissedFlows.add(state.flowSession.flow.id);
+    state.flowSession = null;
+    state.errors = {};
+  }
+
+  if (state.phase === 'chat' && (state.ended || chatExpired())) forgetChat();
+  const action = core.askAction({ opener, phase: state.phase, token: state.token, ended: state.ended });
+  if (action === 'open') {
+    if (!state.open) openPanel();
+    return;
+  }
+  const ask = { productId: product.id, surface };
+  if (action === 'chat') {
+    if (!state.open) openPanel();
+    await sendOpener(opener, ask);
+    return;
+  }
+  // No conversation yet: the intake form with the opener written in (editable), the focus on its first field. A form
+  // without a message box sends the opener as the first chat message after /submit (sendHeldOpener).
+  state.ask = ask;
+  const hasMessage = fields().some((f) => f.key === 'message');
+  if (hasMessage) {
+    state.values.message = opener.slice(0, MESSAGE_MAX);
+    state.askOpener = '';
+    if (state.errors.message) clearFieldError('message');
+  } else {
+    state.askOpener = opener;
+  }
+  if (state.open) render();
+  else openPanel();
+  focusId(firstFieldId());
+  revealInForm(document.getElementById(firstFieldId()));
+}
+
+// The opener into a running chat as the visitor's message (the assistant answers it). The visitor's half-typed draft
+// and files stay in the typing box. While another message is on its way, it waits its turn.
+async function sendOpener(opener, ask) {
+  for (let i = 0; i < 60 && (state.chatSending || state.flowSending || state.provisional); i++) {
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+  }
+  if (state.phase !== 'chat' || !state.token) return;
+  const keepDraft = state.draft;
+  const keepFiles = state.files;
+  state.draft = opener.slice(0, CHAT_MESSAGE_MAX);
+  state.files = [];
+  const sending = sendChat({ quiet: true, ask });
+  if (state.draft === '') state.draft = keepDraft; // sendChat took the opener: the visitor's draft comes back
+  if (state.files.length === 0) state.files = keepFiles;
+  render();
+  await sending;
+}
+
+// After /submit made the conversation: the opener held for a form with no message box goes out as the first message.
+function sendHeldOpener() {
+  const opener = state.askOpener;
+  const ask = state.ask;
+  state.askOpener = '';
+  state.ask = null; // /submit carried the product: the lead has it
+  if (opener && ask && state.phase === 'chat' && state.token) sendOpener(opener, ask);
+}
+
+// G: card views and taps (best effort, never in the way).
+function sendAskEvent(event, surface, ids) {
+  if (typeof core.askEventBody !== 'function') return;
+  const body = core.askEventBody(event, surface, ids);
+  if (!body) return;
+  fetch(core.askEventsUrl(API, widgetId), {
+    method: 'POST', keepalive: true,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => { /* offline: not counted */ });
 }
 
 // Files attached on the intake form (plan decision 6) go out as the visitor's first chat message, through the chat's
@@ -1929,6 +2083,8 @@ async function init() {
   // (onHostPath), and the widget starts, hides or shows again to match. 'soft' keeps the frame for
   // that; an older loader ignores it and removes the frame, as before.
   window.addEventListener('message', onHostPath);
+  // Asks held until the config came (Ask us…) run next, on a page the widget shows on or not: a tap shows it anyway.
+  setTimeout(releaseAsks, 0);
   hostShown = shownOnPath(params.get('path'));
   if (!hostShown) return tell('hide', { soft: true });
   await start();
@@ -1937,6 +2093,7 @@ async function init() {
 // "Hide on these pages" is newer than this file's named imports: read through `core` (a cached older
 // widget-core.js lacks it, and then only the home page / shown_paths rule applies, as before).
 function shownOnPath(path) {
+  if (PAGE_SURFACE) return true; // a Stasht page (a published campaign) asked for the widget
   return typeof core.widgetShownOn === 'function'
     ? core.widgetShownOn(path, state.config)
     : pathShown(path, state.config.shown_paths);
@@ -1968,8 +2125,14 @@ function onHostPath(event) {
 }
 
 // Everything after the config and the page check: runs once, on the first page the widget shows on.
-async function start() {
-  if (started) return;
+// The same run for every caller (an Ask us… tap can arrive while it is still under way).
+let startRun = null;
+function start() {
+  if (!startRun) startRun = startOnce();
+  return startRun;
+}
+
+async function startOnce() {
   started = true;
 
   const style = document.documentElement.style;
