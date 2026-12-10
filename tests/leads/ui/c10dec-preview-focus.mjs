@@ -99,7 +99,9 @@ async function open({ width, height, widgets, sources }) {
   return { context, page, state, dlg, section, alert: dlg.getByTestId('website-import-alert') };
 }
 
-const GOLD = 'rgb(201, 165, 75)';
+// The new look (merged 10 Dec) uses the live widget's rule: the brand as a border on white, darkened when too pale to
+// read (brandText). Widget gold #C9A54B -> rgb(140, 115, 55). The mobile number's ring is round its .phonebox.
+const GOLD = 'rgb(140, 115, 55)';
 try {
   for (const width of [1440, 390]) {
     const tag = String(width);
@@ -118,11 +120,11 @@ try {
       const f = fields.nth(i);
       await f.click();
       await page.waitForTimeout(150);
-      const st = await f.evaluate((el) => { const c = getComputedStyle(el); return { label: el.getAttribute('aria-label'), shadow: c.boxShadow, border: c.borderTopColor, outline: `${c.outlineStyle} ${c.outlineColor} ${c.outlineWidth}` }; });
-      expect(st.shadow.includes('201, 165, 75') && !st.shadow.includes('108, 96, 255'), `${tag}: ${st.label} focus ring is the widget's gold (${st.shadow})`);
+      const st = await f.evaluate((el) => { const box = el.closest('.phonebox') || el; const c = getComputedStyle(box); const o = getComputedStyle(el); return { label: el.getAttribute('aria-label') || el.getAttribute('name') || el.id, shadow: c.boxShadow, border: c.borderTopColor, outline: `${o.outlineStyle} ${o.outlineColor} ${o.outlineWidth}` }; });
+      expect(st.shadow.includes('140, 115, 55') && !st.shadow.includes('108, 96, 255'), `${tag}: ${st.label} focus ring is the widget's gold (${st.shadow})`);
       expect(st.border === GOLD, `${tag}: ${st.label} focus border is gold (${st.border})`);
       console.log('   ', st.label, 'outline', st.outline);
-      expect(st.outline.startsWith('none') || st.outline.includes('rgba(0, 0, 0, 0)') || st.outline.includes('201, 165, 75'), `${tag}: ${st.label} has no other-coloured outline (${st.outline})`);
+      expect(st.outline.startsWith('none') || st.outline.includes('rgba(0, 0, 0, 0)') || st.outline.includes('140, 115, 55'), `${tag}: ${st.label} has no other-coloured outline (${st.outline})`);
       if (i === 1 && OUT) { await page.waitForTimeout(400); await f.screenshot({ path: `${OUT}/preview-focus-field-${tag}.png` }); await page.screenshot({ path: `${OUT}/preview-focus-${tag}.png` }); }
     }
     await context.close();
