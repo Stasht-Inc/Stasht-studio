@@ -83,8 +83,10 @@ function pubNormalizeUrl(url: string): string {
 
 // Renders a single widget by its widget_type. `widget` is the raw API object
 // ({ id, widget_type, widget_data, ... }). memoryId is used for CTA click tracking.
-function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author, campaignLocation }: {
+function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author, campaignLocation, isAuthenticated, currentUser }: {
   widget: any;
+  isAuthenticated?: boolean;
+  currentUser?: { name?: string | null; avatar?: string | null } | null;
   // The campaign's location, shown on a Before & After card like a moment's.
   campaignLocation?: string | null;
   // The campaign owner, shown on a Before & After card like a moment's author.
@@ -114,7 +116,7 @@ function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author
       );
     case 'before_after':
       if (!data.before_url || !data.after_url) return null;
-      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} authorName={author?.name} authorAvatar={author?.profile_image} location={campaignLocation} memoryId={memoryId} />;
+      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} authorName={author?.name} authorAvatar={author?.profile_image} location={campaignLocation} memoryId={memoryId} isAuthenticated={isAuthenticated} currentUser={currentUser} />;
     case 'quote':
       return (
         <div className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]">
@@ -1711,8 +1713,8 @@ export default function PublishedMemoryPage() {
   const renderWidgets = (list: any[], withAnchor: boolean) =>
     list.map((w: any) => (
       withAnchor
-        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} /></div>
-        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} />
+        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} isAuthenticated={isAuthenticated} currentUser={user} /></div>
+        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} isAuthenticated={isAuthenticated} currentUser={user} />
     ));
   // The combined timeline actually rendered by both feeds. Falls back to a
   // post-only list before the API's unified_order has been merged in.
