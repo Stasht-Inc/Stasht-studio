@@ -96,13 +96,19 @@ function PhotoSlotEditor({ label, slot, onChange, busy, onAssist }: {
 }
 
 /** Editor for a Before & After widget: one photo before, one after, each with a caption. */
-export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterPostId, widgetOrder, onSaved }: {
+/** A saved Before & After being edited (the page's own copy of the card). */
+export type EditingWidget = { id: string; beforeUrl: string; afterUrl: string; beforeCaption: string; afterCaption: string; date?: string | null };
+export type SavedWidget = { id: string; beforeUrl: string; afterUrl: string; beforeCaption: string; afterCaption: string; date: string };
+
+export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterPostId, widgetOrder, onSaved, editing }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   memoryId: string | number;
   afterPostId: string | number | null;
   widgetOrder: number;
-  onSaved?: () => void;
+  onSaved?: (updated?: SavedWidget) => void;
+  /** Set to edit this saved Before & After instead of adding one. */
+  editing?: EditingWidget | null;
 }) {
   const [before, setBefore] = useState<Slot>(emptySlot());
   const [after, setAfter] = useState<Slot>(emptySlot());
@@ -111,8 +117,14 @@ export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterP
   const [afterBusy, setAfterBusy] = useState(false);
 
   useEffect(() => {
-    if (open) { setBefore(emptySlot()); setAfter(emptySlot()); }
-  }, [open]);
+    if (!open) return;
+    if (editing) {
+      setBefore({ file: null, preview: editing.beforeUrl, caption: editing.beforeCaption });
+      setAfter({ file: null, preview: editing.afterUrl, caption: editing.afterCaption });
+    } else {
+      setBefore(emptySlot()); setAfter(emptySlot());
+    }
+  }, [open, editing]);
 
   /** AI Assist: writes a caption for this photo (the same request the moment modal uses). */
   const assist = async (slot: Slot, setSlot: (next: Slot) => void, setBusy: (b: boolean) => void) => {
@@ -131,9 +143,33 @@ export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterP
     }
   };
 
-  const canSave = !!before.file && !!after.file && !saving;
+  const canSave = editing ? !!before.preview && !!after.preview && !saving : !!before.file && !!after.file && !saving;
 
   const save = async () => {
+    if (editing) {
+      // Editing: a photo that wasn't changed keeps its saved URL.
+      setSaving(true);
+      try {
+        const beforeUrl = before.file ? await uploadWidgetPhoto(memoryId, before.file) : editing.beforeUrl;
+        const afterUrl = after.file ? await uploadWidgetPhoto(memoryId, after.file) : editing.afterUrl;
+        const date = editing.date || new Date().toISOString().slice(0, 10);
+        const res = await apiRequest(`/memories/${memoryId}/widgets/${editing.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            widget_data: { before_url: beforeUrl, after_url: afterUrl, before_caption: before.caption, after_caption: after.caption, date },
+          }),
+        });
+        if (!res.success) { toast.error('Failed to save Before & After'); return; }
+        toast.success('Before & After saved');
+        onSaved?.({ id: editing.id, beforeUrl, afterUrl, beforeCaption: before.caption, afterCaption: after.caption, date });
+        onOpenChange(false);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Failed to save Before & After');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (!before.file || !after.file) return;
     setSaving(true);
     try {
@@ -169,7 +205,7 @@ export default function BeforeAfterEditor({ open, onOpenChange, memoryId, afterP
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle className="text-xl font-semibold text-gray-900">Add Before & After</DialogTitle>
+          <DialogTitle className="text-xl font-semibold text-gray-900">{editing ? 'Edit Before & After' : 'Add Before & After'}</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-6 max-h-[70vh] overflow-y-auto pr-1">
           <PhotoSlotEditor

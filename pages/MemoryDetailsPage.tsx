@@ -2135,11 +2135,14 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const [isAddQuoteModalOpen, setIsAddQuoteModalOpen] = useState(false);
   const [isBeforeAfterOpen, setIsBeforeAfterOpen] = useState(false);
   const [beforeAfterWidgets, setBeforeAfterWidgets] = useState<BeforeAfterItem[]>([]);
+  const [editingBeforeAfter, setEditingBeforeAfter] = useState<BeforeAfterItem | null>(null);
   const renderBeforeAfterWidgets = (afterPostId: string | null) =>
     beforeAfterWidgets.filter(w => w.afterPostId === afterPostId).map(w => (
       <BeforeAfterCard
         key={w.id}
         widget={w}
+        onEdit={isOwner ? () => { setEditingBeforeAfter(w); setIsBeforeAfterOpen(true); } : undefined}
+        shareUrl={apiMemoryData?.published_url || null}
         authorName={apiMemoryData?.user?.name}
         authorAvatar={apiMemoryData?.user?.profile_image}
         location={apiMemoryData?.location}
@@ -3241,6 +3244,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
             afterCaption: w.widget_data.after_caption || '',
             afterPostId: w.after_post_id ? w.after_post_id.toString() : null,
             dateText: beforeAfterFromRaw(w).dateText,
+            date: w.widget_data?.date || null,
             widget_order: w.widget_order,
             createdAt: new Date(w.created_at).getTime(),
           }))
@@ -8743,7 +8747,9 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
       {/* Add Before & After Dialog */}
       <BeforeAfterEditor
         open={isBeforeAfterOpen}
-        onOpenChange={setIsBeforeAfterOpen}
+        onOpenChange={(o) => { setIsBeforeAfterOpen(o); if (!o) setEditingBeforeAfter(null); }}
+        editing={editingBeforeAfter}
+        onSaved={(updated) => { if (updated) setBeforeAfterWidgets(prev => prev.map(w => w.id === updated.id ? { ...w, beforeUrl: updated.beforeUrl, afterUrl: updated.afterUrl, beforeCaption: updated.beforeCaption, afterCaption: updated.afterCaption, date: updated.date, dateText: beforeAfterFromRaw({ widget_data: { date: updated.date } }).dateText } : w)); }}
         memoryId={memoryId}
         afterPostId={beforeAfterAfterPostId}
         widgetOrder={(() => {
