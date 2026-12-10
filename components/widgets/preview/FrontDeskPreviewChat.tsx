@@ -20,6 +20,7 @@ import {
   CONTACT_CHOICE_LEGEND, DEFAULT_DIAL_CODE, END_CHAT_DETAIL, END_CHAT_QUESTION, MESSAGE_PLACEHOLDER, PHONE_COUNTRIES,
 } from './frontDeskLook';
 import { stackLookOf } from '../WidgetPreview';
+import { askOpenerText } from '../askUs';
 
 // The chat bubble + panel over the homepage preview, drawn exactly as the live widget (Chris's Front Desk design,
 // 9 Dec 2026: the square launcher, the callout card, the header, the intake form, the thread). For a saved widget
@@ -31,9 +32,12 @@ const FAILED = 'Something went wrong. Please try again.';
 type Method = 'mobile' | 'email';
 interface Field { key: FormFieldKey; label: string; required: boolean }
 
-export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null }: HomepageChatSlot & {
+export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null, ask = null }: HomepageChatSlot & {
   // This page's context flow (Chris, 9 Dec 2026): it pops up 5 s after the page opens, and runs as on the live widget.
   pageFlow?: ContextFlow | null;
+  // Ask us… tapped on a product (Studio's Products page; surface 'preview'): opens as the live widget does (plan
+  // decision 7). A new `nonce` is a new tap. Nothing is sent or saved, as for the rest of the preview.
+  ask?: { name: string; nonce: number } | null;
 }) {
   const [open, setOpen] = useState(false);
   const [popped, setPopped] = useState(false); // the page flow's pop-up is showing (after its delay)
@@ -112,6 +116,29 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     const el = detailsRef.current;
     if (needDetails && el) el.scrollTop = el.scrollHeight;
   }, [needDetails]);
+
+  // Ask us…: the form with the opener in its message box (a form without one sends it as the first message), focus on
+  // the first field; a running test chat gets it as the visitor's message and the AI answers. The page flow's pop-up
+  // gives way.
+  const focusFirst = useRef(false);
+  useEffect(() => {
+    const opener = ask ? askOpenerText(ask.name) : '';
+    if (!ask) return;
+    setDismissed(true);
+    setOpen(true);
+    if (!opener) return;
+    if (phase === 'chat' && chat && !chat.details) {
+      setChat((c) => (c ? answer(c, { text: opener }) : c));
+      return;
+    }
+    if (phase === 'chat') return; // a reply is still being picked: leave it
+    setActive(null);
+    setPhase('form');
+    setValues((v) => ({ ...v, message: opener }));
+    focusFirst.current = true;
+    // Runs per tap only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask?.nonce]);
 
   const discard = () => {
     session.current += 1;
@@ -245,6 +272,13 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
       </div>
     </>
   );
+
+  const firstKey = shown[0]?.key;
+  useEffect(() => {
+    if (!focusFirst.current || !open || phase !== 'form' || !firstKey) return;
+    focusFirst.current = false;
+    document.getElementById(`${uid}-${firstKey}`)?.focus();
+  });
 
   let body;
   if (phase === 'chat' && chat?.details) {

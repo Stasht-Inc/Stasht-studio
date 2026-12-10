@@ -118,3 +118,9 @@ export function askWidgetOf<T extends { updated_at?: string | null; status?: str
   on.sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')));
   return on[0] ?? null;
 }
+
+/** The visitor's opener (mirrors widget-core askOpener): "I want to know more about 4x8 White Oak." */
+export function askOpenerText(name: string | null | undefined): string {
+  const clean = (name ?? '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  return clean ? `I want to know more about ${clean}.` : '';
+}
