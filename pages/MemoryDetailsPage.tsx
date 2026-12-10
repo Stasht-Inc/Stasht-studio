@@ -2847,6 +2847,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   };
 
   // Utility function to format profile color for CSS
+  // The cover can't load: the owner's avatar fills the background, as it always has (the profile colour only if there is no photo).
+  const ownerAvatarCoverFallback = apiMemoryData?.user?.profile_image ? (
+    <img src={apiMemoryData.user.profile_image} className="absolute inset-0 w-full h-full object-cover" alt={apiMemoryData?.user?.name || ''} />
+  ) : undefined;
+
   const formatProfileColor = (profileColor?: string): string => {
     if (!profileColor) return '';
     // If it's already a valid hex color, add # prefix if missing
@@ -9172,7 +9177,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 />
               );
               // centerY: this phone header carries its title in the middle, so the brand sits higher.
-              return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={apiMemoryData?.user?.profile_color} className="absolute inset-0 w-full h-full" centerY={0.2} />;
+              return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={apiMemoryData?.user?.profile_color} className="absolute inset-0 w-full h-full" centerY={0.2} fallback={ownerAvatarCoverFallback} />;
             })()}
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent pointer-events-none" />
             {/* Cover video play/pause — shared-view cover previously relied on bare native
@@ -9627,7 +9632,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
                           />
                         );
-                        return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={apiMemoryData?.user?.profile_color} className="w-full h-full" />;
+                        return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} color={apiMemoryData?.user?.profile_color} className="w-full h-full" fallback={ownerAvatarCoverFallback} />;
                       })()}
                       <div className="absolute inset-0 pointer-events-none" style={{ background: 'linear-gradient(0deg,rgba(0,0,0,0.80) 11.54%,rgba(0,0,0,0.30) 55.77%,rgba(0,0,0,0.00) 100%)' }} />
                       {/* Cover video play/pause — shared-view cover previously relied on bare native
