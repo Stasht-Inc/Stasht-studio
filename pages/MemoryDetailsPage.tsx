@@ -11477,8 +11477,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               isFallback={ownerCover.isBrand}
                               color={profileColor}
                               className="w-full h-full"
-                              fallback={
-                                <div
+                              fallback={ownerAvatarCoverFallback ?? <div
                                   className="w-full h-full flex items-center justify-center"
                                   style={{ backgroundColor: profileColor }}
                                 >
@@ -13455,8 +13454,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                                 isFallback={ownerCover.isBrand}
                                 color={profileColor}
                                 className="w-full h-full"
-                                fallback={
-                                  <div className="w-full h-full flex items-center justify-center" style={{ backgroundColor: profileColor }}>
+                                fallback={ownerAvatarCoverFallback ?? <div className="w-full h-full flex items-center justify-center" style={{ backgroundColor: profileColor }}>
                                     <span className="text-white font-bold text-6xl uppercase">
                                       {userInitial}
                                     </span>
