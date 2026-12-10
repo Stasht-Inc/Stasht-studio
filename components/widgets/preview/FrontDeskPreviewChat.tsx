@@ -37,7 +37,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   pageFlow?: ContextFlow | null;
   // Ask us… tapped on a product (Studio's Products page; surface 'preview'): opens as the live widget does (plan
   // decision 7). A new `nonce` is a new tap. Nothing is sent or saved, as for the rest of the preview.
-  ask?: { name: string; nonce: number } | null;
+  ask?: { name: string; nonce: number; productId?: number } | null;
 }) {
   const [open, setOpen] = useState(false);
   const [popped, setPopped] = useState(false); // the page flow's pop-up is showing (after its delay)
@@ -97,7 +97,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     if (!need || replying.current || !publicId) return;
     replying.current = true;
     const mine = session.current;
-    widgetsAPI.testChatReply(publicId, need.transcript, need.flow).then((res) => {
+    widgetsAPI.testChatReply(publicId, need.transcript, need.flow, need.productId).then((res) => {
       if (mine !== session.current) return;
       replying.current = false;
       setChat((c) => (c ? (res.ok && res.data ? withAiReply(c, res.data) : withAiError(c, res.error || FAILED)) : c));
@@ -121,6 +121,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   // the first field; a running test chat gets it as the visitor's message and the AI answers. The page flow's pop-up
   // gives way.
   const focusFirst = useRef(false);
+  const askProduct = useRef<number | null>(null);
   useEffect(() => {
     const opener = ask ? askOpenerText(ask.name) : '';
     if (!ask) return;
@@ -128,13 +129,14 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     setOpen(true);
     if (!opener) return;
     if (phase === 'chat' && chat && !chat.details) {
-      setChat((c) => (c ? answer(c, { text: opener }) : c));
+      setChat((c) => (c ? answer(c, { text: opener, productId: ask.productId }) : c));
       return;
     }
     if (phase === 'chat') return; // a reply is still being picked: leave it
     setActive(null);
     setPhase('form');
     setValues((v) => ({ ...v, message: opener }));
+    askProduct.current = ask.productId ?? null; // goes with the form's first reply only
     focusFirst.current = true;
     // Runs per tap only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -142,6 +144,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
 
   const discard = () => {
     session.current += 1;
+    askProduct.current = null;
     replying.current = false;
     setChat(null);
     setPicking(false);
@@ -200,7 +203,9 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     ]);
     if (mine !== session.current) return;
     setPicking(false);
-    setChat(start(form, res.ok ? res.data?.flow ?? null : null, targets.ok && Array.isArray(targets.data?.teams) ? targets.data.teams : null));
+    const productId = askProduct.current ?? undefined;
+    askProduct.current = null;
+    setChat(start(form, res.ok ? res.data?.flow ?? null : null, targets.ok && Array.isArray(targets.data?.teams) ? targets.data.teams : null, productId));
   };
 
   // Phone / Email: switching clears what was typed (a half-typed number never ends up in the email box), as live.

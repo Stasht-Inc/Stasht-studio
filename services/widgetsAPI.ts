@@ -505,6 +505,7 @@ export const widgetsAPI = {
     publicId: string,
     transcript: { from: 'visitor' | 'agent'; body: string }[],
     flow: { instructions?: string; answers?: FlowAnswer[] } | null,
+    productId?: number, // an Ask us… opener's turn: the reply answers about this catalogue item, its card first
   ) =>
-    runTestChat<{ reply: string; products: Product[]; ai: boolean }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, { transcript, flow }),
+    runTestChat<{ reply: string; products: Product[]; ai: boolean }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, { transcript, flow, ...(productId ? { product_id: productId } : {}) }),
 };

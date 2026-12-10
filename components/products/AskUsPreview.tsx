@@ -35,7 +35,7 @@ export function lookFromWidget(w: ContactWidget, me: { name?: string | null; ava
 
 export default function AskUsPreview({ widget, ask, onClose }: {
   widget: ContactWidget;
-  ask: { name: string; nonce: number };
+  ask: { name: string; nonce: number; productId?: number };
   onClose(): void;
 }) {
   const { user } = useAuth();

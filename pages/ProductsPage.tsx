@@ -135,7 +135,7 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
   // Ask us… (Chris, 9 Dec 2026; plan decision 5): with a Front Desk whose Ask us… is on and ready (the most recently
   // updated), cards show the button; it opens that widget's homepage preview with the product's opener (nothing sent).
   const [askWidget, setAskWidget] = useState<ContactWidget | null>(null);
-  const [askPreview, setAskPreview] = useState<{ name: string; nonce: number } | null>(null);
+  const [askPreview, setAskPreview] = useState<{ name: string; nonce: number; productId?: number } | null>(null);
   useEffect(() => {
     let live = true;
     widgetsAPI.list().then((res) => {
@@ -156,7 +156,7 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
     brandColor: askWidget.theme?.primary_color ?? null,
     onAsk: (p: ProductSummary) => {
       askOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setAskPreview((prev) => ({ name: p.title, nonce: (prev?.nonce ?? 0) + 1 }));
+      setAskPreview((prev) => ({ name: p.title, productId: p.id, nonce: (prev?.nonce ?? 0) + 1 }));
     },
   } : undefined;
 
