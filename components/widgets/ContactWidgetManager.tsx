@@ -35,6 +35,8 @@ import {
   formCanReply, installSnippet, isContactChoice, withFormFieldChange, CONTACT_CHOICE_NOTE, isHexColor, isPlausibleDomain, normalizeDomain, resolveFormFields, safeColor,
   safeHttpsUrl, squareAvatarDataUrl,
   AI_NOTES_MAX, DEFAULT_WEEK_HOURS, weekFromApi, weekProblem, weekToApi, shownPathFromInput, shownPathsProblem, withShownPath, SHOWN_PATHS_MAX, hidePathFromInput,
+  hoursOnlyFromTheme,
+  hoursOnlyToSave,
 } from './widgetHelpers';
 
 const BRAND = '#6C60FF';
@@ -110,6 +112,7 @@ const emptyForm: FormState = {
   askLabel: ASK_LABEL_DEFAULT,
   askVariant: 'button',
   hoursOn: false,
+  hoursOnly: false,
   hours: DEFAULT_WEEK_HOURS,
   timezone: '',
   // A new Front Desk starts with the AI on (Chris 28 Nov 2026: "it should always be active no matter what").
@@ -146,6 +149,7 @@ function formFromWidget(w: ContactWidget): FormState {
     askLabel: (w.ask_us?.label ?? '').trim() || ASK_LABEL_DEFAULT,
     askVariant: askVariantOf(w.ask_us?.variant),
     hoursOn: week !== null,
+    hoursOnly: hoursOnlyFromTheme(w.theme),
     hours: week ?? DEFAULT_WEEK_HOURS,
     timezone: w.timezone || '',
     aiEnabled: !!w.ai_enabled,
@@ -172,6 +176,7 @@ function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hi
       primary_color: f.primaryColor.trim() || null,
       logo_url: f.logoUrl.trim() || null,
       bubble_position: f.position,
+      hours_only: hoursOnlyToSave(f.hoursOn, f.hoursOnly),
     },
     allowed_domains: domains,
     shown_paths: shownPaths,
@@ -415,7 +420,7 @@ function WidgetBuilder({
         domains: 'allowed_domains', shownPaths: 'shown_paths', hidePaths: 'hide_paths', status: 'status', formFields: 'form_fields', propertyId: 'property_id',
         excludedRecipients: 'excluded_recipients', chatTimeout: 'chat_timeout_minutes',
         askEnabled: 'ask_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
-        hoursOn: 'business_hours', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
+        hoursOn: 'business_hours', hoursOnly: 'theme.hours_only', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
       };
       if (!e[map[key]]) return e;
       const { [map[key]]: _drop, ...rest } = e;
@@ -1301,7 +1306,7 @@ function WidgetBuilder({
 
             <AfterHoursSettings
               idPrefix={id('after-hours')}
-              value={{ hoursOn: form.hoursOn, hours: form.hours, timezone: form.timezone, aiEnabled: form.aiEnabled, aiNotes: form.aiNotes }}
+              value={{ hoursOn: form.hoursOn, hoursOnly: form.hoursOnly, hours: form.hours, timezone: form.timezone, aiEnabled: form.aiEnabled, aiNotes: form.aiNotes }}
               onChange={setAfterHours}
               errors={errors}
               publicId={saved?.id ?? null}

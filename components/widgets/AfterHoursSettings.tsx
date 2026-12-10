@@ -15,6 +15,7 @@ import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 
 export interface AfterHoursValue {
   hoursOn: boolean; // false = no hours set: the widget counts as always open (the AI answers either way)
+  hoursOnly: boolean; // "Business hours only" (theme.hours_only): off hours, everyone signed in shows as offline
   hours: WeekHours;
   timezone: string; // IANA name; '' until hours are first set
   aiEnabled: boolean;
@@ -135,6 +136,24 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
           </>
         )}
       </fieldset>
+
+      <div>
+        <div className="flex items-center justify-between gap-4">
+          <label htmlFor={id('hours-only')} className={`text-sm font-medium ${value.hoursOn ? 'text-gray-800' : 'text-gray-400'}`}>Business hours only</label>
+          <Switch
+            id={id('hours-only')}
+            checked={value.hoursOn && value.hoursOnly}
+            onCheckedChange={(on) => onChange({ hoursOnly: on })}
+            disabled={!value.hoursOn}
+            aria-describedby={id('hours-only-help')}
+            className="h-6 w-11 [&>span]:size-5"
+          />
+        </div>
+        <p id={id('hours-only-help')} className="text-xs text-gray-400 mt-1">
+          {value.hoursOn ? 'Outside these hours, everyone signed in shows as offline. Studio stays signed in.' : 'Set business hours first'}
+        </p>
+        <FieldError id={id('hours-only-err')} message={errors['theme.hours_only']} />
+      </div>
 
       <div>
         <div className="flex items-center justify-between gap-4">

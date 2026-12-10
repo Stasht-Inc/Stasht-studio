@@ -23,6 +23,8 @@ export interface WidgetTheme {
   primary_color: string | null;
   logo_url: string | null;
   bubble_position: WidgetBubblePosition;
+  // "Business hours only" (Chris 10 Dec 2026): outside business hours everyone shows as offline. Absent = false.
+  hours_only?: boolean;
 }
 
 // Built-in form fields (see WidgetFormFields.php). Mobile or Email must be shown + required.

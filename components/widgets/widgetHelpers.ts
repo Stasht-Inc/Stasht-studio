@@ -177,6 +177,19 @@ export function hidePathFromInput(raw: string, domains: string[]): ShownPathResu
   return shownPathFromInput(raw, domains, { allowHome: true });
 }
 
+// --- "Business hours only" (Chris 10 Dec 2026; theme.hours_only) ---
+// On: outside the widget's business hours everyone signed in shows as offline. Off unless the theme says true.
+
+/** theme.hours_only as the builder's switch value; absent (older API builds) or anything but true = off. */
+export function hoursOnlyFromTheme(theme: unknown): boolean {
+  return !!theme && typeof theme === 'object' && (theme as { hours_only?: unknown }).hours_only === true;
+}
+
+/** What to save: the switch only counts while the widget has business hours. */
+export function hoursOnlyToSave(hoursOn: boolean, hoursOnly: boolean): boolean {
+  return hoursOn && hoursOnly;
+}
+
 /** Days without a page load after which an install is shown as possibly removed. */
 export const STALE_INSTALL_DAYS = 7;
 
