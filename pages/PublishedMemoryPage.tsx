@@ -2417,7 +2417,7 @@ export default function PublishedMemoryPage() {
         </div>
 
         {/* Memory Cards - Vertical Stack overlapping header */}
-        <div className="relative px-4 pb-4 -mt-20 space-y-4 z-30">
+        <div className="relative px-4 pb-4 -mt-20 space-y-8 z-30">
           {/* Timeline Info - outside header so play/pause button cannot interfere */}
           <div className="flex items-center justify-between">
             <div className="text-white text-lg">
@@ -3107,7 +3107,7 @@ export default function PublishedMemoryPage() {
                   </div>
 
                   {/* Memory Cards - Scrolls over the header image */}
-                  <div className="relative z-10 space-y-6 -mt-48 px-4 mx-2">
+                  <div className="relative z-10 space-y-8 -mt-48 px-4 mx-2">
                     {/* Timeline Info Bar - Top of memory cards */}
                     <div className="flex items-center justify-between rounded-2xl">
                       <div className="text-gray-900 text-lg">
