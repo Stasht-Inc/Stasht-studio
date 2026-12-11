@@ -110,6 +110,25 @@ export function widgetVars(hex: string | null | undefined): Record<string, strin
 // --- Copy and small rules (widget-core.js) ---------------------------------------------------------------------------
 
 export const LAUNCHER_LABEL = 'Ask Front Desk';
+
+// "Front-end launcher" and "Launcher icon" (Chris, 11 Dec 2026; widget-core.js launcherStyleFrom, launcherIconFrom).
+export type LauncherStyle = 'circle' | 'tab' | 'bookmark';
+export type LauncherIcon = 'support' | 'chat' | 'message';
+export const LAUNCHER_STYLES: LauncherStyle[] = ['circle', 'tab', 'bookmark'];
+export const LAUNCHER_ICONS: LauncherIcon[] = ['support', 'chat', 'message'];
+export const LAUNCHER_NAME = 'Front Desk';
+export const TAB_INSET = 16;
+export const LAUNCHER_ICON_PATHS: Record<LauncherIcon, string[]> = {
+  support: ['M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3'],
+  chat: ['M7.9 20A9 9 0 1 0 4 16.1L2 22Z'],
+  message: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'M13 8H7', 'M17 12H7'],
+};
+export function launcherStyleFrom(value: unknown): LauncherStyle {
+  return LAUNCHER_STYLES.includes(value as LauncherStyle) ? (value as LauncherStyle) : 'circle';
+}
+export function launcherIconFrom(value: unknown): LauncherIcon {
+  return LAUNCHER_ICONS.includes(value as LauncherIcon) ? (value as LauncherIcon) : 'chat'; // unset: today's chat glyph
+}
 export const CALLOUT_SUBTEXT = 'Chat with us here.';
 export const AI_NOTICE = "You're chatting with our AI assistant. A team member can join at any time.";
 export const PRODUCT_CARDS_LABEL = 'From the stock list';

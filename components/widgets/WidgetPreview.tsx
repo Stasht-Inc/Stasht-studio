@@ -1,13 +1,14 @@
 import { Fragment } from 'react';
+import type { CSSProperties } from 'react';
 import {
   consentLine, DEFAULT_CALLOUT, DEFAULT_WELCOME, FORM_FIELD_KEYS, contactMethodLabel, fieldPlaceholder, isContactChoice,
   resolveFormFields,
 } from './widgetHelpers';
-import type { FormFieldSettings, WidgetBubblePosition } from '../../services/widgetsAPI';
+import type { FormFieldSettings, WidgetBubblePosition, WidgetLauncherIcon, WidgetLauncherStyle } from '../../services/widgetsAPI';
 import {
-  CalloutCard, CalloutText, ClipIcon, Launcher, MailIcon, PanelHead, PhoneIcon, PoweredBy, PromptRow, WidgetRoot, type StackLook,
+  CalloutCard, CalloutText, ClipIcon, EdgeLauncher, Launcher, MailIcon, PanelHead, PhoneIcon, PoweredBy, PromptRow, WidgetRoot, type StackLook,
 } from './preview/FrontDeskParts';
-import { CONTACT_CHOICE_LEGEND, DEFAULT_DIAL_CODE, PHONE_COUNTRIES, STACK_PEOPLE_MAX } from './preview/frontDeskLook';
+import { CONTACT_CHOICE_LEGEND, DEFAULT_DIAL_CODE, PHONE_COUNTRIES, STACK_PEOPLE_MAX, TAB_INSET } from './preview/frontDeskLook';
 
 export interface WidgetPreviewValues {
   agentName: string;
@@ -16,6 +17,9 @@ export interface WidgetPreviewValues {
   primaryColor: string; // may be '' or partially typed; falls back to the embed default
   logoUrl: string;
   position: WidgetBubblePosition;
+  // "Front-end launcher" and "Launcher icon" (Chris 11 Dec 2026). Absent = circle / support.
+  launcherStyle?: WidgetLauncherStyle;
+  launcherIcon?: WidgetLauncherIcon;
   formFields?: FormFieldSettings;
   // Sample "who's online" (the embed shows the real team from the server).
   online?: { name: string; initials: string; color: string; avatarUrl?: string | null }[];
@@ -69,13 +73,31 @@ export function WidgetPreview({ values, mode }: { values: WidgetPreviewValues; m
     return <input className="field" type={key === 'email' ? 'email' : 'text'} placeholder={placeholder} readOnly tabIndex={NO_TAB} />;
   };
 
+  const style = values.launcherStyle ?? 'circle';
+  // The Tab and the Side bookmark sit on the preview page's own edges (its nearest positioned box, as the live widget
+  // sits on the viewport's): the Tab on the bottom edge TAB_INSET px in, the bookmark on the side edge halfway down.
+  if (mode === 'closed' && style !== 'circle') {
+    const at: CSSProperties = style === 'tab'
+      ? { position: 'absolute', bottom: 0, [left ? 'left' : 'right']: TAB_INSET }
+      : { position: 'absolute', top: '50%', transform: 'translateY(-50%)', [left ? 'left' : 'right']: 0 };
+    return (
+      <div style={at} data-launcher-preview={style}>
+        <WidgetRoot brand={values.primaryColor} hidden inert>
+          <div className={`closed ${left ? 'left ' : ''}${style}`}>
+            <EdgeLauncher style={style} icon={values.launcherIcon} ariaLabel={title} tabIndex={NO_TAB} />
+          </div>
+        </WidgetRoot>
+      </div>
+    );
+  }
+
   return (
     <div className={`flex flex-col ${left ? 'items-start' : 'items-end'} justify-end h-full`}>
       <WidgetRoot brand={values.primaryColor} hidden inert style={{ maxWidth: '100%' }}>
         {mode === 'closed' ? (
           <div className={left ? 'closed left' : 'closed'}>
             <CalloutCard look={look} label={title} tabIndex={NO_TAB}><CalloutText title={title} /></CalloutCard>
-            <Launcher ariaLabel={title} tabIndex={NO_TAB} />
+            <Launcher ariaLabel={title} tabIndex={NO_TAB} icon={values.launcherIcon} />
           </div>
         ) : (
           <div className={left ? 'panel left' : 'panel'}>
