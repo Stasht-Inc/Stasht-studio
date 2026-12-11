@@ -83,7 +83,7 @@ test('scopeWidgetCss keeps every rule inside .fdw and leaves the frame-only rule
   }
   assert.doesNotMatch(scoped, /:root|#root|\.host-shade|\.narrow|\bhtml\b/);
   assert.match(scoped, /\.fdw \{ --brand: #6C60FF;/, 'the page root becomes the wrapper');
-  assert.match(scoped, /\.fdw \{ font: 13px\/1\.5 "Source Sans 3"/, 'and so does body');
+  assert.match(scoped, /\.fdw \{ font: 14px\/1\.5 "Source Sans 3"/, 'and so does body');
   assert.match(scoped, /\.fdw \.callout\.pop \{ animation: fdw-callout-in \.34s/);
   assert.match(scoped, /@keyframes fdw-callout-in/);
   assert.match(scoped, /@keyframes fdw-tdot/);

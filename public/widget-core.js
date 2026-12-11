@@ -190,9 +190,9 @@ export function clampPosition(value) {
  * Transparent space around the launcher/panel inside the iframe, so their shadows fade out before
  * the iframe edge instead of being cut into a hard grey box. Bottom is largest: shadows fall down.
  */
-export const ROOT_PAD = { top: 12, x: 16, bottom: 24 };
+export const ROOT_PAD = { top: 13, x: 18, bottom: 26 };
 
-const PANEL_MAX_W = 360; // Chris's Front Desk design, 9 Dec 2026 (was 420 since 2026-09-28)
+const PANEL_MAX_W = 396; // Chris's Front Desk design, 9 Dec 2026 (was 420 since 2026-09-28)
 
 /** Panel width that fits the host page's viewport (passed in by the loader as ?vw=). */
 export function panelWidth(viewportWidth) {
@@ -205,8 +205,8 @@ export function panelWidth(viewportWidth) {
 /** Max panel height so the panel scrolls inside the iframe instead of being clipped on short host viewports. */
 export function panelMaxHeight(viewportHeight) {
   const vh = Number(viewportHeight);
-  const cap = !Number.isFinite(vh) || vh <= 0 ? 720 : Math.min(720, Math.floor(vh) - 32);
-  // The loader caps the iframe at min(720, vh - 32); #root adds the top and bottom padding.
+  const cap = !Number.isFinite(vh) || vh <= 0 ? 792 : Math.min(792, Math.floor(vh) - 32);
+  // The loader caps the iframe at min(792, vh - 32); #root adds the top and bottom padding.
   return Math.max(200, cap - ROOT_PAD.top - ROOT_PAD.bottom);
 }
 
@@ -217,17 +217,17 @@ export function panelMaxHeight(viewportHeight) {
 // FRAME_MAX_W / FRAME_MAX_H are the new loader's caps (copied there; tests/widget/widget-layout.test.mjs checks).
 
 export const NARROW_VW = 620;
-export const WIDGET_INSET = 28;
-export const NARROW_LAUNCHER_INSET = 16;
-export const NARROW_PANEL_INSET = 12;
-export const FRAME_MAX_W = 640;
-export const FRAME_MAX_H = 800;
+export const WIDGET_INSET = 31;
+export const NARROW_LAUNCHER_INSET = 18;
+export const NARROW_PANEL_INSET = 13;
+export const FRAME_MAX_W = 704;
+export const FRAME_MAX_H = 880;
 // Shadow room above the widget (its shadows fall down).
-const EDGE_TOP_PAD = 12;
+const EDGE_TOP_PAD = 13;
 // The thread (Chris): 318 px while it is text only; once a reply carries product cards, min(560, viewport - 215).
-export const THREAD_H = 318;
-const THREAD_TALL_MAX = 560;
-const THREAD_TALL_ROOM = 215;
+export const THREAD_H = 350;
+const THREAD_TALL_MAX = 616;
+const THREAD_TALL_ROOM = 237;
 
 /** A phone-width host page (below 620 px). Unknown width: desktop. */
 export function isNarrow(viewportWidth) {
@@ -1392,9 +1392,9 @@ export function shadeRectFor(box, radius, kind) {
  * kind: the iframe never sends CSS text to the customer's page.
  */
 export var SHADE_SHADOWS = {
-  panel: '0 20px 46px -12px rgba(20, 17, 14, .34), 0 3px 10px -4px rgba(20, 17, 14, .14)',
-  callout: '0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12)',
-  launcher: '0 12px 26px -8px rgba(20, 17, 14, .45)',
+  panel: '0 22px 51px -12px rgba(20, 17, 14, .34), 0 3px 11px -4px rgba(20, 17, 14, .14)',
+  callout: '0 20px 48px -14px rgba(20, 17, 14, .36), 0 2px 9px -4px rgba(20, 17, 14, .12)',
+  launcher: '0 13px 29px -8px rgba(20, 17, 14, .45)',
 };
 
 /**

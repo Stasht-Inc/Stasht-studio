@@ -195,9 +195,9 @@
   // click (pointer-events: none) and only ever draws the fixed shadows below, picked by kind.
   // <host-shade> Copied verbatim from widget-core.js (tests/widget/widget-hit.test.mjs checks they match).
   var SHADE_SHADOWS = {
-    panel: '0 20px 46px -12px rgba(20, 17, 14, .34), 0 3px 10px -4px rgba(20, 17, 14, .14)',
-    callout: '0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12)',
-    launcher: '0 12px 26px -8px rgba(20, 17, 14, .45)',
+    panel: '0 22px 51px -12px rgba(20, 17, 14, .34), 0 3px 11px -4px rgba(20, 17, 14, .14)',
+    callout: '0 20px 48px -14px rgba(20, 17, 14, .36), 0 2px 9px -4px rgba(20, 17, 14, .12)',
+    launcher: '0 13px 29px -8px rgba(20, 17, 14, .45)',
   };
 
   function sanitizeShadeRects(raw, frameW, frameH) {
@@ -399,8 +399,8 @@
 
     if (msg.type === 'resize') {
       // FRAME_MAX_W / FRAME_MAX_H in widget-core.js: a phone-wide panel, and the tall thread with room for its shadow.
-      var width = Math.max(0, Math.min(Number(msg.width) || 0, 640));
-      var height = Math.max(0, Math.min(Number(msg.height) || 0, 800));
+      var width = Math.max(0, Math.min(Number(msg.width) || 0, 704));
+      var height = Math.max(0, Math.min(Number(msg.height) || 0, 880));
       var next = { 'width': width + 'px', 'height': height + 'px', 'visibility': 'visible' };
       if (msg.position === 'bottom-left') {
         next.left = '0';
