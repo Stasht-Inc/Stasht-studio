@@ -101,9 +101,22 @@ function advance(state: ChatState, index: number | null): ChatState {
     }
     s = push(s, { kind: 'agent', body: step.prompt });
     if (step.type === 'text') return { ...s, running: true, stepIndex: i };
+    // The Contact details node right after this message step (widget-core pageFlowWalk): the form now.
+    if (s.askAfter && markedForDetails(step)) return askForDetails(s, routeTarget(steps, i, step.next));
   }
   if (s.askAfter) return askForDetails(s, null);
   return { ...s, running: false, stepIndex: null };
+}
+
+// The Contact details node sits right after this main-path step (Chris, 11 Dec 2026; flowModel withContactSlot).
+function markedForDetails(step: { details_after?: boolean; segment_id?: string }): boolean {
+  return step.details_after === true && !step.segment_id;
+}
+
+// After a local answer to `step`: on to `next`, unless the Contact details node comes right after it (the form first,
+// then the flow carries on from `next`, as the server's replay does).
+function advanceAfter(state: ChatState, step: { details_after?: boolean; segment_id?: string }, next: number | null): ChatState {
+  return state.askAfter && markedForDetails(step) ? askForDetails(state, next) : advance(state, next);
 }
 
 // Ask after answers: "Almost done. How can we reach you?" and the form. With nothing answered yet (the flow opens with
@@ -242,13 +255,13 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
     const label = chosen.map((o) => o.label).join(', ');
     let s = push(closeChips(state, step.id, chosen.map((o) => o.id)), { kind: 'visitor', body: label });
     s = { ...s, answers: [...s.answers, { prompt: step.prompt, answer: label }] };
-    return advance(s, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step, chosen.map((o) => o.id))));
+    return advanceAfter(s, step, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step, chosen.map((o) => o.id))));
   }
   if (!text) return state;
 
   if (step && step.type === 'text') {
     const s = push(state, { kind: 'visitor', body: text });
-    return advance({ ...s, answers: [...s.answers, { prompt: step.prompt, answer: text }] }, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step)));
+    return advanceAfter({ ...s, answers: [...s.answers, { prompt: step.prompt, answer: text }] }, step, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step)));
   }
 
   // D5: after a handoff the visitor's messages are shown, and the AI stays quiet.

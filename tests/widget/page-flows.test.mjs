@@ -205,3 +205,37 @@ test('the embed reaches every page-flow helper through core. with a typeof guard
   for (const name of names) assert.equal(importBlock.includes(name), false, `${name} must not be a named import`);
   assert.match(embed, /typeof core\.pageFlowFor [!=]== 'function'/);
 });
+
+// ---- Contact details node (Chris, 11 Dec 2026): details_after on a main-path step ----
+
+test('pageFlowsFrom keeps details_after on main-path steps of ask after flows only', () => {
+  const steps = [radio('r1', [['o1'], ['o2']], 'next', { details_after: true }), step('b1', 'text', 'next', { segment_id: 'seg', details_after: true }), step('h3', 'handoff', 'end')];
+  const [after] = pageFlowsFrom({ page_flows: [flow(1, ['/k'], steps, 'after')] });
+  assert.deepEqual(after.steps.map((s) => s.details_after === true), [true, false, false]);
+  const [first] = pageFlowsFrom({ page_flows: [flow(2, ['/k'], steps, 'first')] });
+  assert.equal(first.steps.some((s) => 'details_after' in s), false);
+  assert.equal(pageFlowsFrom({ page_flows: [flow(3, ['/k'], [step('m', 'message', 'next', { details_after: 'yes' })], 'after')] })[0].steps[0].details_after, undefined);
+});
+
+test('pageFlowAfterAnswer: the form right after a marked step; otherwise the walk from where the answer leads', () => {
+  const { pageFlowAfterAnswer } = core;
+  const r1 = radio('r1', [['o1'], ['o2']]);
+  const t2 = step('t2', 'text');
+  const h3 = step('h3', 'handoff', 'end');
+  assert.deepEqual(pageFlowAfterAnswer([r1, t2, h3], r1, ['o1']), { shown: [t2], waiting: t2, details: false });
+  assert.deepEqual(pageFlowAfterAnswer([r1, t2, h3], t2, []), { shown: [], waiting: null, details: true });
+  const marked = { ...r1, details_after: true };
+  assert.deepEqual(pageFlowAfterAnswer([marked, t2, h3], marked, ['o1']), { shown: [], waiting: null, details: true });
+  // A marked message step shows, then the form.
+  const m = step('m1', 'message', 'next', { details_after: true });
+  assert.deepEqual(pageFlowWalk([m, t2, h3], 'm1'), { shown: [m], waiting: null, details: true });
+  // Inside a branch segment there is no marker: the walk goes on to the handoff as before.
+  const seg = step('b1', 'message', 'next', { segment_id: 'seg' });
+  assert.deepEqual(pageFlowWalk([r1, seg, h3], 'b1'), { shown: [seg], waiting: null, details: true });
+});
+
+test('the embed reaches pageFlowAfterAnswer through core. with a typeof guard', () => {
+  const embed = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+  assert.equal(embed.slice(0, embed.indexOf("from './widget-core.js'")).includes('pageFlowAfterAnswer'), false);
+  assert.match(embed, /typeof core\.pageFlowAfterAnswer === 'function'/);
+});

@@ -212,6 +212,8 @@
       /* Once a reply carries product cards the thread grows to min(616px, viewport - 237px) (--thread-tall) for the session. */
       .thread.tall { max-height: var(--thread-tall); }
       .intake .thread-rows { display: flex; flex-direction: column; gap: 12px; }
+      /* Ask first, opened from the launcher: the first question's answers under its bubble (past the 31px disc + 11px gap). */
+      .intake .msg.first-q { padding-left: 42px; }
       .msg { display: flex; flex-direction: column; gap: 4px; max-width: 88%; align-self: flex-start; align-items: flex-start; }
       .msg.me { align-self: flex-end; align-items: flex-end; }
       .msg.wide { max-width: 100%; width: 100%; }

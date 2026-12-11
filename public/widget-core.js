@@ -1798,6 +1798,8 @@ function pageFlowStepFrom(raw) {
     options,
   };
   if (typeof raw.segment_id === 'string' && raw.segment_id !== '') step.segment_id = raw.segment_id;
+  // The Contact details node sits after this main-path step (Chris, 11 Dec 2026): the form comes once it's answered.
+  else if (raw.details_after === true) step.details_after = true;
   return step;
 }
 
@@ -1811,7 +1813,10 @@ export function pageFlowsFrom(config) {
     const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(pageFlowStepFrom).filter(Boolean);
     // A choice question without answers can't be shown: such a flow is left out rather than half-asked.
     if (!pages.length || !steps.length || steps.some((s) => FLOW_CHOICE_TYPES.includes(s.type) && !s.options.length)) continue;
-    flows.push({ id: raw.id, pages, askDetails: raw.ask_details === 'after' ? 'after' : 'first', steps });
+    const askDetails = raw.ask_details === 'after' ? 'after' : 'first';
+    // Ask first has no Contact details marker: an older or crafted config's is dropped.
+    if (askDetails === 'first') for (const s of steps) delete s.details_after;
+    flows.push({ id: raw.id, pages, askDetails, steps });
     if (flows.length >= PAGE_FLOWS_MAX) break;
   }
   return flows;
@@ -1863,7 +1868,8 @@ export function pageFlowNeedsDetails(step) {
 
 /**
  * "Ask after answers", from step `startId` on: the steps shown (message steps show and move on; a question shows and
- * waits), the question waiting for the visitor (or null), and whether the contact form comes next (`details`).
+ * waits), the question waiting for the visitor (or null), and whether the contact form comes next (`details`). A message
+ * step carrying the Contact details marker (details_after) shows, then the form comes.
  */
 export function pageFlowWalk(steps, startId) {
   const list = Array.isArray(steps) ? steps : [];
@@ -1874,9 +1880,19 @@ export function pageFlowWalk(steps, startId) {
     if (pageFlowNeedsDetails(step)) return { shown, waiting: null, details: true };
     shown.push(step);
     if (FLOW_STEP_TYPES.includes(step.type)) return { shown, waiting: step, details: false };
+    if (step.details_after === true) return { shown, waiting: null, details: true };
     id = flowNextStepId(list, step.id, flowRouteFor(step));
   }
   return { shown, waiting: null, details: true };
+}
+
+/**
+ * After the visitor answered `step` locally: the walk from where the answer leads, or, when the Contact details node
+ * sits right after that step (details_after), straight to the form (the server replays the answers, then goes on).
+ */
+export function pageFlowAfterAnswer(steps, step, optionIds = []) {
+  if (step?.details_after === true) return { shown: [], waiting: null, details: true };
+  return pageFlowWalk(steps, flowNextStepId(steps, step?.id, flowRouteFor(step, optionIds)));
 }
 
 /** The visitor's answer as the server writes it: the chosen labels (in the step's order, joined ", ") or the text. */
