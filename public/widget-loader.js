@@ -172,8 +172,8 @@
     }
 
     if (msg.type === 'resize') {
-      var width = Math.max(0, Math.min(Number(msg.width) || 0, 480));
-      var height = Math.max(0, Math.min(Number(msg.height) || 0, 720));
+      var width = Math.max(0, Math.min(Number(msg.width) || 0, 552));
+      var height = Math.max(0, Math.min(Number(msg.height) || 0, 828));
       var next = { 'width': width + 'px', 'height': height + 'px', 'visibility': 'visible' };
       if (msg.position === 'bottom-left') {
         next.left = '16px';
