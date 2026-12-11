@@ -15,7 +15,8 @@ function linkHref(raw: string, literalHost: string): string | null {
   if (raw.includes('\\') || !/^https:\/\//i.test(raw)) return null;
   try {
     const url = new URL(raw);
-    if (url.protocol !== 'https:' || url.hostname !== literalHost.toLowerCase()) return null;
+    // The host capture can swallow a sentence's full stop; URL_TRAILING already took it off raw (5 Dec 2026).
+    if (url.protocol !== 'https:' || url.hostname !== literalHost.toLowerCase().replace(/\.+$/, '')) return null;
     return url.href;
   } catch {
     return null;

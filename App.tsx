@@ -274,6 +274,9 @@ interface MediaMemory {
 
 // Main App Component with Authentication
 function MainApp() {
+  // Open Billing with Purchase AI Credits showing (from the app's "Add credits"). Lives here, where the
+  // /billing route and the Billing page read it (it sat in App(), so opening Billing threw a ReferenceError).
+  const [openCreditsOnLoad, setOpenCreditsOnLoad] = useState(false);
   // IMMEDIATELY store URL params BEFORE anything else runs
   const currentUrl = window.location.href;
   const urlParams = new URLSearchParams(window.location.search);
@@ -1430,10 +1433,13 @@ function MainApp() {
         writeCampaignsView('storeels');
         handleNavigation('memories');
       }
+      // Alvin v3: a lead's conversation (a found lead's Open, "Use this reply" for a lead not showing), or the Leads page.
+      else if (r.kind === 'lead' && r.id) handleOpenLead(Number(r.id));
+      else if (r.kind === 'leads') handleNavigation('leads');
     };
     window.addEventListener('alvin-open-result', openResult);
     return () => window.removeEventListener('alvin-open-result', openResult);
-  }, [handleMemorySelect, handleNavigation, handleProductSelect]);
+  }, [handleMemorySelect, handleNavigation, handleProductSelect, handleOpenLead]);
   const [labels, setLabels] = useState<Label[]>(labelsData);
 
   // AI Processing state for background processing
@@ -5049,8 +5055,6 @@ function MainApp() {
 
 // App wrapper (providers are now in main.tsx)
 export default function App() {
-  // Open Billing with Purchase AI Credits showing (from the app's "Add credits").
-  const [openCreditsOnLoad, setOpenCreditsOnLoad] = useState(false);
   // Sign-in handoff from the app: exchange its one-time code for a session, then open Billing with credits.
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('sso');
@@ -5064,9 +5068,20 @@ export default function App() {
         });
         const json = await res.json().catch(() => null);
         const token = json?.data?.token;
-        if (token) {
+        // Studio signs in on stasht_token AND stasht_user, and this exchange returns only a token and an id. Take the
+        // token only when this browser is already signed in as that same person: a token beside someone else's
+        // stored account would mix two accounts. Otherwise they sign in, then land on Billing (7 Dec 2026).
+        const appUserId = Number(json?.data?.user?.id);
+        let stored: { external_user_id?: number | string } | null = null;
+        try { stored = JSON.parse(localStorage.getItem('stasht_user') || 'null'); } catch { stored = null; }
+        const sameAccount = !!token && !!appUserId && !!stored && Number(stored.external_user_id) === appUserId;
+        if (sameAccount) {
           localStorage.setItem('stasht_token', token);
           window.location.replace('/billing?credits=1');
+          return;
+        }
+        if (token) {
+          window.location.replace('/login');
           return;
         }
       } catch {

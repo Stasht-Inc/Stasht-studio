@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { apiRequest, getApiBaseUrl } from '../utils/authUtils';
 import { PRESENCE_IDLE_MS, isPresenceActive } from '../utils/presenceActivity';
+import { NOT_OFF_HOURS, offHoursFromHeartbeat, setOffHours } from '../utils/offHours';
 
 // The server counts someone as online for 90 s after a beat.
 const BEAT_EVERY_MS = 60_000;
@@ -34,6 +35,8 @@ export function sendPresenceOffline(): void {
  * dealership's website can show them as online. Only beats while the tab is visible AND in use (an interaction within
  * PRESENCE_IDLE_MS); says "offline" when it goes idle and when the tab or app window closes (signing out does it on
  * the server).
+ * "Business hours only" (Chris 10 Dec 2026): each beat's reply says whether the account is off hours; that feeds the
+ * top bar's "Off hours" pill (utils/offHours). Beats carry on while off hours so Studio notices opening time.
  */
 export function usePresenceHeartbeat(active: boolean) {
   useEffect(() => {
@@ -44,7 +47,9 @@ export function usePresenceHeartbeat(active: boolean) {
 
     const beat = () => {
       if (!isPresenceActive(document.visibilityState === 'visible', lastActivityAt, Date.now())) return;
-      apiRequest('/presence/heartbeat', { method: 'POST', body: '{}' }).catch(() => {});
+      apiRequest('/presence/heartbeat', { method: 'POST', body: '{}' })
+        .then((res) => { if (res?.success) setOffHours(offHoursFromHeartbeat(res)); })
+        .catch(() => {});
     };
 
     // Each minute: still in use → beat; just went idle → say "offline" once (other tabs in use beat back at once).
@@ -87,6 +92,7 @@ export function usePresenceHeartbeat(active: boolean) {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', sendPresenceOffline);
       window.removeEventListener('storage', onStorage);
+      setOffHours(NOT_OFF_HOURS);
     };
   }, [active]);
 }

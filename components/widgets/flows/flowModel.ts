@@ -1,0 +1,671 @@
+// Context flow model: types, step catalogue, defaults, forward-only move and validation.
+// Mirrors Chris's prototype (ky = catalogue, g9 = newStep, gq = newFlow, E = moveStep,
+// C = validation). Free of browser/React imports so `npx tsx --test` can import it directly.
+import { hidePathFromInput } from '../widgetHelpers';
+
+export type StepType = 'message' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'handoff';
+export type Route = 'next' | 'end' | string;
+export interface FlowOption { id: string; label: string; next: Route }
+export interface FlowStep {
+  id: string; type: StepType; title: string; prompt: string; next: Route; options: FlowOption[];
+  // Team handoff only: the property whose team gets the conversation (null = the widget's own team). Other types never carry it.
+  property_id?: number | null;
+  // Branch segments (Chris's prototype, 6 Dec 2026): the steps an answer's "Add branch" made. Main-path steps have none.
+  segment_id?: string;
+  segment_label?: string;
+  branch_parent_id?: string; // the Radio buttons / Buttons step the answer belongs to
+  branch_option_id?: string; // the answer
+  inherited_from_id?: string; // a main-path step copied into this branch once every answer had a branch
+  branch_placeholder?: boolean; // the "{answer} branch" message Add branch starts with
+}
+// GET /widgets/{publicId}/flow-targets: the widget owner's properties a handoff can go to.
+export interface FlowTeam { property_id: number; name: string }
+// Page triggers (Chris, 7 Dec 2026): 'first' = the contact form opens when the visitor taps the pop-up; 'after' = the
+// visitor answers the questions first, then leaves their details before the AI or team step.
+export type AskDetails = 'first' | 'after';
+export type FlowStart = 'message' | 'pages';
+/** What the trigger's page is checked against: the widget's allowed domains, and the pages other flows already use. */
+export interface PageContext { domains?: string[]; otherPages?: string[] }
+export interface ContextFlow {
+  id?: number;
+  name: string;
+  trigger_instruction: string;
+  steps: FlowStep[];
+  is_enabled: boolean;
+  updated_at?: string;
+  // The page addresses the flow pops up on ([] or absent = it starts when a message matches). An older API sends none.
+  trigger_pages?: string[];
+  ask_details?: AskDetails;
+  // Builder-only: the Trigger's "Page URL" as typed (Chris's prototype, 7 Dec 2026: one page per flow). Filled = a page
+  // flow. Never sent: normalizeFlow() turns it into trigger_pages.
+  page_url?: string;
+}
+
+// D9 limits. These must match the server (web API); change them here and there together.
+export const FLOW_LIMITS = {
+  flowsPerWidget: 10,
+  steps: 25,
+  options: 8,
+  name: 80,
+  stepTitle: 60,
+  message: 1000,
+  aiInstructions: 2000,
+  option: 60,
+  trigger: 500,
+} as const;
+
+export const MAX_FLOWS_PER_WIDGET = FLOW_LIMITS.flowsPerWidget;
+export const MAX_STEPS = FLOW_LIMITS.steps;
+export const MAX_OPTIONS = FLOW_LIMITS.options;
+export const MAX_NAME = FLOW_LIMITS.name;
+export const MAX_STEP_TITLE = FLOW_LIMITS.stepTitle;
+export const MAX_MESSAGE = FLOW_LIMITS.message;
+export const MAX_AI_INSTRUCTIONS = FLOW_LIMITS.aiInstructions;
+export const MAX_OPTION = FLOW_LIMITS.option;
+export const MAX_TRIGGER = FLOW_LIMITS.trigger;
+
+export const DEFAULT_FLOW_NAME = 'New conversation flow';
+export const DEFAULT_TRIGGER = 'When a visitor starts a conversation';
+
+// ---- Page triggers (Chris, 7 Dec 2026; his trigger settings prototype) ----------------------------------------------
+// One "Page URL" per flow, under "When should this flow start?", with the trigger instruction always shown. A filled
+// Page URL makes it a page flow: it pops up on that page (its instruction is then optional). One flow per page.
+/** What the server stores as the trigger instruction of a page flow saved with an empty one (FlowDefinition::PAGE_TRIGGER). */
+export const PAGE_TRIGGER = 'When a visitor opens this page';
+export const PAGE_URL_HELP = 'Only one context flow can be assigned to each page.';
+export const PAGE_TAKEN_MESSAGE = 'Another flow already uses this page.'; // = FlowDefinition::PAGE_TAKEN
+export const PAGE_URL_REQUIRED_MESSAGE = 'Add a page URL.';
+export const ASK_DETAILS_OPTIONS: { value: AskDetails; label: string }[] = [
+  { value: 'first', label: 'Ask first' },
+  { value: 'after', label: 'Ask after answers' },
+];
+export const ASK_DETAILS_HELP = 'Ask first: the contact form opens when the visitor taps the pop-up. Ask after answers: visitors answer your questions first, then leave their details before the AI or team step.';
+
+/** Page flow when its Page URL (as typed, else its saved pages) is filled. */
+export function flowStart(flow: ContextFlow): FlowStart {
+  if (typeof flow.page_url === 'string') return flow.page_url.trim() ? 'pages' : 'message';
+  return (flow.trigger_pages?.length ?? 0) > 0 ? 'pages' : 'message';
+}
+
+export function askDetailsOf(flow: ContextFlow): AskDetails {
+  return flow.ask_details === 'after' ? 'after' : 'first';
+}
+
+/** A saved page ("/financing") as a link on the widget's website (its first domain), as the owner typed it; else as is. */
+export function pageUrlFor(path: string | undefined, domains: string[] = []): string {
+  if (!path) return '';
+  return path.startsWith('/') && domains[0] ? `https://${domains[0]}${path}` : path;
+}
+
+/** The widget's website ("https://example.com/", its first domain), or '' when it has none. */
+export function websiteUrl(domains: string[] = []): string {
+  return domains[0] ? `https://${domains[0]}/` : '';
+}
+
+/**
+ * A flow from the API (or a new one) as the builder edits it: page fields filled in, Page URL from the saved page.
+ * Chris, 7 Dec 2026: the Page URL is never empty: a flow without a page starts with the website's address (the owner
+ * changes it when another flow already uses that page; Save says so).
+ */
+export function withPageFields(flow: ContextFlow, domains: string[] = []): ContextFlow {
+  const pages = Array.isArray(flow.trigger_pages) ? flow.trigger_pages.filter((p) => typeof p === 'string') : [];
+  return { ...flow, trigger_pages: pages, ask_details: askDetailsOf(flow), page_url: flow.page_url || pageUrlFor(pages[0], domains) || websiteUrl(domains) };
+}
+
+/** The Page URL reduced to the page address the server stores, or why it can't be (same rules as the widget's page lists). */
+function pagePath(flow: ContextFlow, domains: string[]): { path: string; error?: undefined } | { path?: undefined; error: string } {
+  const raw = typeof flow.page_url === 'string' ? flow.page_url : (flow.trigger_pages?.[0] ?? '');
+  return hidePathFromInput(raw, domains);
+}
+
+/**
+ * Why the Page URL can't be saved (for under the field), or null. In the builder (page_url set) it is required; a flow
+ * that never went through the builder (no page_url) and has no pages is a message flow: null.
+ */
+export function triggerPagesProblem(flow: ContextFlow, ctx: PageContext = {}): string | null {
+  if (typeof flow.page_url === 'string' && !flow.page_url.trim()) return PAGE_URL_REQUIRED_MESSAGE;
+  if (flowStart(flow) !== 'pages') return null;
+  const result = pagePath(flow, ctx.domains ?? []);
+  if (result.error !== undefined) return result.error;
+  const taken = (ctx.otherPages ?? []).some((p) => p.toLowerCase() === result.path.toLowerCase());
+  return taken ? PAGE_TAKEN_MESSAGE : null;
+}
+
+/** The Trigger card's title: the instruction (a page flow's empty one shows what the server will store). */
+export function triggerSummary(flow: ContextFlow): string {
+  const t = flow.trigger_instruction.trim();
+  return t || (flowStart(flow) === 'pages' ? PAGE_TRIGGER : '');
+}
+
+/** The Trigger card's line under the title: the Page URL, or '' (the card then offers "Add a page URL"). */
+export function triggerPageLabel(flow: ContextFlow): string {
+  return flowStart(flow) === 'pages' ? (typeof flow.page_url === 'string' ? flow.page_url.trim() : (flow.trigger_pages?.[0] ?? '')) : '';
+}
+
+export const STEP_TYPES: { type: StepType; label: string; detail: string }[] = [
+  { type: 'message', label: 'Message', detail: 'Say something' },
+  { type: 'radio', label: 'Radio buttons', detail: 'Choose one answer' },
+  { type: 'checkbox', label: 'Checkboxes', detail: 'Choose multiple' },
+  { type: 'buttons', label: 'Buttons', detail: 'Offer quick replies' },
+  { type: 'text', label: 'Text input', detail: 'Collect a response' },
+  { type: 'ai', label: 'AI response', detail: 'Give AI instructions' },
+  { type: 'handoff', label: 'Team handoff', detail: 'Let a person take over' },
+];
+
+export const CHOICE_TYPES: StepType[] = ['radio', 'checkbox', 'buttons'];
+
+const DEFAULT_PROMPTS: Record<StepType, string> = {
+  message: "Hi there! Let's find the right fit for you.",
+  radio: 'What can we help you with today?',
+  checkbox: 'Which services are you interested in?',
+  buttons: 'What would you like to do next?',
+  text: 'Is there anything else we should know?',
+  ai: "Use the visitor's answers to recommend the best next step. Be helpful and concise.",
+  handoff: "Thanks! I'll pass your answers to our team so they can help.",
+};
+
+export const DEFAULT_OPTION_LABELS = ['Explore products', 'Ask a question'];
+
+export const VALIDATION_FLOW_MESSAGE = 'Add a flow name, trigger, and at least one step.';
+/** Under the Flow name field when a save is refused for it (field errors go under the field). */
+export const FLOW_NAME_REQUIRED_MESSAGE = 'Add a flow name.';
+export const VALIDATION_STEP_MESSAGE = 'Give every step a title, prompt, and non-empty choices.';
+// A Team handoff without a property (or one no longer in the owner's list); the server says the same on a 422.
+export const PROPERTY_REQUIRED_MESSAGE = 'Choose a property.'; // the field error under the select
+// The save toast (Chris's prototype, verbatim).
+export const PROPERTY_SAVE_MESSAGE = 'Choose a property for every Team handoff step.';
+
+// Step and option ids are client UUIDs (server accepts ^[A-Za-z0-9-]{1,36}$).
+export function newId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  const hex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+  return `${hex(8)}-${hex(4)}-4${hex(3)}-${(8 + Math.floor(Math.random() * 4)).toString(16)}${hex(3)}-${hex(12)}`;
+}
+
+export function isChoiceType(type: StepType): boolean {
+  return CHOICE_TYPES.includes(type);
+}
+
+export function newStep(type: StepType): FlowStep {
+  const label = STEP_TYPES.find((s) => s.type === type)?.label ?? type;
+  const step: FlowStep = {
+    id: newId(),
+    type,
+    title: label,
+    prompt: DEFAULT_PROMPTS[type],
+    next: 'next',
+    options: isChoiceType(type) ? DEFAULT_OPTION_LABELS.map((l) => ({ id: newId(), label: l, next: 'next' as Route })) : [],
+  };
+  return type === 'handoff' ? { ...step, property_id: null } : step;
+}
+
+// A handoff's property_id as the server wants it (a positive int or null); every other step loses the key.
+function withPropertyShape(step: FlowStep): FlowStep {
+  const { property_id: raw, ...rest } = step;
+  if (step.type !== 'handoff') return rest;
+  const id = Number(raw ?? 0); // '' and null become 0, so null
+  return { ...rest, property_id: Number.isInteger(id) && id > 0 ? id : null };
+}
+
+export function newFlow(name: string = DEFAULT_FLOW_NAME): ContextFlow {
+  return {
+    name,
+    trigger_instruction: DEFAULT_TRIGGER,
+    steps: [newStep('radio'), newStep('ai')],
+    is_enabled: true,
+    trigger_pages: [],
+    ask_details: 'first',
+    // page_url: the builder fills it with the website's address (withPageFields).
+  };
+}
+
+// Swap a step with its neighbour, then reset any link that no longer points forward to 'next'
+// (a link to an unknown step also becomes 'next'), so a flow always ends.
+export function moveStep(flow: ContextFlow, index: number, delta: -1 | 1): ContextFlow {
+  const target = index + delta;
+  if (index < 0 || index >= flow.steps.length || target < 0 || target >= flow.steps.length) return flow;
+  const steps = [...flow.steps];
+  [steps[index], steps[target]] = [steps[target], steps[index]];
+  const position = new Map(steps.map((s, i) => [s.id, i]));
+  const fix = (route: Route, at: number): Route =>
+    route === 'next' || route === 'end' || (position.get(route) ?? -1) > at ? route : 'next';
+  return {
+    ...flow,
+    steps: steps.map((s, i) => ({
+      ...s,
+      next: fix(s.next, i),
+      options: s.options.map((o) => ({ ...o, next: fix(o.next, i) })),
+    })),
+  };
+}
+
+// Trim what the visitor will read (name, trigger, option labels) before saving.
+// The Page URL is sent as trigger_pages (its page address; [] = message mode); ask_details is always 'first' or 'after'.
+// A message flow never keeps the page default as its instruction (the AI would match messages against it).
+export function normalizeFlow(flow: ContextFlow, domains: string[] = []): ContextFlow {
+  const pageMode = flowStart(flow) === 'pages';
+  let pages: string[] = [];
+  if (pageMode) {
+    const result = pagePath(flow, domains);
+    pages = result.error === undefined ? [result.path] : [(flow.page_url ?? flow.trigger_pages?.[0] ?? '').trim()];
+  }
+  const { page_url: _typed, ...rest } = flow;
+  const trigger = flow.trigger_instruction.trim();
+  return {
+    ...rest,
+    name: flow.name.trim(),
+    trigger_instruction: !pageMode && trigger === PAGE_TRIGGER ? DEFAULT_TRIGGER : trigger,
+    trigger_pages: pages,
+    ask_details: askDetailsOf(flow),
+    steps: orderSteps(flow.steps).map((s) => ({
+      ...withPropertyShape(s),
+      options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
+    })),
+  };
+}
+
+// The chosen property's name from the loaded list, or null (none chosen, not in the list, or the list isn't loaded).
+export function handoffPropertyName(step: FlowStep, teams: FlowTeam[] | null): string | null {
+  if (step.type !== 'handoff' || step.property_id == null || !teams) return null;
+  return teams.find((t) => t.property_id === Number(step.property_id))?.name ?? null;
+}
+
+/**
+ * Index of the first Team handoff whose property is missing or not in the owner's list, or -1. With no properties
+ * ([]) the property can't be chosen, so saving is allowed; when the list failed to load (null) only the server checks.
+ */
+export function firstPropertyErrorIndex(flow: ContextFlow, teams: FlowTeam[] | null): number {
+  if (!teams || !teams.length) return -1;
+  return flow.steps.findIndex((s) => s.type === 'handoff' && handoffPropertyName(s, teams) === null);
+}
+
+/**
+ * Where the builder's own toasts go (5 Dec 2026): Studio's Toaster is top-right, over the header's Test flow / Save flow,
+ * so on screens wide enough for sonner's side toasts they go bottom-right. Narrower (7 Dec 2026), the top full-width
+ * toast covered the wrapped header's Save flow after a refused save, so they go to the bottom too (over the status bar).
+ */
+export const BUILDER_TOAST_WIDE = '(min-width: 600px)';
+export function builderToastPosition(wide: boolean): 'bottom-right' | 'bottom-center' {
+  return wide ? 'bottom-right' : 'bottom-center';
+}
+
+/** The Test tab's gray note after a handoff bubble. */
+export function handedToNote(name: string): string {
+  return `Handed to ${name}`;
+}
+
+/**
+ * The Leads "Flow answers" value for a handoff entry. The API records "Handed to {name}", or
+ * "Handed to: not available (kept the widget's team)" when the property was gone at run time.
+ */
+export function handedToValue(answer: string): string {
+  const text = answer.trim();
+  if (/^handed to:\s*not available/i.test(text)) return 'Not available';
+  const m = /^handed to\s+(.+)$/i.exec(text);
+  return m ? m[1].trim() : text;
+}
+
+function promptLimit(type: StepType): number {
+  return type === 'ai' ? FLOW_LIMITS.aiInstructions : FLOW_LIMITS.message;
+}
+
+function isStepInvalid(s: FlowStep): boolean {
+  const title = s.title.trim();
+  const prompt = s.prompt.trim();
+  if (!title || !prompt || title.length > FLOW_LIMITS.stepTitle || prompt.length > promptLimit(s.type)) return true;
+  if (s.options.length > FLOW_LIMITS.options) return true;
+  if (isChoiceType(s.type)) {
+    return !s.options.length || s.options.some((o) => !o.label.trim() || o.label.trim().length > FLOW_LIMITS.option);
+  }
+  return false;
+}
+
+/** Field errors shown under a step's fields after a refused save (Chris, 6 Dec 2026: an empty option gave only a toast). */
+export const STEP_TITLE_REQUIRED_MESSAGE = 'Add a step name.';
+export const STEP_PROMPT_REQUIRED_MESSAGE = 'Add a message.';
+export const AI_PROMPT_REQUIRED_MESSAGE = 'Add instructions for the AI.';
+export const OPTION_REQUIRED_MESSAGE = 'Add a name for this option, or remove it.';
+export const OPTIONS_REQUIRED_MESSAGE = 'Add at least one option.';
+export interface StepFieldErrors { title?: string; prompt?: string; options?: string; option: Record<string, string> }
+
+export function stepFieldErrors(s: FlowStep): StepFieldErrors {
+  const errors: StepFieldErrors = { option: {} };
+  if (!s.title.trim()) errors.title = STEP_TITLE_REQUIRED_MESSAGE;
+  if (!s.prompt.trim()) errors.prompt = s.type === 'ai' ? AI_PROMPT_REQUIRED_MESSAGE : STEP_PROMPT_REQUIRED_MESSAGE;
+  if (isChoiceType(s.type)) {
+    if (!s.options.length) errors.options = OPTIONS_REQUIRED_MESSAGE;
+    for (const o of s.options) if (!o.label.trim()) errors.option[o.id] = OPTION_REQUIRED_MESSAGE;
+  }
+  return errors;
+}
+
+// Index of the first step validateFlow would reject, or -1 (the builder selects and scrolls to it).
+export function firstInvalidStepIndex(flow: ContextFlow): number {
+  return flow.steps.findIndex(isStepInvalid);
+}
+
+// The server ends the flow at a handoff step whatever its `next` says, so the builder stores 'end' too.
+export function forceHandoffEnd(flow: ContextFlow): ContextFlow {
+  return { ...flow, steps: flow.steps.map((s) => (s.type === 'handoff' && s.next !== 'end' ? { ...s, next: 'end' } : s)) };
+}
+
+// Returns one of the verbatim messages, or null when the flow can be saved. A page flow needs no trigger instruction
+// (the server stores PAGE_TRIGGER for an empty one), but its Page URL must be a page of the website no other flow uses.
+export function validateFlow(flow: ContextFlow, ctx: PageContext = {}): string | null {
+  const name = flow.name.trim();
+  const trigger = flow.trigger_instruction.trim();
+  const pageMode = flowStart(flow) === 'pages';
+  if (
+    !name || (!trigger && !pageMode) || !flow.steps.length ||
+    name.length > FLOW_LIMITS.name || trigger.length > FLOW_LIMITS.trigger ||
+    flow.steps.length > FLOW_LIMITS.steps
+  ) {
+    return VALIDATION_FLOW_MESSAGE;
+  }
+  const pages = triggerPagesProblem(flow, ctx);
+  if (pages) return pages;
+  return flow.steps.some(isStepInvalid) ? VALIDATION_STEP_MESSAGE : null;
+}
+
+// Runtime routing, the same as the server's FlowRunner (resolveAnswer + target). Used by the builder's Test tab
+// and the homepage preview's test chat, so the three never disagree.
+// The route an answer takes: a radio / buttons option's own route, unless it is 'next' (or missing), in which case
+// the step's "After this step"; checkbox, text and every other step follow the step.
+export function answerRoute(step: FlowStep, optionIds: string[] = []): Route {
+  if (step.type === 'radio' || step.type === 'buttons') {
+    const chosen = step.options.find((o) => o.id === optionIds[0]);
+    const route = chosen?.next || 'next';
+    if (route !== 'next') return route;
+  }
+  return step.next || 'next';
+}
+
+// Where a route from step `from` leads: the following step for 'next', a later step by id, or null (the end) for
+// 'end', an unknown id, or one that points backwards or at itself.
+export function routeTarget(steps: FlowStep[], from: number, route: Route): number | null {
+  if (route === 'end') return null;
+  if (route === 'next' || !route) {
+    // The next step of the same branch segment (main-path steps skip every branch), as FlowRunner::target.
+    const segment = steps[from]?.segment_id;
+    const to = steps.findIndex((s, i) => i > from && s.segment_id === segment);
+    return to >= 0 ? to : null;
+  }
+  const to = steps.findIndex((s) => s.id === route);
+  return to > from ? to : null;
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Branch segments: Chris's prototype (6 Dec 2026, ContextFlowBuilder.tsx), ported. An answer of a Radio buttons / Buttons
+// step can have its own branch: a segment of steps that only visitors who chose it go through, shown under the step in
+// "Branch segments". The steps stay one list (branch steps are added at the end); "Next step" moves within a segment.
+
+export const BRANCH_PLACEHOLDER_PROMPT = 'Continue the conversation for visitors who choose';
+export const SEGMENT_STEP_MESSAGE = 'Give every step in this segment a title, prompt, and non-empty choices.';
+export const SEGMENT_PROPERTY_MESSAGE = 'Choose a property for every Team handoff step in this segment.';
+
+const SEGMENT_KEYS = ['segment_id', 'segment_label', 'branch_parent_id', 'branch_option_id'] as const;
+const segmentOf = (s?: FlowStep | null): Partial<FlowStep> =>
+  s?.segment_id ? Object.fromEntries(SEGMENT_KEYS.map((k) => [k, s[k]])) : {};
+
+export function canBranch(step: FlowStep): boolean {
+  return (step.type === 'radio' || step.type === 'buttons') && step.options.length > 0;
+}
+
+/** The first step of an answer's branch, if it has one. */
+export function branchFor(flow: ContextFlow, stepId: string, optionId: string): FlowStep | undefined {
+  return flow.steps.find((s) => s.branch_parent_id === stepId && s.branch_option_id === optionId);
+}
+
+/** The main-path steps (no segment), in order. */
+export function mainSteps(flow: ContextFlow): FlowStep[] {
+  return flow.steps.filter((s) => !s.segment_id);
+}
+
+/** The branch segments started from a step, each as its steps in order. */
+export function segmentsUnder(flow: ContextFlow, stepId: string): FlowStep[][] {
+  const groups = new Map<string, FlowStep[]>();
+  for (const s of flow.steps) {
+    if (!s.segment_id) continue;
+    const g = groups.get(s.segment_id);
+    if (g) g.push(s); else groups.set(s.segment_id, [s]);
+  }
+  return [...groups.values()].filter((g) => g[0].branch_parent_id === stepId);
+}
+
+/** True when the main path's last step has a branch for every answer: the main "+ Add step" is then hidden. */
+export function mainEndsInBranches(flow: ContextFlow): boolean {
+  const main = mainSteps(flow);
+  const last = main[main.length - 1];
+  return !!last && canBranch(last) && last.options.every((o) => !!branchFor(flow, last.id, o.id));
+}
+
+/** A new step: at the end of the list, in the same segment as `from` (the selected step), else on the main path. */
+export function addStepTo(flow: ContextFlow, type: StepType, from?: FlowStep | null): { flow: ContextFlow; step: FlowStep } {
+  const base = newStep(type);
+  const step: FlowStep = { ...(type === 'handoff' ? { ...base, next: 'end' } : base), ...segmentOf(from) };
+  // A branch's last step ends the flow (the "{answer} branch" message starts that way): the new step follows it instead,
+  // so what the canvas shows under it is what the visitor gets.
+  const segment = step.segment_id;
+  const tail = segment ? [...flow.steps].reverse().find((s) => s.segment_id === segment) : undefined;
+  const steps = flow.steps.map((s) => (s === tail && s.next === 'end' && s.type !== 'handoff' ? { ...s, next: 'next' } : s));
+  return { flow: normalizeBranches({ ...flow, steps: [...steps, step] }), step };
+}
+
+/**
+ * "Add branch" / "Edit branch" on an answer. With a branch already: select its first step. Otherwise start one with a
+ * "{answer} branch" message that ends the flow; the answer routes to it. Returns the step to select: the asking step
+ * once every answer has a branch, else the new branch step.
+ */
+export function addBranch(flow: ContextFlow, stepId: string, optionId: string): { flow: ContextFlow; selectId: string } {
+  const step = flow.steps.find((s) => s.id === stepId);
+  const option = step?.options.find((o) => o.id === optionId);
+  if (!step || !option || !canBranch(step)) return { flow, selectId: stepId };
+  const existing = branchFor(flow, stepId, optionId);
+  if (existing) return { flow, selectId: existing.id };
+  const label = option.label.trim();
+  const allOthers = step.options.every((o) => o.id === optionId || !!branchFor(flow, stepId, o.id));
+  const placeholder: FlowStep = {
+    ...newStep('message'),
+    title: `${label || 'Answer'} branch`.slice(0, FLOW_LIMITS.stepTitle),
+    prompt: `${BRANCH_PLACEHOLDER_PROMPT} “${label || 'this answer'}”.`,
+    next: 'end',
+    segment_id: newId(),
+    segment_label: label || 'Untitled answer',
+    branch_parent_id: stepId,
+    branch_option_id: optionId,
+    branch_placeholder: true,
+  };
+  const steps = flow.steps.map((s) => (s.id === stepId
+    ? { ...s, options: s.options.map((o) => (o.id === optionId ? { ...o, next: placeholder.id } : o)) }
+    : s));
+  return { flow: normalizeBranches({ ...flow, steps: [...steps, placeholder] }), selectId: allOthers ? stepId : placeholder.id };
+}
+
+/** Remove an answer and its whole branch. */
+export function removeOption(flow: ContextFlow, stepId: string, optionId: string): ContextFlow {
+  const segments = new Set(flow.steps.filter((s) => s.branch_parent_id === stepId && s.branch_option_id === optionId).map((s) => s.segment_id));
+  const gone = new Set(flow.steps.filter((s) => s.segment_id && segments.has(s.segment_id)).map((s) => s.id));
+  return normalizeBranches({
+    ...flow,
+    steps: flow.steps.filter((s) => !gone.has(s.id)).map((s) => ({
+      ...s,
+      next: gone.has(s.next) ? 'next' : s.next,
+      options: s.id === stepId
+        ? s.options.filter((o) => o.id !== optionId)
+        : s.options.map((o) => ({ ...o, next: gone.has(o.next) ? 'next' : o.next })),
+    })),
+  });
+}
+
+/** Rename an answer; its branch's label follows. */
+export function renameOption(flow: ContextFlow, stepId: string, optionId: string, label: string): ContextFlow {
+  return {
+    ...flow,
+    steps: flow.steps.map((s) => (s.id === stepId
+      ? { ...s, options: s.options.map((o) => (o.id === optionId ? { ...o, label } : o)) }
+      : s.branch_parent_id === stepId && s.branch_option_id === optionId ? { ...s, segment_label: label || 'Untitled answer' } : s)),
+  };
+}
+
+/** Delete a step; anything that pointed at it goes to "Next step". */
+export function deleteStepById(flow: ContextFlow, stepId: string): ContextFlow {
+  return normalizeBranches({
+    ...flow,
+    steps: flow.steps.filter((s) => s.id !== stepId).map((s) => ({
+      ...s,
+      next: s.next === stepId ? 'next' : s.next,
+      options: s.options.map((o) => ({ ...o, next: o.next === stepId ? 'next' : o.next })),
+    })),
+  });
+}
+
+/** Move a step up or down among the steps of its own segment (or the main path). */
+export function moveInSegment(flow: ContextFlow, stepId: string, delta: -1 | 1): ContextFlow {
+  const at = flow.steps.findIndex((s) => s.id === stepId);
+  const step = flow.steps[at];
+  if (!step) return flow;
+  const same = flow.steps.map((s, i) => ({ s, i })).filter(({ s }) => s.segment_id === step.segment_id);
+  const pos = same.findIndex(({ s }) => s.id === stepId);
+  const other = same[pos + delta];
+  if (!other) return flow;
+  const steps = [...flow.steps];
+  [steps[at], steps[other.i]] = [steps[other.i], steps[at]];
+  if (step.segment_id && step.branch_parent_id && step.branch_option_id) {
+    // The answer always starts its branch at the segment's first step.
+    const first = steps.find((s) => s.segment_id === step.segment_id);
+    return {
+      ...flow,
+      steps: steps.map((s) => (s.id === step.branch_parent_id
+        ? { ...s, options: s.options.map((o) => (o.id === step.branch_option_id ? { ...o, next: first?.id || 'next' } : o)) }
+        : s)),
+    };
+  }
+  return moveFix({ ...flow, steps });
+}
+
+// After a move: any route that no longer points forward becomes 'next' (a flow always ends).
+function moveFix(flow: ContextFlow): ContextFlow {
+  const position = new Map(flow.steps.map((s, i) => [s.id, i]));
+  const fix = (route: Route, at: number): Route =>
+    route === 'next' || route === 'end' || (position.get(route) ?? -1) > at ? route : 'next';
+  return { ...flow, steps: flow.steps.map((s, i) => ({ ...s, next: fix(s.next, i), options: s.options.map((o) => ({ ...o, next: fix(o.next, i) })) })) };
+}
+
+/** "After this step" choices: the later steps of the same segment, plus the current choice. */
+export function laterInSegment(flow: ContextFlow, stepId: string, current?: Route): { id: string; title: string }[] {
+  const at = flow.steps.findIndex((s) => s.id === stepId);
+  const step = flow.steps[at];
+  return flow.steps
+    .filter((s, i) => (i > at && s.segment_id === step?.segment_id) || s.id === current)
+    .map((s) => ({ id: s.id, title: s.segment_id ? `${s.segment_label}: ${s.title}` : s.title }));
+}
+
+// Prototype tqe: once EVERY answer of a step has a branch, the steps after that step (on its path) can no longer be
+// reached from it, so each branch gets its own copy of them (tagged inherited_from_id) and they leave the path.
+function inheritAfter(flow: ContextFlow, stepId: string): ContextFlow {
+  const step = flow.steps.find((s) => s.id === stepId);
+  if (!step || !canBranch(step)) return flow;
+  const branches = step.options.map((o) => branchFor(flow, step.id, o.id));
+  if (branches.some((b) => !b?.segment_id)) return flow;
+  const path = flow.steps.filter((s) => s.segment_id === step.segment_id);
+  const after = path.slice(path.findIndex((s) => s.id === step.id) + 1);
+  if (!after.length) return flow;
+  const moved = new Set(after.map((s) => s.id));
+  let steps = flow.steps.filter((s) => !moved.has(s.id));
+  for (const b of branches) {
+    if (!b?.segment_id) continue;
+    const have = new Set(steps.filter((s) => s.segment_id === b.segment_id).map((s) => s.inherited_from_id).filter(Boolean));
+    const copy = after.filter((s) => !have.has(s.inherited_from_id || s.id));
+    if (!copy.length) continue;
+    const ids = new Map(copy.map((s) => [s.id, newId()]));
+    const seg = steps.filter((s) => s.segment_id === b.segment_id);
+    const tail = seg[seg.length - 1];
+    steps = steps.map((s) => (s.id === tail?.id && s.type !== 'handoff' ? { ...s, next: 'next' } : s)); // a handoff always ends
+    const reroute = (r: Route): Route => ids.get(r) || (r === 'next' || r === 'end' ? r : 'end');
+    steps.push(...copy.map((s) => ({
+      ...s,
+      id: ids.get(s.id) as string,
+      next: reroute(s.next),
+      options: s.options.map((o) => ({ ...o, id: newId(), next: reroute(o.next) })),
+      segment_id: b.segment_id,
+      segment_label: b.segment_label,
+      branch_parent_id: b.branch_parent_id,
+      branch_option_id: b.branch_option_id,
+      inherited_from_id: s.inherited_from_id || s.id,
+    })));
+  }
+  return { ...flow, steps };
+}
+
+/**
+ * Prototype A7, run after every branch change: copy steps into branches where every answer has one, then drop each
+ * branch's untouched "{answer} branch" placeholder once real (copied) steps follow in that branch.
+ */
+export function normalizeBranches(flow: ContextFlow): ContextFlow {
+  const t = flow.steps.reduce((f, s) => inheritAfter(f, s.id), flow);
+  const placeholders = t.steps.filter((s) => {
+    if (!s.segment_id || !s.branch_parent_id || !s.branch_option_id) return false;
+    const inherited = t.steps.some((x) => x.segment_id === s.segment_id && x.inherited_from_id);
+    const untouched = s.title === `${s.segment_label} branch` && s.prompt.startsWith(BRANCH_PLACEHOLDER_PROMPT);
+    return inherited && (s.branch_placeholder || untouched);
+  });
+  if (!placeholders.length) return t;
+  const gone = new Set(placeholders.map((s) => s.id));
+  // Whatever led to a placeholder now goes to the next step of its branch (a step the owner added after it, else the
+  // first copied step), never past the owner's own steps.
+  const nextInSegment = (p: FlowStep): string => {
+    const at = t.steps.indexOf(p);
+    return t.steps.find((x, i) => i > at && x.segment_id === p.segment_id && !gone.has(x.id))?.id
+      || t.steps.find((x) => x.segment_id === p.segment_id && x.inherited_from_id)?.id || 'next';
+  };
+  const to = new Map(placeholders.map((s) => [s.id, nextInSegment(s)]));
+  return {
+    ...t,
+    steps: t.steps.filter((s) => !gone.has(s.id)).map((s) => ({
+      ...s,
+      next: to.get(s.next) || s.next,
+      options: s.options.map((o) => ({ ...o, next: to.get(o.next) || o.next })),
+    })),
+  };
+}
+
+/**
+ * The save order (the server checks routes as "a later step"): the main path first, then each segment after the step it
+ * branches from. Steps keep their order inside the main path and inside each segment.
+ */
+export function orderSteps(steps: FlowStep[]): FlowStep[] {
+  const out = steps.filter((s) => !s.segment_id);
+  const placed = new Set(out.map((s) => s.id));
+  const segments: string[] = [];
+  for (const s of steps) if (s.segment_id && !segments.includes(s.segment_id)) segments.push(s.segment_id);
+  let pending = segments;
+  while (pending.length) {
+    const next: string[] = [];
+    for (const id of pending) {
+      const group = steps.filter((s) => s.segment_id === id);
+      const parent = group[0].branch_parent_id;
+      if (!parent || placed.has(parent) || !steps.some((s) => s.id === parent)) {
+        out.push(...group);
+        group.forEach((s) => placed.add(s.id));
+      } else {
+        next.push(id);
+      }
+    }
+    if (next.length === pending.length) { // a parent that never gets placed: keep the rest as they are
+      for (const id of next) out.push(...steps.filter((s) => s.segment_id === id));
+      break;
+    }
+    pending = next;
+  }
+  return out;
+}
+
+/** Saving one segment ("Save segment"): its steps must be complete, like the whole flow's. */
+export function validateSegment(flow: ContextFlow, segmentId: string, teams: FlowTeam[] | null): string | null {
+  const steps = flow.steps.filter((s) => s.segment_id === segmentId);
+  if (steps.some(isStepInvalid)) return SEGMENT_STEP_MESSAGE;
+  if (teams && teams.length && steps.some((s) => s.type === 'handoff' && handoffPropertyName(s, teams) === null)) return SEGMENT_PROPERTY_MESSAGE;
+  return null;
+}

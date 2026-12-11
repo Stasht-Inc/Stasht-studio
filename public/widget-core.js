@@ -30,6 +30,107 @@ export function contrastInk(hex) {
   return luminance > 0.6 ? '#111111' : '#ffffff';
 }
 
+// --- Brand tints (Chris's Front Desk design, 9 Dec 2026) ----------------------------------------------
+// One brand colour drives the whole widget: every coloured surface is the brand mixed into white at render time
+// (tint), so bubbles and discs stay in key with whatever colour the builder's picker holds. The embed reads these
+// through `import * as core` (a cached older widget-core.js lacks them; the CSS then falls back to color-mix).
+
+const rgbOf = (hex) => {
+  const h = safeColor(hex).slice(1);
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+};
+const hexOf = (rgb) => `#${rgb.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')}`;
+const clamp01 = (n) => (Number.isFinite(Number(n)) ? Math.max(0, Math.min(1, Number(n))) : 0);
+
+/** `a` mixed with `b`, `weight` (0–1) of `a`: mix('#000000', '#ffffff', 0.25) is a light grey. Lowercase #rrggbb. */
+export function mixColors(a, b, weight) {
+  const w = clamp01(weight);
+  const [x, y] = [rgbOf(a), rgbOf(b)];
+  return hexOf(x.map((v, i) => v * w + y[i] * (1 - w)));
+}
+
+/** The brand mixed into white: tint('#1F5742', 0.13) is the visitor bubble's #e2e9e6. `amount` 0–1 (0 white, 1 the brand). */
+export function tint(hex, amount) {
+  return mixColors(hex, '#ffffff', amount);
+}
+
+/** A hex colour at an alpha, as rgba() (the focus ring: the brand at 14%). */
+export function alphaColor(hex, alpha) {
+  const [r, g, b] = rgbOf(hex);
+  return `rgba(${r}, ${g}, ${b}, ${Math.round(clamp01(alpha) * 1000) / 1000})`;
+}
+
+// WCAG 2 relative luminance and contrast ratio (1–21).
+const channelLum = (v) => {
+  const c = v / 255;
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+const luminanceOf = (hex) => {
+  const [r, g, b] = rgbOf(hex).map(channelLum);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/** WCAG contrast ratio between two colours (1 to 21). */
+export function contrastRatio(a, b) {
+  const [x, y] = [luminanceOf(a), luminanceOf(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+}
+
+// Ink (Chris's token table): body text, and what a pale brand is darkened toward for text on white.
+export const INK = '#14110E';
+// WCAG AA for normal text.
+export const TEXT_CONTRAST_MIN = 4.5;
+
+/**
+ * The brand as a foreground on white (the callout's count, the AI tag, the selected Phone / Email label, glyphs on
+ * tints, chips, card hover borders, focus borders): the brand itself when it already reaches 4.5:1 against white,
+ * else the brand mixed toward ink just enough to reach it. A pale brand (#F5E663) would otherwise vanish on the white
+ * panel; solid brand fills keep the brand with contrastInk on them.
+ */
+export function brandText(hex) {
+  const brand = safeColor(hex);
+  if (contrastRatio(brand, '#ffffff') >= TEXT_CONTRAST_MIN) return brand;
+  // The least ink that passes: halve the interval, then step past any rounding of the channels.
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (contrastRatio(mixColors(INK, brand, mid), '#ffffff') >= TEXT_CONTRAST_MIN) hi = mid;
+    else lo = mid;
+  }
+  let weight = hi;
+  let color = mixColors(INK, brand, weight);
+  while (contrastRatio(color, '#ffffff') < TEXT_CONTRAST_MIN && weight < 1) {
+    weight = Math.min(1, weight + 0.002);
+    color = mixColors(INK, brand, weight);
+  }
+  return color;
+}
+
+/**
+ * Every derived colour of the widget for one brand colour (Chris's token table): tints at 8% (prompt and AI discs,
+ * disclosure bar), 12% / 22% (stack discs), 13% (visitor bubble), 24% (AI bubble border), the brand as text on white
+ * (brandText: darkened only when too pale to read), the focus ring (that text colour at 14%), the ink on the brand
+ * (contrastInk: dark on pale brands) and the header's status line (that ink at 88% over the brand).
+ */
+export function brandTokens(hex) {
+  const brand = safeColor(hex);
+  const ink = contrastInk(brand);
+  const text = brandText(brand);
+  return {
+    brand,
+    ink,
+    text,
+    tint8: tint(brand, 0.08),
+    tint12: tint(brand, 0.12),
+    tint13: tint(brand, 0.13),
+    tint22: tint(brand, 0.22),
+    tint24: tint(brand, 0.24),
+    ring: alphaColor(text, 0.14),
+    headSub: mixColors(ink, brand, 0.88),
+  };
+}
+
 /** Best guess at the customer's page origin, sent to the API as host_origin. */
 export function hostOrigin({ hostParam, referrer }) {
   for (const candidate of [hostParam, referrer]) {
@@ -46,6 +147,15 @@ export function hostOrigin({ hostParam, referrer }) {
 export function configUrl(api, widgetId, host) {
   const base = `${api}/widget-embed/${encodeURIComponent(widgetId)}/config`;
   return host ? `${base}?host=${encodeURIComponent(host)}` : base;
+}
+
+/**
+ * The config request widget-embed.html started while the scripts downloaded (9 Dec 2026: the bubble waited for four
+ * files in a row and then this request). Used only when it asked for exactly this URL; otherwise null (fetch again).
+ */
+export function earlyConfigResponse(early, url) {
+  if (!early || typeof early !== 'object' || early.url !== url || !early.response || typeof early.response.then !== 'function') return null;
+  return early.response;
 }
 
 /**
@@ -82,7 +192,7 @@ export function clampPosition(value) {
  */
 export const ROOT_PAD = { top: 12, x: 16, bottom: 24 };
 
-const PANEL_MAX_W = 420; // Chris, 2026-09-28: "make chatbox and text slightly bigger" (was 380)
+const PANEL_MAX_W = 360; // Chris's Front Desk design, 9 Dec 2026 (was 420 since 2026-09-28)
 
 /** Panel width that fits the host page's viewport (passed in by the loader as ?vw=). */
 export function panelWidth(viewportWidth) {
@@ -98,6 +208,54 @@ export function panelMaxHeight(viewportHeight) {
   const cap = !Number.isFinite(vh) || vh <= 0 ? 720 : Math.min(720, Math.floor(vh) - 32);
   // The loader caps the iframe at min(720, vh - 32); #root adds the top and bottom padding.
   return Math.max(200, cap - ROOT_PAD.top - ROOT_PAD.bottom);
+}
+
+// --- Where the widget sits (Chris's Front Desk design, 9 Dec 2026) ------------------------------------------------
+// 28 px from the corner on desktop. Below 620 px the panel spans the viewport inset 12 px and the launcher sits 16 px
+// from the edges. A loader since this design puts the frame at the viewport's corner (?edge=1) and the embed pads to
+// those insets; an older loader (frame 16 px in, 480 x 720 at most) gets the layout above (ROOT_PAD, panelWidth).
+// FRAME_MAX_W / FRAME_MAX_H are the new loader's caps (copied there; tests/widget/widget-layout.test.mjs checks).
+
+export const NARROW_VW = 620;
+export const WIDGET_INSET = 28;
+export const NARROW_LAUNCHER_INSET = 16;
+export const NARROW_PANEL_INSET = 12;
+export const FRAME_MAX_W = 640;
+export const FRAME_MAX_H = 800;
+// Shadow room above the widget (its shadows fall down).
+const EDGE_TOP_PAD = 12;
+// The thread (Chris): 318 px while it is text only; once a reply carries product cards, min(560, viewport - 215).
+export const THREAD_H = 318;
+const THREAD_TALL_MAX = 560;
+const THREAD_TALL_ROOM = 215;
+
+/** A phone-width host page (below 620 px). Unknown width: desktop. */
+export function isNarrow(viewportWidth) {
+  const vw = Number(viewportWidth);
+  return Number.isFinite(vw) && vw > 0 && vw < NARROW_VW;
+}
+
+/**
+ * The embed's geometry for the host viewport (?vw, ?vh from the loader): `pad` around the visible parts (#root's
+ * padding, which is also the gap to the viewport's edges with an edge loader), the panel's width and max height, and
+ * the thread's tall height. `edge`: the loader put the frame at the corner (?edge=1); `open`: the panel is showing.
+ */
+export function widgetLayout({ vw, vh, edge = false, open = false } = {}) {
+  const narrow = isNarrow(vw);
+  const height = Number(vh);
+  const knownH = Number.isFinite(height) && height > 0 ? Math.floor(height) : 0;
+  const tallFor = knownH ? Math.min(THREAD_TALL_MAX, knownH - THREAD_TALL_ROOM) : THREAD_TALL_MAX;
+  const threadTall = Math.max(THREAD_H, tallFor);
+  if (!edge) {
+    return { narrow, edge: false, pad: { ...ROOT_PAD }, panelW: panelWidth(vw), panelMaxH: panelMaxHeight(vh), threadTall };
+  }
+  const inset = narrow ? (open ? NARROW_PANEL_INSET : NARROW_LAUNCHER_INSET) : WIDGET_INSET;
+  const pad = { top: EDGE_TOP_PAD, x: inset, bottom: inset };
+  const width = Number(vw);
+  const panelW = narrow ? Math.max(240, Math.floor(width) - NARROW_PANEL_INSET * 2) : PANEL_MAX_W;
+  const capH = Math.min(FRAME_MAX_H, knownH || FRAME_MAX_H);
+  const panelMaxH = Math.max(200, capH - pad.top - pad.bottom);
+  return { narrow, edge: true, pad, panelW, panelMaxH, threadTall };
 }
 
 // --- Form fields -----------------------------------------------------------------------------
@@ -131,13 +289,17 @@ export function isPlausibleEmail(raw) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(raw || '').trim());
 }
 
-const REQUIRED_MESSAGES = {
-  name: 'Enter your name.',
-  mobile: 'Enter a valid phone number, including the area code.',
-  email: 'Enter your email address.',
-  company: 'Enter your company name.',
-  message: 'Enter a message.',
+// Chris's validation table (Front Desk design, 9 Dec 2026). A number too short for its country (the per-country rule
+// below, not Chris's North-America 10-digit floor) is BAD_MOBILE.
+export const VALIDATION_MESSAGES = {
+  name: 'Enter your name',
+  mobile: 'Enter a mobile number we can reply to',
+  email: 'Enter an email address we can reply to',
+  company: 'Enter your company name',
+  message: 'Enter your question',
 };
+export const BAD_MOBILE = 'Enter a valid mobile number';
+export const BAD_EMAIL = 'That email address doesn’t look right';
 
 /**
  * Errors keyed by field for the shown fields only. With `mobileCode` (the country-code picker) the mobile
@@ -153,11 +315,11 @@ export function validateValues(fields, values, { mobileCode } = {}) {
       return isPlausibleSplitPhone(split.countryCode, split.number);
     };
     if (!value) {
-      if (field.required) errors[field.key] = REQUIRED_MESSAGES[field.key];
+      if (field.required) errors[field.key] = VALIDATION_MESSAGES[field.key];
     } else if (field.key === 'mobile' && !phoneOk(value)) {
-      errors.mobile = 'Enter a valid phone number, including the area code.';
+      errors.mobile = BAD_MOBILE;
     } else if (field.key === 'email' && !isPlausibleEmail(value)) {
-      errors.email = 'Enter a valid email address.';
+      errors.email = BAD_EMAIL;
     }
   }
   return errors;
@@ -391,6 +553,14 @@ export function isPlausibleSplitPhone(dialCode, national) {
 // Copy from Chris's ContactWidget design.
 export const DEFAULT_CALLOUT = 'Hi there! Have a question?';
 export const CALLOUT_SUBTEXT = 'Chat with us here.';
+// Chris, 6 Dec 2026: the greeting card must not be there the moment the page loads. It pops up a few seconds later, so
+// it reads as a new message; the launcher button shows straight away. 5 s since Chris's 9 Dec request (production,
+// d7513fe6), for the greeting and a page flow's pop-up alike: the Front Desk design's 3.5 s was only a design guess.
+// Equal delays also mean the greeting never flashes before a page flow's pop-up takes its place.
+export const CALLOUT_DELAY_MS = 5000;
+export const PAGE_FLOW_POPUP_DELAY_MS = CALLOUT_DELAY_MS;
+// The launcher's label when it grows into a pill on hover or keyboard focus (Chris's Front Desk design).
+export const LAUNCHER_LABEL = 'Ask Front Desk';
 export const DEFAULT_WELCOME = 'Enter your question below and a representative will get right back to you.';
 const MESSAGE_PLACEHOLDER = 'I want to know more...';
 
@@ -407,7 +577,10 @@ export function consentText(businessName, channel = 'sms') {
 
 /** Inputs carry their label as the placeholder ("Name *", "Business (optional)"), as in the design. */
 export function placeholderFor(field) {
-  if (field.key === 'message' && field.label === DEFAULT_LABELS.message) return MESSAGE_PLACEHOLDER;
+  if (field.key === 'message' && field.label === DEFAULT_LABELS.message) {
+    // A page flow's form (pageFlowFormFields) says the box is optional, like the other optional fields.
+    return field.optionalHint && !field.required ? `${MESSAGE_PLACEHOLDER} (optional)` : MESSAGE_PLACEHOLDER;
+  }
   return field.required ? `${field.label} *` : `${field.label} (optional)`;
 }
 
@@ -606,6 +779,9 @@ export function chatMessageFrom(raw) {
   const sentAt = raw.sent_at ? new Date(raw.sent_at) : null;
   const fromTeam = raw.from === 'team';
   const isAi = fromTeam && raw.is_ai === true;
+  // A Front Desk context flow's scripted question (Dec 2026): its choices. The key is only there on such a
+  // question, so every other message is exactly the shape it always was.
+  const flowStep = fromTeam ? flowStepFrom(raw.flow_step) : null;
   return {
     id: raw.id,
     from: raw.from,
@@ -621,6 +797,7 @@ export function chatMessageFrom(raw) {
     products: isAi ? productsFrom(raw.products) : [],
     // 'takeover' | 'handback' | null (wdy2xh2upu): drawn as a line (or nothing), never as a bubble.
     event,
+    ...(flowStep ? { flowStep } : {}),
   };
 }
 
@@ -654,6 +831,23 @@ export function acceptChatFiles(queuedCount, picked) {
     }
   }
   return { accepted, error };
+}
+
+/**
+ * Files picked on the intake form's paperclip (Chris's Front Desk design, 9 Dec 2026): the chat's own limits
+ * (acceptChatFiles), added to those already queued. They go out as the visitor's first chat message once /submit
+ * has made the conversation. Returns the new queue and the first problem to show (or null).
+ */
+export function queueIntakeFiles(queued, picked) {
+  const list = Array.isArray(queued) ? queued : [];
+  const { accepted, error } = acceptChatFiles(list.length, Array.from(picked || []));
+  return { queued: list.concat(accepted), error };
+}
+
+/** The queued intake files to send after /submit: null when there are none or no conversation came back. */
+export function intakeFilesToSend(queued, token) {
+  const list = Array.isArray(queued) ? queued.slice(0, CHAT_MAX_FILES) : [];
+  return list.length > 0 && typeof token === 'string' && token !== '' ? list : null;
 }
 
 /** Why the message can't be sent yet, or null. Characters are counted like the server (not UTF-16 units). */
@@ -775,8 +969,27 @@ export function bodyWithoutLink(body, linkText) {
 // widget-embed.js cache separately for 5 minutes, and a named import missing from an older cached core
 // would stop the whole embed from loading. With an older core, messages simply have no `products`.
 
-export const PRODUCT_CARDS_MAX = 4;
+// At most three cards under a reply (Chris's Front Desk design, 9 Dec 2026; four before), each a row with the
+// product's SKU · spec and price when the API sends them, under "From the stock list".
+export const PRODUCT_CARDS_MAX = 3;
 export const PRODUCT_CARD_TEXT = 'View product';
+export const PRODUCT_CARDS_LABEL = 'From the stock list';
+const PRODUCT_SKU_MAX = 40;
+const PRODUCT_SPEC_MAX = 80;
+const PRODUCT_PRICE_MAX = 24;
+
+/** An optional short text from the API (sku, spec, price): trimmed, one line, cut to `max`; null when absent. */
+function shortText(value, max) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  return [...text].length > max ? `${[...text].slice(0, max - 1).join('')}…` : text;
+}
+
+/** A product card's second line: "SKU · spec", either alone, or '' with neither. */
+export function productSpecLine(product) {
+  return [product?.sku, product?.spec].filter((v) => typeof v === 'string' && v.trim() !== '').join(' · ');
+}
 
 /**
  * An http(s) link for a product card, or null. Unlike safeHttpsUrl, http: is allowed: the card opens the
@@ -797,9 +1010,10 @@ export function safeWebUrl(value) {
 }
 
 /**
- * The AI's product cards, or []: at most 4 { title, url, linkText, image }, one per page. url is an http(s)
- * link (safeWebUrl), title a trimmed non-empty string, image an https photo or null (the bag icon then);
- * linkText is the page exactly as the reply's text spells it, for bodyWithoutProducts().
+ * The AI's product cards, or []: at most 3 { title, url, linkText, image, sku, spec, price }, one per page. url is
+ * an http(s) link (safeWebUrl), title a trimmed non-empty string, image an https photo or null (the bag icon then);
+ * linkText is the page exactly as the reply's text spells it, for bodyWithoutProducts(). sku, spec and price (a
+ * display string such as "$148") are optional, newer keys: short one-line text, or null when the API sends none.
  */
 export function productsFrom(raw) {
   if (!Array.isArray(raw)) return [];
@@ -810,7 +1024,10 @@ export function productsFrom(raw) {
     const url = safeWebUrl(p.url);
     const title = typeof p.title === 'string' ? p.title.trim() : '';
     if (!url || !title || cards.some((c) => c.url === url)) continue;
-    cards.push({ title, url, linkText: String(p.url).trim(), image: safeHttpsUrl(p.image) });
+    cards.push({
+      title, url, linkText: String(p.url).trim(), image: safeHttpsUrl(p.image),
+      sku: shortText(p.sku, PRODUCT_SKU_MAX), spec: shortText(p.spec, PRODUCT_SPEC_MAX), price: shortText(p.price, PRODUCT_PRICE_MAX),
+    });
   }
   return cards;
 }
@@ -994,6 +1211,16 @@ export function teaserOnlineText(team, assistant) {
   return assistant ? ONLINE_NOW : '';
 }
 
+/**
+ * The callout's count beside the stack (Chris's Front Desk design): people only, "3 online"; one person reads
+ * "Online now" (a count of one means little), as does the assistant alone; nobody: ''.
+ */
+export function calloutCountText(team, assistant) {
+  const people = (team || []).length;
+  if (people > 1) return onlineCountText(team);
+  return people === 1 || assistant ? ONLINE_NOW : '';
+}
+
 /** People the header has room for: two on a narrow (phone) panel, else four. */
 export function stackPeopleMax(panelW) {
   return Number(panelW) > 0 && Number(panelW) < 360 ? 2 : STACK_PEOPLE_MAX;
@@ -1046,7 +1273,10 @@ function linkHref(raw, literalHost) {
   if (raw.includes('\\') || !/^https:\/\//i.test(raw)) return null;
   try {
     const url = new URL(raw);
-    if (url.protocol !== 'https:' || url.hostname !== String(literalHost).toLowerCase()) return null;
+    // The host capture can swallow a sentence's full stop ("…at https://site.com."): URL_TRAILING already took it
+    // off raw, so take it off the compared host too (5 Dec 2026: such links stayed plain text).
+    const shown = String(literalHost).toLowerCase().replace(/\.+$/, '');
+    if (url.protocol !== 'https:' || url.hostname !== shown) return null;
     return url.href;
   } catch {
     return null;
@@ -1092,8 +1322,12 @@ export function shouldReopenChat(stored, now = Date.now()) {
 // sanitizeHitRects and hitClipPath are copied verbatim into widget-loader.js (a classic script on
 // the customer's page, so it can't import this module); the tests check the two copies match.
 
-/** Room kept around each visible part so rounded corners and the near shadow aren't cut. Bottom is largest: shadows fall down. */
-export const HIT_PAD = { top: 6, x: 8, bottom: 16 };
+/**
+ * Room kept around each visible part so rounded corners and the near shadow aren't cut. Bottom is largest: shadows
+ * fall down. Wider since Chris's Front Desk design (9 Dec 2026): its panel and callout shadows are softer and reach
+ * further (0 20px 46px -12px), and a cut there shows as a hard line on the host page.
+ */
+export const HIT_PAD = { top: 8, x: 18, bottom: 28 };
 export const HIT_RECTS_MAX = 6;
 
 /** One visible part's hit rect from its bounding box (iframe coordinates) and corner radius. */
@@ -1132,6 +1366,64 @@ export function sanitizeHitRects(raw, frameW, frameH) {
     });
   }
   return out.length ? out : null;
+}
+
+// --- Shadows drawn on the host page (Chris's Front Desk design, 9 Dec 2026) ----------------------------------------
+// The design's soft shadows reach up to ~54 px beyond the panel, the callout and the launcher. Inside the clipped frame
+// they needed that much room (HIT_PAD and the embed's own pads), and every padded pixel swallowed the host page's
+// clicks: up to 48 px around the widget. A loader that says so (?shade=1, only where it can clip) draws those shadows
+// on the host page instead, in a layer under the frame that never takes a click; the frame is then clipped to the
+// visible parts with only a few pixels for focus rings and the callout's tail (SHADE_HIT_PAD), and the embed draws no
+// shadows of its own. SHADE_SHADOWS and sanitizeShadeRects are copied verbatim into widget-loader.js (<host-shade>).
+
+/** Room around a visible part when the host page draws its shadow: focus rings (2 px + 2 px offset) and hover lifts. */
+export const SHADE_HIT_PAD = { top: 6, x: 6, bottom: 6 };
+/** The callout's: its tail hangs about 10 px below the card. */
+export const SHADE_CALLOUT_HIT_PAD = { top: 6, x: 6, bottom: 12 };
+
+/** One visible part's shadow rect (iframe coordinates), its corner radius and kind (SHADE_SHADOWS). */
+export function shadeRectFor(box, radius, kind) {
+  const round = (n) => Math.round(n * 100) / 100;
+  return { x: round(box.left), y: round(box.top), w: round(box.width), h: round(box.height), r: round(radius), k: kind };
+}
+
+/**
+ * The shadows of widget-embed.html's .panel, .callout and .launcher, by kind. The loader draws only these, picked by
+ * kind: the iframe never sends CSS text to the customer's page.
+ */
+export var SHADE_SHADOWS = {
+  panel: '0 20px 46px -12px rgba(20, 17, 14, .34), 0 3px 10px -4px rgba(20, 17, 14, .14)',
+  callout: '0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12)',
+  launcher: '0 12px 26px -8px rgba(20, 17, 14, .45)',
+};
+
+/**
+ * The embed's shadow rects, checked before the loader draws them on the customer's page: up to 6 { x, y, w, h, r, k }
+ * with plain numbers clamped to the frame and k one of SHADE_SHADOWS's kinds; `pop` marks the callout's entrance.
+ * Anything unexpected returns [] (no shadows drawn).
+ */
+export function sanitizeShadeRects(raw, frameW, frameH) {
+  var MAX = 6;
+  if (!Array.isArray(raw) || raw.length > MAX) return [];
+  var W = frameW, H = frameH;
+  if (typeof W !== 'number' || typeof H !== 'number' || !(W > 0) || !(H > 0) || !isFinite(W) || !isFinite(H)) return [];
+  var num = function (n) { return typeof n === 'number' && isFinite(n); };
+  var clamp = function (n, max) { return Math.max(0, Math.min(max, n)); };
+  var round = function (n) { return Math.round(n * 100) / 100; };
+  var out = [];
+  for (var i = 0; i < raw.length; i++) {
+    var r = raw[i];
+    if (!r || typeof r !== 'object') return [];
+    if (!Object.prototype.hasOwnProperty.call(SHADE_SHADOWS, r.k)) return [];
+    if (!num(r.x) || !num(r.y) || !num(r.w) || !num(r.h) || !num(r.r) || r.w < 0 || r.h < 0) return [];
+    var x0 = clamp(r.x, W), y0 = clamp(r.y, H), x1 = clamp(r.x + r.w, W), y1 = clamp(r.y + r.h, H);
+    if (x1 - x0 < 1 || y1 - y0 < 1) continue;
+    out.push({
+      x: round(x0), y: round(y0), w: round(x1 - x0), h: round(y1 - y0),
+      r: round(Math.max(0, Math.min(r.r, (x1 - x0) / 2, (y1 - y0) / 2))), k: r.k, pop: r.pop === true,
+    });
+  }
+  return out;
 }
 
 /** CSS clip-path for sanitized hit rects: one clockwise (rounded) rectangle subpath each, so they add up. */
@@ -1254,4 +1546,527 @@ export function pathShown(path, patterns) {
 export function widgetShownOn(path, config) {
   if (!pathShown(path, config?.shown_paths)) return false;
   return !pathMatchesAny(path, config?.hide_paths);
+}
+
+// ---- Front Desk context flows (Dec 2026) ---------------------------------------------------------------
+// A widget's scripted conversation: its questions arrive as team messages carrying `flow_step`
+// ({run_id, step_id, type, options[{id, label}], answered}). Radio and button questions show their answers
+// as chips under the bubble, a checkbox question a checklist with "Continue"; tapping posts
+// /widgets/{id}/flow-answer. A text question has no chips: the visitor's next typed message is its answer.
+// Typing instead of tapping a choice ends the flow on the server (D4), so the typing box always works.
+//
+// The embed reaches all of these through `import * as core` (never a named import), guarded: with an older
+// cached widget-core.js, messages have no `flowStep` and the questions read as plain bubbles.
+
+export const FLOW_STEP_TYPES = ['radio', 'buttons', 'checkbox', 'text'];
+export const FLOW_CHOICE_TYPES = ['radio', 'buttons', 'checkbox'];
+export const FLOW_CONTINUE = 'Continue';
+// How the server writes a choice answer into the visitor's bubble: the chosen labels, in the step's order.
+export const FLOW_ANSWER_JOIN = ', ';
+
+/** A scripted question's choices from the API, or null when it isn't one (or is malformed). */
+export function flowStepFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!Number.isInteger(raw.run_id) || raw.run_id <= 0) return null;
+  if (typeof raw.step_id !== 'string' || raw.step_id === '') return null;
+  if (!FLOW_STEP_TYPES.includes(raw.type)) return null;
+  const options = (Array.isArray(raw.options) ? raw.options : [])
+    .filter((o) => o && typeof o.id === 'string' && o.id !== '' && typeof o.label === 'string' && o.label.trim() !== '')
+    .map((o) => ({ id: o.id, label: o.label }));
+  if (FLOW_CHOICE_TYPES.includes(raw.type) && options.length === 0) return null;
+  return { runId: raw.run_id, stepId: raw.step_id, type: raw.type, options, answered: raw.answered === true };
+}
+
+/**
+ * One question of one run: "{runId}:{stepId}". Step ids come from the flow's snapshot, so the same flow run
+ * again (a new chat in the same page view) repeats them; anything the page remembers per question is keyed by this.
+ */
+export function flowStepKey(step) {
+  return `${step.runId}:${step.stepId}`;
+}
+
+/** POST: a tapped answer to a scripted question. Built like messagesUrl. */
+export function flowAnswerUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/flow-answer`;
+}
+
+/** The fetch() options for /flow-answer: the chat headers (token included) plus a JSON body. */
+export function flowAnswerRequest(headers, { runId, stepId, optionIds = undefined, text = undefined }) {
+  const body = { run_id: runId, step_id: stepId };
+  if (Array.isArray(optionIds)) body.option_ids = optionIds;
+  if (typeof text === 'string') body.text = text;
+  return { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+/** The visitor's first message after messages[index], or null. */
+function visitorMessageAfter(messages, index) {
+  for (let i = index + 1; i < messages.length; i += 1) {
+    if (messages[i].from === 'visitor') return messages[i];
+  }
+  return null;
+}
+
+/**
+ * Has the question at messages[index] been answered? The server says so (`answered`), or the visitor has
+ * written since (tapped, or typed: D4 ends the flow), or this page marked it (`done`, flowStepKey()s: a 409 said it's no
+ * longer the current question).
+ */
+export function flowStepAnswered(messages, index, done = null) {
+  const step = messages[index]?.flowStep;
+  if (!step) return false;
+  return step.answered || (done ? done.has(flowStepKey(step)) : false) || visitorMessageAfter(messages, index) !== null;
+}
+
+/**
+ * Which options an answered question's chips show as chosen: matched by label against the visitor's
+ * message that follows it, which the server writes as the chosen labels joined with ", " in the step's
+ * option order. A radio/buttons answer is one whole label; a checklist answer is the subset of labels (in
+ * order) that joins to exactly that text, so labels containing ", " still match. Anything else (the
+ * visitor typed instead) highlights nothing.
+ */
+export function flowChosenIds(messages, index) {
+  const step = messages[index]?.flowStep;
+  if (!step) return [];
+  const answer = visitorMessageAfter(messages, index);
+  if (!answer) return [];
+  const body = answer.body.trim();
+  if (step.type !== 'checkbox') {
+    const hit = step.options.find((o) => o.label.trim() === body);
+    return hit ? [hit.id] : [];
+  }
+  const opts = step.options;
+  const walk = (from, rest) => {
+    for (let i = from; i < opts.length; i += 1) {
+      const label = opts[i].label.trim();
+      if (rest === label) return [opts[i].id];
+      if (rest.startsWith(label + FLOW_ANSWER_JOIN)) {
+        const tail = walk(i + 1, rest.slice(label.length + FLOW_ANSWER_JOIN.length));
+        if (tail) return [opts[i].id, ...tail];
+      }
+    }
+    return null;
+  };
+  return walk(0, body) || [];
+}
+
+/** The newest choice question still waiting for the visitor, or null. Its first chip takes the focus once. */
+export function activeFlowStep(messages, done = null) {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const step = messages[i].flowStep;
+    if (!step) continue;
+    if (!FLOW_CHOICE_TYPES.includes(step.type) || flowStepAnswered(messages, i, done)) return null;
+    return messages[i];
+  }
+  return null;
+}
+
+/**
+ * The chips (or checklist) under a scripted question, built with the embed's own DOM builder `h` (never
+ * innerHTML), or null for a text question. Options:
+ * - answered (or the step's own `answered`): render disabled; `chosen` (option ids) shows pressed / ticked.
+ * - sending: the ids on their way; every chip is disabled and those show pressed.
+ * - onPick(optionIds): a chip tapped, or the checklist's Continue.
+ * - onToggle(optionId, checked): a checklist box ticked or unticked (the embed keeps the ticks across redraws,
+ *   passing them back as `chosen` while the question is open).
+ * The colours are the widget's brand colour (--brand in widget-embed.html).
+ */
+export function flowStepView(h, message, {
+  answered: answeredHere = false, chosen = [], sending = null, onPick = () => {}, onToggle = () => {},
+} = {}) {
+  const step = message?.flowStep;
+  if (!step || !FLOW_CHOICE_TYPES.includes(step.type)) return null;
+  const answered = answeredHere || step.answered;
+  const locked = answered || Array.isArray(sending);
+  const on = new Set(Array.isArray(sending) ? sending : chosen);
+
+  if (step.type === 'checkbox') {
+    const inputs = [];
+    const cont = !answered && h('button', {
+      class: 'send fcontinue', type: 'button', disabled: !on.size || locked,
+      onclick: () => onPick(inputs.filter((i) => i.checked).map((i) => i.value)),
+    }, FLOW_CONTINUE);
+    const rows = step.options.map((o) => {
+      const input = h('input', {
+        type: 'checkbox', value: o.id, checked: on.has(o.id), disabled: locked,
+        onchange: () => {
+          onToggle(o.id, input.checked);
+          if (cont) cont.disabled = !inputs.some((i) => i.checked);
+        },
+      });
+      input.value = o.id;
+      inputs.push(input);
+      return h('label', { class: 'fbox' }, input, h('span', {}, o.label));
+    });
+    return h('fieldset', { class: answered ? 'flow fcheck done' : 'flow fcheck', 'data-flow-step': flowStepKey(step) },
+      h('legend', { class: 'sr' }, message.body), rows, cont);
+  }
+
+  const radio = step.type === 'radio';
+  return h('div', { class: answered ? 'flow done' : 'flow', role: 'group', 'aria-label': message.body, 'data-flow-step': flowStepKey(step) },
+    step.options.map((o) => h('button', {
+      class: radio ? 'fchip radio' : 'fchip', type: 'button', 'aria-pressed': on.has(o.id) ? 'true' : 'false', disabled: locked,
+      onclick: () => onPick([o.id]),
+    }, radio && h('span', { class: 'fdot' }), h('span', {}, o.label))));
+}
+
+// ---- Page-triggered context flows (Chris, 7 Dec 2026) ------------------------------------------------------------
+// A flow the owner set to start "On specific pages": the config's `page_flows` ({id, pages, ask_details, steps}).
+// On a matching page the greeting card pops up with the flow's first question instead. "Ask first": the form opens
+// when the visitor taps it, and /submit starts the flow (flow_id, flow_answers, page_path). "Ask after answers": the
+// questions are asked here first, locally, and the form comes before the first step that needs the server (an AI step,
+// a team handoff, or the end). The server replays the collected answers, so the routing below mirrors FlowRunner
+// (resolveAnswer + target) exactly. The embed reaches all of these through `core.` with typeof guards: a cached older
+// widget-core.js has none, and the widget then behaves as before (no page pop-ups).
+
+export const PAGE_FLOWS_MAX = 10;
+export const PAGE_FLOW_CHIPS_MAX = 4;
+export const PAGE_FLOW_ANSWERS_MAX = 25;
+export const PAGE_FLOW_DETAILS_PROMPT = 'Almost done. How can we reach you?';
+const PAGE_FLOW_STEP_TYPES = ['message', 'radio', 'checkbox', 'buttons', 'text', 'ai', 'handoff'];
+const PAGE_FLOW_SERVER_TYPES = ['ai', 'handoff'];
+
+function pageFlowStepFrom(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || raw.id === '') return null;
+  if (!PAGE_FLOW_STEP_TYPES.includes(raw.type)) return null;
+  const options = (Array.isArray(raw.options) ? raw.options : [])
+    .filter((o) => o && typeof o.id === 'string' && o.id !== '' && typeof o.label === 'string' && o.label.trim() !== '')
+    .map((o) => ({ id: o.id, label: o.label, next: typeof o.next === 'string' && o.next !== '' ? o.next : 'next' }));
+  const step = {
+    id: raw.id,
+    type: raw.type,
+    // An AI step's prompt is the owner's private instruction, and the embed never shows an AI or handoff step's text
+    // (the form comes first): ignored here even if an API sends it.
+    prompt: typeof raw.prompt === 'string' && !PAGE_FLOW_SERVER_TYPES.includes(raw.type) ? raw.prompt : '',
+    next: typeof raw.next === 'string' && raw.next !== '' ? raw.next : 'next',
+    options,
+  };
+  if (typeof raw.segment_id === 'string' && raw.segment_id !== '') step.segment_id = raw.segment_id;
+  return step;
+}
+
+/** The config's page flows, checked: each {id, pages, askDetails: 'first' | 'after', steps}. [] for an older API. */
+export function pageFlowsFrom(config) {
+  const list = Array.isArray(config?.page_flows) ? config.page_flows : [];
+  const flows = [];
+  for (const raw of list) {
+    if (!raw || !Number.isInteger(raw.id) || raw.id <= 0) continue;
+    const pages = (Array.isArray(raw.pages) ? raw.pages : []).filter((p) => typeof p === 'string' && p.trim() !== '');
+    const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(pageFlowStepFrom).filter(Boolean);
+    // A choice question without answers can't be shown: such a flow is left out rather than half-asked.
+    if (!pages.length || !steps.length || steps.some((s) => FLOW_CHOICE_TYPES.includes(s.type) && !s.options.length)) continue;
+    flows.push({ id: raw.id, pages, askDetails: raw.ask_details === 'after' ? 'after' : 'first', steps });
+    if (flows.length >= PAGE_FLOWS_MAX) break;
+  }
+  return flows;
+}
+
+/** The first page flow whose pages match this host-page path (pathMatchesAny), or null. */
+export function pageFlowFor(path, config) {
+  return pageFlowsFrom(config).find((f) => pathMatchesAny(path, f.pages)) || null;
+}
+
+/**
+ * Where a route from step `fromId` leads, exactly as FlowRunner::target(): 'end' (or an unknown step) → null; 'next' →
+ * the next step with the same segment_id (main-path steps skip branch steps; a branch ends after its own last step); a
+ * step id → that step if it comes later, else null.
+ */
+export function flowNextStepId(steps, fromId, route) {
+  const list = Array.isArray(steps) ? steps : [];
+  const from = list.findIndex((s) => s?.id === fromId);
+  if (from === -1 || route === 'end') return null;
+  if (route === 'next') {
+    const segment = list[from].segment_id ?? null;
+    for (let i = from + 1; i < list.length; i += 1) {
+      if ((list[i].segment_id ?? null) === segment) return list[i].id ?? null;
+    }
+    return null;
+  }
+  const to = list.findIndex((s) => s?.id === route);
+  return to !== -1 && to > from ? route : null;
+}
+
+/**
+ * The route an answer takes, as FlowRunner::resolveAnswer(): radio / buttons follow the chosen option's route, and an
+ * option left at 'next' follows the step's own; checkbox, text and message steps follow the step.
+ */
+export function flowRouteFor(step, optionIds = []) {
+  const stepRoute = typeof step?.next === 'string' && step.next !== '' ? step.next : 'next';
+  if (step?.type === 'radio' || step?.type === 'buttons') {
+    const chosen = (step.options || []).find((o) => o.id === (Array.isArray(optionIds) ? optionIds[0] : undefined));
+    const optionRoute = chosen && typeof chosen.next === 'string' && chosen.next !== '' ? chosen.next : 'next';
+    if (optionRoute !== 'next') return optionRoute;
+  }
+  return stepRoute;
+}
+
+/** True when the visitor's details are needed before this step: an AI step, a team handoff, or the end (no step). */
+export function pageFlowNeedsDetails(step) {
+  return !step || PAGE_FLOW_SERVER_TYPES.includes(step.type);
+}
+
+/**
+ * "Ask after answers", from step `startId` on: the steps shown (message steps show and move on; a question shows and
+ * waits), the question waiting for the visitor (or null), and whether the contact form comes next (`details`).
+ */
+export function pageFlowWalk(steps, startId) {
+  const list = Array.isArray(steps) ? steps : [];
+  const shown = [];
+  let id = startId;
+  for (let guard = 0; guard <= list.length; guard += 1) {
+    const step = id == null ? null : list.find((s) => s.id === id) || null;
+    if (pageFlowNeedsDetails(step)) return { shown, waiting: null, details: true };
+    shown.push(step);
+    if (FLOW_STEP_TYPES.includes(step.type)) return { shown, waiting: step, details: false };
+    id = flowNextStepId(list, step.id, flowRouteFor(step));
+  }
+  return { shown, waiting: null, details: true };
+}
+
+/** The visitor's answer as the server writes it: the chosen labels (in the step's order, joined ", ") or the text. */
+export function pageFlowAnswerText(step, optionIds = [], text = '') {
+  if (step?.type === 'text') return String(text || '').trim();
+  const ids = new Set(Array.isArray(optionIds) ? optionIds : []);
+  return (step?.options || []).filter((o) => ids.has(o.id)).map((o) => o.label).join(FLOW_ANSWER_JOIN);
+}
+
+/** One collected answer for /submit's flow_answers: {step_id, option_ids} or {step_id, text}. */
+export function pageFlowAnswer(step, optionIds = [], text = '') {
+  if (step?.type === 'text') return { step_id: step.id, text: String(text || '').trim().slice(0, 1000) };
+  return { step_id: step.id, option_ids: (Array.isArray(optionIds) ? optionIds : []).slice(0, 8) };
+}
+
+/**
+ * A step shown locally, in chatMessageFrom()'s shape so the chat's bubbles and chips draw it. `id` is negative (never
+ * a server id); a question carries `flowStep` with runId 'page-{flowId}' (so flowStepKey()s never meet a real run's).
+ */
+export function pageFlowStepMessage(step, id, flowId) {
+  const message = {
+    id, from: 'team', body: step.prompt, sentAt: null, attachments: [], sender: null,
+    isAi: false, autoReply: false, campaign: null, products: [], event: null,
+  };
+  if (FLOW_STEP_TYPES.includes(step.type)) {
+    message.flowStep = {
+      runId: `page-${flowId}`, stepId: step.id, type: step.type,
+      options: step.options.map((o) => ({ id: o.id, label: o.label })), answered: false,
+    };
+  }
+  return message;
+}
+
+/** The visitor's local answer bubble, in chatMessageFrom()'s shape (negative id). */
+export function pageFlowAnswerMessage(step, optionIds, text, id) {
+  return {
+    id, from: 'visitor', body: pageFlowAnswerText(step, optionIds, text), sentAt: null, attachments: [], sender: null,
+    isAi: false, autoReply: false, campaign: null, products: [], event: null,
+  };
+}
+
+/** The text a step may show a visitor: its prompt, but never an AI or handoff step's (''). */
+function pageFlowShownPrompt(step) {
+  if (!step || PAGE_FLOW_SERVER_TYPES.includes(step.type)) return '';
+  return typeof step.prompt === 'string' ? step.prompt.trim() : '';
+}
+
+/**
+ * The flow's opening line (the pop-up's title, the Ask first form's welcome row): the first step's prompt, or '' when
+ * it has none to show (an AI or handoff step first, or an empty prompt). The caller then uses the widget's greeting.
+ */
+export function pageFlowTitle(flow) {
+  return pageFlowShownPrompt(flow?.steps?.[0]);
+}
+
+/**
+ * The pop-up for a page flow: its first question as the title and, for radio / buttons, up to 4 answers as chips.
+ * `fallback` is the widget's greeting, used when the flow has no opening line (`greeting: true` then). `session` is the
+ * visitor's unsent conversation for this flow ({answers, waitingId, details}): once answers were given the pop-up
+ * resumes it, with no chips (a chip would answer the first question again); Ask after answers shows the question
+ * waiting now, or "Almost done…" before the form.
+ */
+export function pageFlowCallout(flow, { fallback = '', session = null } = {}) {
+  const first = flow?.steps?.[0];
+  if (!first) return null;
+  const opening = pageFlowTitle(flow);
+  const resumed = Boolean(session && Array.isArray(session.answers) && session.answers.length);
+  let title = opening;
+  if (resumed && flow.askDetails === 'after') {
+    const waiting = flow.steps.find((x) => x.id === session.waitingId);
+    title = session.details ? PAGE_FLOW_DETAILS_PROMPT : pageFlowShownPrompt(waiting) || opening;
+  }
+  const chips = !resumed && opening && (first.type === 'radio' || first.type === 'buttons')
+    ? first.options.slice(0, PAGE_FLOW_CHIPS_MAX) : [];
+  return { title: title || fallback, step: first, chips, greeting: !title };
+}
+
+/** The visitor's side of a page-flow form sent with no message, as the server writes it ("Started from /financing"). */
+export function pageFlowStartedText(path) {
+  return typeof path === 'string' && path.startsWith('/') ? `Started from ${path.slice(0, SHOWN_PATH_LENGTH_MAX)}` : 'Started from your website';
+}
+
+/** /submit's extra keys for a page flow: flow_id, flow_answers (max 25) and page_path (max 200 characters). */
+export function pageFlowSubmitFields({ flowId, answers = [], path = '' } = {}) {
+  const fields = { flow_id: flowId, flow_answers: (Array.isArray(answers) ? answers : []).slice(0, PAGE_FLOW_ANSWERS_MAX) };
+  if (typeof path === 'string' && path.startsWith('/')) fields.page_path = path.slice(0, SHOWN_PATH_LENGTH_MAX);
+  return fields;
+}
+
+/** sessionStorage key: this page flow's pop-up was dismissed (×) for this visit. */
+export function pageFlowDismissKey(widgetId, flowId) {
+  return `stasht-widget-pageflow-dismissed:${widgetId}:${flowId}`;
+}
+
+/**
+ * The form's fields during a page flow: "Ask first" keeps the message box (if the widget shows it) but never requires
+ * it; "Ask after answers" hides it (the answers are the message).
+ */
+export function pageFlowFormFields(fields, askDetails) {
+  const list = Array.isArray(fields) ? fields : [];
+  if (askDetails === 'after') return list.filter((f) => f.key !== 'message');
+  return list.map((f) => (f.key === 'message' ? { ...f, required: false, optionalHint: true } : f));
+}
+
+// --- Ask us… on product cards (Chris, 9 Dec 2026; plan front-desk-ask-us-plan-20261210) --------------------------------
+// A product card's "Ask us…" button hands its product to Front Desk: window.StashtFrontDesk.ask({ id, name, surface })
+// on a page that loads widget-loader.js, or a link carrying ?stasht_ask=<itemId>&stasht_src=<surface> (newsletters).
+// The loader forwards it as { type: 'ask', product: { id, name }, surface } and the embed opens on the intake form with
+// the opener written in, or sends the opener into a running chat. A widget whose config has no `ask` ignores all of it.
+//
+// ASK_PARAM … askFromSearch are copied verbatim into widget-loader.js between <ask-params> markers
+// (tests/widget/widget-ask.test.mjs checks they match), so they stay ES5 and DOM-free.
+// <ask-params>
+var ASK_PARAM = 'stasht_ask';
+var ASK_SRC_PARAM = 'stasht_src';
+var ASK_SURFACES = ['storeel', 'newsletter', 'site', 'preview'];
+var ASK_NAME_MAX = 200;
+
+function askSurfaceFrom(value) {
+  return typeof value === 'string' && ASK_SURFACES.indexOf(value) !== -1 ? value : null;
+}
+
+function askProductId(value) {
+  var s = typeof value === 'number' ? String(value) : value;
+  if (typeof s !== 'string' || !/^[1-9][0-9]{0,15}$/.test(s)) return null;
+  return Number(s);
+}
+
+function askProductFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  var id = askProductId(raw.id);
+  if (id === null) return null;
+  var name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, ASK_NAME_MAX) : '';
+  return { id: id, name: name };
+}
+
+function askFromSearch(search) {
+  if (typeof search !== 'string' || search.length < 2) return null;
+  var parts = search.replace(/^\?/, '').split('&');
+  var id = null, surface = null, rest = [], found = false;
+  for (var i = 0; i < parts.length; i++) {
+    var part = parts[i];
+    if (!part) continue;
+    var eq = part.indexOf('=');
+    var key = eq === -1 ? part : part.slice(0, eq);
+    var value = eq === -1 ? '' : part.slice(eq + 1);
+    try { key = decodeURIComponent(key.replace(/\+/g, ' ')); } catch (e) { /* malformed escape: compare as is */ }
+    if (key !== ASK_PARAM && key !== ASK_SRC_PARAM) {
+      rest.push(part);
+      continue;
+    }
+    found = true;
+    try { value = decodeURIComponent(value.replace(/\+/g, ' ')); } catch (e) { value = ''; }
+    if (key === ASK_PARAM) id = askProductId(value);
+    else surface = askSurfaceFrom(value);
+  }
+  if (!found) return null;
+  return { id: id, surface: surface, search: rest.length ? '?' + rest.join('&') : '' };
+}
+// </ask-params>
+export { ASK_PARAM, ASK_SRC_PARAM, ASK_SURFACES, ASK_NAME_MAX, askSurfaceFrom, askProductId, askProductFrom, askFromSearch };
+
+/** The visitor's first words after a tap (spec: real text, editable): "I want to know more about 4x8 White Oak." */
+export function askOpener(name) {
+  const clean = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '') : '';
+  return clean ? `I want to know more about ${clean}.` : '';
+}
+
+/** The live config's Ask us… (B: present only when the merchant turned it on and Storefront is ready), else null. */
+export function askConfigFrom(config) {
+  const ask = config && typeof config === 'object' ? config.ask : null;
+  if (!ask || typeof ask !== 'object') return null;
+  const label = typeof ask.label === 'string' && ask.label.trim() ? ask.label.trim().slice(0, 20) : 'Ask us…';
+  const variant = ['button', 'icon', 'link'].includes(ask.variant) ? ask.variant : 'button';
+  return { label, variant };
+}
+
+/** GET /widgets/{publicId}/ask/products/{itemId} (C): a product's name when only its id is known (?stasht_ask). */
+export function askProductUrl(api, widgetId, itemId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/ask/products/${encodeURIComponent(String(itemId))}`;
+}
+
+/** The product's name from C's body ({ success, data: { id, name, … } }); '' when it isn't usable. */
+export function askProductNameFrom(body) {
+  const name = body && body.data && typeof body.data.name === 'string' ? body.data.name : '';
+  return name.replace(/\s+/g, ' ').trim().slice(0, ASK_NAME_MAX);
+}
+
+/** POST /widgets/{publicId}/ask-events (G). */
+export function askEventsUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/ask-events`;
+}
+
+export const ASK_EVENT_IDS_MAX = 50;
+
+/** G's body: { event: 'view' | 'tap', surface, product_ids ≤ 50 distinct ids }; null when there is nothing to send. */
+export function askEventBody(event, surface, ids) {
+  if (event !== 'view' && event !== 'tap') return null;
+  const where = askSurfaceFrom(surface);
+  if (!where) return null;
+  const seen = [];
+  for (const raw of Array.isArray(ids) ? ids : []) {
+    const id = askProductId(raw);
+    if (id !== null && !seen.includes(id)) seen.push(id);
+    if (seen.length === ASK_EVENT_IDS_MAX) break;
+  }
+  return seen.length ? { event, surface: where, product_ids: seen } : null;
+}
+
+/** E: what /submit and /messages carry for an Ask us… conversation ({} when none). */
+export function askSendFields(ask) {
+  const id = ask ? askProductId(ask.productId) : null;
+  if (id === null) return {};
+  const surface = askSurfaceFrom(ask.surface) || 'site';
+  return { product_id: id, ask_surface: surface };
+}
+
+/**
+ * What a tap does now (plan decision 7): 'form' (no conversation: the intake form with the opener in its message box,
+ * or held for after submit when the form has none), 'chat' (a conversation is running: the opener goes into it), or
+ * 'open' (the product is unknown: just open).
+ */
+export function askAction({ opener, phase, token, ended = false } = {}) {
+  if (!opener) return 'open';
+  return phase === 'chat' && token && !ended ? 'chat' : 'form';
+}
+
+export const ASK_REPEAT_MS = 3000;
+export const ASK_PER_MINUTE = 5;
+
+/**
+ * Whether a tap may run now: the same product again within 3 s is a repeat, and at most 5 asks a minute. `history` is
+ * [{ id, at }] of asks let through; returns the trimmed history with this one added when allowed.
+ */
+export function askThrottle(history, productId, now = Date.now()) {
+  const recent = (Array.isArray(history) ? history : []).filter((h) => h && now - h.at < 60000);
+  if (recent.some((h) => h.id === productId && now - h.at < ASK_REPEAT_MS)) return { allow: false, history: recent };
+  if (recent.length >= ASK_PER_MINUTE) return { allow: false, history: recent };
+  return { allow: true, history: [...recent, { id: productId, at: now }] };
+}
+
+/**
+ * /submit's Ask us… fields: only while the form still carries the opener (a form without a message box: always), so a
+ * visitor who replaced it with their own question, or a later launcher conversation, is not attributed.
+ */
+export function askSubmitFields(ask, { hasMessage, message = '' } = {}) {
+  if (!ask || !ask.opener) return {};
+  if (hasMessage && !String(message).includes(ask.opener)) return {};
+  return askSendFields(ask);
 }

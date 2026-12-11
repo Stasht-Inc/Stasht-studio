@@ -42,12 +42,89 @@
 
   var base;
   try { base = new URL(script.src, window.location.href).origin; } catch (e) { return; }
+
+  // Click-through (wdy2xh1tjc): the embed reports its visible parts ("hit rects") and the iframe is
+  // clipped to them, so the transparent rest of its rectangle no longer swallows the host page's
+  // clicks. No rects (an older cached embed) or no clip-path path() support: no clip, as before.
+  var canClip = false;
+  try { canClip = !!(window.CSS && CSS.supports && CSS.supports('clip-path', "path('M0 0H1V1H0Z')")); } catch (e) { /* no clip */ }
+
+  // Ask us… (Chris, 9 Dec 2026): a link with ?stasht_ask=<itemId>&stasht_src=<surface> (a newsletter's product card) opens
+  // Front Desk on that product. Read once, passed to the embed, and taken out of the address (keeping every other
+  // parameter and the hash) so a reload doesn't ask again. A page without them is untouched.
+  // <ask-params> Copied verbatim from widget-core.js (tests/widget/widget-ask.test.mjs checks they match).
+  var ASK_PARAM = 'stasht_ask';
+  var ASK_SRC_PARAM = 'stasht_src';
+  var ASK_SURFACES = ['storeel', 'newsletter', 'site', 'preview'];
+  var ASK_NAME_MAX = 200;
+
+  function askSurfaceFrom(value) {
+    return typeof value === 'string' && ASK_SURFACES.indexOf(value) !== -1 ? value : null;
+  }
+
+  function askProductId(value) {
+    var s = typeof value === 'number' ? String(value) : value;
+    if (typeof s !== 'string' || !/^[1-9][0-9]{0,15}$/.test(s)) return null;
+    return Number(s);
+  }
+
+  function askProductFrom(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var id = askProductId(raw.id);
+    if (id === null) return null;
+    var name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, ASK_NAME_MAX) : '';
+    return { id: id, name: name };
+  }
+
+  function askFromSearch(search) {
+    if (typeof search !== 'string' || search.length < 2) return null;
+    var parts = search.replace(/^\?/, '').split('&');
+    var id = null, surface = null, rest = [], found = false;
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part) continue;
+      var eq = part.indexOf('=');
+      var key = eq === -1 ? part : part.slice(0, eq);
+      var value = eq === -1 ? '' : part.slice(eq + 1);
+      try { key = decodeURIComponent(key.replace(/\+/g, ' ')); } catch (e) { /* malformed escape: compare as is */ }
+      if (key !== ASK_PARAM && key !== ASK_SRC_PARAM) {
+        rest.push(part);
+        continue;
+      }
+      found = true;
+      try { value = decodeURIComponent(value.replace(/\+/g, ' ')); } catch (e) { value = ''; }
+      if (key === ASK_PARAM) id = askProductId(value);
+      else surface = askSurfaceFrom(value);
+    }
+    if (!found) return null;
+    return { id: id, surface: surface, search: rest.length ? '?' + rest.join('&') : '' };
+  }
+  // </ask-params>
+  var pageAsk = null;
+  try { pageAsk = askFromSearch(window.location.search); } catch (e) { pageAsk = null; }
+  if (pageAsk) {
+    try {
+      window.history.replaceState(window.history.state, '', window.location.pathname + pageAsk.search + (window.location.hash || ''));
+    } catch (e) { /* history locked down: the parameters stay, a reload asks again */ }
+  }
+  // Stasht's own pages (a published campaign, "storeel") say so: the widget shows there whatever its page lists say.
+  var pageSurface = askSurfaceFrom(script.getAttribute('data-surface'));
+
   var src = base + '/widget-embed.html'
     + '?w=' + encodeURIComponent(widgetId)
     + '&host=' + encodeURIComponent(window.location.origin)
     + '&vw=' + encodeURIComponent(window.innerWidth)
     + '&vh=' + encodeURIComponent(window.innerHeight)
-    + '&path=' + encodeURIComponent(window.location.pathname);
+    + '&path=' + encodeURIComponent(window.location.pathname)
+    // The frame sits at the viewport's corner (Chris's Front Desk design, 9 Dec 2026) and the embed pads itself to
+    // its insets: 28 px from the corner, or 12 / 16 px below 620 px. An older embed ignores this and pads as before.
+    + '&edge=1'
+    // Where the frame can be clipped, this page draws the widget's shadows (drawShade): the frame is then clipped tight
+    // to the visible parts, and clicks a few pixels from them reach the page. An older embed ignores this.
+    + (canClip ? '&shade=1' : '')
+    // Ask us…: an older embed ignores these.
+    + (pageSurface ? '&surface=' + encodeURIComponent(pageSurface) : '')
+    + (pageAsk && pageAsk.id ? '&ask=' + encodeURIComponent(pageAsk.id) + '&ask_src=' + encodeURIComponent(pageAsk.surface || 'site') : '');
 
   var frame = document.createElement('iframe');
   frame.id = frameId;
@@ -57,9 +134,9 @@
   // Hidden and zero-sized until the embed page reports how big it wants to be. Applied with
   // !important so host-page CSS (e.g. `iframe { border: 1px solid }`) can't override the essentials.
   var styles = {
-    'position': 'fixed', 'bottom': '16px', 'right': '16px', 'width': '0', 'height': '0', 'border': '0',
+    'position': 'fixed', 'bottom': '0', 'right': '0', 'width': '0', 'height': '0', 'border': '0',
     'background': 'transparent', 'z-index': '2147483000', 'color-scheme': 'normal',
-    'max-width': 'calc(100vw - 32px)', 'max-height': 'calc(100vh - 32px)', 'visibility': 'hidden'
+    'max-width': '100vw', 'max-height': '100vh', 'visibility': 'hidden'
   };
   function setStyles(map) {
     for (var k in map) {
@@ -67,12 +144,6 @@
     }
   }
   setStyles(styles);
-
-  // Click-through (wdy2xh1tjc): the embed reports its visible parts ("hit rects") and the iframe is
-  // clipped to them, so the transparent rest of its rectangle no longer swallows the host page's
-  // clicks. No rects (an older cached embed) or no clip-path path() support: no clip, as before.
-  var canClip = false;
-  try { canClip = !!(window.CSS && CSS.supports && CSS.supports('clip-path', "path('M0 0H1V1H0Z')")); } catch (e) { /* no clip */ }
 
   // <hit-area> Copied verbatim from widget-core.js (tests/widget/widget-core.test.mjs checks they match).
   function sanitizeHitRects(raw, frameW, frameH) {
@@ -118,6 +189,110 @@
   }
   // </hit-area>
 
+  // Shadows on the host page (Chris's Front Desk design, 9 Dec 2026). The panel's, callout's and launcher's soft
+  // shadows reach up to ~54 px beyond them; inside the clipped frame that room swallowed the page's clicks. With
+  // ?shade=1 the embed sends their rects ("shade", by kind) and this layer under the frame draws them. It never takes a
+  // click (pointer-events: none) and only ever draws the fixed shadows below, picked by kind.
+  // <host-shade> Copied verbatim from widget-core.js (tests/widget/widget-hit.test.mjs checks they match).
+  var SHADE_SHADOWS = {
+    panel: '0 20px 46px -12px rgba(20, 17, 14, .34), 0 3px 10px -4px rgba(20, 17, 14, .14)',
+    callout: '0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12)',
+    launcher: '0 12px 26px -8px rgba(20, 17, 14, .45)',
+  };
+
+  function sanitizeShadeRects(raw, frameW, frameH) {
+    var MAX = 6;
+    if (!Array.isArray(raw) || raw.length > MAX) return [];
+    var W = frameW, H = frameH;
+    if (typeof W !== 'number' || typeof H !== 'number' || !(W > 0) || !(H > 0) || !isFinite(W) || !isFinite(H)) return [];
+    var num = function (n) { return typeof n === 'number' && isFinite(n); };
+    var clamp = function (n, max) { return Math.max(0, Math.min(max, n)); };
+    var round = function (n) { return Math.round(n * 100) / 100; };
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var r = raw[i];
+      if (!r || typeof r !== 'object') return [];
+      if (!Object.prototype.hasOwnProperty.call(SHADE_SHADOWS, r.k)) return [];
+      if (!num(r.x) || !num(r.y) || !num(r.w) || !num(r.h) || !num(r.r) || r.w < 0 || r.h < 0) return [];
+      var x0 = clamp(r.x, W), y0 = clamp(r.y, H), x1 = clamp(r.x + r.w, W), y1 = clamp(r.y + r.h, H);
+      if (x1 - x0 < 1 || y1 - y0 < 1) continue;
+      out.push({
+        x: round(x0), y: round(y0), w: round(x1 - x0), h: round(y1 - y0),
+        r: round(Math.max(0, Math.min(r.r, (x1 - x0) / 2, (y1 - y0) / 2))), k: r.k, pop: r.pop === true,
+      });
+    }
+    return out;
+  }
+  // </host-shade>
+
+  var shadeLayer = document.createElement('div');
+  shadeLayer.id = frameId + '-shade';
+  shadeLayer.setAttribute('aria-hidden', 'true');
+  function setLayerStyles(map) {
+    for (var k in map) {
+      if (Object.prototype.hasOwnProperty.call(map, k)) shadeLayer.style.setProperty(k, map[k], 'important');
+    }
+  }
+  setLayerStyles({
+    'position': 'fixed', 'bottom': '0', 'right': '0', 'width': '0', 'height': '0', 'margin': '0', 'padding': '0',
+    'border': '0', 'background': 'transparent', 'overflow': 'visible', 'pointer-events': 'none',
+    'z-index': '2147482999', 'max-width': '100vw', 'max-height': '100vh', 'visibility': 'hidden'
+  });
+  var shades = {}; // kind -> its element, kept so the launcher's shadow can follow its pill as it grows
+  var calmMotion = false;
+  try { calmMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* motion */ }
+  // The launcher's label slides out over 280 ms (widget-embed.html .launch-label): its shadow follows at that pace.
+  var LAUNCHER_EASE = '.28s cubic-bezier(.2, .8, .3, 1)';
+
+  function drawShade(list) {
+    var seen = {};
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      seen[s.k] = true;
+      var el = shades[s.k];
+      var fresh = !el;
+      if (fresh) {
+        el = document.createElement('div');
+        shades[s.k] = el;
+        shadeLayer.appendChild(el);
+      }
+      var css = {
+        'position': 'absolute', 'margin': '0', 'padding': '0', 'border': '0', 'background': 'transparent',
+        'pointer-events': 'none', 'box-sizing': 'border-box', 'box-shadow': SHADE_SHADOWS[s.k],
+        'left': s.x + 'px', 'top': s.y + 'px', 'width': s.w + 'px', 'height': s.h + 'px', 'border-radius': s.r + 'px'
+      };
+      if (!calmMotion && s.k === 'launcher' && !fresh) {
+        css.transition = 'left ' + LAUNCHER_EASE + ', width ' + LAUNCHER_EASE;
+      } else if (!calmMotion && s.k === 'callout' && fresh && s.pop) {
+        // The callout fades in and lifts over 340 ms (widget-embed.html .callout.pop): its shadow fades in with it.
+        css.opacity = '0';
+        css.transition = 'opacity .34s ease';
+      } else {
+        css.transition = 'none';
+      }
+      for (var k in css) {
+        if (Object.prototype.hasOwnProperty.call(css, k)) el.style.setProperty(k, css[k], 'important');
+      }
+      if (css.opacity === '0') {
+        el.getBoundingClientRect(); // start the fade from 0
+        el.style.setProperty('opacity', '1', 'important');
+      } else {
+        el.style.setProperty('opacity', '1', 'important');
+      }
+    }
+    for (var kind in shades) {
+      if (Object.prototype.hasOwnProperty.call(shades, kind) && !seen[kind]) {
+        shades[kind].remove();
+        delete shades[kind];
+      }
+    }
+  }
+
+  function clearShade() {
+    drawShade([]);
+    setLayerStyles({ 'width': '0', 'height': '0', 'visibility': 'hidden' });
+  }
+
   // Single-page sites (Chris 11 Nov 2026): a page change through history.pushState/replaceState or the
   // back button doesn't reload this script, so tell the embed the new path; it answers with a 'hide'
   // (soft) or a 'resize'. Messages posted before the embed page has loaded would be lost, so nothing
@@ -133,22 +308,70 @@
     frame.contentWindow.postMessage({ source: 'stasht-widget-host', id: widgetId, type: 'path', path: path }, base);
   }
 
-  function onNavigate() { setTimeout(reportPath, 0); }
+  // history is wrapped once per page (an app that adds and removes this script, e.g. Studio's Storeel page, would
+  // otherwise stack a wrapper per visit); every loader on the page listens through it, until its frame is gone.
+  var installed = false; // the frame is on the page (set when it is appended)
+  function onNavigate() {
+    if (installed && !frame.isConnected) {
+      var hub = window.__stashtWidgetNav || [];
+      var at = hub.indexOf(onNavigate);
+      if (at !== -1) hub.splice(at, 1);
+      return;
+    }
+    setTimeout(reportPath, 0);
+  }
 
-  try {
-    ['pushState', 'replaceState'].forEach(function (name) {
-      var original = window.history[name];
-      if (typeof original !== 'function') return;
-      window.history[name] = function () {
-        var result = original.apply(this, arguments);
-        onNavigate();
-        return result;
-      };
+  if (!window.__stashtWidgetNav) {
+    window.__stashtWidgetNav = [];
+    var navAll = function () {
+      var list = (window.__stashtWidgetNav || []).slice();
+      for (var n = 0; n < list.length; n++) list[n]();
+    };
+    try {
+      ['pushState', 'replaceState'].forEach(function (name) {
+        var original = window.history[name];
+        if (typeof original !== 'function') return;
+        window.history[name] = function () {
+          var result = original.apply(this, arguments);
+          navAll();
+          return result;
+        };
+      });
+    } catch (e) { /* history locked down: pages that reload still get the right answer */ }
+    window.addEventListener('popstate', navAll);
+  }
+  window.__stashtWidgetNav.push(onNavigate);
+
+  // Ask us… on a page's own product cards: window.StashtFrontDesk.ask({ id, name, surface }). Queued until the embed has
+  // spoken (it may not be listening yet), then posted to it only. An older embed ignores the message. Defined once per
+  // page: with several widgets the first one answers, unless its frame has gone (then the next loader takes over).
+  var askQueue = [];
+
+  function flushAsks() {
+    if (!embedReady || !frame.isConnected || !frame.contentWindow) return;
+    while (askQueue.length) frame.contentWindow.postMessage(askQueue.shift(), base);
+  }
+
+  function ask(options) {
+    var product = askProductFrom(options);
+    if (!product) return false;
+    askQueue.push({
+      source: 'stasht-widget-host', id: widgetId, type: 'ask', product: product,
+      surface: askSurfaceFrom(options.surface) || pageSurface || 'site'
     });
-  } catch (e) { /* history locked down: pages that reload still get the right answer */ }
-  window.addEventListener('popstate', onNavigate);
+    if (askQueue.length > 5) askQueue.shift(); // a burst of taps before the widget is up: the latest few
+    // Focus into the frame now, inside the visitor's tap: browsers only let focus move into an iframe during a user
+    // action, and the embed then puts it on the form's first field.
+    try { if (frame.isConnected) frame.focus(); } catch (e) { /* focus stays on the page */ }
+    flushAsks();
+    return true;
+  }
 
-  window.addEventListener('message', function (event) {
+  window.addEventListener('message', function onFrameMessage(event) {
+    if (installed && !frame.isConnected) { // this frame was taken off the page: stop listening
+      if (window.removeEventListener) window.removeEventListener('message', onFrameMessage);
+      return;
+    }
     // Only accept messages from our own iframe.
     if (event.origin !== base || event.source !== frame.contentWindow) return;
     var msg = event.data;
@@ -157,6 +380,7 @@
     if (!embedReady) {
       embedReady = true;
       onNavigate();
+      flushAsks();
     }
 
     if (msg.type === 'hide') {
@@ -165,29 +389,56 @@
       // Back to the frame's starting state (hidden, zero-sized), which the embed measures from.
       if (msg.soft) {
         setStyles({ 'width': '0', 'height': '0', 'visibility': 'hidden' });
+        clearShade();
       } else {
         frame.remove();
+        shadeLayer.remove();
       }
       return;
     }
 
     if (msg.type === 'resize') {
-      var width = Math.max(0, Math.min(Number(msg.width) || 0, 480));
-      var height = Math.max(0, Math.min(Number(msg.height) || 0, 720));
+      // FRAME_MAX_W / FRAME_MAX_H in widget-core.js: a phone-wide panel, and the tall thread with room for its shadow.
+      var width = Math.max(0, Math.min(Number(msg.width) || 0, 640));
+      var height = Math.max(0, Math.min(Number(msg.height) || 0, 800));
       var next = { 'width': width + 'px', 'height': height + 'px', 'visibility': 'visible' };
       if (msg.position === 'bottom-left') {
-        next.left = '16px';
+        next.left = '0';
         next.right = 'auto';
       } else {
-        next.right = '16px';
+        next.right = '0';
         next.left = 'auto';
       }
       var rects = canClip ? sanitizeHitRects(msg.hit, width, height) : null;
       if (rects) next['clip-path'] = hitClipPath(rects);
       else frame.style.removeProperty('clip-path');
       setStyles(next);
+      // The shadow layer sits exactly where the frame is. Shadows only with a clip (an unclipped frame draws its own).
+      setLayerStyles({ 'width': next.width, 'height': next.height, 'visibility': 'visible', 'left': next.left, 'right': next.right });
+      drawShade(rects ? sanitizeShadeRects(msg.shade, width, height) : []);
     }
   });
 
+  (document.body || document.documentElement).appendChild(shadeLayer);
   (document.body || document.documentElement).appendChild(frame);
+  installed = true;
+
+  // Every loader on the page registers here; window.StashtFrontDesk.ask (defined once, never over another script's)
+  // hands an ask to the widget it names ({ widget: 'w_…' }), else to the first one still on the page.
+  try {
+    var registry = window.__stashtFrontDesk || (window.__stashtFrontDesk = []);
+    registry.push({ widgetId: widgetId, ask: ask, isAlive: function () { return frame.isConnected; } });
+    if (!window.StashtFrontDesk || typeof window.StashtFrontDesk.ask !== 'function') {
+      window.StashtFrontDesk = {
+        ask: function (options) {
+          var list = window.__stashtFrontDesk || [];
+          var want = options && typeof options.widget === 'string' ? options.widget : null;
+          for (var i = 0; i < list.length; i++) {
+            if (list[i].isAlive() && (!want || list[i].widgetId === want)) return list[i].ask(options);
+          }
+          return false;
+        }
+      };
+    }
+  } catch (e) { /* a page that froze window: no Ask us… there */ }
 })();

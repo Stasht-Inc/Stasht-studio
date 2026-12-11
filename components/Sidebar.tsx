@@ -26,6 +26,7 @@ import useAlvinEnabled, { openAlvin } from './alvin/useAlvinEnabled';
 import { useIsStarterPlan } from '../hooks/usePlan';
 import { showsAccountTools } from '../utils/planGate';
 import { DOCUSIGN_ENABLED } from '../constants/features.ts';
+import { createLivePoller } from '../utils/livePoll';
 
 // Navigation item component
 function NavItem({
@@ -400,12 +401,14 @@ export default function Sidebar({
     let cancelled = false;
     const cancelIdle = runWhenIdle(() => { if (!cancelled) fetchLeadsCount(); });
     // The unread badge refreshes with the counter, so a new message shows up together with its row (Chris 11 Nov 2026).
-    const interval = setInterval(() => { fetchLeadsCount(); fetchLeadsUnreadCount(); }, 60000);
+    // Only while the tab is visible (and at once when it comes back): background tabs left open all day kept the
+    // server's CPU above its AWS baseline (4 Dec 2026).
+    const poller = createLivePoller(async () => { fetchLeadsCount(); fetchLeadsUnreadCount(); }, { intervalMs: 60000 });
     window.addEventListener('leads-unread-count-refresh', fetchLeadsCount);
     return () => {
       cancelled = true;
       cancelIdle();
-      clearInterval(interval);
+      poller.stop();
       window.removeEventListener('leads-unread-count-refresh', fetchLeadsCount);
     };
   }, [isAuthenticated]);
@@ -417,8 +420,8 @@ export default function Sidebar({
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    const interval = setInterval(fetchLeadsUnreadCount, 30000);
-    return () => clearInterval(interval);
+    const poller = createLivePoller(async () => { fetchLeadsUnreadCount(); }, { intervalMs: 30000 });
+    return () => poller.stop();
   }, [isAuthenticated]);
 
   // Apps badge = number of partner API-key "apps". Decorative count for the Apps nav

@@ -6,8 +6,12 @@ import { UserFallbackAvatar } from '../MemoryCard';
 import { useAuth } from '../../contexts/AuthContext';
 import type { ProductSummary } from '../../services/productsAPI';
 import { BADGE_CLASS, BADGE_LABEL, cardCategories, priceLine, productCategoryColor } from '../../utils/products';
+import AskUsButton from '../AskUsButton';
+import type { AskVariant } from '../widgets/askUs';
 
-export default function ProductCard({ product, selectable, selected, onToggle, onOpen, websiteCategoryIds, shopifyCategoryIds }: {
+export default function ProductCard({ product, selectable, selected, onToggle, onOpen, websiteCategoryIds, shopifyCategoryIds, ask }: {
+  /** Ask us… (Chris, 9 Dec 2026): shown when the account's Front Desk has it on and Storefront is ready. */
+  ask?: { label?: string; variant?: AskVariant; brandColor?: string | null; onAsk(product: ProductSummary): void };
   /** The account's website categories (teal pills). */
   websiteCategoryIds?: ReadonlySet<number>;
   shopifyCategoryIds?: ReadonlySet<number>;
@@ -77,6 +81,11 @@ export default function ProductCard({ product, selectable, selected, onToggle, o
           {product.read_only && product.owner?.name && <p className="text-xs text-gray-500">Shared by {product.owner.name}</p>}
         </div>
       </button>
+      {ask && (
+        <div className="px-3 pb-3">
+          <AskUsButton productName={product.title} label={ask.label} variant={ask.variant} brandColor={ask.brandColor} onAsk={() => ask.onAsk(product)} />
+        </div>
+      )}
       {selectable && (
         <span className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md bg-white/90 shadow-sm">
           <input type="checkbox" aria-label={`Select ${product.title}`} checked={selected} onChange={onToggle} className="h-4 w-4 accent-[#6C60FF]" />

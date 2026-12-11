@@ -97,6 +97,20 @@ export interface LeadMessage {
   is_ai?: boolean;
   // Who on the team wrote an outbound reply (several people answer one lead), null for the AI / inbound.
   sender_name?: string | null;
+  // Set on a scripted Front Desk flow bubble (Task 12); null/absent on every other message.
+  flow_step_id?: string | null;
+}
+
+// One conversation flow a visitor went through, with the answers collected (newest run first in the thread).
+export type FlowRunStatus = 'running' | 'completed' | 'handed_off' | 'exited' | 'stopped';
+// kind 'handoff' = where a Team handoff sent the conversation (answer "Handed to {name}").
+export interface FlowRunAnswer { title: string; prompt: string; answer: string; kind?: string }
+export interface FlowRun {
+  id: number;
+  flow_name: string;
+  status: FlowRunStatus;
+  started_at?: string | null;
+  answers: FlowRunAnswer[];
 }
 
 // A line in the thread that isn't a message: "Linda joined" (Chris 13 Nov 2026 evening).
@@ -167,6 +181,8 @@ export interface Lead {
   can_mark_unread?: boolean;
   // Answered YES to "Want to see more like this?" (Chris 14 Nov 2026): the "Wants more" tag.
   wants_more?: boolean;
+  // Ask us… (Chris, 9 Dec 2026): the product whose "Ask us…" button started this lead; null / absent otherwise.
+  ask_product?: { id: number; title: string; url: string | null } | null;
   // Opted out (texted STOP, said NO to a Storeel, or unsubscribed from Leads email): the API refuses texts and emails.
   opted_out?: boolean;
   opted_out_at?: string | null;
@@ -184,6 +200,8 @@ export interface WidgetAiState {
   ai_enabled: boolean;
   assistant_name: string;
   handled_by: { user_id: number; name: string; is_me: boolean } | null;
+  // A flow's Team handoff step is waiting for a person and nobody holds the chat (key only present when true).
+  handoff_waiting?: boolean;
 }
 
 export interface LeadAssignee {
@@ -254,6 +272,9 @@ export interface LeadsMeta {
   total_pages: number;
 }
 
+// An External (salesperson) account of this account, for the Leads staff dropdown (Chris 2 Dec 2026).
+export interface StaffAccount { id: number; name: string | null; profile_image: string | null; profile_color: string | null }
+
 export interface LeadsResponse {
   total: number;
   // Additive fields (Task M4): per-status breakdown and combined sent+received
@@ -268,6 +289,8 @@ export interface LeadsResponse {
   // Signed in as yourself and on another account's team (Chris 11 Nov 2026): the list shows your leads + new ones;
   // can_see_all (a full Admin) adds "Assigned to: Anyone" (team=all). Null otherwise.
   team_leads?: { staff: boolean; can_see_all: boolean; scope: 'mine_and_new' | 'all' } | null;
+  // This account's External (salesperson) accounts; empty for everyone else.
+  staff_accounts?: StaffAccount[];
   leads: Lead[];
   meta?: LeadsMeta;
 }
@@ -398,6 +421,8 @@ export const leadsAPI = {
     team?: 'all';
     // One lead by id, ignoring the list filters (still only leads this user may see).
     leadId?: number;
+    // One External (salesperson) account: the leads it owns or is working (the staff dropdown).
+    account?: number | null;
   }, init?: LiveRequestInit) => {
     const query = new URLSearchParams();
     if (params?.leadId != null) query.append('lead_id', String(params.leadId));
@@ -410,6 +435,7 @@ export const leadsAPI = {
     }
     if (params?.assigned != null) query.append('assigned', String(params.assigned));
     if (params?.team === 'all') query.append('team', 'all');
+    if (params?.account != null && params?.leadId == null) query.append('account', String(params.account));
     if (params?.sort) query.append('sort', params.sort);
     if (params?.direction) query.append('direction', params.direction);
     if (params?.page != null) query.append('page', String(params.page));
@@ -494,7 +520,7 @@ export const leadsAPI = {
   // visitor_online: a Contact Us widget lead whose widget checked in within the last 20 s
   // ("On your website now"; false for every other lead).
   getMessages: async (leadId: number, fresh = false) => {
-    return apiRequest<{ messages: LeadMessage[]; events?: LeadThreadEvent[]; visitor_online?: boolean; widget_ai?: WidgetAiState | null }>(
+    return apiRequest<{ messages: LeadMessage[]; events?: LeadThreadEvent[]; visitor_online?: boolean; widget_ai?: WidgetAiState | null; flow_runs?: FlowRun[] }>(
       `/leads/${leadId}/messages${partialAdminQuery('?')}`,
       { method: 'GET', ...(fresh ? { skipCache: true } : {}) } as RequestInit,
     );

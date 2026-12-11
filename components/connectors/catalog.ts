@@ -1,6 +1,6 @@
 // Connectors offered on the Connectors page (pages/MarketplacePage.tsx).
-import { WEBSITE_CATALOG_COLOR } from '../../utils/categoryColorManager';
 import { DOCUSIGN_ENABLED } from '../../constants/features.ts';
+import { FRONT_DESK_TILE, STOREFRONT_TILE } from '../../constants/brandIcons';
 
 export type ConnectorId = 'shopify' | 'docusign' | 'autotrader' | 'contact-widget' | 'website-catalogue';
 
@@ -33,8 +33,11 @@ export const CONNECTORS: ConnectorDef[] = [
     category: 'Website Lead Capture',
     description: 'Capture leads straight from your own website with a chat-style Front Desk.',
     features: ['Customizable color, agent name, and greeting', 'Leads land in your Leads inbox', 'One-line install'],
+    // Chris's Design Kit logos (5 Dec, his own commit, live since 8 Dec) win over the earlier brand avatars here.
     bannerLogo: '/connectors/frontdesk-logo.svg',
     iconImage: '/connectors/frontdesk-icon.svg',
+    // The Design Kit icon has its own rounded square: it fills the tile (9 Dec 2026: drawn smaller inside a second tile).
+    iconFill: true,
   },
   {
     id: 'website-catalogue',
@@ -44,6 +47,8 @@ export const CONNECTORS: ConnectorDef[] = [
     features: ['Works with most store and listing websites', 'Your items, synced nightly', 'Build campaigns from your items'],
     bannerLogo: '/connectors/storefront-logo.svg',
     iconImage: '/connectors/storefront-icon.svg',
+    // The Design Kit icon has its own rounded square: it fills the tile (9 Dec 2026: drawn smaller inside a second tile).
+    iconFill: true,
   },
   {
     id: 'shopify',
@@ -89,8 +94,8 @@ export const brandColors: Record<ConnectorId, string> = {
   shopify: 'linear-gradient(145deg, #95BF47, #5E8E3E)',
   docusign: '#ffffff',
   autotrader: '#ffffff',
-  'contact-widget': WIDGET_ICON_BLUE,
-  'website-catalogue': WEBSITE_CATALOG_COLOR,
+  'contact-widget': FRONT_DESK_TILE,
+  'website-catalogue': STOREFRONT_TILE,
 };
 
 export const brandInitials: Partial<Record<ConnectorId, string>> = {

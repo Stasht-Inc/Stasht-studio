@@ -15,23 +15,29 @@ const PROPERTY = 'https://cdn.test/property.png';
 const PHOTO = 'https://cdn.test/cover.jpg';
 
 test('a chosen cover is the cover', () => {
-  assert.deepEqual(campaignCover({ chosen: PHOTO, brand: AVATAR, ownerAvatar: AVATAR }), { src: PHOTO, isBrand: false });
-  assert.deepEqual(campaignCover({ chosen: 'https://s3.test/intro.mp4', brand: AVATAR }), { src: 'https://s3.test/intro.mp4', isBrand: false });
+  assert.deepEqual(campaignCover({ chosen: PHOTO, brand: AVATAR, ownerAvatar: AVATAR }), { src: PHOTO, isBrand: false, brand: AVATAR });
+  assert.deepEqual(campaignCover({ chosen: 'https://s3.test/intro.mp4', brand: AVATAR }), { src: 'https://s3.test/intro.mp4', isBrand: false, brand: AVATAR });
+});
+
+test('a chosen cover carries the brand to show if its file is missing (Chris 9 Dec 2026, KHB Electric)', () => {
+  assert.equal(campaignCover({ chosen: PHOTO, brand: PROPERTY, ownerAvatar: AVATAR }).brand, PROPERTY);
+  assert.equal(campaignCover({ chosen: PHOTO, brand: null, ownerAvatar: AVATAR }).brand, AVATAR);
+  assert.equal(campaignCover({ chosen: PHOTO, brand: null, ownerAvatar: null }).brand, null);
 });
 
 test('no chosen cover: the brand, never the first photo', () => {
-  assert.deepEqual(campaignCover({ chosen: null, brand: AVATAR }), { src: AVATAR, isBrand: true });
-  assert.deepEqual(campaignCover({ chosen: '  ', brand: PROPERTY, ownerAvatar: AVATAR }), { src: PROPERTY, isBrand: true });
+  assert.deepEqual(campaignCover({ chosen: null, brand: AVATAR }), { src: AVATAR, isBrand: true, brand: null });
+  assert.deepEqual(campaignCover({ chosen: '  ', brand: PROPERTY, ownerAvatar: AVATAR }), { src: PROPERTY, isBrand: true, brand: null });
 });
 
 test("last_update_img that is just the owner's avatar (filled in by the API) counts as no chosen cover", () => {
-  assert.deepEqual(campaignCover({ chosen: AVATAR, brand: AVATAR, ownerAvatar: AVATAR }), { src: AVATAR, isBrand: true });
+  assert.deepEqual(campaignCover({ chosen: AVATAR, brand: AVATAR, ownerAvatar: AVATAR }), { src: AVATAR, isBrand: true, brand: null });
   // property view: the brand is the property's image
-  assert.deepEqual(campaignCover({ chosen: AVATAR, brand: PROPERTY, ownerAvatar: AVATAR }), { src: PROPERTY, isBrand: true });
+  assert.deepEqual(campaignCover({ chosen: AVATAR, brand: PROPERTY, ownerAvatar: AVATAR }), { src: PROPERTY, isBrand: true, brand: null });
 });
 
 test('no cover and no brand image: nothing (the page shows the initial on the profile colour)', () => {
-  assert.deepEqual(campaignCover({ chosen: null, brand: null }), { src: null, isBrand: false });
+  assert.deepEqual(campaignCover({ chosen: null, brand: null }), { src: null, isBrand: false, brand: null });
 });
 
 const card = (over = {}) => ({
@@ -40,13 +46,13 @@ const card = (over = {}) => ({
 });
 
 test('cards: a campaign with no chosen cover shows the brand, not its first moment photo', () => {
-  assert.deepEqual(campaignCardCover(card()), { src: AVATAR, isBrand: true });
-  assert.deepEqual(campaignCardCover(card({ last_update_img: null })), { src: AVATAR, isBrand: true });
-  assert.deepEqual(campaignCardCover(card({ last_update_img: null }), { propertyImage: PROPERTY }), { src: PROPERTY, isBrand: true });
-  assert.deepEqual(campaignCardCover(card({ last_update_img: AVATAR }), { propertyImage: PROPERTY }), { src: PROPERTY, isBrand: true });
-  assert.deepEqual(campaignCardCover(card({ last_update_img: PHOTO })), { src: PHOTO, isBrand: false });
+  assert.deepEqual(campaignCardCover(card()), { src: AVATAR, isBrand: true, brand: null });
+  assert.deepEqual(campaignCardCover(card({ last_update_img: null })), { src: AVATAR, isBrand: true, brand: null });
+  assert.deepEqual(campaignCardCover(card({ last_update_img: null }), { propertyImage: PROPERTY }), { src: PROPERTY, isBrand: true, brand: null });
+  assert.deepEqual(campaignCardCover(card({ last_update_img: AVATAR }), { propertyImage: PROPERTY }), { src: PROPERTY, isBrand: true, brand: null });
+  assert.deepEqual(campaignCardCover(card({ last_update_img: PHOTO })), { src: PHOTO, isBrand: false, brand: AVATAR });
   // no avatar anywhere: no picture (MemoryCard shows the author's initials)
-  assert.deepEqual(campaignCardCover(card({ last_update_img: null, author: { name: 'Owner' } })), { src: null, isBrand: false });
+  assert.deepEqual(campaignCardCover(card({ last_update_img: null, author: { name: 'Owner' } })), { src: null, isBrand: false, brand: null });
 });
 
 test('cards: car, catalogue and Shopify cards keep their own images', () => {

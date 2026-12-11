@@ -821,9 +821,9 @@ export default function MarketplacePage() {
         status: [
           plural(contactWidgets.length, 'widget'),
           `${live} live`,
-          sites > 0 ? `on ${plural(sites, 'website')}` : 'not installed yet',
+          sites > 0 ? null : 'Not installed yet', // Chris, 6 Dec 2026: no website count on the card
           plural(leads, 'lead'),
-        ].join(' · '),
+        ].filter(Boolean).join(' · '),
       });
     }
     return items;
@@ -885,7 +885,7 @@ export default function MarketplacePage() {
   const catalogueBusy = !!catalogue?.scan?.in_progress || !!catalogue?.source?.sync;
   useEffect(() => {
     if (activeModal !== null || !catalogueBusy) return undefined;
-    const timer = window.setInterval(reloadCatalogue, 10000);
+    const timer = window.setInterval(() => { if (!document.hidden) reloadCatalogue(); }, 10000);
     return () => window.clearInterval(timer);
   }, [activeModal, catalogueBusy, reloadCatalogue]);
 

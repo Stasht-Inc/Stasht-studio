@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, MessageSquare, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { AlertTriangle, ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { toUploadableImage } from '../../utils/uploadFiles';
 import { widgetsAPI } from '../../services/widgetsAPI';
@@ -9,21 +10,33 @@ import type {
   WidgetTeamOption,
 } from '../../services/widgetsAPI';
 import { useAuth } from '../../contexts/AuthContext';
-import { WIDGET_ICON_BLUE } from '../connectors/catalog';
+import { FRONT_DESK_AVATAR } from '../../constants/brandIcons';
 import { openBillingUpgrade } from '../connectors/websiteCatalogue';
-import { teamsRowActions } from '../connectors/contactWidget';
+import { liveToast, teamsRowActions, statusFromShowSwitch } from '../connectors/contactWidget';
+import { Switch } from '../ui/switch';
 import { WidgetPreview } from './WidgetPreview';
+import type { WidgetPreviewValues } from './WidgetPreview';
+import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
+import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
+import AllowedDomainRow from './preview/AllowedDomainRow';
+import AskUsSettings from './AskUsSettings';
+import { ASK_LABEL_DEFAULT, askLabelProblem, askVariantOf, type AskVariant } from './askUs';
 import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
 import { AfterHoursSettings } from './AfterHoursSettings';
 import type { AfterHoursValue } from './AfterHoursSettings';
+import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 import { LeadRecipientsPanel } from './LeadRecipientsPanel';
+import ContextFlowsSection from './flows/ContextFlowsSection';
+import type { ContextFlow } from './flows/flowModel';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
 import {
   DEFAULT_BRAND, DEFAULT_CALLOUT, DEFAULT_WELCOME, DEFAULT_FORM_FIELD_SETTINGS, FORM_FIELD_KEYS, FORM_FIELD_LABEL_MAX, FORM_FIELD_NAMES, WELCOME_MAX, copyText,
   formCanReply, installSnippet, isContactChoice, withFormFieldChange, CONTACT_CHOICE_NOTE, isHexColor, isPlausibleDomain, normalizeDomain, resolveFormFields, safeColor,
   safeHttpsUrl, squareAvatarDataUrl,
   AI_NOTES_MAX, DEFAULT_WEEK_HOURS, weekFromApi, weekProblem, weekToApi, shownPathFromInput, shownPathsProblem, withShownPath, SHOWN_PATHS_MAX, hidePathFromInput,
+  hoursOnlyFromTheme,
+  hoursOnlyToSave,
 } from './widgetHelpers';
 
 const BRAND = '#6C60FF';
@@ -73,6 +86,10 @@ interface FormState extends AfterHoursValue {
   // Keys of unticked, unlocked "who gets this widget's leads" rows (spec 2026-09-30). Starts from
   // the widget's last-saved lead_recipients and is edited only by the panel's checkboxes.
   excludedRecipients: string[];
+  // Ask us… on product cards (Chris, 9 Dec 2026): off by default.
+  askEnabled: boolean;
+  askLabel: string;
+  askVariant: AskVariant;
 }
 
 const emptyForm: FormState = {
@@ -91,7 +108,11 @@ const emptyForm: FormState = {
   propertyId: null,
   chatTimeout: DEFAULT_CHAT_TIMEOUT,
   excludedRecipients: [],
+  askEnabled: false,
+  askLabel: ASK_LABEL_DEFAULT,
+  askVariant: 'button',
   hoursOn: false,
+  hoursOnly: false,
   hours: DEFAULT_WEEK_HOURS,
   timezone: '',
   // A new Front Desk starts with the AI on (Chris 28 Nov 2026: "it should always be active no matter what").
@@ -124,7 +145,11 @@ function formFromWidget(w: ContactWidget): FormState {
     propertyId: w.property_id ?? null,
     chatTimeout: CHAT_TIMEOUT_OPTIONS.some((o) => o.minutes === w.chat_timeout_minutes) ? (w.chat_timeout_minutes as number) : DEFAULT_CHAT_TIMEOUT,
     excludedRecipients: excludedKeysFrom(w.lead_recipients),
+    askEnabled: w.ask_us?.enabled === true,
+    askLabel: (w.ask_us?.label ?? '').trim() || ASK_LABEL_DEFAULT,
+    askVariant: askVariantOf(w.ask_us?.variant),
     hoursOn: week !== null,
+    hoursOnly: hoursOnlyFromTheme(w.theme),
     hours: week ?? DEFAULT_WEEK_HOURS,
     timezone: w.timezone || '',
     aiEnabled: !!w.ai_enabled,
@@ -136,8 +161,10 @@ function formFromWidget(w: ContactWidget): FormState {
 // withRecipients: true only once lead_recipients has actually been loaded for this widget (the
 // widget list/index response doesn't include it). Absent data must never be sent as "everyone
 // ticked" — that would silently clear whatever the owner had already unticked.
-function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hidePaths: string[], withTeam: boolean, withRecipients: boolean): ContactWidgetInput {
+// withAsk: only when the API reports ask_us (an older API has no Ask us…; a new widget gets it after its first save).
+function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hidePaths: string[], withTeam: boolean, withRecipients: boolean, withAsk = false): ContactWidgetInput {
   return {
+    ...(withAsk ? { ask_enabled: f.askEnabled, ask_label: f.askLabel.trim() || ASK_LABEL_DEFAULT, ask_variant: f.askVariant } : {}),
     ...(withTeam ? { property_id: f.propertyId } : {}),
     ...(withRecipients ? { excluded_recipients: f.excludedRecipients } : {}),
     name: f.name.trim(),
@@ -149,6 +176,7 @@ function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hi
       primary_color: f.primaryColor.trim() || null,
       logo_url: f.logoUrl.trim() || null,
       bubble_position: f.position,
+      hours_only: hoursOnlyToSave(f.hoursOn, f.hoursOnly),
     },
     allowed_domains: domains,
     shown_paths: shownPaths,
@@ -239,10 +267,12 @@ function WidgetBuilder({
   widget,
   onBack,
   onSaved,
+  onStatusChanged,
   onCreatedInPlace,
   onDeleted,
   onDirtyChange,
   onOpenGuide,
+  onPreviewChange,
   teamOptions,
   propertyId,
   propertyName,
@@ -251,11 +281,15 @@ function WidgetBuilder({
   widget: ContactWidget | null; // null = creating
   onBack: () => void;
   onSaved: (w: ContactWidget, created: boolean) => void;
+  /** The Show on site switch saved a new status (the builder stays open). */
+  onStatusChanged?: (w: ContactWidget) => void;
   // A new widget saved without leaving the builder (first file upload / website import during setup).
   onCreatedInPlace: (w: ContactWidget) => void;
   onDeleted: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onOpenGuide: (w: ContactWidget) => void;
+  // The homepage preview is open (the modal goes full screen around it, as in the prototype).
+  onPreviewChange?: (open: boolean) => void;
   propertyId?: number;
   propertyName?: string;
 }) {
@@ -269,6 +303,35 @@ function WidgetBuilder({
   const { user } = useAuth();
   const [form, setForm] = useState<FormState>(baseline);
   const [domainInput, setDomainInput] = useState('');
+  // Homepage preview (D16): the domain being previewed replaces the editor; the editor stays mounted (hidden) so
+  // nothing unsaved is lost, and Back returns focus to that row's Preview button.
+  const [previewDomain, setPreviewDomain] = useState<string | null>(null);
+  const lastPreviewRef = useRef<string | null>(null);
+  const closePreview = useCallback(() => setPreviewDomain(null), []);
+  // Context flows in the preview (Chris, 9 Dec 2026: show prospects the flow working): the saved flows, the page the
+  // preview opens on, and the shown flows' pages for its address bar.
+  const [savedFlows, setSavedFlows] = useState<ContextFlow[]>([]);
+  const [previewPath, setPreviewPath] = useState('/');
+  const shownFlows = savedFlows.filter((f) => f.is_enabled && (f.trigger_pages?.length ?? 0) > 0);
+  const flowPages = Array.from(new Set(shownFlows.flatMap((f) => f.trigger_pages ?? [])));
+  const flowForPage = (path: string) => shownFlows.find((f) => (f.trigger_pages ?? []).includes(path)) ?? null;
+  const previewFlowPage = useCallback((path: string) => {
+    if (!form.domains[0]) return;
+    setPreviewPath(path);
+    setPreviewDomain(form.domains[0]);
+  }, [form.domains]);
+  useEffect(() => {
+    onPreviewChange?.(!!previewDomain);
+    if (previewDomain) {
+      lastPreviewRef.current = previewDomain;
+    } else if (lastPreviewRef.current) {
+      const back = lastPreviewRef.current;
+      lastPreviewRef.current = null;
+      Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-preview-domain]'))
+        .find((b) => b.dataset.previewDomain === back)?.focus();
+    }
+  }, [previewDomain, onPreviewChange]);
+  useEffect(() => () => onPreviewChange?.(false), [onPreviewChange]);
   const [domainError, setDomainError] = useState('');
   const [pageInput, setPageInput] = useState('');
   const [pageError, setPageError] = useState('');
@@ -299,6 +362,10 @@ function WidgetBuilder({
   const savedIdRef = useRef<string | null>(widget?.id ?? null);
   const createdHereRef = useRef(false);
   const creatingRef = useRef<Promise<ContactWidget | null> | null>(null);
+  // "Import your website" alert at the top (Chris 9 Dec 2026: "they need to do this for Front Desk to work
+  // properly so we need the alert in their face"). AiKnowledge, at the bottom, owns the import and reports here.
+  const knowledgeRef = useRef<AiKnowledgeHandle>(null);
+  const [websiteImport, setWebsiteImport] = useState<WebsiteImportState>({ needed: false, busy: false });
 
   const onAvatarPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
@@ -352,7 +419,8 @@ function WidgetBuilder({
         primaryColor: 'theme.primary_color', logoUrl: 'theme.logo_url', position: 'theme.bubble_position',
         domains: 'allowed_domains', shownPaths: 'shown_paths', hidePaths: 'hide_paths', status: 'status', formFields: 'form_fields', propertyId: 'property_id',
         excludedRecipients: 'excluded_recipients', chatTimeout: 'chat_timeout_minutes',
-        hoursOn: 'business_hours', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
+        askEnabled: 'ask_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
+        hoursOn: 'business_hours', hoursOnly: 'theme.hours_only', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
       };
       if (!e[map[key]]) return e;
       const { [map[key]]: _drop, ...rest } = e;
@@ -374,7 +442,7 @@ function WidgetBuilder({
       // A save that landed first already brought fresher recipients; this older read would revert them.
       if (savedSinceOpenRef.current) return;
       const recipients = res.data.lead_recipients;
-      setSaved((prev) => (prev ? { ...prev, lead_recipients: recipients } : res.data));
+      setSaved((prev) => (prev ? { ...prev, lead_recipients: recipients, ask_us: res.data?.ask_us ?? prev.ask_us } : res.data));
       if (!recipientsEditedRef.current) set('excludedRecipients', excludedKeysFrom(recipients));
     })();
     return () => { cancelled = true; };
@@ -476,6 +544,10 @@ function WidgetBuilder({
     const pagesProblem = shownPathsProblem(shownPaths);
     if (pagesProblem) e.shown_paths = pagesProblem;
     if (form.aiNotes.length > AI_NOTES_MAX) e.faq_notes = 'Notes for the AI can be up to 2,000 characters.';
+    if (saved?.ask_us && form.askEnabled) {
+      const askProblem = askLabelProblem(form.askLabel);
+      if (askProblem) e.ask_label = askProblem;
+    }
     return e;
   };
 
@@ -498,7 +570,7 @@ function WidgetBuilder({
 
     setSaving(true);
     const existingId = saved?.id ?? savedIdRef.current;
-    const payload = inputFromForm(form, domains, shownPaths, hidePaths, propertyId != null || teamOptions.length > 0, !!saved?.lead_recipients);
+    const payload = inputFromForm(form, domains, shownPaths, hidePaths, propertyId != null || teamOptions.length > 0, !!saved?.lead_recipients, !!saved?.ask_us);
     const res = existingId ? await widgetsAPI.update(existingId, payload) : await widgetsAPI.create(payload);
     setSaving(false);
 
@@ -554,6 +626,31 @@ function WidgetBuilder({
     // The name is the one required field and sits at the top, far from this section: take the owner to it.
     if (!w && !form.name.trim()) document.getElementById(id('name'))?.focus();
     return w?.id ?? null;
+  };
+
+  // Show on site (Chris, 2 Dec 2026): hide a widget from the website without deleting it, and show it again. A saved
+  // widget saves at once (PATCH {status} alone, so other unsaved edits stay unsaved); a new one just sets the form.
+  const [statusBusy, setStatusBusy] = useState(false);
+  const onShowSwitch = async (on: boolean) => {
+    const next = statusFromShowSwitch(on, !saved);
+    if (!saved) {
+      set('status', next);
+      return;
+    }
+    if (statusBusy) return;
+    setStatusBusy(true);
+    const res = await widgetsAPI.update(saved.id, { status: next });
+    setStatusBusy(false);
+    if (!res.ok || !res.data) {
+      toast.error(res.error || 'Could not change the widget.');
+      return;
+    }
+    const status = res.data.status;
+    setSaved((prev) => (prev ? { ...prev, status } : prev));
+    setForm((f) => ({ ...f, status }));
+    onStatusChanged?.({ ...saved, status });
+    // "again" only when it really was Live before (a Draft going Live for the first time is just "Live").
+    toast.success(liveToast(status, saved.status));
   };
 
   const remove = async () => {
@@ -632,8 +729,34 @@ function WidgetBuilder({
   const liveWithoutDomain = form.status === 'live' && form.domains.length === 0 && !domainInput.trim();
   const id = (name: string) => `${uid}-${name}`;
 
+  const look: WidgetPreviewValues = {
+    agentName: form.agentName,
+    calloutText: form.calloutText,
+    welcomeSubtext: form.welcomeSubtext,
+    primaryColor: form.primaryColor,
+    logoUrl: form.logoUrl,
+    position: form.position,
+    formFields: form.formFields,
+    online: previewOnline,
+    assistant: form.aiEnabled, // the AI answers: its disc ends the stack, as on the live widget
+    // Same as the server: the widget's dealership, else the owner's name.
+    businessName: teamOptions.find((t) => t.id === form.propertyId)?.name ?? propertyName ?? user?.name,
+  };
+
   return (
-    <div className="flex flex-col flex-1 min-h-0">
+    <>
+    {previewDomain && (
+      <FrontDeskHomepagePreview
+        domain={previewDomain}
+        look={look}
+        publicId={saved?.id ?? null}
+        onBack={closePreview}
+        pages={flowPages}
+        initialPath={previewPath}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} />}
+      />
+    )}
+    <div className={previewDomain ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>
       {/* Builder header */}
       <div className="flex items-center gap-3 px-6 py-3 border-b border-gray-100 flex-wrap">
         <button
@@ -650,37 +773,17 @@ function WidgetBuilder({
         </span>
         {saved && <StatusBadge status={saved.status} />}
         <div className="ml-auto flex items-center gap-2">
-          {saved && !confirmingDelete && (
-            <button
-              type="button"
-              onClick={() => setConfirmingDelete(true)}
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
-            >
-              <Trash2 className="w-4 h-4" /> Delete
-            </button>
-          )}
-          {saved && confirmingDelete && (
-            <div className="flex items-center gap-2 rounded-lg bg-red-50 border border-red-200 px-3 py-1.5" role="alert">
-              <span className="text-sm text-red-700">Delete this widget? Its install code will stop working.</span>
-              <button
-                type="button"
-                onClick={remove}
-                disabled={deleting}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60"
-              >
-                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Yes, delete
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmingDelete(false)}
-                disabled={deleting}
-                className="px-3 py-1.5 rounded-md text-sm font-medium text-gray-700 hover:bg-white"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
+          <label className="inline-flex items-center gap-2 px-2 py-2 text-sm font-medium text-gray-700">
+            {statusBusy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+            <Switch
+              checked={form.status === 'live'}
+              onCheckedChange={(v) => void onShowSwitch(v)}
+              disabled={statusBusy || busy}
+              aria-describedby={id('show-help')}
+            />
+            Visible
+            <span id={id('show-help')} className="sr-only">Off hides the widget from your website and keeps its settings.</span>
+          </label>
           <button
             type="button"
             onClick={save}
@@ -696,6 +799,27 @@ function WidgetBuilder({
 
       <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] gap-8 p-6">
+          {websiteImport.needed && (
+            <div role="status" data-testid="website-import-alert" className="lg:col-span-2 rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3">
+              <AlertTriangle className="w-6 h-6 text-amber-500 flex-shrink-0" aria-hidden="true" />
+              <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-amber-900">Import your website</p>
+                  <p className="text-sm text-amber-900">Front Desk needs it to answer questions.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => knowledgeRef.current?.importWebsite()}
+                  disabled={websiteImport.busy}
+                  // Secondary button in the alert's own colours (Chris 9 Dec 2026: "we are over using purple").
+                  className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:opacity-60 flex-shrink-0"
+                >
+                  {websiteImport.busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                  {websiteImport.busy ? 'Importing…' : 'Import now'}
+                </button>
+              </div>
+            </div>
+          )}
           {/* Form column */}
           <form
             className="space-y-5 min-w-0"
@@ -948,25 +1072,10 @@ function WidgetBuilder({
               </fieldset>
             </div>
 
+            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} />
+
             <div>
               <label htmlFor={id('domain')} className="block text-sm font-medium text-gray-800 mb-1.5">Allowed domains</label>
-              {form.domains.length > 0 && (
-                <ul className="flex flex-wrap gap-2 mb-2" aria-label="Allowed domains">
-                  {form.domains.map((d) => (
-                    <li key={d} className="inline-flex items-center gap-1.5 bg-[#6C60FF]/10 text-[#4a40d4] rounded-full pl-3 pr-1.5 py-1 text-sm font-medium">
-                      {d}
-                      <button
-                        type="button"
-                        aria-label={`Remove ${d}`}
-                        onClick={() => set('domains', form.domains.filter((x) => x !== d))}
-                        className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[#6C60FF]/20"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
               <div className="flex gap-2">
                 <input
                   id={id('domain')}
@@ -995,6 +1104,19 @@ function WidgetBuilder({
                   <Plus className="w-4 h-4" /> Add
                 </button>
               </div>
+              {/* Rows under the input, as in the prototype. */}
+              {form.domains.length > 0 && (
+                <ul className="space-y-2 pt-2" aria-label="Allowed domains">
+                  {form.domains.map((d) => (
+                    <AllowedDomainRow
+                      key={d}
+                      domain={d}
+                      onPreview={() => { setPreviewPath('/'); setPreviewDomain(d); }}
+                      onRemove={() => set('domains', form.domains.filter((x) => x !== d))}
+                    />
+                  ))}
+                </ul>
+              )}
               <p id={id('domain-help')} className="text-xs text-gray-400 mt-1">
                 The domain(s) of the site where the widget will be installed, e.g. example.com. Press Enter to add each one.
               </p>
@@ -1108,6 +1230,16 @@ function WidgetBuilder({
               <FieldError id={id('hide-err')} message={hideError || errors.hide_paths} />
             </div>
 
+            <AskUsSettings
+              info={saved?.ask_us}
+              unsaved={!saved}
+              value={{ askEnabled: form.askEnabled, askLabel: form.askLabel, askVariant: form.askVariant }}
+              onChange={(patch) => (Object.keys(patch) as (keyof typeof patch)[]).forEach((key) => set(key, patch[key] as never))}
+              error={errors.ask_label}
+              idPrefix={uid}
+              brandColor={form.primaryColor}
+            />
+
             {propertyId != null ? (
               <div>
                 <p className="block text-sm font-medium text-gray-800 mb-1.5">Who handles this widget's leads</p>
@@ -1174,12 +1306,14 @@ function WidgetBuilder({
 
             <AfterHoursSettings
               idPrefix={id('after-hours')}
-              value={{ hoursOn: form.hoursOn, hours: form.hours, timezone: form.timezone, aiEnabled: form.aiEnabled, aiNotes: form.aiNotes }}
+              value={{ hoursOn: form.hoursOn, hoursOnly: form.hoursOnly, hours: form.hours, timezone: form.timezone, aiEnabled: form.aiEnabled, aiNotes: form.aiNotes }}
               onChange={setAfterHours}
               errors={errors}
               publicId={saved?.id ?? null}
               firstDomain={form.domains[0]}
               ensurePublicId={saved ? undefined : ensureSavedForKnowledge}
+              knowledgeRef={knowledgeRef}
+              onImportNeededChange={setWebsiteImport}
             />
 
             {/* Submit on Enter from single-line inputs */}
@@ -1227,21 +1361,7 @@ function WidgetBuilder({
                 </div>
                 <div style={{ minHeight: previewMode === 'open' ? 540 : 120 }} className="flex">
                   <div className="w-full">
-                    <WidgetPreview
-                      mode={previewMode}
-                      values={{
-                        agentName: form.agentName,
-                        calloutText: form.calloutText,
-                        welcomeSubtext: form.welcomeSubtext,
-                        primaryColor: form.primaryColor,
-                        logoUrl: form.logoUrl,
-                        position: form.position,
-                        formFields: form.formFields,
-                        online: previewOnline,
-                        // Same as the server: the widget's dealership, else the owner's name.
-                        businessName: teamOptions.find((t) => t.id === form.propertyId)?.name ?? propertyName ?? user?.name,
-                      }}
-                    />
+                    <WidgetPreview mode={previewMode} values={look} />
                   </div>
                 </div>
               </div>
@@ -1260,8 +1380,50 @@ function WidgetBuilder({
 
           </div>
         </div>
+
+        {/* Delete is the very last thing in the editor, never beside Save changes (Chris, 6 Dec 2026). */}
+        {saved && (
+          <div data-delete-widget className="mx-6 mb-8 mt-2 border-t border-gray-100 pt-6">
+            <h3 className="text-sm font-bold text-gray-900">Delete widget</h3>
+            <p className="mt-1 text-sm text-gray-500">Removes this widget and its install code from your website. Its leads stay in Leads.</p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+            {saved && !confirmingDelete && (
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(true)}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" /> Delete
+              </button>
+            )}
+            {saved && confirmingDelete && (
+              <div className="flex items-center gap-2 rounded-lg bg-red-50 border border-red-200 px-3 py-1.5" role="alert">
+                <span className="text-sm text-red-700">Delete this widget? Its install code will stop working.</span>
+                <button
+                  type="button"
+                  onClick={remove}
+                  disabled={deleting}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60"
+                >
+                  {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Yes, delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  disabled={deleting}
+                  className="px-3 py-1.5 rounded-md text-sm font-medium text-gray-700 hover:bg-white"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
+    </>
   );
 }
 
@@ -1292,6 +1454,8 @@ export function ContactWidgetManager({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState('');
   const [view, setView] = useState<'list' | 'builder' | 'install'>('list');
+  // The builder's homepage preview is open: the modal fills the screen and hides its header.
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [editing, setEditing] = useState<ContactWidget | null>(null);
   const [installing, setInstalling] = useState<ContactWidget | null>(null);
   // Bumped each time the builder opens so it always starts from fresh state.
@@ -1378,6 +1542,10 @@ export function ContactWidgetManager({
     dialogRef.current?.focus();
 
     const onKey = (e: KeyboardEvent) => {
+      // The Context flow builder (full-screen, portalled) handles its own Esc (unsaved-changes check) and focus.
+      if (document.querySelector('[data-cfb-root]')) return;
+      // The homepage preview handles its own Esc (leave full screen, else Back); Tab stays trapped here.
+      if (e.key === 'Escape' && document.querySelector('[data-fdp-root]')) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         requestClose();
@@ -1419,6 +1587,11 @@ export function ContactWidgetManager({
     setJustCreatedId(w.id);
   };
 
+  // The editor's Show on site switch saved a new status: the list row follows (the builder stays open).
+  const handleStatusChanged = (w: ContactWidget) => {
+    setWidgets((list) => (list || []).map((x) => (x.id === w.id ? { ...x, status: w.status } : x)));
+  };
+
   const handleSaved = (w: ContactWidget, created: boolean) => {
     setWidgets((list) => {
       const current = list || [];
@@ -1445,7 +1618,7 @@ export function ContactWidgetManager({
     }
     const updated = res.data;
     setWidgets((list) => (list || []).map((x) => (x.id === w.id ? { ...x, ...updated } : x)));
-    toast.success(status === 'paused' ? 'Widget paused' : 'Widget is Live again');
+    toast.success(liveToast(status, w.status));
   };
 
   const removeRow = async (w: ContactWidget) => {
@@ -1470,9 +1643,12 @@ export function ContactWidgetManager({
   };
 
 
-  return (
+  // Portalled to <body> (5 Dec 2026): rendered inside the page, Studio's phone bottom nav and its "+" button (z-50, later
+  // in the DOM) sat on top of this modal and of the homepage preview's test chat. On <body> it is above them, like the
+  // Context flow builder; desktop looks the same.
+  return createPortal(
     <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+      className={`fixed inset-0 bg-black/50 flex items-center justify-center z-50 ${previewOpen ? 'p-0' : 'p-4'}`}
       onMouseDown={(e) => { if (e.target === e.currentTarget) requestClose(); }}
     >
       <div
@@ -1481,17 +1657,15 @@ export function ContactWidgetManager({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="bg-white rounded-2xl w-full max-w-6xl max-h-[92vh] h-[92vh] flex flex-col shadow-2xl outline-none"
+        className={previewOpen
+          // The homepage preview fills the screen (prototype: the dialog becomes h-dvh w-screen, bg-gray-100).
+          ? 'bg-gray-100 w-screen max-w-none h-dvh max-h-dvh flex flex-col overflow-hidden outline-none'
+          : 'bg-white rounded-2xl w-full max-w-6xl max-h-[92vh] h-[92vh] flex flex-col shadow-2xl outline-none'}
       >
         {/* Header */}
-        <div className="flex items-start justify-between p-6 pb-4">
+        <div className={previewOpen ? 'hidden' : 'flex items-start justify-between p-6 pb-4'}>
           <div className="flex items-start gap-3">
-            <div
-              className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0"
-              style={{ background: WIDGET_ICON_BLUE }}
-            >
-              <MessageSquare className="w-6 h-6 text-white" aria-hidden="true" />
-            </div>
+            <img src={FRONT_DESK_AVATAR} alt="" className="w-12 h-12 rounded-xl flex-shrink-0" />
             <div>
               <h2 id={titleId} className="text-lg font-bold text-gray-900">Front Desk</h2>
               <p className="text-sm text-gray-500 mt-0.5 leading-snug">
@@ -1522,10 +1696,12 @@ export function ContactWidgetManager({
             widget={editing}
             onBack={backToList}
             onSaved={handleSaved}
+            onStatusChanged={handleStatusChanged}
             onCreatedInPlace={handleCreatedInPlace}
             onDeleted={handleDeleted}
             onDirtyChange={setDirty}
             onOpenGuide={openInstall}
+            onPreviewChange={setPreviewOpen}
             teamOptions={teamOptions}
             propertyId={propertyId}
             propertyName={propertyName}
@@ -1581,12 +1757,7 @@ export function ContactWidgetManager({
 
             {widgets !== null && widgets.length === 0 && (
               <div className="rounded-2xl border border-dashed border-gray-300 py-14 px-6 text-center">
-                <div
-                  className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center mb-4"
-                  style={{ background: WIDGET_ICON_BLUE }}
-                >
-                  <MessageSquare className="w-7 h-7 text-white" aria-hidden="true" />
-                </div>
+                <img src={FRONT_DESK_AVATAR} alt="" className="w-14 h-14 rounded-2xl mx-auto mb-4 block" />
                 <h4 className="text-lg font-bold text-gray-900">Create your first Front Desk widget</h4>
                 <p className="text-sm text-gray-500 mt-1.5 max-w-md mx-auto">
                   Pick your colors and greeting, paste one line of code on your website, and new enquiries arrive in your Leads inbox.
@@ -1697,6 +1868,7 @@ export function ContactWidgetManager({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

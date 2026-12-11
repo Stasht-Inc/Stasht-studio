@@ -143,7 +143,8 @@ const FIELDS = [
   { key: 'mobile', label: 'Mobile Number', required: true },
   { key: 'message', label: 'Message', required: true },
 ];
-const BAD_PHONE = 'Enter a valid phone number, including the area code.';
+// Chris's wording (Front Desk design, 9 Dec 2026): empty and too-short read differently.
+const BAD_PHONE = 'Enter a valid mobile number';
 
 test('validateValues with the picker checks the number after the code', () => {
   const ok = (mobileCode, mobile) => validateValues(FIELDS, { name: 'Sam', mobile, message: 'Hi' }, { mobileCode });
@@ -154,7 +155,7 @@ test('validateValues with the picker checks the number after the code', () => {
   assert.deepEqual(ok('+44', '79111'), { mobile: BAD_PHONE });
   assert.deepEqual(ok('+1', '+44 7911 123456'), {}, 'a pasted number is checked against its own code');
   assert.deepEqual(ok('+1', '+52 55 1234 5678'), {}, 'any other international number');
-  assert.deepEqual(ok('+1', ''), { mobile: 'Enter a valid phone number, including the area code.' });
+  assert.deepEqual(ok('+1', ''), { mobile: 'Enter a mobile number we can reply to' });
 });
 
 test('without the picker (an older embed) validateValues and submissionValues are unchanged', () => {

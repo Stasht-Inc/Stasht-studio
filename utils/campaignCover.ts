@@ -162,6 +162,24 @@ export function brandCoverColor(color?: string | null): string {
   return '#6C60FF';
 }
 
+const profileHex = (color?: string | null): string | null => {
+  const c = String(color ?? '').trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(c)) return c;
+  if (/^[0-9a-f]{6}$/i.test(c)) return `#${c}`;
+  return null;
+};
+
+/**
+ * The colour of a campaign's brand cover when it has no cover (the initial on a colour, or behind the brand): the
+ * OWNER's avatar colour — their profile_color, the colour every avatar of theirs is drawn in (Chris, 9 Dec 2026,
+ * point 3: "the background color is supposed to take the colour from the avatar"). Never the campaign's category
+ * colour or the shared-campaign red. The campaign page's payload (GET /memories/{id}) doesn't carry the owner's
+ * profile_color, so on the viewer's own campaign the signed-in account's is used; else Studio purple.
+ */
+export function ownerCoverColor(ownerColor?: string | null, viewerColor?: string | null, viewerIsOwner = false): string {
+  return profileHex(ownerColor) ?? (viewerIsOwner ? profileHex(viewerColor) : null) ?? brandCoverColor(null);
+}
+
 // ---- Which picture is the cover ("Brand everywhere", Deepak, 4 Nov 2026) ----
 // A campaign with NO chosen cover (last_update_img empty) shows the brand everywhere — preview, owner campaign page,
 // shared view, published page, cards — never its first moment photo. The brand is the property's image in the
@@ -177,13 +195,15 @@ export function campaignCover({ chosen, brand, ownerAvatar }: {
   brand?: string | null;
   /** The owner's profile image, which the API may have put in last_update_img. */
   ownerAvatar?: string | null;
-}): { src: string | null; isBrand: boolean } {
+}): { src: string | null; isBrand: boolean; brand: string | null } {
   const c = present(chosen);
   const b = present(brand);
   const avatar = present(ownerAvatar);
-  if (c && c !== b && c !== avatar) return { src: c, isBrand: false };
+  // `brand`: what to show if a chosen cover fails to load (its file is missing — Chris 9 Dec 2026: the KHB Electric
+  // campaign showed a plain pink cover although the account has a logo). Pass it to CampaignCover as brandSrc.
+  if (c && c !== b && c !== avatar) return { src: c, isBrand: false, brand: b || avatar };
   const shown = b || avatar || c;
-  return shown ? { src: shown, isBrand: true } : { src: null, isBrand: false };
+  return shown ? { src: shown, isBrand: true, brand: null } : { src: null, isBrand: false, brand: null };
 }
 
 // Read-only inventory cards bring their own pictures (a car, a product, a Shopify collection).

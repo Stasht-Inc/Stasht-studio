@@ -62,7 +62,18 @@ export function leadEmail(lead: Lead): string {
 }
 
 export function isUnread(lead: Lead): boolean {
-  return (lead.unread_count ?? 0) + (lead.comment_unread_count ?? 0) > 0;
+  return unreadTotal(lead) > 0;
+}
+
+// A row's unread number (Chris 9 Dec 2026: the red dot shows it, so the rows add up to the sidebar's red count):
+// unread messages + unread comments, as the sidebar counts them. A lead marked unread with "Read" arrives as 1.
+export function unreadTotal(lead: Lead): number {
+  return Math.max(0, (lead.unread_count ?? 0) + (lead.comment_unread_count ?? 0));
+}
+
+// The number inside the red dot: up to 99, then "99+" so the dot stays small.
+export function unreadDotLabel(count: number): string {
+  return count > 99 ? '99+' : String(count);
 }
 
 // Initials for an avatar fallback ("Brian Felicio" → "BF").

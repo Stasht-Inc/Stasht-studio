@@ -1,0 +1,172 @@
+// Centre canvas of the Context flow builder (Chris's prototype, 6 Dec 2026): the TRIGGER card, the main-path steps
+// (01, 02, …) with connectors and, under a step whose answers have branches, a "Branch segments" panel: one section per
+// answer with its steps (B1, B2, …), "+ Add step" and "End of branch". The main path ends with "+ Add step" and
+// "End of flow" (hidden once every answer of its last step has a branch).
+import { ArrowDown, Building2, Check, GitBranch, MessageCircle, Plus, Sparkles } from 'lucide-react';
+import {
+  FLOW_LIMITS, handoffPropertyName, isChoiceType, mainEndsInBranches, mainSteps, segmentsUnder, triggerPageLabel, triggerSummary,
+  type ContextFlow, type FlowStep, type FlowTeam, type StepType,
+} from './flowModel';
+import { DarkGhostButton, ICON, STEP_ICONS, StepTypeMenu } from './builderUi';
+import { TRIGGER_ID } from './StepSettingsPanel';
+
+const SELECTED = 'border-[#9B93FF] ring-2 ring-[#6C60FF]/30';
+const IDLE = 'border-[#3C3C48]';
+
+interface Props {
+  flow: ContextFlow;
+  teams?: FlowTeam[] | null; // the owner's properties (null while loading / failed)
+  selectedId: string;
+  onSelect(id: string): void;
+  /** Add a step of this type: to that segment (a step of it is passed), or to the main path (null). */
+  onAdd(type: StepType, inSegmentOf: FlowStep | null): void;
+}
+
+export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, onAdd }: Props) {
+  const full = flow.steps.length >= FLOW_LIMITS.steps;
+  const main = mainSteps(flow);
+
+  const card = (step: FlowStep, n: number, inBranch = false) => {
+    const Icon = STEP_ICONS[step.type];
+    const selected = selectedId === step.id;
+    return (
+      <DarkGhostButton
+        data-step-card
+        data-step-id={step.id}
+        aria-pressed={selected}
+        onClick={() => onSelect(step.id)}
+        className={`relative h-auto w-full flex-col items-stretch gap-0 whitespace-normal rounded-2xl border bg-[#1C1C22] p-0 text-left shadow-lg ${selected ? SELECTED : IDLE}`}
+      >
+        <span className="absolute -top-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rounded-full border-2 border-[#8B80FF] bg-[#1C1C22]" />
+        <span className="flex items-center gap-3 border-b border-[#303039] px-5 py-3">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#6C60FF]/20 text-[#B9B2FF]"><Icon className={ICON} /></span>
+          <span className="min-w-0 flex-1 break-words text-sm font-medium text-white">{step.title}</span>
+          <span className="text-xs text-slate-300">{inBranch ? `B${n + 1}` : String(n + 1).padStart(2, '0')}</span>
+        </span>
+        <span className="block px-5 py-4">
+          <span className="block whitespace-pre-wrap break-words text-sm leading-6 text-slate-300">{step.prompt}</span>
+          {isChoiceType(step.type) && (
+            <span className="mt-4 flex flex-wrap gap-2">
+              {step.options.map((o) => (
+                <span key={o.id} className="flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-[#42424E] bg-[#26262F] px-3 py-2 text-sm text-white">
+                  <Icon className={ICON} />
+                  <span className={`min-w-0 break-words ${o.label.trim() ? '' : 'text-rose-300'}`}>{o.label.trim() || 'Untitled option'}</span>
+                  {step.type !== 'checkbox' && o.next !== 'next' && <GitBranch data-route-mark className="h-3 w-3 shrink-0 text-[#B9B2FF]" />}
+                </span>
+              ))}
+            </span>
+          )}
+          {step.type === 'text' && (
+            <span className="mt-3 block rounded-lg border border-[#42424E] px-3 py-2 text-sm text-slate-300">Visitor types a response…</span>
+          )}
+          {step.type === 'ai' && (
+            <span className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
+              <Sparkles className="h-3 w-3 shrink-0" />Uses all previous answers
+            </span>
+          )}
+          {/* Hidden with no properties (the select says "No properties") and, for a chosen one, until the list loads. */}
+          {step.type === 'handoff' && !(teams && !teams.length) && (teams || step.property_id == null) && (
+            <span data-handoff-property className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
+              <Building2 className="h-3 w-3 shrink-0" />{handoffPropertyName(step, teams) || 'Choose a property'}
+            </span>
+          )}
+        </span>
+        <span className="absolute -bottom-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rounded-full border-2 border-[#8B80FF] bg-[#1C1C22]" />
+      </DarkGhostButton>
+    );
+  };
+
+  // The "Branch segments" panel under a step (also under a branch step whose own answers have branches).
+  const segments = (step: FlowStep, nested = false) => {
+    const groups = segmentsUnder(flow, step.id);
+    if (!groups.length) return null;
+    return (
+      <div data-branch-segments className={`mt-5 rounded-2xl border border-[#4A4560] bg-[#1A1921]/95 p-4 ${nested ? 'w-full' : 'w-[calc(100%+7rem)] max-w-[760px]'}`}>
+        <div className="mb-4 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[#C4BEFF]">
+          <GitBranch className={ICON} />Branch segments
+        </div>
+        <div className={`grid gap-4 ${groups.length > 1 && !nested ? 'md:grid-cols-2' : ''}`}>
+          {groups.map((g) => (
+            <section key={g[0].segment_id} data-segment={g[0].segment_label} className="min-w-0 rounded-xl border border-[#3A354F] bg-[#202027] p-3">
+              <div className="mb-3 flex items-center gap-2 border-b border-[#35343E] pb-3">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#6C60FF]/20 text-[#C4BEFF]"><GitBranch className="h-3.5 w-3.5" /></span>
+                <span className="min-w-0 truncate text-sm font-medium text-white">{g[0].segment_label}</span>
+                <span className="ml-auto shrink-0 text-xs text-slate-300">{g.length} {g.length === 1 ? 'step' : 'steps'}</span>
+              </div>
+              <div className="space-y-5">
+                {g.map((s, i) => (
+                  <div key={s.id} className="space-y-5">
+                    {card(s, i, true)}
+                    {segments(s, true)}
+                    {i < g.length - 1 && <div className="mx-auto h-5 w-px bg-[#494953]" aria-hidden="true" />}
+                  </div>
+                ))}
+              </div>
+              <div className="mx-auto h-5 w-px bg-[#494953]" aria-hidden="true" />
+              <div className="relative flex justify-center">
+                <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, g[0])} className="bg-[#25242C] px-4"><Plus className={ICON} />Add step</StepTypeMenu>
+              </div>
+              <div className="mx-auto h-5 w-px bg-[#494953]" aria-hidden="true" />
+              <span className="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#3C3C48] bg-[#1C1C22] px-3 py-2 text-xs text-slate-300">
+                <Check className="h-3 w-3 shrink-0" />End of branch
+              </span>
+            </section>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <main
+      data-cfb-canvas
+      className="relative min-h-[500px] min-w-0 flex-none lg:flex-1 lg:overflow-y-auto"
+      style={{ backgroundImage: 'radial-gradient(#303038 1px, transparent 1px)', backgroundSize: '24px 24px' }}
+    >
+      <div className="flex items-center justify-between gap-3 p-5">
+        <span className="rounded-full border border-[#34343E] bg-[#1C1C22] px-3 py-1.5 text-xs text-slate-300">CONVERSATION FLOW</span>
+        <span data-cfb-step-count className="text-xs text-slate-300">{flow.steps.length} steps</span>
+      </div>
+      <div className="mx-auto flex w-full max-w-[540px] flex-col items-center px-5 pb-16 pt-5">
+        <DarkGhostButton
+          data-trigger-card
+          aria-pressed={selectedId === TRIGGER_ID}
+          onClick={() => onSelect(TRIGGER_ID)}
+          className={`h-auto min-h-20 w-full max-w-[360px] justify-start gap-4 whitespace-normal rounded-2xl border bg-[#1C1C22] p-5 text-left shadow-lg ${selectedId === TRIGGER_ID ? SELECTED : IDLE}`}
+        >
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-900/50 text-emerald-300">
+            <MessageCircle className="h-5 w-5 shrink-0" />
+          </span>
+          <span className="min-w-0">
+            <span className="mb-1 block text-xs text-slate-300">TRIGGER</span>
+            <span data-trigger-text className="block break-words text-sm font-semibold text-white">{triggerSummary(flow)}</span>
+            {/* Chris's prototype: the page it runs on, else "Add a page URL" (the card opens the trigger settings). */}
+            <span data-trigger-page className="mt-1 block break-all text-xs text-[#C4BEFF]">{triggerPageLabel(flow) || 'Add a page URL'}</span>
+          </span>
+        </DarkGhostButton>
+
+        {main.map((step, i) => (
+          <div key={step.id} className="flex w-full flex-col items-center">
+            <div className="flex h-14 flex-col items-center text-[#676775]" aria-hidden="true">
+              <div className="w-px flex-1 bg-[#494953]" />
+              <ArrowDown className="h-4 w-4 shrink-0" />
+            </div>
+            {card(step, i)}
+            {segments(step)}
+          </div>
+        ))}
+
+        {!mainEndsInBranches(flow) && (
+          <>
+            <div className="h-9 w-px bg-[#494953]" aria-hidden="true" />
+            <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, null)}><Plus className={ICON} />Add step</StepTypeMenu>
+            <div className="h-9 w-px bg-[#494953]" aria-hidden="true" />
+            <span className="flex items-center gap-2 rounded-full border border-[#3C3C48] bg-[#1C1C22] px-4 py-2 text-xs text-slate-300">
+              <Check className="h-3 w-3 shrink-0" />End of flow
+            </span>
+          </>
+        )}
+      </div>
+    </main>
+  );
+}

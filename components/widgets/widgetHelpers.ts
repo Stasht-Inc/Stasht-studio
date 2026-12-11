@@ -2,7 +2,7 @@
 // contrastInk/safeColor/safeHttpsUrl are duplicated from public/widget-core.js on purpose:
 // the embed page ships as plain static JS and is not importable from the app bundle. Keep in sync.
 
-import type { BusinessHours, FormFieldKey, FormFieldSetting, FormFieldSettings, WeekdayKey } from '../../services/widgetsAPI';
+import type { BusinessHours, FormFieldKey, FormFieldSetting, FormFieldSettings, KnowledgeSource, WeekdayKey } from '../../services/widgetsAPI';
 
 // Mirrors public/widget-core.js (Chris's ContactWidget design).
 export const DEFAULT_BRAND = '#6C60FF';
@@ -83,19 +83,35 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /** "https://www.Example.com/contact" -> "example.com" (matches the server's WidgetHostMatcher). Returns '' if nothing usable. */
+// Dev builds only (Task 15): `localhost` or `localhost:<port>` counts as a domain, so the homepage preview can be
+// tried against a site running on this machine. Production builds (import.meta.env.DEV is false) and the node unit
+// tests (no import.meta.env) behave exactly as before.
+const DEV_LOCALHOST = /^localhost(:\d{1,5})?$/;
+function isDevLocalhost(domain: string): boolean {
+  return !!import.meta.env?.DEV && DEV_LOCALHOST.test(domain);
+}
+
 export function normalizeDomain(input: string): string {
-  return input
+  const host = input
     .trim()
     .toLowerCase()
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
-    .replace(/[/?#].*$/, '')
+    .replace(/[/?#].*$/, '');
+  if (isDevLocalhost(host)) return host; // keeps the port
+  return host
     .replace(/:\d+$/, '')
     .replace(/\.$/, '')
     .replace(/^www\./, '');
 }
 
 export function isPlausibleDomain(domain: string): boolean {
-  return /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain);
+  return isDevLocalhost(domain) || /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain);
+}
+
+// The page the homepage preview frames: https://{domain}/ (http:// for the dev-only localhost, which has no TLS).
+export function homepageUrl(domain: string): string {
+  const host = domain.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+  return `${isDevLocalhost(host) ? 'http' : 'https'}://${host}/`;
 }
 
 // --- "Also show on these pages" (mirrors WidgetShownPaths.php; matched by pathShown() in public/widget-core.js) ---
@@ -159,6 +175,19 @@ export function shownPathsProblem(paths: string[]): string | null {
 /** One typed or pasted entry -> the page address to hide the widget on, or why it can't be added. */
 export function hidePathFromInput(raw: string, domains: string[]): ShownPathResult {
   return shownPathFromInput(raw, domains, { allowHome: true });
+}
+
+// --- "Business hours only" (Chris 10 Dec 2026; theme.hours_only) ---
+// On: outside the widget's business hours everyone signed in shows as offline. Off unless the theme says true.
+
+/** theme.hours_only as the builder's switch value; absent (older API builds) or anything but true = off. */
+export function hoursOnlyFromTheme(theme: unknown): boolean {
+  return !!theme && typeof theme === 'object' && (theme as { hours_only?: unknown }).hours_only === true;
+}
+
+/** What to save: the switch only counts while the widget has business hours. */
+export function hoursOnlyToSave(hoursOn: boolean, hoursOnly: boolean): boolean {
+  return hoursOn && hoursOnly;
 }
 
 /** Days without a page load after which an install is shown as possibly removed. */
@@ -370,3 +399,14 @@ export function timeZoneOptions(current: string): string[] {
 export const POWERED_BY_URL = 'https://stasht.com/?utm_source=contact-widget&utm_medium=referral&utm_campaign=powered-by';
 export const STASHT_MARK_VIEWBOX = '0 0 78.99 52.48';
 export const STASHT_MARK_PATH = 'M75.57,52.48h3.42c-5.63-1.56-12.32-2.8-19.72-3.6.58-1.96.88-4.15.88-6.55,0-3.19-.46-5.9-1.37-8.12-.91-2.23-2.34-4.16-4.28-5.81-1.94-1.65-4.89-3.33-8.83-5.05-5.31-2.21-8.52-3.67-9.63-4.39-1.11-.72-1.67-1.58-1.67-2.6,0-1.65,1.59-2.47,4.78-2.47,1.82,0,4.18.43,7.07,1.29,2.89.86,5.62,1.9,8.21,3.13l5.27-13.25c-3.52-1.65-6.91-2.9-10.17-3.76-3.27-.86-6.76-1.29-10.47-1.29-7.4,0-13.12,1.54-17.17,4.63-4.05,3.08-6.07,7.4-6.07,12.94,0,4.38,1.03,8,3.09,10.86,2.06,2.86,5.67,5.41,10.85,7.65,5.67,2.38,9.1,3.99,10.27,4.81,1.18.82,1.77,1.76,1.77,2.81,0,2.04-2.11,3.05-6.32,3.05-2.82,0-6.03-.45-9.63-1.37-3.6-.91-6.91-2.07-9.93-3.47v7.43c-5.9.78-11.27,1.85-15.91,3.14h1.99c10.72-1.33,23.32-2.1,36.79-2.1s26.06.77,36.79,2.1Z';
+
+// Chris, 9 Dec 2026: Front Desk needs the website imported to answer questions, so the builder puts an
+// "Import your website" alert at the top until it is. sources = the widget's knowledge sources once loaded
+// (a brand-new widget: []); null = not loaded yet or the load failed (no alert: we don't know).
+// Needed when there is no website source, or it isn't ready with text (importing, failed, blocked, empty).
+export function needsWebsiteImport(sources: readonly Pick<KnowledgeSource, 'kind' | 'status' | 'chars'>[] | null): boolean {
+  if (sources === null) return false;
+  const website = sources.find((s) => s.kind === 'website');
+  // An import already running over good text (the nightly refresh, or another tab) keeps that text: no alert.
+  return !website || !(website.chars > 0) || (website.status !== 'ready' && website.status !== 'importing');
+}

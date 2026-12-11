@@ -11,10 +11,12 @@ const PHOTO = 'https://stasht-data.s3.us-east-2.amazonaws.com/catalog/7/p-1.jpg'
 const SHIPLAP = 'https://www.royalwoodshop.com/products/1x8-shiplap';
 const VGROOVE = 'https://royalwoodshop.com/products/1x6-v-groove';
 const BEAD = 'http://royalwoodshop.com/products/beadboard';
+// An older API sends no sku / spec / price: the card then shows its title alone.
+const NO_EXTRAS = { sku: null, spec: null, price: null };
 const TEXT = 'For your accent wall, you might consider our 1x8 Shiplap Wall Ceiling Paneling or 1x6 V-Groove Panelling. Tap a product below to see it on our website.';
 
 test('constants', () => {
-  assert.equal(PRODUCT_CARDS_MAX, 4);
+  assert.equal(PRODUCT_CARDS_MAX, 3, 'three cards at most (Chris\'s Front Desk design, 9 Dec 2026)');
   assert.equal(PRODUCT_CARD_TEXT, 'View product');
 });
 
@@ -26,15 +28,15 @@ test('safeWebUrl: http and https pages of a website only', () => {
   }
 });
 
-test('productsFrom: at most 4 cards with a title and an http(s) page; photos https only', () => {
+test('productsFrom: at most 3 cards with a title and an http(s) page; photos https only', () => {
   assert.deepEqual(productsFrom([
     { title: ' 1x8 Shiplap Wall Ceiling Paneling ', url: SHIPLAP, image: PHOTO },
     { title: '1x6 V-Groove Panelling', url: VGROOVE, image: 'http://insecure.example/p.jpg' },
     { title: 'Beadboard', url: BEAD, image: 'javascript:alert(1)' },
   ]), [
-    { title: '1x8 Shiplap Wall Ceiling Paneling', url: SHIPLAP, linkText: SHIPLAP, image: PHOTO },
-    { title: '1x6 V-Groove Panelling', url: VGROOVE, linkText: VGROOVE, image: null },
-    { title: 'Beadboard', url: BEAD, linkText: BEAD, image: null },
+    { ...NO_EXTRAS, title: '1x8 Shiplap Wall Ceiling Paneling', url: SHIPLAP, linkText: SHIPLAP, image: PHOTO },
+    { ...NO_EXTRAS, title: '1x6 V-Groove Panelling', url: VGROOVE, linkText: VGROOVE, image: null },
+    { ...NO_EXTRAS, title: 'Beadboard', url: BEAD, linkText: BEAD, image: null },
   ]);
 
   const many = productsFrom([
@@ -42,7 +44,7 @@ test('productsFrom: at most 4 cards with a title and an http(s) page; photos htt
     { title: 'A', url: `${SHIPLAP}?a` }, { title: 'A again', url: `${SHIPLAP}?a` },
     { title: 'B', url: `${SHIPLAP}?b` }, { title: 'C', url: `${SHIPLAP}?c` }, { title: 'D', url: `${SHIPLAP}?d` }, { title: 'E', url: `${SHIPLAP}?e` },
   ]);
-  assert.deepEqual(many.map((p) => p.title), ['A', 'B', 'C', 'D'], 'bad entries and a repeated page dropped, at most 4');
+  assert.deepEqual(many.map((p) => p.title), ['A', 'B', 'C'], 'bad entries and a repeated page dropped, at most 3');
 
   for (const raw of [undefined, null, {}, 'https://x.example', { title: 'A', url: SHIPLAP }]) {
     assert.deepEqual(productsFrom(raw), [], JSON.stringify(raw));

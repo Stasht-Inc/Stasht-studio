@@ -2,6 +2,11 @@ import { Check } from 'lucide-react';
 import { ConnectorIcon } from './ConnectorIcon';
 import type { ConnectorCardOverride, ConnectorDef } from './catalog';
 
+/** "Connected · shop.myshopify.com · 4 leads" → its parts, each shown as a badge; "Connected" is already the top badge. */
+export function statusBadges(line: string): string[] {
+  return line.split(' · ').map((p) => p.trim()).filter((p) => p && p !== 'Connected');
+}
+
 const BADGE_TONES = {
   green: { box: 'bg-green-50 text-green-700', dot: 'bg-green-500' },
   amber: { box: 'bg-yellow-50 text-yellow-800', dot: 'bg-yellow-500' },
@@ -46,26 +51,7 @@ export function ConnectorCard({
 
   return (
     <div className="relative bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
-      {badge && tone && (
-        <span className={`absolute top-4 right-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-semibold ${tone.box}`}>
-          <span className={`w-2 h-2 rounded-full ${tone.dot}`} aria-hidden="true" />
-          {badge.label}
-        </span>
-      )}
-
-      {/* Logo banner */}
-      <div className="h-44 bg-white flex items-center justify-center border-b border-gray-100 px-8">
-        {connector.bannerLogo ? (
-          <img
-            src={connector.bannerLogo}
-            alt={connector.name}
-            className={`max-w-full object-contain ${connector.id === 'autotrader' ? 'max-h-32' : 'max-h-20'}`}
-          />
-        ) : (
-          <ConnectorIcon connector={connector} size="lg" />
-        )}
-      </div>
-
+      {/* Chris, 6 Dec 2026: no large logo banner. The icon and name below already show the brand, so it was there twice. */}
       <div className="p-6 flex flex-col flex-1">
         <div className="flex items-center gap-4 mb-4">
           <ConnectorIcon connector={connector} />
@@ -86,7 +72,22 @@ export function ConnectorCard({
           ))}
         </ul>
 
-        {line && <p className="text-sm text-gray-500 mb-3 break-words">{line}</p>}
+        {/* A connected card's status ("1 widget · 1 live · on 4 websites · 4 leads") as badges (Chris, 6 Dec 2026).
+            An override's line (Website Catalogue, plan notes) stays a sentence. */}
+        {(badge || line) && (
+          <ul data-status-badges className="flex flex-wrap gap-2 mb-3" aria-label={`${connector.name} status`}>
+            {badge && tone && (
+              <li className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-semibold ${tone.box}`}>
+                <span className={`w-2 h-2 rounded-full ${tone.dot}`} aria-hidden="true" />
+                {badge.label}
+              </li>
+            )}
+            {line && !override && statusBadges(line).map((part) => (
+              <li key={part} className="inline-flex items-center rounded-full bg-gray-100 px-3 py-1 text-sm font-medium text-gray-700 break-words">{part}</li>
+            ))}
+          </ul>
+        )}
+        {line && override && <p className="text-sm text-gray-500 mb-3 break-words">{line}</p>}
         {override?.progress !== undefined && (
           <div
             className="w-full bg-[#6C60FF]/20 rounded-full h-1.5 overflow-hidden mb-3"

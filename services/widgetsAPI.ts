@@ -1,10 +1,16 @@
 import { apiRequest, fetchWithRateLimitRetry, API_BASE_URL } from '../utils/authUtils';
 import type { ApiResponse } from '../utils/authUtils';
 import { requestUpgrade } from '../utils/planEvents';
+import { normalizeFlow } from '../components/widgets/flows/flowModel';
+import type { ContextFlow, FlowTeam } from '../components/widgets/flows/flowModel';
+import type { FlowAnswer, Product } from '../components/widgets/preview/previewChat';
+import { testChatServerMessage } from '../components/widgets/preview/previewChat';
 
 // Contact Us widget management API (authenticated, /api/react/widgets).
 // The public embed endpoints (/widget-embed/*, /widgets/{id}/submit) are called by
 // public/widget-embed.js directly and are intentionally not wrapped here.
+
+import type { AskUsInfo, AskVariant } from '../components/widgets/askUs';
 
 export type WidgetStatus = 'draft' | 'live' | 'paused';
 export type WidgetBubblePosition = 'bottom-left' | 'bottom-right';
@@ -17,6 +23,8 @@ export interface WidgetTheme {
   primary_color: string | null;
   logo_url: string | null;
   bubble_position: WidgetBubblePosition;
+  // "Business hours only" (Chris 10 Dec 2026): outside business hours everyone shows as offline. Absent = false.
+  hours_only?: boolean;
 }
 
 // Built-in form fields (see WidgetFormFields.php). Mobile or Email must be shown + required.
@@ -88,6 +96,9 @@ export interface ContactWidget {
   hide_paths?: string[];
   // "Who gets this widget's leads"; absent from the list endpoint and from older API builds.
   lead_recipients?: LeadRecipient[];
+  // Ask us… on product cards (Chris, 9 Dec 2026): on/off, label, variant, whether Storefront is ready and why not, the
+  // product count and the last 30 days. Absent from older API builds (shown as not available).
+  ask_us?: AskUsInfo | null;
 }
 
 // A dealership a widget's leads can go to (GET /widgets team_options).
@@ -167,6 +178,10 @@ export interface ContactWidgetInput {
   hide_paths?: string[];
   // Keys of unticked, unlocked lead_recipients rows. [] = everyone ticked; omit = no change.
   excluded_recipients?: string[];
+  // Ask us… (sent only when the API reports ask_us).
+  ask_enabled?: boolean;
+  ask_label?: string;
+  ask_variant?: AskVariant;
 }
 
 // Server bodies are {success, data}. apiRequest wraps a successful body as
@@ -222,6 +237,19 @@ async function run<T>(request: Promise<ApiResponse<any>>): Promise<WidgetResult<
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Request failed. Please try again.', fieldErrors: {} };
   }
+}
+
+// The preview's test chat (Task 14 routes): the daily cap answers 429 with its own sentence ("You've used today's 30
+// test replies…"), which apiRequest keeps in `message` while `error` holds its generic throttle copy, so the
+// server's words win here, but only for a real refusal like that: the per-minute throttle's "Too Many Attempts."
+// keeps apiRequest's friendly copy (testChatServerMessage). No 429 retry either: the cap won't lift by retrying. A 403 plan_required still opens
+// the upgrade plans through apiRequest, as every other Front Desk call does.
+async function runTestChat<T>(path: string, body: unknown): Promise<WidgetResult<T>> {
+  return run<T>(apiRequest(path, { method: 'POST', body: JSON.stringify(body), noRateLimitRetry: true } as RequestInit)
+    .then((r) => {
+      const server = !r.success && (r as { statusCode?: number }).statusCode === 429 ? testChatServerMessage(r.message) : null;
+      return server ? { ...r, error: server } : r;
+    }));
 }
 
 // website/start and website/page each hold a per-user lock server-side (one page fetch at a
@@ -371,6 +399,16 @@ async function uploadKnowledgeFile(publicId: string, file: File): Promise<Widget
   };
 }
 
+// What the server stores: trimmed text, no id/updated_at (the id is in the URL). trigger_pages ([] = starts when a
+// message matches) and ask_details (page triggers, 7 Dec 2026) are ignored by an API without the columns yet.
+function flowBody(flow: ContextFlow) {
+  const f = normalizeFlow(flow);
+  return {
+    name: f.name, trigger_instruction: f.trigger_instruction, steps: f.steps, is_enabled: f.is_enabled,
+    trigger_pages: f.trigger_pages ?? [], ask_details: f.ask_details ?? 'first',
+  };
+}
+
 export const widgetsAPI = {
   // A list must never be stale right after create/delete, so it bypasses apiRequest's short
   // GET cache (writes also clear that cache). propertyId = property view: that property's widgets.
@@ -438,4 +476,38 @@ export const widgetsAPI = {
         body: JSON.stringify({ import_id: importId }),
       }),
     ),
+
+  // ── Context flows (Front Desk). Same WidgetResult shape as the rest: errors come back as
+  // { ok: false, error } (422 carries the server's verbatim validation message, 403 is plan_required).
+  listFlows: (publicId: string) =>
+    run<ContextFlow[]>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows`, { method: 'GET', skipCache: true } as RequestInit)),
+
+  createFlow: (publicId: string, flow: ContextFlow) =>
+    run<ContextFlow>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows`, { method: 'POST', body: JSON.stringify(flowBody(flow)) })),
+
+  updateFlow: (publicId: string, id: number, flow: ContextFlow) =>
+    run<ContextFlow>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'PUT', body: JSON.stringify(flowBody(flow)) })),
+
+  // Show or hide a flow (any plan): body is exactly {is_enabled}. A running conversation keeps its snapshot.
+  setFlowEnabled: (publicId: string, id: number, enabled: boolean) =>
+    run<ContextFlow>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'PATCH', body: JSON.stringify({ is_enabled: enabled }) })),
+
+  deleteFlow: (publicId: string, id: number) =>
+    run<unknown>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flows/${id}`, { method: 'DELETE' })),
+
+  // The properties a Team handoff step can send the conversation to (the widget owner's, sorted by name).
+  flowTargets: (publicId: string) =>
+    run<{ teams: FlowTeam[] }>(apiRequest(`/widgets/${encodeURIComponent(publicId)}/flow-targets`, { method: 'GET', skipCache: true } as RequestInit)),
+
+  // ── Homepage preview test chat (D12/D13): nothing is saved, no credit is used; 30 test replies a widget a day.
+  testChatPickFlow: (publicId: string, message: string) =>
+    runTestChat<{ flow: ContextFlow | null }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/pick-flow`, { message }),
+
+  testChatReply: (
+    publicId: string,
+    transcript: { from: 'visitor' | 'agent'; body: string }[],
+    flow: { instructions?: string; answers?: FlowAnswer[] } | null,
+    productId?: number, // an Ask us… opener's turn: the reply answers about this catalogue item, its card first
+  ) =>
+    runTestChat<{ reply: string; products: Product[]; ai: boolean }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, { transcript, flow, ...(productId ? { product_id: productId } : {}) }),
 };

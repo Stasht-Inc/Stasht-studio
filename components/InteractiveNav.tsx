@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { takeOpenAlvinFromUrl } from "./alvin/useAlvinEnabled"; // ?alvin=1, the app's "Ask Alvin"
 import svgPaths from "../imports/svg-nf2tpvishn";
 import imgFemaleAvatar from "figma:asset/4028506cbe6fbc605e7fd310ec471c44bcf1a98a.png";
@@ -17,6 +17,7 @@ import { ACCOUNT_STATE_CLEARED_EVENT, newAccountFlagged } from "../utils/account
 import { RefreshCw } from "lucide-react";
 import { useProperty } from "../contexts/PropertyContext";
 import { onRefreshCancelled, refreshToLatest } from "./AppUpdatePrompt";
+import { getOffHours, offHoursTitle, subscribeOffHours } from "../utils/offHours";
 
 function Layer1() {
   return (
@@ -369,6 +370,21 @@ function MobileProfileAvatar({ user, onShowProfileSettings, onShowBillingPayment
   );
 }
 
+// "Business hours only" (Chris 10 Dec 2026): the account is outside its business hours, so nobody shows as
+// online on the website widget. Fed by the presence heartbeat (hooks/usePresenceHeartbeat); no requests of its own.
+function OffHoursPill() {
+  const { offHours, backAt } = useSyncExternalStore(subscribeOffHours, getOffHours, getOffHours);
+  if (!offHours) return null;
+  const title = offHoursTitle(backAt);
+  return (
+    <div className="hidden md:flex md:items-center md:pl-4">
+      <span role="status" title={title} aria-label={title} className="inline-flex items-center rounded-full bg-gray-100 px-3 py-1 text-sm font-medium text-gray-700 whitespace-nowrap">
+        Off hours
+      </span>
+    </div>
+  );
+}
+
 function ProfileSection({ user, onShowProfileSettings, onShowBillingPayment, viewType, currentProperty, switchToPersonal }: { user?: any; onShowProfileSettings?: () => void; onShowBillingPayment?: () => void; viewType?: string; currentProperty?: any; switchToPersonal?: () => void }) {
   // 📍 DEBUG: Track user prop in ProfileSection
   useEffect(() => {
@@ -612,6 +628,9 @@ export default function InteractiveNav({
         {alvinEnabled && <div className="md:hidden">
           <AlvinButton compact open={alvinOpen} onClick={toggleAlvinFromHeader} />
         </div>}
+
+        {/* "Off hours" pill, just left of the profile (tablet and desktop) */}
+        <OffHoursPill />
 
         {/* Profile Section - desktop version */}
         <div className={`hidden md:block ${hideMemoryDetailsIcons ? 'ml-8' : ''}`}>

@@ -12,6 +12,12 @@
 // product's page on the business's website (wdy2xh2kp0). The teaser and the header stack the online
 // team's faces with the assistant's last, behind them; a rep's "Take over" in Studio shows as "{name} has
 // joined the conversation" and puts them in front (wdy2xh2upu).
+//
+// The look is Chris's Front Desk design (9 Dec 2026; the Floor Company demo is one saved configuration of it): a square
+// launcher that grows into "Ask Front Desk", a callout card with the business mark / people / AI stack, a 360 px panel
+// with a brand header, the intake form (Phone / Email as a segmented control, a paperclip beside Send message) and a
+// thread of bubbles with product cards as rows. Every colour comes from the brand colour (brandTokens), every string and
+// field from the saved widget; behaviour is unchanged. Helpers newer than the named imports go through `core.`.
 import {
   safeColor, safeHttpsUrl, contrastInk, hostOrigin, clampPosition, panelWidth, panelMaxHeight, MESSAGE_MAX,
   configUrl, ROOT_PAD, formFieldsFrom, validateValues, consentText, placeholderFor, autoReplyText, initialsFrom,
@@ -34,6 +40,23 @@ const widgetId = params.get('w') || '';
 const API = `${location.origin}/api/react`;
 const root = document.getElementById('root');
 root.style.padding = `${ROOT_PAD.top}px ${ROOT_PAD.x}px ${ROOT_PAD.bottom}px`;
+// A loader since Chris's Front Desk design puts the frame at the viewport's corner and says so: the embed then pads
+// itself to the design's insets (widgetLayout). An older loader keeps the frame 16 px in: the previous padding.
+const EDGE = params.get('edge') === '1';
+// A loader since 9 Dec 2026 draws the widget's shadows on the host page (?shade=1, only where it can clip): the frame is
+// then clipped tight to the visible parts and this page draws no shadows of its own (html.host-shade). Through `core`:
+// a cached older widget-core.js lacks the helpers, and the frame keeps its own shadows and padding as before.
+const HOST_SHADE = params.get('shade') === '1' && typeof core.shadeRectFor === 'function' && !!core.SHADE_HIT_PAD;
+if (HOST_SHADE) document.documentElement.classList.add('host-shade');
+const HOST_VW = Number(params.get('vw'));
+const HOST_VH = Number(params.get('vh'));
+// Ask us… (Chris, 9 Dec 2026). Through `core` with typeof guards: a cached older widget-core.js lacks the helpers, and
+// then every ask is ignored. A Stasht page (?surface=storeel, a published campaign) shows the widget whatever its page
+// lists say. ?ask=<itemId> came from a link (a newsletter's product card): only the id is known.
+const ASK_READY = typeof core.askProductFrom === 'function' && typeof core.askOpener === 'function';
+const PAGE_SURFACE = ASK_READY ? core.askSurfaceFrom(params.get('surface')) : null;
+const PAGE_ASK = ASK_READY ? core.askProductFrom({ id: params.get('ask'), name: '' }) : null;
+const PAGE_ASK_SURFACE = PAGE_ASK ? (core.askSurfaceFrom(params.get('ask_src')) || 'site') : null;
 
 const DISMISS_KEY = `stasht-widget-callout-dismissed:${widgetId}`;
 // Set just before a chat link takes the visitor to another page of the same site, so the chat panel
@@ -65,6 +88,8 @@ const state = {
   // cached older widget-core.js: the single Mobile Number box then, as before.
   mobileCode: typeof core.detectDialCode === 'function' ? core.detectDialCode(core.browserLocation()) : null,
   calloutDismissed: readDismissed(),
+  calloutShown: false, // the greeting card waits CALLOUT_DELAY_MS after the widget starts (Chris, 6 Dec 2026)
+  calloutPop: false, // true only for the render that first shows it, so the pop-in plays once
   // Live chat
   token: null,
   messages: [], // chatMessageFrom() shapes, oldest first
@@ -72,6 +97,11 @@ const state = {
   visitorName: '',
   draft: '',
   files: [], // [{ file, previewUrl }]
+  // Files picked with the intake form's paperclip (Chris's Front Desk design): sent as the first chat message once
+  // /submit has made the conversation (decision 6).
+  intakeFiles: [], // [{ file, previewUrl }]
+  intakeError: '',
+  tall: false, // a reply carried product cards: the thread stays at its taller height for the rest of the page view
   chatError: '',
   chatSending: false,
   unread: false,
@@ -83,10 +113,40 @@ const state = {
   autoReplyOff: false, // /submit came back with replies (the AI or its notice): no static auto-reply
   confirmEnd: false, // ✕ with a conversation: "Would you like to end this chat?" shows over the panel
   ended: false, // the chat ended (inactivity, Chris 11 Nov 2026) while open: "This chat has ended." + Start a new one
+  // Front Desk context flows (Dec 2026)
+  flowSending: null, // { key, optionIds }: a tapped answer on its way to /flow-answer (key: core.flowStepKey)
+  flowTicks: {}, // flowStepKey → the option ids ticked on an open checklist, kept across redraws
+  flowDone: new Set(), // flowStepKeys a 409 said are no longer the current question
+  // Page-triggered flows (Chris, 7 Dec 2026)
+  hostPath: params.get('path') || '', // the host page's path (location.pathname), updated on SPA navigation
+  pageCalloutId: null, // the page flow whose pop-up has popped on this page (it replaces the greeting card)
+  // The page flow being answered in the panel before the chat starts: { flow, answers, messages, waitingId, details,
+  // ticks, text, nextId }. Kept while the panel is closed and reopened on the same page.
+  flowSession: null,
+  // Ask us… (Chris, 9 Dec 2026): the product the visitor tapped, sent with /submit and the next chat message (E) so the
+  // lead records which product started it; and an opener to send after /submit when the form has no message box.
+  ask: null, // { productId, surface }
+  askOpener: '',
 };
 
-// The shown fields, in order (set once the config loads).
-const fields = () => formFieldsFrom(state.config);
+// Page flows dismissed this visit when sessionStorage is blocked.
+const dismissedFlows = new Set();
+
+// The page flow answered in the panel, while the form is up and the host page is still one of that flow's pages (null
+// otherwise, and always with a cached older widget-core.js): a submission never carries a flow from another page.
+const activeSession = () => {
+  const s = state.phase === 'form' && !state.token ? state.flowSession : null;
+  if (!s || typeof core.pageFlowFor !== 'function') return null;
+  return core.pageFlowFor(state.hostPath, state.config)?.id === s.flow.id ? s : null;
+};
+
+// The shown fields, in order (set once the config loads). A page flow makes the message optional (Ask first) or hides
+// it (Ask after answers).
+const fields = () => {
+  const all = formFieldsFrom(state.config);
+  const s = activeSession();
+  return s && typeof core.pageFlowFormFields === 'function' ? core.pageFlowFormFields(all, s.flow.askDetails) : all;
+};
 // The fields the visitor fills in: with the Mobile phone / Email choice, only the chosen one of the two.
 const activeFields = () => fieldsForMethod(fields(), state.contactMethod);
 
@@ -133,12 +193,12 @@ function rememberReopen() {
   try { sessionStorage.setItem(REOPEN_KEY, String(Date.now())); } catch { /* storage blocked: the chat stays closed on the next page */ }
 }
 
-// Lucide-style stroke icons, built with createElementNS (never innerHTML).
-function icon(paths) {
+// Stroke icons, built with createElementNS (never innerHTML). The glyphs are the Front Desk design's.
+function icon(paths, strokeWidth = '2') {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   for (const [k, v] of Object.entries({
-    viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2',
+    viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': strokeWidth,
     'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
   })) svg.setAttribute(k, v);
   for (const d of paths) {
@@ -148,13 +208,12 @@ function icon(paths) {
   }
   return svg;
 }
-const chatIcon = () => icon(['M7.9 20A9 9 0 1 0 4 16.1L2 22Z']);
-const closeIcon = () => icon(['M18 6 6 18', 'm6 6 12 12']);
-const clipIcon = () => icon(['m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48']);
-const sendIcon = () => icon([
-  'M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z',
-  'm21.854 2.147-10.94 10.939',
-]);
+const chatIcon = () => icon(['M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.9-.9L3 20.5l1.6-4.8A8.4 8.4 0 0 1 3.6 11 8.4 8.4 0 0 1 12 3h.5a8.4 8.4 0 0 1 8.5 8z']);
+const closeIcon = () => icon(['M6 6l12 12M18 6L6 18'], '2.4');
+const clipIcon = () => icon(['M21.4 11.1l-8.8 8.8a5.5 5.5 0 0 1-7.8-7.8l8.9-8.8a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.8a1.8 1.8 0 0 1-2.6-2.6l8.2-8.1'], '1.9');
+const sendIcon = () => icon(['M4 12h15M13 6l6 6-6 6'], '2.2');
+const phoneIcon = () => icon(['M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z'], '1.9');
+const mailIcon = () => icon(['M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', 'M3.3 6.2L12 12.6l8.7-6.4'], '1.9');
 const fileIcon = () => icon(['M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z', 'M14 2v4a2 2 0 0 0 2 2h4', 'M16 13H8', 'M16 17H8', 'M10 9H8']);
 const userIcon = () => icon(['M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2', 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0']);
 const carIcon = () => icon([
@@ -174,19 +233,130 @@ let started = false;
 // The visible parts and their corner radii (as in widget-embed.html). Everything else that shows
 // (the dismiss ×, the callout's pointer, the unread dot, focus rings) sits inside one of these
 // once HIT_PAD is added.
-const HIT_PARTS = [['.panel', 18], ['.callout', 16], ['#w-launcher', 31]];
+// Chris's softer panel and callout shadows reach further than HIT_PAD: their own pads keep the clip from drawing a
+// hard line through them (the frame's edge, 28 px out, stops the sides anyway). The launcher uses HIT_PAD.
+const HIT_PARTS = [
+  ['.panel', 16, { top: 8, x: 28, bottom: 28 }],
+  ['.callout', 18, { top: 8, x: 28, bottom: 48 }],
+  ['#w-launcher', 18],
+];
+// With the shadows on the host page (HOST_SHADE) only focus rings, hover lifts and the callout's tail need room.
+const SHADE_PARTS = HOST_SHADE ? [
+  ['.panel', 16, core.SHADE_HIT_PAD, 'panel'],
+  ['.callout', 18, core.SHADE_CALLOUT_HIT_PAD || core.SHADE_HIT_PAD, 'callout'],
+  ['#w-launcher', 18, core.SHADE_HIT_PAD, 'launcher'],
+] : null;
+
+// The launcher grows into an "Ask Front Desk" pill on hover / keyboard focus (and while the callout is hovered or
+// focused). Its hit rect covers the full pill from the moment that starts, so the loader's clip never cuts the label;
+// it shrinks back once the label has slid in again (.launch-label's 280 ms).
+let launcherWide = false;
+let launcherWideTimer = null;
+// Whether the pill is (growing) open right now: its shadow on the host page follows this at once (shadeRects).
+let launcherPill = false;
+const LAUNCHER_NARROW_AFTER_MS = 320;
+// The pill beyond the label: 16 px padding each side, the 25 px glyph and the 9 px gap (widget-embed.html .launcher).
+const LAUNCHER_PILL_EXTRA = 16 * 2 + 25 + 9;
+
+function setLauncherWide(on) {
+  clearTimeout(launcherWideTimer);
+  launcherWideTimer = null;
+  const pillChanged = launcherPill !== on;
+  launcherPill = on;
+  if (on) {
+    if (!launcherWide) {
+      launcherWide = true;
+      reportSize();
+    } else if (pillChanged && HOST_SHADE) reportSize();
+    return;
+  }
+  if (pillChanged && HOST_SHADE) reportSize(); // the shadow narrows with the pill; the clip waits for the label
+  launcherWideTimer = setTimeout(() => {
+    launcherWideTimer = null;
+    launcherWide = false;
+    reportSize();
+  }, LAUNCHER_NARROW_AFTER_MS);
+}
+
+// The launcher's box, as the full pill while it is (or is about to be) wide: it grows towards the page's middle.
+function launcherBox(el) {
+  const box = el.getBoundingClientRect();
+  const label = el.querySelector('.launch-label');
+  if (!launcherWide || !label) return box;
+  const width = Math.max(box.width, LAUNCHER_PILL_EXTRA + label.scrollWidth);
+  const left = isLeft() ? box.left : box.right - width;
+  return { left, top: box.top, width, height: box.height };
+}
 
 // The visible parts' rects in iframe coordinates: the loader clips the iframe to them so the
 // transparent rest of it lets clicks through to the customer's page (wdy2xh1tjc).
 function hitRects() {
   const rects = [];
-  for (const [selector, radius] of HIT_PARTS) {
+  for (const [selector, radius, pad] of SHADE_PARTS || HIT_PARTS) {
     const el = root.querySelector(selector);
     if (!el) continue;
-    const box = el.getBoundingClientRect();
-    if (box.width > 0 && box.height > 0) rects.push(hitRectFor(box, radius));
+    // The callout's resting place, not its entrance's (it starts 10 px lower and 3% smaller): the clip never cuts it.
+    const box = selector === '#w-launcher' ? launcherBox(el) : layoutBox(el);
+    if (box.width > 0 && box.height > 0) rects.push(pad ? hitRectFor(box, radius, pad) : hitRectFor(box, radius));
   }
   return rects.slice(0, HIT_RECTS_MAX);
+}
+
+// A part's layout box in this frame's viewport, without CSS transforms: the callout's entrance (lift + scale) and its
+// hover lift move only the card, so its shadow is drawn where the card comes to rest.
+function layoutBox(el) {
+  let left = 0;
+  let top = 0;
+  for (let node = el; node; node = node.offsetParent) {
+    left += node.offsetLeft;
+    top += node.offsetTop;
+  }
+  return { left: left - window.scrollX, top: top - window.scrollY, width: el.offsetWidth, height: el.offsetHeight };
+}
+
+// The launcher's shadow box: the full pill while it is open (or opening), else the square, so the shadow on the host
+// page grows and shrinks with it (the loader eases it at the label's pace). It grows towards the page's middle.
+function launcherShadeBox(el) {
+  const box = layoutBox(el);
+  const label = el.querySelector('.launch-label');
+  const square = parseFloat(getComputedStyle(el).minWidth) || 58;
+  const width = launcherPill && label ? Math.max(square, LAUNCHER_PILL_EXTRA + label.scrollWidth) : square;
+  const left = isLeft() ? box.left : box.left + box.width - width;
+  return { left, top: box.top, width, height: box.height };
+}
+
+// The shadows the loader draws on the host page (HOST_SHADE): one rect per visible part, by kind; `pop` while the
+// callout plays its entrance, so its shadow fades in with it.
+function shadeRects() {
+  if (!SHADE_PARTS) return null;
+  const out = [];
+  for (const [selector, radius, , kind] of SHADE_PARTS) {
+    const el = root.querySelector(selector);
+    if (!el) continue;
+    const box = kind === 'launcher' ? launcherShadeBox(el) : layoutBox(el);
+    if (!(box.width > 0 && box.height > 0)) continue;
+    const rect = core.shadeRectFor(box, radius, kind);
+    if (kind === 'callout' && el.classList.contains('pop') && state.calloutPop) rect.pop = true;
+    out.push(rect);
+  }
+  return out;
+}
+
+const isLeft = () => clampPosition(state.config?.theme?.bubble_position) === 'bottom-left';
+
+// The geometry for the host viewport (widgetLayout in widget-core.js): #root's padding, the panel's width and max
+// height, the thread's tall height, and html.narrow below 620 px. A cached older widget-core.js lacks widgetLayout:
+// the previous padding and sizes then, as set in start().
+function applyLayout() {
+  if (typeof core.widgetLayout !== 'function') return null;
+  const l = core.widgetLayout({ vw: HOST_VW, vh: HOST_VH, edge: EDGE, open: state.open });
+  root.style.padding = `${l.pad.top}px ${l.pad.x}px ${l.pad.bottom}px`;
+  const style = document.documentElement.style;
+  style.setProperty('--panel-w', `${l.panelW}px`);
+  style.setProperty('--panel-max-h', `${l.panelMaxH}px`);
+  style.setProperty('--thread-tall', `${l.threadTall}px`);
+  document.documentElement.classList.toggle('narrow', l.narrow);
+  return l;
 }
 
 function reportSize() {
@@ -197,10 +367,11 @@ function reportSize() {
   const height = Math.ceil(rect.height);
   const position = clampPosition(state.config?.theme?.bubble_position);
   const hit = hitRects();
-  const key = JSON.stringify([width, height, position, hit]);
+  const shade = shadeRects();
+  const key = JSON.stringify([width, height, position, hit, shade]);
   if (key === lastReport) return;
   lastReport = key;
-  tell('resize', { width, height, position, hit });
+  tell('resize', shade ? { width, height, position, hit, shade } : { width, height, position, hit });
 }
 
 // The chat log sticks to the newest message unless the visitor scrolled up to read.
@@ -211,11 +382,20 @@ function render() {
   const caret = active && active.id === 'c-input' ? [active.selectionStart, active.selectionEnd] : null;
   const oldLog = document.getElementById('c-log');
   const oldTop = oldLog ? oldLog.scrollTop : 0;
+  const formTop = root.querySelector('.panel .scroll')?.scrollTop || 0; // a redraw of the form keeps its place
 
+  if (state.open) { // no launcher while the panel shows: it comes back narrow
+    clearTimeout(launcherWideTimer);
+    launcherWideTimer = null;
+    launcherWide = false;
+  }
+  applyLayout();
   root.replaceChildren(state.open ? panel() : closed());
 
   const log = document.getElementById('c-log');
   if (log) log.scrollTop = stick ? log.scrollHeight : oldTop;
+  const scroller = root.querySelector('.panel .scroll');
+  if (scroller && formTop) scroller.scrollTop = formTop;
   growInput();
   if (caret) {
     const input = document.getElementById('c-input');
@@ -236,6 +416,7 @@ function refreshChat() {
     return;
   }
   log.replaceChildren(...logRows());
+  log.classList.toggle('tall', threadTall()); // grows (300 ms) the first time a reply brings product cards
   if (stick) log.scrollTop = log.scrollHeight;
   // Who is in front can change with the new messages (a rep took over, or handed back).
   document.querySelector('.panel > .head')?.replaceWith(head());
@@ -248,7 +429,19 @@ function focusId(id) {
 
 function focusFirstError() {
   const field = activeFields().find((f) => state.errors[f.key]);
-  focusId(field ? `f-${field.key}` : 'f-send');
+  const id = field ? `f-${field.key}` : 'f-send';
+  focusId(id);
+  revealInForm(document.getElementById(id));
+}
+
+// Scrolls the form (not the host page) so the field is in view.
+function revealInForm(el) {
+  const box = el?.closest('.scroll');
+  if (!box) return;
+  const r = el.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  if (r.top < b.top) box.scrollTop -= b.top - r.top + 12;
+  else if (r.bottom > b.bottom) box.scrollTop += r.bottom - b.bottom + 12;
 }
 
 function firstFieldId() {
@@ -280,6 +473,9 @@ function openPanel() {
 
 function closePanel() {
   state.open = false;
+  // Ask us… is for this opening only: a later launcher conversation isn't attributed to the product.
+  state.ask = null;
+  state.askOpener = '';
   if (state.ended) forgetChat(); // the next open is a fresh start, never the old thread
   render();
   schedulePoll(); // closed: every 15 s for up to an hour after the last message
@@ -330,10 +526,12 @@ function forgetChat() {
   stopTyping();
   state.files.forEach(releaseFile);
   state.pending?.files?.forEach(releaseFile);
+  state.intakeFiles.forEach(releaseFile);
   Object.assign(state, {
     token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false,
     unread: false, pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, lastActivity: 0, ended: false,
     sending: false, errors: {}, visitorName: '', values: { name: '', mobile: '', email: '', company: '', message: '' },
+    flowSending: null, flowTicks: {}, flowDone: new Set(), intakeFiles: [], intakeError: '', ask: null, askOpener: '',
   });
 }
 
@@ -361,78 +559,135 @@ function dismissCallout(ev) {
   if (usingKeyboard) focusId('w-launcher');
 }
 
-// One online team member: photo (or initials on their colour) with a green dot.
-function face(member) {
-  let inner;
-  if (member.avatarUrl) {
-    inner = h('img', { src: member.avatarUrl, alt: '' });
-  } else {
-    inner = h('span', { class: 'ini' }, member.initials);
-    inner.style.background = member.color;
-    inner.style.color = initialsInk(member.color);
-  }
-  return h('span', { class: 'face' }, inner, h('span', { class: 'dot' }));
-}
+// --- The avatar stack (Chris's Front Desk design, plan decision 11) -------------------------------------------------
+// The business mark first (a rounded square: the widget's picture, else the chat glyph), then the people online
+// (circles with a presence dot), then the AI assistant (the chat glyph on the brand tint, with a dot), each drawn over
+// the next and ringed in what sits behind it. Docked left, the order mirrors (widget-embed.html .left .stack).
 
-// The AI assistant in a face stack: its picture (the agent picture), else the chat icon on the brand colour.
-function assistantInner(assistant) {
-  return assistant.avatarUrl ? h('img', { src: assistant.avatarUrl, alt: '' }) : h('span', { class: 'icon' }, chatIcon());
-}
-
-// Who the stacks show (wdy2xh2upu): the rep handling the chat in front, the online team, the assistant
-// last. Null with a widget-core.js older than these helpers (cached separately): the old look then.
+// Who the stacks show (wdy2xh2upu): the rep handling the chat in front, the online team, the assistant last. With a
+// widget-core.js older than these helpers (cached separately): the online team, no assistant.
 function stackFor(maxPeople) {
-  if (typeof core.teamStack !== 'function') return null;
   const team = teamOnlineFrom(state.config);
+  if (typeof core.teamStack !== 'function') return { team, assistant: null, faces: team.map((person) => ({ person })) };
   const assistant = core.assistantFrom(state.config);
   const faces = core.teamStack({ team, handler: core.handlingRep(state.messages), assistant, max: maxPeople });
   return { team, assistant, faces };
 }
 
-// The front face sits on top: each face is drawn over the next one.
-const stacked = (el, index, count) => {
-  el.style.zIndex = String(count - index);
+// The header's title: the business's name, else the agent's, else "Chat with us".
+function businessName() {
+  const cfg = state.config;
+  return typeof core.headerTitle === 'function' ? core.headerTitle(cfg) : (cfg.agent_name || 'Chat with us');
+}
+
+function markDisc() {
+  const logo = safeHttpsUrl(state.config.theme?.logo_url);
+  return h('span', { class: 'disc mark', role: 'img', 'aria-label': businessName() }, logo ? h('img', { src: logo, alt: '' }) : chatIcon());
+}
+
+// A person's photo, else their initials on their colour.
+function personInner(person) {
+  if (person.avatarUrl) return h('img', { src: person.avatarUrl, alt: '' });
+  const el = h('span', { class: 'ini' }, person.initials);
+  el.style.background = person.color;
+  el.style.color = initialsInk(person.color);
   return el;
-};
+}
+
+function stackRow(stack) {
+  const discs = [markDisc(), ...(stack ? stack.faces : []).map((f) => (f.person
+    ? h('span', { class: 'disc', role: 'img', 'aria-label': `${f.person.name}, online` }, personInner(f.person), h('span', { class: 'dot' }))
+    : h('span', { class: 'disc ai', role: 'img', 'aria-label': 'AI assistant, always on' }, chatIcon(), h('span', { class: 'dot' }))))];
+  // The front disc sits on top: each is drawn over the next one, which keeps every presence dot in view.
+  discs.forEach((el, i) => { el.style.zIndex = String(discs.length - i); });
+  return h('span', { class: 'stack' }, discs);
+}
+
+// The callout's count beside the stack: people only ("3 online"; one person or the assistant alone, "Online now").
+function calloutCount(stack) {
+  if (typeof core.calloutCountText === 'function') return core.calloutCountText(stack.team, stack.assistant);
+  if (typeof core.teaserOnlineText === 'function') return core.teaserOnlineText(stack.team, stack.assistant);
+  return stack.team.length ? onlineCountText(stack.team) : '';
+}
+
+// --- Closed: the callout card above the launcher ---------------------------------------------------------------------
 
 function closed() {
   const cfg = state.config;
   const title = cfg.callout_text || DEFAULT_CALLOUT;
-  const team = teamOnlineFrom(cfg);
-  const left = clampPosition(cfg.theme?.bubble_position) === 'bottom-left';
-  const stack = stackFor(core.STACK_PEOPLE_MAX);
-  const faces = stack
-    ? stack.faces.map((f, i, all) => stacked(f.person ? face(f.person) : h('span', { class: 'face ai' }, assistantInner(f.assistant), h('span', { class: 'dot' })), i, all.length))
-    : team.map(face);
-  const countText = stack ? core.teaserOnlineText(team, stack.assistant) : onlineCountText(team);
-
-  const callout = !state.calloutDismissed && h('div', { class: 'callout' },
-    h('button', { class: 'callout-body', type: 'button', onclick: openPanel },
-      faces.length > 0 && h('span', { class: 'team' },
-        h('span', { class: 'faces', 'aria-hidden': 'true' }, faces),
-        countText && h('span', { class: 'count' }, countText)),
-      h('span', { class: 'title' }, title),
-      h('span', { class: 'sub' }, CALLOUT_SUBTEXT)),
-    h('button', { class: 'dismiss', type: 'button', 'aria-label': 'Dismiss', onclick: dismissCallout }, '×'));
-
-  return h('div', { class: left ? 'closed left' : 'closed' },
-    callout,
-    h('button', {
-      id: 'w-launcher', class: 'launcher', type: 'button', onclick: openPanel,
-      'aria-label': state.unread ? `${title} (new message)` : title,
-    }, chatIcon(), state.unread && h('span', { class: 'unread', 'aria-hidden': 'true' })));
+  const flow = popupFlow();
+  const pop = flow && state.pageCalloutId === flow.id ? core.pageFlowCallout(flow, {
+    fallback: title, session: state.flowSession?.flow.id === flow.id ? state.flowSession : null,
+  }) : null;
+  const greeting = !pop && state.calloutShown && !state.calloutDismissed && !pageFlowHidesGreeting();
+  const callout = pop ? pageCallout(flow, pop) : greeting && calloutCard({
+    label: title, onOpen: openPanel, onDismiss: dismissCallout,
+    content: [h('div', { class: 'ctitle' }, title), h('div', { class: 'csub' }, CALLOUT_SUBTEXT)],
+  });
+  return h('div', { class: isLeft() ? 'closed left' : 'closed' }, callout, launcher(title));
 }
 
-// The agent's picture: their uploaded avatar, else the chat icon.
-function agentPicture(className) {
-  const logo = safeHttpsUrl(state.config.theme?.logo_url);
-  return logo ? h('img', { src: logo, alt: '' }) : h('span', { class: className }, chatIcon());
+// The square launcher; on hover or keyboard focus it grows into a pill reading "Ask Front Desk" (the icon stays put).
+// Its accessible name stays the callout's title, as before.
+function launcher(title) {
+  const label = typeof core.LAUNCHER_LABEL === 'string' ? core.LAUNCHER_LABEL : 'Ask Front Desk';
+  return h('button', {
+    id: 'w-launcher', class: 'launcher', type: 'button', onclick: openFromLauncher,
+    'aria-label': state.unread ? `${title} (new message)` : title,
+    onpointerenter: () => setLauncherWide(true),
+    onpointerleave: () => setLauncherWide(false),
+    onfocus: () => { if (usingKeyboard) setLauncherWide(true); },
+    onblur: () => setLauncherWide(false),
+  }, chatIcon(), h('span', { class: 'launch-label', 'aria-hidden': 'true' }, label),
+  state.unread && h('span', { class: 'unread', 'aria-hidden': 'true' }));
 }
+
+// The callout card (Chris's design): the stack, the count and × on top, then its text. The whole card opens the chat:
+// a transparent button over it (focusable and announced), with the × and any answers above it. Hovering or focusing it
+// grows the launcher too, so the pair read as one control.
+function calloutCard({ label, onOpen, onDismiss, content, chips = null, flowId = null }) {
+  const stack = stackFor(core.STACK_PEOPLE_MAX || 4);
+  const count = calloutCount(stack);
+  return h('div', {
+    class: state.calloutPop ? 'callout pop' : 'callout', 'data-page-flow': flowId === null ? undefined : String(flowId),
+    onpointerenter: () => setLauncherWide(true), onpointerleave: () => setLauncherWide(false),
+    onfocusin: () => setLauncherWide(true), onfocusout: () => setLauncherWide(false),
+    onanimationend: reportSize, // the entrance moved it: the loader's clip follows where it ended up
+  },
+  h('button', { class: 'callout-hit', type: 'button', 'aria-label': label, onclick: onOpen }),
+  h('div', { class: 'ctop' },
+    stackRow(stack),
+    count && h('span', { class: 'count' }, h('span', { class: 'cdot', 'aria-hidden': 'true' }), count),
+    h('button', { class: 'dismiss', type: 'button', 'aria-label': 'Dismiss', onclick: onDismiss }, closeIcon())),
+  content, chips);
+}
+
+// A page flow's pop-up (Chris, 7 Dec 2026; restyled as the callout card, plan decision 17): the flow's first question as
+// the headline and, for a radio / buttons question, its answers as chips below; a chip opens the panel with that answer
+// given. × hides this flow's pop-up for the visit.
+function pageCallout(flow, pop) {
+  const radio = pop.step.type === 'radio';
+  return calloutCard({
+    label: pop.title, onOpen: () => openForPageFlow(flow), onDismiss: (ev) => dismissPageFlow(ev, flow.id), flowId: flow.id,
+    content: [h('div', { class: 'ctitle clamp' }, pop.title), pop.greeting && h('div', { class: 'csub' }, CALLOUT_SUBTEXT)],
+    chips: pop.chips.length > 0 && h('div', { class: 'flow pchips', role: 'group', 'aria-label': pop.title },
+      pop.chips.map((o) => h('button', {
+        class: radio ? 'fchip radio' : 'fchip', type: 'button', 'aria-pressed': 'false', onclick: () => openForPageFlow(flow, o.id),
+      }, radio && h('span', { class: 'fdot' }), h('span', {}, o.label)))),
+  });
+}
+
+// --- The open panel ---------------------------------------------------------------------------------------------------
 
 function panel() {
   const inChat = state.phase === 'chat';
-  return h('div', { class: inChat ? 'panel chat' : 'panel', role: 'dialog', 'aria-labelledby': 'w-title' },
-    head(), inChat ? [chatLog(), composer()] : form(), poweredBy(), state.confirmEnd && endConfirm());
+  const s = activeSession();
+  // Ask after answers: the flow's questions first; the form once a step needs the server (pageFlowNeedsDetails).
+  const local = !inChat && s && s.flow.askDetails === 'after' && !s.details;
+  const cls = ['panel', inChat && 'chat', isLeft() && 'left'].filter(Boolean).join(' ');
+  return h('div', { class: cls, role: 'dialog', 'aria-labelledby': 'w-title' },
+    head(), inChat ? [chatLog(), composer()] : local ? pageFlowBody(s) : h('div', { class: 'scroll' }, form()),
+    poweredBy(), state.confirmEnd && endConfirm());
 }
 
 // ✕ with a conversation (Chris, 10 Nov 2026): "Would you like to end this chat?" over the panel.
@@ -445,45 +700,25 @@ function endConfirm() {
       h('button', { id: 'end-no', class: 'keep', type: 'button', onclick: keepChatting }, 'Keep chatting')));
 }
 
-// Chris's header (wdy2xh2upu): the online team's faces stacked, each with a green dot, the assistant's
-// last; then the business's name and "Online now". Nobody online and no assistant: the agent picture
-// and "We'll reply soon", as before. An older cached widget-core.js keeps the old header.
-function head() {
-  const cfg = state.config;
-  const close = h('button', { class: 'iconbtn close', type: 'button', 'aria-label': 'Close', onclick: askToClose }, closeIcon());
-  const stack = stackFor(core.stackPeopleMax?.(panelWidth(Number(params.get('vw')))));
-
-  if (!stack) {
-    const online = teamOnlineFrom(cfg).length > 0;
-    return h('div', { class: 'head' },
-      h('span', { class: 'hav' }, agentPicture('icon'), online && h('span', { class: 'dot' })),
-      h('div', { class: 'who' },
-        h('h2', { id: 'w-title' }, cfg.agent_name || 'Chat with us'),
-        h('p', {}, online ? [h('span', { class: 'on' }), 'Online now'] : "We'll reply soon")),
-      close);
-  }
-
-  const status = core.headerStatusText(stack.team, stack.assistant, cfg.team_back_at);
-  const faces = stack.faces.length > 0
-    ? h('span', { class: 'hfaces', 'aria-hidden': 'true' }, stack.faces.map((f, i, all) => stacked(
-      h('span', { class: f.assistant ? 'hface ai' : 'hface' }, f.assistant ? assistantInner(f.assistant) : personInner(f.person), h('span', { class: 'dot' })),
-      i, all.length)))
-    : h('span', { class: 'hav' }, agentPicture('icon'));
-  return h('div', { class: 'head' },
-    faces,
-    h('div', { class: 'who' },
-      h('h2', { id: 'w-title' }, core.headerTitle(cfg)),
-      h('p', {}, status === core.ONLINE_NOW ? [h('span', { class: 'on' }), status] : status)),
-    close);
+// The panel's width now (the header's stack has room for fewer people on a narrow panel).
+function panelWidthNow() {
+  if (typeof core.widgetLayout === 'function') return core.widgetLayout({ vw: HOST_VW, vh: HOST_VH, edge: EDGE, open: true }).panelW;
+  return panelWidth(HOST_VW);
 }
 
-// A person's photo, else their initials on their colour.
-function personInner(person) {
-  if (person.avatarUrl) return h('img', { src: person.avatarUrl, alt: '' });
-  const el = h('span', { class: 'ini' }, person.initials);
-  el.style.background = person.color;
-  el.style.color = initialsInk(person.color);
-  return el;
+// The header (Chris's design): the stack, the business's name and the live status line (headerStatusText: "Online
+// now", "We'll reply soon" or "Team back at …"), and the close button.
+function head() {
+  const cfg = state.config;
+  const close = h('button', { class: 'close', type: 'button', 'aria-label': 'Close chat', onclick: askToClose }, closeIcon());
+  const stack = stackFor(typeof core.stackPeopleMax === 'function' ? core.stackPeopleMax(panelWidthNow()) : undefined);
+  const status = typeof core.headerStatusText === 'function'
+    ? core.headerStatusText(stack.team, stack.assistant, cfg.team_back_at)
+    : (stack.team.length > 0 ? 'Online now' : "We'll reply soon");
+  return h('div', { class: 'head' },
+    stackRow(stack),
+    h('div', { class: 'who' }, h('h2', { id: 'w-title' }, businessName()), h('p', {}, status)),
+    close);
 }
 
 // The Stasht "S", filled in Stasht purple whatever the widget's brand colour is.
@@ -504,131 +739,182 @@ function poweredBy() {
     h('span', {}, 'Powered by'), stashtMark(), h('strong', {}, 'Stasht'));
 }
 
-// The intro sits beside the avatar's top; replies sit on its baseline (as in the design).
-function botRow(text, time, align = 'bottom') {
-  return h('div', { class: align === 'top' ? 'row bot top' : 'row bot' },
-    h('span', { class: 'mini' }, agentPicture('')),
-    h('div', { class: 'stack' }, h('div', { class: 'bubble' }, richText(text)), time && h('span', { class: 'time' }, time)));
+// A team bubble in the thread (the automatic reply, the AI's fallback notice): white with the tinted border.
+function botRow(text, time) {
+  return h('div', { class: 'msg bot' }, h('div', { class: 'bubble' }, richText(text)), time && h('span', { class: 'meta' }, time));
 }
+
+// The form's opening line (Chris's design): the chat glyph on the brand tint beside a warm grey bubble.
+function promptRow(text) {
+  return h('div', { class: 'prompt' }, h('span', { class: 'pdisc', 'aria-hidden': 'true' }, chatIcon()), h('p', {}, richText(text)));
+}
+
+// --- The intake form -------------------------------------------------------------------------------------------------
 
 // Per-field input attributes; which fields appear, their labels and required-ness come from the config.
 const INPUTS = {
   name: { autocomplete: 'name' },
-  mobile: { type: 'tel', autocomplete: 'tel' },
+  mobile: { type: 'tel', autocomplete: 'tel', inputmode: 'tel' },
   email: { type: 'email', autocomplete: 'email', inputmode: 'email' },
   company: { autocomplete: 'organization' },
 };
 
-const canSend = () => !state.sending && activeFields().every((f) => !f.required || String(state.values[f.key] || '').trim() !== '');
+// Typing in a field that has an error clears it there and then (Chris): the message leaves the page and the
+// accessibility tree, the red border goes. No redraw, so the caret and the phone keyboard stay put.
+function clearFieldError(key) {
+  const { [key]: _cleared, ...rest } = state.errors;
+  state.errors = rest;
+  document.getElementById(`f-${key}-err`)?.remove();
+  const input = document.getElementById(`f-${key}`);
+  if (input) {
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+    input.classList.remove('is-err');
+    input.closest('.phonebox')?.classList.remove('is-err');
+  }
+  reportSize();
+}
 
-// Mobile phone / Email radios (both shown in the settings). Switching keeps what was typed in each;
-// only the chosen one is sent. Native radios: arrow keys move between them, Tab leaves the group.
+const bind = (key) => (ev) => {
+  state.values[key] = ev.target.value;
+  if (state.errors[key]) clearFieldError(key);
+};
+
+// Phone / Email (both shown in the settings, Chris 2026-10-06): two real radios drawn as Chris's segmented control.
+// Switching clears what was typed (a half-entered number must never end up in the email box), swaps the contact box
+// and moves the focus into it (plan decision 15). Only the chosen one is sent. Arrow keys move between the radios.
 function contactChoice(all) {
   const pick = (method) => () => {
     if (state.contactMethod === method) return;
     state.contactMethod = method;
     const { mobile, email, ...rest } = state.errors;
     state.errors = rest;
+    state.values.mobile = '';
+    state.values.email = '';
     render();
-    focusId(`f-via-${method}`);
+    focusId(`f-${method}`);
   };
-  return h('fieldset', { class: 'choice' },
-    h('legend', { class: 'sr' }, CONTACT_CHOICE_LEGEND),
+  return h('div', { class: 'seg' },
     CONTACT_METHODS.map((method) => {
       const field = all.find((f) => f.key === method);
-      return h('label', { class: 'opt' },
+      return h('label', {},
         h('input', { type: 'radio', id: `f-via-${method}`, name: 'contact_via', value: method, checked: state.contactMethod === method, onchange: pick(method) }),
-        h('span', {}, contactMethodLabel(field)));
+        h('span', {}, method === 'mobile' ? phoneIcon() : mailIcon(), contactMethodLabel(field)));
     }));
 }
 
+// One field: a visually hidden label (the placeholder is not the label), the box, and its error under it, tied by
+// aria-describedby.
+function fieldControl(f) {
+  const id = `f-${f.key}`;
+  const error = state.errors[f.key];
+  const labelText = f.required ? f.label : `${f.label} (optional)`;
+  const common = {
+    id, name: f.key, required: f.required, placeholder: placeholderFor(f),
+    'aria-invalid': error ? 'true' : false, 'aria-describedby': error ? `${id}-err` : false, oninput: bind(f.key),
+  };
+  if (f.key === 'mobile' && state.mobileCode) return phoneRow(common, labelText, Boolean(error));
+  const cls = error ? 'field is-err' : 'field';
+  const label = h('label', { class: 'sr', for: id }, labelText);
+  if (f.key === 'message') return [label, h('textarea', { ...common, class: cls, rows: 4, maxlength: MESSAGE_MAX }, state.values.message)];
+  return [label, h('input', { ...common, ...INPUTS[f.key], class: cls, value: state.values[f.key] })];
+}
+
 function form() {
-  const v = state.values;
   const e = state.errors;
   const all = fields();
   const choice = hasContactChoice(all);
   const shown = fieldsForMethod(all, state.contactMethod);
-  const send = h('button', { id: 'f-send', class: 'send', type: 'submit', disabled: !canSend() }, state.sending ? 'Sending…' : 'Send Message');
-  const bind = (key) => (ev) => {
-    state.values[key] = ev.target.value;
-    send.disabled = !canSend();
-  };
-
+  // Attach on the form (decision 6), through `core`: a cached older widget-core.js has no queue helper, and no paperclip.
+  const canAttach = typeof core.queueIntakeFiles === 'function';
   const controls = shown.map((f) => {
-    const id = `f-${f.key}`;
-    const common = {
-      id, name: f.key, required: f.required, placeholder: placeholderFor(f),
-      'aria-label': f.required ? f.label : `${f.label} (optional)`, 'aria-invalid': e[f.key] ? 'true' : false, oninput: bind(f.key),
-    };
-    let control;
-    if (f.key === 'message') control = h('textarea', { ...common, maxlength: MESSAGE_MAX }, v.message);
-    else if (f.key === 'mobile' && state.mobileCode) control = phoneRow(common, send);
-    else control = h('input', { ...common, ...INPUTS[f.key], value: v[f.key] });
-    return [
-      choice && f.key === state.contactMethod && contactChoice(all),
-      control, e[f.key] && h('span', { class: 'err', role: 'alert' }, e[f.key]),
-    ];
+    const error = e[f.key] && h('p', { class: 'err', id: `f-${f.key}-err` }, e[f.key]);
+    if (choice && f.key === state.contactMethod) {
+      return h('fieldset', { class: 'contact' }, h('legend', { class: 'sr' }, CONTACT_CHOICE_LEGEND), contactChoice(all), fieldControl(f), error);
+    }
+    return [fieldControl(f), error];
   });
 
-  return h('div', { class: 'body' },
-    botRow(state.config.welcome_subtext || DEFAULT_WELCOME, null, 'top'),
-    h('form', { novalidate: true, onsubmit: submit },
-      controls,
-      h('p', { class: 'legal' }, consentText(state.config.business_name, activeFields().some((f) => f.key === 'mobile') ? 'sms' : 'email')),
-      e.form && h('div', { class: 'err', role: 'alert' }, e.form),
-      send));
+  // Validation runs on submit (Chris): the button stays enabled so the messages can show.
+  return h('form', { class: 'intake', novalidate: true, onsubmit: submit },
+    h('div', { class: 'intro' }, formIntro()),
+    controls,
+    h('p', { class: 'legal' }, consentText(state.config.business_name, activeFields().some((f) => f.key === 'mobile') ? 'sms' : 'email')),
+    canAttach && state.intakeFiles.length > 0 && h('div', { class: 'queue' }, state.intakeFiles.map((item, i) => chip(item, () => removeIntakeFile(i)))),
+    canAttach && state.intakeError && h('p', { class: 'err', role: 'alert' }, state.intakeError),
+    e.form && h('p', { class: 'err', role: 'alert' }, e.form),
+    h('div', { class: 'actions' },
+      canAttach && h('button', {
+        id: 'f-attach', class: 'attach', type: 'button', 'aria-label': 'Attach a photo or PDF', disabled: state.sending,
+        onclick: () => document.getElementById('f-file')?.click(),
+      }, clipIcon()),
+      canAttach && h('input', { id: 'f-file', type: 'file', accept: CHAT_FILE_TYPES.join(','), multiple: true, hidden: true, onchange: onIntakeFilesPicked }),
+      h('button', { id: 'f-send', class: 'send', type: 'submit', disabled: state.sending }, state.sending ? 'Sending…' : 'Send message')));
 }
 
-// A flag from widget-core's PHONE_FLAGS (Studio's CountrySelect flags), built with createElementNS; null without one.
-function flagSvg(country) {
-  const spec = country && core.PHONE_FLAGS ? core.PHONE_FLAGS[country.code] : null;
-  if (!spec) return null;
-  const [width, height, ...parts] = spec;
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  for (const [k, val] of Object.entries({ width, height, viewBox: `0 0 ${width} ${height}`, fill: 'none', 'aria-hidden': 'true' })) {
-    svg.setAttribute(k, String(val));
-  }
-  for (const [tag, attrs] of parts) {
-    const el = document.createElementNS(ns, tag);
-    for (const [k, val] of Object.entries(attrs)) el.setAttribute(k, String(val));
-    svg.append(el);
-  }
-  return svg;
+// Files picked with the form's paperclip: the chat's limits (3 files, 5 MB, photos and PDFs), shown as removable chips;
+// they go out with the visitor's first chat message once /submit has made the conversation (sendIntakeFiles).
+function onIntakeFilesPicked(ev) {
+  const picked = Array.from(ev.target.files || []);
+  ev.target.value = ''; // picking the same file again still fires change
+  const { queued, error } = core.queueIntakeFiles(state.intakeFiles.map((item) => item.file), picked);
+  state.intakeFiles = state.intakeFiles.concat(queued.slice(state.intakeFiles.length).map((file) => ({
+    file, previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+  })));
+  state.intakeError = error || '';
+  render();
+  focusId('f-attach');
 }
 
-// Mobile Number as Studio's phone fields have it (Chris, 28 Nov 2026): the country code (flag + dial code,
-// starting on where the visitor seems to be) beside the number. A full "+44 …" typed or pasted into the
-// number moves its code to the picker; /submit gets E.164.
-function phoneRow(common, send) {
-  const flag = h('span', { class: 'flag', 'aria-hidden': 'true' }, flagSvg(core.phoneCountryFor(state.mobileCode)));
-  const showFlag = () => {
-    const svg = flagSvg(core.phoneCountryFor(state.mobileCode));
-    if (svg) flag.replaceChildren(svg);
-    else flag.replaceChildren();
-  };
+function removeIntakeFile(index) {
+  releaseFile(state.intakeFiles[index]);
+  state.intakeFiles = state.intakeFiles.filter((_, i) => i !== index);
+  state.intakeError = '';
+  render();
+  focusId('f-attach');
+}
+
+// The rows above the form: the welcome; with a page flow, its first question and the chip tapped in the pop-up (Ask
+// first), or the conversation so far and "Almost done. How can we reach you?" (Ask after answers).
+function formIntro() {
+  const s = activeSession();
+  const welcome = state.config.welcome_subtext || DEFAULT_WELCOME;
+  if (!s) return promptRow(welcome);
+  // A flow that opens with an AI step (or an empty prompt) has no opening line to show: the widget's welcome then.
+  const opening = (typeof core.pageFlowTitle === 'function' ? core.pageFlowTitle(s.flow) : '') || welcome;
+  if (s.flow.askDetails === 'after') {
+    // Nothing to answer first (the flow opens with an AI step): this form has no message box, so not the welcome's
+    // "Enter your question below…".
+    if (!s.messages.length) return promptRow('How can we reach you?');
+    return [h('div', { class: 'thread-rows' }, s.messages.map(localRow)), promptRow(core.PAGE_FLOW_DETAILS_PROMPT || 'Almost done. How can we reach you?')];
+  }
+  return [promptRow(opening), s.messages.length > 0 && h('div', { class: 'thread-rows' }, s.messages.map(localRow))];
+}
+
+// Mobile number (Chris's design): the country code and the number in one bordered box, the focus ring round both, the
+// code starting on where the visitor seems to be (Chris, 28 Nov 2026). A full "+44 …" typed or pasted into the number
+// moves its code to the picker; /submit gets E.164.
+function phoneRow(common, labelText, invalid) {
   const select = h('select', {
-    id: 'f-mobile-cc', name: 'mobile_country', 'aria-label': 'Country code', autocomplete: 'tel-country-code',
-    onchange: (ev) => {
-      state.mobileCode = ev.target.value;
-      showFlag();
-    },
-  }, core.PHONE_COUNTRIES.map((c) => h('option', { value: c.dialCode, selected: c.dialCode === state.mobileCode }, c.dialCode)));
+    id: 'f-mobile-cc', class: 'cc', name: 'mobile_country', autocomplete: 'tel-country-code',
+    onchange: (ev) => { state.mobileCode = ev.target.value; },
+  }, core.PHONE_COUNTRIES.map((c) => h('option', { value: c.dialCode, selected: c.dialCode === state.mobileCode }, `${c.code} ${c.dialCode}`)));
   const input = h('input', {
-    ...common, type: 'tel', inputmode: 'tel', autocomplete: 'tel-national', maxlength: 20, value: state.values.mobile,
+    ...common, class: 'num', type: 'tel', inputmode: 'tel', autocomplete: 'tel-national', maxlength: 20, value: state.values.mobile,
     oninput: (ev) => {
       const next = core.splitTypedPhone(state.mobileCode, ev.target.value);
       if (next.countryCode !== state.mobileCode) {
         state.mobileCode = next.countryCode;
         select.value = next.countryCode;
         ev.target.value = next.number;
-        showFlag();
       }
       state.values.mobile = next.number;
-      send.disabled = !canSend();
+      if (state.errors.mobile) clearFieldError('mobile');
     },
   });
-  return h('div', { class: 'phone' }, h('span', { class: 'cc' }, flag, select), input);
+  return h('div', { class: invalid ? 'phonebox is-err' : 'phonebox' },
+    h('label', { class: 'sr', for: 'f-mobile-cc' }, 'Country code'), select,
+    h('label', { class: 'sr', for: 'f-mobile' }, labelText), input);
 }
 
 function clock(date) {
@@ -636,9 +922,18 @@ function clock(date) {
 }
 
 // --- Chat view -------------------------------------------------------------------------------
+// Chris's design: a thread of bubbles on the thread grey (visitor right on the brand tint, team left in white with a
+// tinted border, an "AI" tag under the AI's), 318 px high while it is text only and taller once a reply carries product
+// cards; then the composer. Each team bubble keeps its sender's name (or the AI tag) and time beneath it.
+
+// The thread stays tall for the rest of the page view once any reply has carried product cards (plan decision 13).
+function threadTall() {
+  if (!state.tall && state.messages.some((m) => Array.isArray(m.products) && m.products.length > 0)) state.tall = true;
+  return state.tall;
+}
 
 function chatLog() {
-  return h('div', { id: 'c-log', class: 'body log', 'aria-live': 'polite', onscroll: onLogScroll }, logRows());
+  return h('div', { id: 'c-log', class: threadTall() ? 'thread log tall' : 'thread log', 'aria-live': 'polite', onscroll: onLogScroll }, logRows());
 }
 
 function onLogScroll(ev) {
@@ -666,44 +961,69 @@ function logRows() {
   return rows;
 }
 
-function messageRow(m) {
+function messageRow(m, choices = flowChoices) {
   const time = m.sentAt ? clock(m.sentAt) : '';
 
   if (m.from === 'visitor') {
-    return h('div', { class: 'row me' },
-      h('div', { class: 'stack' },
-        m.body.trim() !== '' && h('div', { class: 'bubble' }, richText(m.body)),
-        m.attachments.length > 0 && h('div', { class: 'atts' }, m.attachments.map(attachmentView)),
-        time && h('span', { class: 'time' }, time)),
-      h('span', { class: 'mini', 'aria-hidden': 'true' }, state.visitorName ? initialsFrom(state.visitorName) : userIcon()));
+    return h('div', { class: 'msg me' },
+      m.body.trim() !== '' && h('div', { class: 'bubble' }, richText(m.body)),
+      m.attachments.length > 0 && h('div', { class: 'atts' }, m.attachments.map(attachmentView)),
+      time && h('span', { class: 'meta' }, time));
   }
 
   // The AI's fallback notice ("… will reply shortly / when we open …") looks like the embed's own automatic reply.
   if (m.autoReply) return botRow(m.body, time || null);
 
-  // Team: the rep's first name and photo (or initials on their colour). Messages without a Stasht
-  // sender (the AI assistant) use the widget's agent picture and name; AI replies carry an "AI" tag
-  // and, when the AI shared vehicles, a campaign card under the text (which then drops the raw link);
-  // products it found are one card each, and the text drops their pages too (wdy2xh2kp0).
-  const who = m.sender ? m.sender.name : (state.config.agent_name || '');
+  // Team: the rep's first name under the bubble; the AI's replies carry the "AI" tag instead and, when the AI shared
+  // vehicles, a campaign card under the text (which then drops the raw link); products it found are rows under "From
+  // the stock list", and the text drops their pages too (wdy2xh2kp0). A message with cards spans the thread's width.
+  const who = m.sender ? m.sender.name : (m.isAi ? '' : (state.config.agent_name || ''));
   // An older cached widget-core.js gives no `products`: the pages then stay in the text as links.
   const products = Array.isArray(m.products) && typeof core.bodyWithoutProducts === 'function' ? m.products : [];
   let text = m.campaign ? bodyWithoutLink(m.body, m.campaign.linkText) : m.body;
   if (products.length > 0) text = core.bodyWithoutProducts(text, products);
-  const meta = [who, m.isAi && h('span', { class: 'ai-tag' }, 'AI'), (who || m.isAi) && time && ' · ', time].filter(Boolean);
-  return h('div', { class: 'row bot' },
-    m.sender ? personMini(m.sender) : h('span', { class: 'mini' }, agentPicture('')),
-    h('div', { class: 'stack' },
-      text.trim() !== '' && h('div', { class: 'bubble' }, richText(text)),
-      m.campaign && campaignCard(m.campaign),
-      products.length > 0 && h('div', { class: 'camps' }, products.map(productCard)),
-      m.attachments.length > 0 && h('div', { class: 'atts' }, m.attachments.map(attachmentView)),
-      meta.length > 0 && h('span', { class: 'time' }, meta)));
+  const meta = [
+    m.isAi && h('span', { class: 'ai-tag' }, 'AI'),
+    !m.isAi && who && h('span', { class: 'who-name' }, who),
+    time && (m.isAi || who) && h('span', { 'aria-hidden': 'true' }, '·'),
+    time && h('span', {}, time),
+  ].filter(Boolean);
+  return h('div', { class: products.length > 0 ? 'msg bot wide' : 'msg bot' },
+    text.trim() !== '' && h('div', { class: 'bubble' }, richText(text)),
+    m.flowStep && choices(m),
+    m.campaign && h('div', { class: 'camps' }, campaignCard(m.campaign)),
+    products.length > 0 && productCards(products),
+    m.attachments.length > 0 && h('div', { class: 'atts' }, m.attachments.map(attachmentView)),
+    meta.length > 0 && h('span', { class: 'meta' }, meta));
 }
 
-// The AI disclosure before each run of AI replies (spec part 2 §3). Drawn here, never stored.
+// A Front Desk context flow's question (Dec 2026): its answers as chips (radio: with a circle; buttons: plain
+// pills) or a checklist with Continue, under the bubble. Answered ones stay, disabled, with the visitor's
+// answer highlighted. A text question has none: the typing box answers it. Through `core`, guarded: an older
+// cached widget-core.js has no flowStep on any message, so this never runs there.
+function flowChoices(m) {
+  if (typeof core.flowStepView !== 'function') return null;
+  const index = state.messages.indexOf(m);
+  const step = m.flowStep;
+  const answered = core.flowStepAnswered(state.messages, index, state.flowDone);
+  const key = core.flowStepKey(step);
+  const ticks = state.flowTicks[key] || [];
+  return core.flowStepView(h, m, {
+    // After "This chat has ended." the token is gone and a tap would be dropped: open chips render disabled too.
+    answered: answered || state.ended,
+    chosen: answered ? core.flowChosenIds(state.messages, index) : ticks,
+    sending: state.flowSending?.key === key ? state.flowSending.optionIds : null,
+    onPick: (ids) => sendFlowAnswer(step, ids),
+    onToggle: (id, checked) => {
+      const rest = (state.flowTicks[key] || []).filter((x) => x !== id);
+      state.flowTicks[key] = checked ? [...rest, id] : rest;
+    },
+  });
+}
+
+// The AI disclosure before each run of AI replies (spec part 2 §3), as Chris's brand-tint bar. Drawn here, never stored.
 function aiNoticeRow() {
-  return h('div', { class: 'sys', role: 'note' }, AI_NOTICE);
+  return h('p', { class: 'sys', role: 'note' }, AI_NOTICE);
 }
 
 // A rep taking over from the AI (Chris, 2026-10-03). Drawn here, never stored.
@@ -722,39 +1042,46 @@ function leftRow(name) {
 function campaignCard(c) {
   const products = c.kind === 'products';
   return h('a', { class: 'camp', href: c.url, target: '_blank', rel: 'noopener noreferrer' },
-    products ? productThumb(c.image) : h('span', { class: 'camp-icon', 'aria-hidden': 'true' }, carIcon()),
-    h('span', { class: 'camp-text' },
-      h('span', { class: 'camp-title' }, c.title),
+    products ? productThumb(c.image) : h('span', { class: 'thumb', 'aria-hidden': 'true' }, carIcon()),
+    h('span', { class: 'pc-main' },
+      h('span', { class: 'pc-name' }, c.title),
       h('span', { class: 'camp-cta' }, products ? campaignCardText(c.products, 'products') : campaignCardText(c.vehicles))),
     h('span', { class: 'camp-go', 'aria-hidden': 'true' }, chevronIcon()));
 }
 
-// One product the AI found (wdy2xh2kp0): the campaign card's look, with its photo, its title and "View
-// product", opening its page on the business's website. On the site the widget is running on, that
-// page replaces the visitor's (and the chat opens again there), so they stay on the website; any other
-// site opens in a new tab. Same rule as links in the text (linkTarget).
-function productCard(p) {
-  const how = linkTarget(p.url, HOST_PAGE);
-  return h('a', { class: 'camp', href: p.url, ...how, onclick: how.target === '_top' ? rememberReopen : undefined },
-    productThumb(p.image),
-    h('span', { class: 'camp-text' },
-      h('span', { class: 'camp-title' }, p.title),
-      h('span', { class: 'camp-cta' }, core.PRODUCT_CARD_TEXT)),
-    h('span', { class: 'camp-go', 'aria-hidden': 'true' }, chevronIcon()));
+// The products the AI found (wdy2xh2kp0; rows since Chris's design, plan decision 10): "From the stock list", then one
+// row each with the photo, the name, "SKU · spec" and the price when the API sends them. The whole row is the link to
+// the product's page on the business's website. On the site the widget is running on, that page replaces the
+// visitor's (and the chat opens again there); any other site opens in a new tab. Same rule as links in the text.
+function productCards(products) {
+  return h('div', { class: 'cards' },
+    h('span', { class: 'cards-label' }, typeof core.PRODUCT_CARDS_LABEL === 'string' ? core.PRODUCT_CARDS_LABEL : 'From the stock list'),
+    products.map(productCard));
 }
 
-// The product photo on a products card; the bag icon when there is none or it doesn't load.
+function productCard(p) {
+  const how = linkTarget(p.url, HOST_PAGE);
+  const spec = typeof core.productSpecLine === 'function' ? core.productSpecLine(p) : '';
+  const price = typeof p.price === 'string' ? p.price : '';
+  return h('a', { class: 'pc', href: p.url, ...how, onclick: how.target === '_top' ? rememberReopen : undefined },
+    productThumb(p.image),
+    h('span', { class: 'pc-main' },
+      h('span', { class: 'pc-name' }, p.title),
+      spec && h('span', { class: 'pc-spec' }, spec)),
+    price && h('span', { class: 'pc-price' }, price));
+}
+
+// The product photo on a card; the bag icon on the brand tint when there is none or it doesn't load.
 function productThumb(image) {
-  const box = h('span', { class: 'camp-icon camp-photo', 'aria-hidden': 'true' });
+  const box = h('span', { class: 'thumb', 'aria-hidden': 'true' });
   if (!image) {
     box.append(bagIcon());
     return box;
   }
   box.append(h('img', {
     src: image, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer',
-    onerror: () => { box.classList.remove('has-img'); box.replaceChildren(bagIcon()); },
+    onerror: () => { box.replaceChildren(bagIcon()); },
   }));
-  box.classList.add('has-img');
   return box;
 }
 
@@ -763,30 +1090,18 @@ function pendingRow(p) {
   const files = p.files.map((item) => (item.previewUrl
     ? h('span', { class: 'att-img' }, h('img', { src: item.previewUrl, alt: item.file.name }))
     : h('span', { class: 'att-file' }, h('span', { class: 'ficon' }, fileIcon()), h('span', { class: 'fname' }, item.file.name))));
-  return h('div', { class: 'row me pending' },
-    h('div', { class: 'stack' },
-      p.text && h('div', { class: 'bubble' }, richText(p.text)),
-      files.length > 0 && h('div', { class: 'atts' }, files),
-      h('span', { class: 'time' }, 'Sending…')),
-    h('span', { class: 'mini', 'aria-hidden': 'true' }, state.visitorName ? initialsFrom(state.visitorName) : userIcon()));
+  return h('div', { class: 'msg me pending' },
+    p.text && h('div', { class: 'bubble' }, richText(p.text)),
+    files.length > 0 && h('div', { class: 'atts' }, files),
+    h('span', { class: 'meta' }, 'Sending…'));
 }
 
 // "typing…" while the reply is written.
 function typingRow() {
   const who = state.config.agent_name || 'The team';
-  return h('div', { class: 'row bot' },
-    h('span', { class: 'mini' }, agentPicture('')),
-    h('div', { class: 'stack' },
-      h('div', { class: 'bubble typing', role: 'status', 'aria-label': `${who} is typing` },
-        h('span', { class: 'tdot' }), h('span', { class: 'tdot' }), h('span', { class: 'tdot' }))));
-}
-
-function personMini(person) {
-  if (person.avatarUrl) return h('span', { class: 'mini' }, h('img', { src: person.avatarUrl, alt: '' }));
-  const el = h('span', { class: 'mini ini' }, person.initials);
-  el.style.background = person.color;
-  el.style.color = initialsInk(person.color);
-  return el;
+  return h('div', { class: 'msg bot' },
+    h('div', { class: 'bubble typing', role: 'status', 'aria-label': `${who} is typing` },
+      h('span', { class: 'tdot' }), h('span', { class: 'tdot' }), h('span', { class: 'tdot' })));
 }
 
 // Photos show inline (tap opens full size in a new tab); PDFs are a file chip linking to the file.
@@ -821,30 +1136,34 @@ function startNewChat() {
   focusId(firstFieldId());
 }
 
+// The composer (Chris's design): a borderless box and the 32 px brand send button; Enter sends. The paperclip and
+// the queued files stay from the chat as it was.
 function composer() {
   if (state.ended) return endedBar();
   return h('div', { class: 'composer' },
-    state.files.length > 0 && h('div', { class: 'queue' }, state.files.map(chip)),
+    state.files.length > 0 && h('div', { class: 'queue' }, state.files.map((item, i) => chip(item, () => removeFile(i)))),
     h('div', { class: 'bar' },
       h('button', {
         id: 'c-attach', class: 'clip', type: 'button', 'aria-label': 'Attach a photo or PDF', disabled: state.chatSending || state.provisional,
         onclick: () => document.getElementById('c-file')?.click(),
       }, clipIcon()),
       h('input', { id: 'c-file', type: 'file', accept: CHAT_FILE_TYPES.join(','), multiple: true, hidden: true, onchange: onFilesPicked }),
+      h('label', { class: 'sr', for: 'c-input' }, 'Type a message'),
       h('textarea', {
-        id: 'c-input', rows: 1, maxlength: CHAT_MESSAGE_MAX, placeholder: 'Type a message…', 'aria-label': 'Message',
+        id: 'c-input', rows: 1, maxlength: CHAT_MESSAGE_MAX, placeholder: 'Type a message…',
         disabled: state.provisional, oninput: onDraftInput, onkeydown: onDraftKey,
       }, state.draft),
-      h('button', { id: 'c-send', class: 'sendbtn', type: 'button', 'aria-label': 'Send', disabled: !canSendChat(), onclick: sendChat }, sendIcon())),
+      h('button', { id: 'c-send', class: 'sendbtn', type: 'button', 'aria-label': 'Send message', disabled: !canSendChat(), onclick: sendChat }, sendIcon())),
     state.chatError && h('div', { class: 'err', role: 'alert' }, state.chatError));
 }
 
-function chip(item, index) {
+// A queued file (the composer's, or the intake form's): its photo or a file icon, its name and × (onRemove).
+function chip(item, onRemove) {
   const isImage = item.file.type.startsWith('image/');
   return h('div', { class: 'chip' },
     isImage && item.previewUrl ? h('img', { src: item.previewUrl, alt: '' }) : h('span', { class: 'ficon' }, fileIcon()),
     h('span', { class: 'cname' }, item.file.name),
-    h('button', { class: 'x', type: 'button', 'aria-label': `Remove ${item.file.name}`, onclick: () => removeFile(index) }, '×'));
+    h('button', { class: 'x', type: 'button', 'aria-label': `Remove ${item.file.name}`, onclick: onRemove }, closeIcon()));
 }
 
 const canSendChat = () => !state.chatSending && !state.provisional && chatSendProblem(state.draft, state.files.length) === null;
@@ -897,6 +1216,230 @@ function removeFile(index) {
   state.chatError = '';
   render();
   focusId('c-attach');
+}
+
+// --- Page-triggered flows (Chris, 7 Dec 2026) ---------------------------------------------------------
+// On a page listed in a flow's "Pages", the greeting card pops up with the flow's first question. Everything here goes
+// through `core.` with typeof guards (popupFlow() is null with a cached older widget-core.js), and a widget whose config
+// has no page_flows never gets past popupFlow(): it behaves exactly as before.
+
+function pageFlowDismissed(id) {
+  if (dismissedFlows.has(id)) return true;
+  try { return sessionStorage.getItem(core.pageFlowDismissKey(widgetId, id)) === '1'; } catch { return false; }
+}
+
+// The page flow for the host page now: none during a chat (a chat in progress always wins), or once dismissed.
+function popupFlow() {
+  if (typeof core.pageFlowFor !== 'function' || !state.config || state.phase === 'chat' || state.token) return null;
+  const flow = core.pageFlowFor(state.hostPath, state.config);
+  return flow && !pageFlowDismissed(flow.id) ? flow : null;
+}
+
+// × on this page's flow pop-up hides the greeting card on its pages too, for the rest of the visit (reloads included).
+function pageFlowHidesGreeting() {
+  if (typeof core.pageFlowFor !== 'function' || !state.config) return false;
+  const flow = core.pageFlowFor(state.hostPath, state.config);
+  return Boolean(flow && pageFlowDismissed(flow.id));
+}
+
+function dismissPageFlow(ev, id) {
+  ev.stopPropagation();
+  dismissedFlows.add(id);
+  try { sessionStorage.setItem(core.pageFlowDismissKey(widgetId, id), '1'); } catch { /* private mode: this page view only */ }
+  state.pageCalloutId = null;
+  if (state.flowSession?.flow.id === id && !state.open) state.flowSession = null;
+  render();
+  if (usingKeyboard) focusId('w-launcher');
+}
+
+// The launcher: on a page-flow page (not dismissed, no chat), the panel opens for that flow; otherwise as before.
+function openFromLauncher() {
+  const flow = popupFlow();
+  if (flow) openForPageFlow(flow);
+  else openPanel();
+}
+
+// Opens the panel for a page flow, with the chip tapped in the pop-up (if any) as the first question's answer.
+function openForPageFlow(flow, optionId = null) {
+  if (state.phase === 'form' && !state.token && typeof core.pageFlowWalk === 'function') {
+    startSession(flow);
+    if (optionId) chipAnswer(flow, optionId);
+  }
+  openPanel();
+  if (state.flowSession) scrollPanelToEnd();
+}
+
+function startSession(flow) {
+  if (state.flowSession?.flow.id === flow.id) return;
+  state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000 };
+  if (flow.askDetails === 'after') advanceSession(flow.steps[0].id);
+}
+
+// Ask after answers: the pop-up's chip answers the first question (if it is still the one waiting). Ask first: the
+// chip is sent with the form as the first answer, shown under the question meanwhile.
+function chipAnswer(flow, optionId) {
+  const s = state.flowSession;
+  const first = flow.steps[0];
+  if (flow.askDetails === 'after') {
+    if (s.waitingId === first.id) answerSession(first, [optionId]);
+    return;
+  }
+  if (s.answers.length) return;
+  s.answers = [core.pageFlowAnswer(first, [optionId])];
+  s.messages = [core.pageFlowAnswerMessage(first, [optionId], '', s.nextId--)];
+}
+
+// From `stepId` on: message steps show and move on, a question waits; an AI step, a handoff or the end brings the form.
+function advanceSession(stepId) {
+  const s = state.flowSession;
+  const walk = core.pageFlowWalk(s.flow.steps, stepId);
+  for (const step of walk.shown) s.messages.push(core.pageFlowStepMessage(step, s.nextId--, s.flow.id));
+  s.waitingId = walk.waiting ? walk.waiting.id : null;
+  s.details = walk.details;
+  s.ticks = [];
+}
+
+// The visitor answers the waiting question here (tap, checklist Continue, or typed for a text step). Routing as the
+// server will replay it (flowRouteFor + flowNextStepId mirror FlowRunner).
+function answerSession(step, optionIds = [], text = '') {
+  const s = state.flowSession;
+  if (!s || s.waitingId !== step.id) return;
+  s.answers.push(core.pageFlowAnswer(step, optionIds, text));
+  s.messages.push(core.pageFlowAnswerMessage(step, optionIds, text, s.nextId--));
+  advanceSession(core.flowNextStepId(s.flow.steps, step.id, core.flowRouteFor(step, optionIds)));
+}
+
+// After a local answer: redraw, keep the newest row in view, and move the focus to what comes next.
+function afterLocalAnswer() {
+  render();
+  scrollPanelToEnd();
+  const s = state.flowSession;
+  if (!s) return;
+  if (s.details) {
+    if (usingKeyboard) focusId(firstFieldId());
+    return;
+  }
+  const waiting = s.flow.steps.find((x) => x.id === s.waitingId);
+  if (waiting?.type === 'text') {
+    focusId('p-input');
+    return;
+  }
+  const group = [...document.querySelectorAll('[data-flow-step]')].pop();
+  group?.querySelector('button:not([disabled]), input:not([disabled])')?.focus({ preventScroll: true });
+}
+
+// The newest row in view: the form's scroller (Ask first) or the local thread (Ask after answers).
+function scrollPanelToEnd() {
+  for (const el of root.querySelectorAll('.panel .scroll, .panel .thread')) el.scrollTop = el.scrollHeight;
+}
+
+// A local message's row: the chat's own bubbles; a question's chips answer it here (no request yet).
+function localRow(m) {
+  return messageRow(m, localChoices);
+}
+
+function localChoices(m) {
+  const s = state.flowSession;
+  if (!s || typeof core.flowStepView !== 'function') return null;
+  const stepId = m.flowStep.stepId;
+  const open = s.waitingId === stepId && !s.details;
+  const given = s.answers.find((a) => a.step_id === stepId);
+  return core.flowStepView(h, m, {
+    answered: !open,
+    chosen: open ? s.ticks : (given?.option_ids || []),
+    onPick: (ids) => {
+      const step = s.flow.steps.find((x) => x.id === stepId);
+      if (!step) return;
+      answerSession(step, ids);
+      afterLocalAnswer();
+    },
+    onToggle: (id, checked) => {
+      const rest = s.ticks.filter((x) => x !== id);
+      s.ticks = checked ? [...rest, id] : rest;
+    },
+  });
+}
+
+// Ask after answers, before the form: the conversation so far and, for a text question, a typing box to answer it.
+function pageFlowBody(s) {
+  const waiting = s.flow.steps.find((x) => x.id === s.waitingId);
+  return [
+    h('div', { class: state.tall ? 'thread tall' : 'thread', 'aria-live': 'polite' }, s.messages.map(localRow)),
+    waiting?.type === 'text' && pageFlowTextBar(s, waiting),
+  ];
+}
+
+function pageFlowTextBar(s, step) {
+  const sendText = () => {
+    const text = s.text.trim();
+    if (!text) return;
+    s.text = '';
+    answerSession(step, [], text);
+    afterLocalAnswer();
+  };
+  const send = h('button', { id: 'p-send', class: 'sendbtn', type: 'button', 'aria-label': 'Send message', disabled: !s.text.trim(), onclick: sendText }, sendIcon());
+  const input = h('textarea', {
+    id: 'p-input', rows: 1, maxlength: 1000, placeholder: 'Type a message…', 'aria-label': step.prompt,
+    oninput: (ev) => { s.text = ev.target.value; send.disabled = !s.text.trim(); },
+    onkeydown: (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        sendText();
+      }
+    },
+  }, s.text);
+  return h('div', { class: 'composer' }, h('div', { class: 'bar' }, input, send));
+}
+
+// /submit's page-flow keys (flow_id, flow_answers, page_path), or none.
+function pageFlowFields() {
+  const s = activeSession();
+  if (!s || typeof core.pageFlowSubmitFields !== 'function') return {};
+  return core.pageFlowSubmitFields({ flowId: s.flow.id, answers: s.answers, path: state.hostPath });
+}
+
+// The pop-up for the page's flow, PAGE_FLOW_POPUP_DELAY_MS (5 s) after the page (or an SPA navigation to it). Leaving
+// the page puts the greeting card back.
+let pageCalloutTimer = null;
+
+function schedulePageCallout() {
+  clearTimeout(pageCalloutTimer);
+  pageCalloutTimer = null;
+  const flow = popupFlow();
+  if (flow && state.pageCalloutId === flow.id) return;
+  if (state.pageCalloutId !== null) {
+    state.pageCalloutId = null;
+    render();
+  }
+  if (!flow) return;
+  // 5 s, the greeting card's delay (Chris, 9 Dec 2026): the greeting's timer (scheduleCallout) fires first and stands
+  // aside for this one, so it never flashes before it. A cached older widget-core.js: the greeting's delay, as before.
+  const delay = typeof core.PAGE_FLOW_POPUP_DELAY_MS === 'number' ? core.PAGE_FLOW_POPUP_DELAY_MS
+    : (typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 5000);
+  pageCalloutTimer = setTimeout(() => {
+    pageCalloutTimer = null;
+    const now = popupFlow();
+    if (!now || now.id !== flow.id) return;
+    state.pageCalloutId = flow.id;
+    if (state.open) return; // it shows (without the pop-in) when the panel closes
+    state.calloutPop = true;
+    render();
+    state.calloutPop = false;
+  }, delay);
+}
+
+// A new host-page path (SPA navigation): a page flow's conversation not yet sent stays only on its own pages. Leaving
+// them drops it, open panel or not (the panel then shows the normal form), so /submit never carries it elsewhere.
+function onPageFlowPath() {
+  const s = state.flowSession;
+  if (s && !state.sending && core.pageFlowFor(state.hostPath, state.config)?.id !== s.flow.id) {
+    state.flowSession = null;
+    state.errors = {};
+    if (state.open) render();
+  }
+  // The greeting card follows the page: hidden on a dismissed flow's pages, back on the others.
+  if (!state.open && state.calloutShown) render();
+  schedulePageCallout();
 }
 
 // --- Chat state and the server ---------------------------------------------------------------
@@ -955,7 +1498,10 @@ function conversationGone() {
     ? core.goneOutcome({ open: state.open, phase: state.phase, messageCount: state.messages.length })
     : 'fresh';
   if (outcome === 'ended') {
-    Object.assign(state, { token: null, ended: true, chatSending: false, chatError: '', pending: null, confirmEnd: false, unread: false });
+    Object.assign(state, {
+      token: null, ended: true, chatSending: false, chatError: '', pending: null, confirmEnd: false, unread: false,
+      flowSending: null, flowTicks: {}, flowDone: new Set(),
+    });
     render();
     focusId('c-new');
     return;
@@ -965,12 +1511,15 @@ function conversationGone() {
   Object.assign(state, {
     token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false, unread: false,
     pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, ended: false,
+    flowSending: null, flowTicks: {}, flowDone: new Set(),
   });
   render();
 }
 
-async function sendChat() {
-  if (state.chatSending || state.provisional || state.phase !== 'chat') return;
+// `quiet`: sent by the widget itself (files attached on the form), so the focus stays where it is.
+async function sendChat(options) {
+  const quiet = options?.quiet === true;
+  if (state.chatSending || state.flowSending || state.provisional || state.phase !== 'chat') return;
   const problem = chatSendProblem(state.draft, state.files.length);
   if (problem) {
     state.chatError = problem;
@@ -982,6 +1531,9 @@ async function sendChat() {
   const text = state.draft.trim();
   if (text) body.append('body', text);
   for (const item of state.files) body.append('files[]', item.file, item.file.name);
+  // An Ask us… opener carries its product (E); taken once, so the visitor's own next message doesn't.
+  const askFields = options?.ask && typeof core.askSendFields === 'function' ? core.askSendFields(options.ask) : {};
+  for (const [k, v] of Object.entries(askFields)) body.append(k, String(v));
 
   // Shown at once: with the AI on, its reply is written inside this request (a few seconds).
   state.pending = { text, files: state.files };
@@ -993,6 +1545,7 @@ async function sendChat() {
   render();
   startTyping();
   let sent = false;
+  let incoming = [];
   try {
     const sentToken = state.token;
     const res = await fetch(messagesUrl(API, widgetId), { method: 'POST', headers: chatHeaders(true), body });
@@ -1010,7 +1563,7 @@ async function sendChat() {
     } else if (!res.ok || !json?.data?.message) {
       state.chatError = 'Something went wrong. Please try again.';
     } else {
-      const incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
+      incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
       state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
       state.pending.files.forEach(releaseFile);
       state.pending = null;
@@ -1027,10 +1580,84 @@ async function sendChat() {
     state.chatSending = false;
     if (state.phase === 'chat') {
       render();
-      if (sent) focusId('c-input');
+      if (sent && (!quiet || usingKeyboard)) focusId('c-input');
+      if (sent) focusNewFlowStep(incoming);
       schedulePoll();
     }
   }
+}
+
+// --- Context flows (Dec 2026) ------------------------------------------------------------------
+
+// A chip tapped (or a checklist's Continue): POST /flow-answer with the chat token, like a send. The answer and
+// the scripted (or AI) replies after it come back together; a poll may bring the same ids, and mergeMessages
+// keeps one copy of each. 409: it's no longer the current question (answered in another tab, or the flow
+// moved on), so it locks here and a check fetches whatever came after.
+async function sendFlowAnswer(step, optionIds) {
+  if (typeof core.flowAnswerUrl !== 'function') return;
+  if (state.flowSending || state.chatSending || state.provisional || state.phase !== 'chat' || !state.token) return;
+  const key = core.flowStepKey(step);
+  state.flowSending = { key, optionIds };
+  state.chatError = '';
+  stick = true;
+  refreshChat();
+  startTyping();
+  let incoming = [];
+  let conflict = false;
+  try {
+    const sentToken = state.token;
+    const res = await fetch(core.flowAnswerUrl(API, widgetId),
+      core.flowAnswerRequest(chatHeaders(true), { runId: step.runId, stepId: step.stepId, optionIds }));
+    if (state.token !== sentToken) return; // the visitor ended the chat meanwhile
+    if (res.status === 404) {
+      state.flowSending = null;
+      conversationGone();
+      return;
+    }
+    const json = await res.json().catch(() => null);
+    if (res.status === 409) {
+      state.flowDone.add(key);
+      conflict = true;
+    } else if (res.status === 422) {
+      state.chatError = firstServerError(json, 'Something went wrong. Please try again.');
+    } else if (res.status === 429) {
+      state.chatError = "You're sending messages quickly. Please wait a moment and try again.";
+    } else if (!res.ok || !json?.data?.message) {
+      state.chatError = 'Something went wrong. Please try again.';
+    } else {
+      incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
+      state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
+      delete state.flowTicks[key];
+      state.lastActivity = Date.now();
+      stick = true;
+      markSeen();
+    }
+  } catch {
+    state.chatError = 'Could not reach the server. Check your connection and try again.';
+  } finally {
+    stopTyping();
+    state.flowSending = null;
+    if (state.phase === 'chat') {
+      render();
+      if (!focusNewFlowStep(incoming) && usingKeyboard) focusId('c-input');
+      schedulePoll(conflict);
+    }
+  }
+}
+
+// A new question arrived in answer to the visitor (their form, a send, a tap): its first chip takes the focus.
+// Only for messages in that response, never for history or a background check, and never away from a
+// half-typed message. True when it moved the focus.
+function focusNewFlowStep(incoming) {
+  if (typeof core.activeFlowStep !== 'function' || !state.open || state.phase !== 'chat') return false;
+  const m = core.activeFlowStep(state.messages, state.flowDone);
+  if (!m || !incoming.some((raw) => raw && raw.id === m.id)) return false;
+  if (document.activeElement?.id === 'c-input' && state.draft.trim() !== '') return false;
+  const group = [...document.querySelectorAll('[data-flow-step]')].find((el) => el.getAttribute('data-flow-step') === core.flowStepKey(m.flowStep));
+  const first = group?.querySelector('button:not([disabled]), input:not([disabled])');
+  if (!first) return false;
+  first.focus({ preventScroll: true });
+  return true;
 }
 
 // A send that didn't go out: its text and files go back into the typing box, before anything
@@ -1093,7 +1720,7 @@ function schedulePoll(immediately = false) {
 
 async function poll() {
   // While a send is out, its response brings the new messages (and the AI's reply); sendChat reschedules.
-  if (polling || state.chatSending || state.phase !== 'chat' || !state.token) return;
+  if (polling || state.chatSending || state.flowSending || state.phase !== 'chat' || !state.token) return;
   polling = true;
   try {
     for (;;) {
@@ -1197,7 +1824,12 @@ async function submit(ev) {
   // If /submit takes more than a moment (with the AI on, its first reply is written inside it),
   // the panel becomes the chat with this message and a "typing…" bubble (startTyping).
   state.visitorName = v.name.trim();
-  state.pending = { text: v.message.trim(), files: [] };
+  // Only a message box the visitor can see counts: an Ask after answers form has none, and an old draft typed in the
+  // normal form must never show as sent. A page flow sent without a message shows what the server writes for it.
+  const flowPath = activeSession() ? state.hostPath : null;
+  const typed = shown.some((f) => f.key === 'message') ? v.message.trim() : '';
+  const shownText = typed || (flowPath !== null && typeof core.pageFlowStartedText === 'function' ? core.pageFlowStartedText(flowPath) : '');
+  state.pending = { text: shownText, files: [] };
   render();
   startTyping();
   let focusTarget = null; // 'errors' | 'send' | 'chat'
@@ -1208,6 +1840,10 @@ async function submit(ev) {
       body: JSON.stringify({
         ...submissionValues(all, v, state.contactMethod, phone),
         host_origin: HOST_PAGE,
+        ...pageFlowFields(),
+        ...(state.ask && typeof core.askSubmitFields === 'function'
+          ? core.askSubmitFields(state.ask, { hasMessage: shown.some((f) => f.key === 'message'), message: v.message })
+          : {}),
       }),
     });
 
@@ -1236,8 +1872,10 @@ async function submit(ev) {
       } else {
         state.errors = {};
         state.visitorName = v.name.trim();
-        const sentText = v.message.trim();
+        const sentText = shownText;
         state.values.message = '';
+        state.flowSession = null; // sent: the server's flow carries on in the chat
+        state.pageCalloutId = null;
         startChat(body.data, sentText);
         focusTarget = 'chat';
       }
@@ -1257,7 +1895,184 @@ async function submit(ev) {
     if (focusTarget === 'errors') focusFirstError();
     else if (focusTarget === 'send') focusId('f-send');
     else if (focusTarget === 'chat' && usingKeyboard) focusId('c-input');
+    if (focusTarget === 'chat' && state.messages.some((m) => m.flowStep)) focusNewFlowStep(state.messages);
+    if (focusTarget === 'chat') {
+      sendIntakeFiles();
+      sendHeldOpener();
+    }
   }
+}
+
+// --- Ask us… on product cards (Chris, 9 Dec 2026; plan decision 7) ---------------------------------------------------
+// The loader posts { type: 'ask', product: { id, name }, surface } when a product card's button is tapped; a link's
+// ?ask=<itemId> does the same once the widget starts. Nothing happens unless the live config has `ask` (Storefront
+// ready and the merchant turned it on). Asks that arrive before the config are held until it loads.
+const askWaiting = [];
+let askConfigLoaded = false;
+
+let askHistory = [];
+
+window.addEventListener('message', (event) => {
+  // Only the page the widget was loaded on (its loader), never another frame posting into it.
+  if (!ASK_READY || event.source !== window.parent || !HOST_PAGE || event.origin !== HOST_PAGE) return;
+  const msg = event.data;
+  if (!msg || msg.source !== 'stasht-widget-host' || msg.id !== widgetId || msg.type !== 'ask') return;
+  const product = core.askProductFrom(msg.product);
+  if (!product) return;
+  // The same product again within 3 s is a repeat; at most 5 asks a minute.
+  if (typeof core.askThrottle === 'function') {
+    const t = core.askThrottle(askHistory, product.id);
+    askHistory = t.history;
+    if (!t.allow) return;
+  }
+  // The page's name is never used: the server's lookup names it (and says it can be asked about).
+  queueAsk({ product: { id: product.id, name: '' }, surface: core.askSurfaceFrom(msg.surface) || PAGE_SURFACE || 'site' });
+});
+
+function queueAsk(item) {
+  if (!askConfigLoaded) {
+    askWaiting.push(item);
+    if (askWaiting.length > 5) askWaiting.shift();
+    return;
+  }
+  runAsk(item);
+}
+
+// The config has loaded (init): hold or drop what came before it.
+function releaseAsks() {
+  askConfigLoaded = true;
+  const waiting = askWaiting.splice(0);
+  if (PAGE_ASK) waiting.unshift({ product: PAGE_ASK, surface: PAGE_ASK_SURFACE });
+  waiting.forEach(runAsk);
+}
+
+let askChain = Promise.resolve();
+// One at a time, in order: a second product waits for the first exchange to go out.
+function runAsk(item) {
+  askChain = askChain.then(() => performAsk(item)).catch(() => {});
+}
+
+async function performAsk({ product, surface }) {
+  if (!state.config || typeof core.askConfigFrom !== 'function' || !core.askConfigFrom(state.config)) return;
+  // Always the server's lookup: its name, and whether it can be asked about at all (404: unknown, retired, or not
+  // a browsable website import).
+  let name = '';
+  try {
+    const res = await fetch(core.askProductUrl(API, widgetId, product.id), { headers: { Accept: 'application/json' } });
+    name = res.ok ? core.askProductNameFrom(await res.json().catch(() => null)) : '';
+  } catch { name = ''; }
+  const opener = core.askOpener(name);
+  // Unknown product on a page the widget doesn't show on: nothing at all. Elsewhere it just opens (no opener).
+  if (!opener && !hostShown) return;
+  // A tap shows the widget on any page (it was asked for), and starts it if this page hadn't.
+  if (!hostShown) {
+    hostShown = true;
+    lastReport = '';
+  }
+  await start();
+  if (opener) sendAskEvent('tap', surface, [product.id]);
+  // A form on its way to /submit (or a chat message going out) decides first: then this tap knows whether a
+  // conversation is running.
+  for (let i = 0; i < 60 && (state.sending || state.provisional); i++) {
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+  }
+
+  // A page flow's pop-up waiting on this page is dismissed (this visit only), and its form gives way to the normal one.
+  clearTimeout(pageCalloutTimer);
+  pageCalloutTimer = null;
+  if (state.pageCalloutId !== null) dismissedFlows.add(state.pageCalloutId);
+  state.pageCalloutId = null;
+  if (state.phase === 'form' && !state.token && state.flowSession) {
+    dismissedFlows.add(state.flowSession.flow.id);
+    state.flowSession = null;
+    state.errors = {};
+  }
+
+  if (state.phase === 'chat' && (state.ended || chatExpired())) forgetChat();
+  const action = core.askAction({ opener, phase: state.phase, token: state.token, ended: state.ended });
+  if (action === 'open') {
+    if (!state.open) openPanel();
+    return;
+  }
+  const ask = { productId: product.id, surface, opener };
+  if (action === 'chat') {
+    if (!state.open) openPanel();
+    await sendOpener(opener, ask);
+    return;
+  }
+  // No conversation yet: the intake form with the opener written in (editable), the focus on its first field. A form
+  // without a message box sends the opener as the first chat message after /submit (sendHeldOpener). A message the
+  // visitor typed themselves is kept as it is, and nothing is attributed to the product.
+  const hasMessage = fields().some((f) => f.key === 'message');
+  const typed = state.values.message.trim();
+  if (hasMessage && typed && typed !== state.ask?.opener) {
+    state.ask = null;
+    state.askOpener = '';
+  } else if (hasMessage) {
+    state.ask = ask;
+    state.values.message = opener.slice(0, MESSAGE_MAX);
+    state.askOpener = '';
+    if (state.errors.message) clearFieldError('message');
+  } else {
+    state.ask = ask;
+    state.askOpener = opener;
+  }
+  if (state.open) render();
+  else openPanel();
+  focusId(firstFieldId());
+  revealInForm(document.getElementById(firstFieldId()));
+}
+
+// The opener into a running chat as the visitor's message (the assistant answers it). The visitor's half-typed draft
+// and files stay in the typing box. While another message is on its way, it waits its turn.
+async function sendOpener(opener, ask) {
+  for (let i = 0; i < 60 && (state.chatSending || state.flowSending || state.provisional); i++) {
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+  }
+  if (state.phase !== 'chat' || !state.token) return;
+  const keepDraft = state.draft;
+  const keepFiles = state.files;
+  state.draft = opener.slice(0, CHAT_MESSAGE_MAX);
+  state.files = [];
+  const sending = sendChat({ quiet: true, ask });
+  if (state.draft === '') state.draft = keepDraft; // sendChat took the opener: the visitor's draft comes back
+  if (state.files.length === 0) state.files = keepFiles;
+  render();
+  await sending;
+}
+
+// After /submit made the conversation: the opener held for a form with no message box goes out as the first message.
+function sendHeldOpener() {
+  const opener = state.askOpener;
+  const ask = state.ask;
+  state.askOpener = '';
+  state.ask = null; // /submit carried the product: the lead has it
+  if (opener && ask && state.phase === 'chat' && state.token) sendOpener(opener, ask);
+}
+
+// G: card views and taps (best effort, never in the way).
+function sendAskEvent(event, surface, ids) {
+  if (typeof core.askEventBody !== 'function') return;
+  const body = core.askEventBody(event, surface, ids);
+  if (!body) return;
+  fetch(core.askEventsUrl(API, widgetId), {
+    method: 'POST', keepalive: true,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => { /* offline: not counted */ });
+}
+
+// Files attached on the intake form (plan decision 6) go out as the visitor's first chat message, through the chat's
+// own upload (sendChat), right after /submit made the conversation. If that fails, the chat's own error shows and the
+// files wait in the typing box (restorePending); the lead exists either way.
+function sendIntakeFiles() {
+  const toSend = typeof core.intakeFilesToSend === 'function' ? core.intakeFilesToSend(state.intakeFiles, state.token) : null;
+  if (!toSend) return;
+  state.intakeFiles.slice(toSend.length).forEach(releaseFile);
+  state.intakeFiles = [];
+  state.intakeError = '';
+  state.files = toSend.concat(state.files).slice(0, CHAT_MAX_FILES);
+  sendChat({ quiet: true });
 }
 
 document.addEventListener('keydown', (ev) => {
@@ -1275,7 +2090,12 @@ async function init() {
   if (!/^w_[a-z0-9]{10}$/.test(widgetId)) return tell('hide');
 
   try {
-    const res = await fetch(configUrl(API, widgetId, HOST_PAGE), { headers: { Accept: 'application/json' } });
+    const url = configUrl(API, widgetId, HOST_PAGE);
+    const load = () => fetch(url, { headers: { Accept: 'application/json' } });
+    // widget-embed.html already asked for the config while this file downloaded (9 Dec 2026). Through `core`: a
+    // cached older widget-core.js lacks the helper, and then the request starts here as before.
+    const early = typeof core.earlyConfigResponse === 'function' ? core.earlyConfigResponse(window.__stashtWidgetConfig, url) : null;
+    const res = early ? await early.catch(load) : await load();
     if (!res.ok) return tell('hide');
     const body = await res.json();
     if (!body || !body.data) return tell('hide');
@@ -1291,6 +2111,8 @@ async function init() {
   // (onHostPath), and the widget starts, hides or shows again to match. 'soft' keeps the frame for
   // that; an older loader ignores it and removes the frame, as before.
   window.addEventListener('message', onHostPath);
+  // Asks held until the config came (Ask us…) run next, on a page the widget shows on or not: a tap shows it anyway.
+  setTimeout(releaseAsks, 0);
   hostShown = shownOnPath(params.get('path'));
   if (!hostShown) return tell('hide', { soft: true });
   await start();
@@ -1299,6 +2121,7 @@ async function init() {
 // "Hide on these pages" is newer than this file's named imports: read through `core` (a cached older
 // widget-core.js lacks it, and then only the home page / shown_paths rule applies, as before).
 function shownOnPath(path) {
+  if (PAGE_SURFACE) return true; // a Stasht page (a published campaign) asked for the widget
   return typeof core.widgetShownOn === 'function'
     ? core.widgetShownOn(path, state.config)
     : pathShown(path, state.config.shown_paths);
@@ -1310,22 +2133,34 @@ function onHostPath(event) {
   const msg = event.data;
   if (!msg || msg.source !== 'stasht-widget-host' || msg.id !== widgetId || msg.type !== 'path') return;
   if (typeof msg.path !== 'string' || !state.config) return;
+  state.hostPath = msg.path;
   const shown = shownOnPath(msg.path);
-  if (shown === hostShown) return;
+  if (shown === hostShown) {
+    if (started) onPageFlowPath();
+    return;
+  }
   hostShown = shown;
   if (!shown) {
     tell('hide', { soft: true });
+    if (started) onPageFlowPath();
   } else if (!started) {
     start();
   } else {
+    onPageFlowPath();
     lastReport = '';
     reportSize();
   }
 }
 
 // Everything after the config and the page check: runs once, on the first page the widget shows on.
-async function start() {
-  if (started) return;
+// The same run for every caller (an Ask us… tap can arrive while it is still under way).
+let startRun = null;
+function start() {
+  if (!startRun) startRun = startOnce();
+  return startRun;
+}
+
+async function startOnce() {
   started = true;
 
   const style = document.documentElement.style;
@@ -1333,6 +2168,15 @@ async function start() {
   style.setProperty('--brand-ink', contrastInk(state.config.theme?.primary_color));
   style.setProperty('--panel-w', `${panelWidth(Number(params.get('vw')))}px`);
   style.setProperty('--panel-max-h', `${panelMaxHeight(Number(params.get('vh')))}px`);
+  // Every derived colour from the brand colour (Chris's token table), and the brand as text on white (darkened when a
+  // pale brand would not read). A cached older widget-core.js lacks brandTokens: the page's color-mix() fallbacks then.
+  if (typeof core.brandTokens === 'function') {
+    const t = core.brandTokens(state.config.theme?.primary_color);
+    for (const [name, value] of [['--tint-8', t.tint8], ['--tint-12', t.tint12], ['--tint-13', t.tint13], ['--tint-22', t.tint22],
+      ['--tint-24', t.tint24], ['--ring', t.ring], ['--head-sub', t.headSub], ['--brand-text', t.text]]) {
+      if (value) style.setProperty(name, value);
+    }
+  }
 
   await resumeChat();
 
@@ -1353,6 +2197,22 @@ async function start() {
   render();
   schedulePoll();
   scheduleTeamRefresh();
+  scheduleCallout();
+  schedulePageCallout();
+}
+
+// The greeting card pops up a moment after the page loads (Chris, 6 Dec 2026). A cached older widget-core.js has no
+// delay constant: 5 seconds then too. Nothing to show when the chat is already open or the card was dismissed.
+function scheduleCallout() {
+  const delay = typeof core.CALLOUT_DELAY_MS === 'number' ? core.CALLOUT_DELAY_MS : 5000;
+  setTimeout(() => {
+    state.calloutShown = true;
+    // A page flow's pop-up takes this page's card (schedulePageCallout, same delay): no greeting flash before it.
+    if (state.open || state.calloutDismissed || popupFlow() || pageFlowHidesGreeting()) return;
+    state.calloutPop = true;
+    render();
+    state.calloutPop = false; // later renders (team refresh, new messages) must not replay the pop-in
+  }, delay);
 }
 
 // Who's online, refreshed while the page is visible (10 Nov 2026: someone who signs out drops off promptly). Through
