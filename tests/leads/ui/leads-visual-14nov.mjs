@@ -167,9 +167,9 @@ try {
     const aiBg = await bg(bubbles.nth(0));
     const aiColor = await bubbles.nth(0).evaluate((el) => getComputedStyle(el).color);
     const linkColor = await bubbles.nth(0).locator('a').first().evaluate((el) => getComputedStyle(el).color);
-    // 27 Nov 2026: the thread is gray now, so the AI's light bubble is white (c27g-header-lead-view.mjs).
-    expect(aiBg === 'rgb(255, 255, 255)', `${tag}4: AI bubble light (white on the gray thread) (${aiBg})`);
-    expect(aiColor === 'rgb(10, 10, 10)' && linkColor === 'rgb(10, 10, 10)', `${tag}4: AI text + link dark (${aiColor} / ${linkColor})`);
+    // Chris, 11 Dec 2026: "Our responses used to be black": the AI's bubble is dark like a person's, white text.
+    expect(aiBg === 'rgb(32, 34, 36)', `${tag}4: AI bubble dark (${aiBg})`);
+    expect(aiColor === 'rgb(255, 255, 255)' && linkColor === 'rgb(255, 255, 255)', `${tag}4: AI text + link white (${aiColor} / ${linkColor})`);
     expect(!PURPLE.test(await bg(bubbles.nth(1))), `${tag}4: your reply not purple`);
     const chip = page.locator('[data-ai-badge]').filter({ visible: true }).first();
     expect(!PURPLE.test(await bg(chip)) && !PURPLE.test(await chip.evaluate((el) => getComputedStyle(el).color)), `${tag}4: AI chip neutral`);

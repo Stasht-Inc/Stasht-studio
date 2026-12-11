@@ -1087,10 +1087,10 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
               <p className="text-sm font-semibold text-gray-900 mb-1">{msg.subject}</p>
             )}
             {msg.body && (
-              // Chris 14 Nov 2026 (less purple): the AI assistant's replies are light with dark text and links (white on the
-              // gray thread since 27 Nov); a person's replies are dark gray.
-              <div data-outbound-bubble className={`max-w-[560px] rounded-2xl rounded-tr-sm px-5 py-3 ${msg.is_ai ? 'bg-white border border-gray-200 text-[#0A0A0A]' : 'bg-[#202224] text-white'}`}>
-                <p className="text-base leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]"><LinkifiedText text={msg.body} linkClassName={msg.is_ai ? 'text-[#0A0A0A]' : 'text-white'} /></p>
+              // Chris 11 Dec 2026: "Our responses used to be black and now they are white." Everything from our side (a
+              // person, the AI assistant, a flow) is dark gray with white text; the AI / Flow tags above say which.
+              <div data-outbound-bubble className="max-w-[560px] rounded-2xl rounded-tr-sm px-5 py-3 bg-[#202224] text-white">
+                <p className="text-base leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]"><LinkifiedText text={msg.body} linkClassName="text-white" /></p>
               </div>
             )}
             {msg.attachments && msg.attachments.length > 0 && (
