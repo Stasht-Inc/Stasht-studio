@@ -1327,10 +1327,11 @@ function chipAnswer(flow, optionId) {
   s.messages = [core.pageFlowAnswerMessage(first, [optionId], '', s.nextId--)];
 }
 
-// From `stepId` on: message steps show and move on, a question waits; an AI step, a handoff or the end brings the form.
-function advanceSession(stepId) {
+// From `stepId` on: message steps show and move on, a question waits; an AI step, a handoff, the end or the Contact
+// details marker brings the form. `walked` = an already computed walk (pageFlowAfterAnswer).
+function advanceSession(stepId, walked = null) {
   const s = state.flowSession;
-  const walk = core.pageFlowWalk(s.flow.steps, stepId);
+  const walk = walked || core.pageFlowWalk(s.flow.steps, stepId);
   for (const step of walk.shown) s.messages.push(core.pageFlowStepMessage(step, s.nextId--, s.flow.id));
   s.waitingId = walk.waiting ? walk.waiting.id : null;
   s.details = walk.details;
@@ -1344,7 +1345,9 @@ function answerSession(step, optionIds = [], text = '') {
   if (!s || s.waitingId !== step.id) return;
   s.answers.push(core.pageFlowAnswer(step, optionIds, text));
   s.messages.push(core.pageFlowAnswerMessage(step, optionIds, text, s.nextId--));
-  advanceSession(core.flowNextStepId(s.flow.steps, step.id, core.flowRouteFor(step, optionIds)));
+  // The Contact details node right after this step (details_after): the form now (an older core: the plain walk).
+  if (typeof core.pageFlowAfterAnswer === 'function') advanceSession(null, core.pageFlowAfterAnswer(s.flow.steps, step, optionIds));
+  else advanceSession(core.flowNextStepId(s.flow.steps, step.id, core.flowRouteFor(step, optionIds)));
 }
 
 // After a local answer: redraw, keep the newest row in view, and move the focus to what comes next.
