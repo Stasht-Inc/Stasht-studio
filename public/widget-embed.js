@@ -853,7 +853,7 @@ function growInput() {
   const input = document.getElementById('c-input');
   if (!input) return;
   input.style.height = 'auto';
-  input.style.height = `${Math.min(input.scrollHeight, 147)}px`;
+  input.style.height = `${Math.min(input.scrollHeight, 128)}px`;
 }
 
 function onDraftInput(ev) {

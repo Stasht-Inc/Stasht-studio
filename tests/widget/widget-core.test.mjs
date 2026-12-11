@@ -59,11 +59,11 @@ test('clampPosition defaults to bottom-right', () => {
 });
 
 test('panel plus its shadow padding fits inside the loader-capped iframe (vw - 32 wide)', () => {
-  assert.equal(panelWidth(undefined), 483);
-  assert.equal(panelWidth(0), 483);
-  assert.equal(panelWidth(1440), 483);
-  assert.equal(panelWidth(400), 332);
-  assert.equal(panelWidth(320), 252);
+  assert.equal(panelWidth(undefined), 420);
+  assert.equal(panelWidth(0), 420);
+  assert.equal(panelWidth(1440), 420);
+  assert.equal(panelWidth(400), 336);
+  assert.equal(panelWidth(320), 256);
   assert.equal(panelWidth(250), 240);
   for (const vw of [360, 390, 400, 430]) {
     assert.ok(panelWidth(vw) + ROOT_PAD.x * 2 <= vw - 32, `fits at ${vw}px`);
@@ -75,14 +75,14 @@ test('MESSAGE_MAX matches the API limit', () => {
 });
 
 test('panelMaxHeight leaves room for the shadow padding inside the loader-capped iframe', () => {
-  assert.equal(panelMaxHeight(undefined), 786);
-  assert.equal(panelMaxHeight(0), 786);
-  assert.equal(panelMaxHeight(900), 786);
-  assert.equal(panelMaxHeight(640), 566);
-  assert.equal(panelMaxHeight(568), 494);
+  assert.equal(panelMaxHeight(undefined), 684);
+  assert.equal(panelMaxHeight(0), 684);
+  assert.equal(panelMaxHeight(900), 684);
+  assert.equal(panelMaxHeight(640), 572);
+  assert.equal(panelMaxHeight(568), 500);
   assert.equal(panelMaxHeight(200), 200);
   for (const vh of [568, 640, 900]) {
-    assert.ok(panelMaxHeight(vh) + ROOT_PAD.top + ROOT_PAD.bottom <= Math.min(828, vh - 32), `fits at ${vh}px`);
+    assert.ok(panelMaxHeight(vh) + ROOT_PAD.top + ROOT_PAD.bottom <= Math.min(720, vh - 32), `fits at ${vh}px`);
   }
 });
 
