@@ -54,10 +54,12 @@ test('Studio\'s previews mirror the launcher helpers', () => {
 
 test('widgetLayout: closed, the Tab sits on the bottom edge 16 px in and the bookmark on the side edge', () => {
   for (const vw of [1440, 390]) {
+    // The shadow room above (and below the bookmark) is the circle's own (13 px since Chris's 10% bigger, 11 Dec).
+    const room = widgetLayout({ vw, vh: 900, edge: true }).pad.top;
     const tab = widgetLayout({ vw, vh: 900, edge: true, launcher: 'tab' });
-    assert.deepEqual(tab.pad, { top: 12, x: TAB_INSET, bottom: 0 }, `tab at ${vw}`);
+    assert.deepEqual(tab.pad, { top: room, x: TAB_INSET, bottom: 0 }, `tab at ${vw}`);
     const mark = widgetLayout({ vw, vh: 900, edge: true, launcher: 'bookmark' });
-    assert.deepEqual(mark.pad, { top: 12, x: 0, bottom: 12 }, `bookmark at ${vw}`);
+    assert.deepEqual(mark.pad, { top: room, x: 0, bottom: room }, `bookmark at ${vw}`);
   }
 });
 
