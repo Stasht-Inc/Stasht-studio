@@ -80,9 +80,9 @@ export function clampPosition(value) {
  * Transparent space around the launcher/panel inside the iframe, so their shadows fade out before
  * the iframe edge instead of being cut into a hard grey box. Bottom is largest: shadows fall down.
  */
-export const ROOT_PAD = { top: 14, x: 18, bottom: 28 };
+export const ROOT_PAD = { top: 12, x: 16, bottom: 24 };
 
-const PANEL_MAX_W = 483; // Chris, 2026-09-28: "make chatbox and text slightly bigger" (was 380)
+const PANEL_MAX_W = 420; // Chris, 2026-09-28: "make chatbox and text slightly bigger" (was 380)
 
 /** Panel width that fits the host page's viewport (passed in by the loader as ?vw=). */
 export function panelWidth(viewportWidth) {
@@ -95,7 +95,7 @@ export function panelWidth(viewportWidth) {
 /** Max panel height so the panel scrolls inside the iframe instead of being clipped on short host viewports. */
 export function panelMaxHeight(viewportHeight) {
   const vh = Number(viewportHeight);
-  const cap = !Number.isFinite(vh) || vh <= 0 ? 828 : Math.min(828, Math.floor(vh) - 32);
+  const cap = !Number.isFinite(vh) || vh <= 0 ? 720 : Math.min(720, Math.floor(vh) - 32);
   // The loader caps the iframe at min(720, vh - 32); #root adds the top and bottom padding.
   return Math.max(200, cap - ROOT_PAD.top - ROOT_PAD.bottom);
 }
