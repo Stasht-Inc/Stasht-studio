@@ -457,6 +457,7 @@ document.addEventListener('pointerdown', () => { usingKeyboard = false; }, true)
 
 function openPanel() {
   state.open = true;
+  refreshConfig();
   // Quiet past the widget's timeout (Chris 11 Nov 2026): the server has ended it (or will on the next check), so
   // the visitor gets a fresh start instead of the old thread. An ended chat left showing also starts fresh.
   if (state.phase === 'chat' && (state.ended || chatExpired())) forgetChat();
@@ -533,6 +534,8 @@ function forgetChat() {
     sending: false, errors: {}, visitorName: '', values: { name: '', mobile: '', email: '', company: '', message: '' },
     flowSending: null, flowTicks: {}, flowDone: new Set(), intakeFiles: [], intakeError: '', ask: null, askOpener: '',
   });
+  // Chris, 11 Dec 2026: after a chat the card fell back to "Hi there!": this page's flow question pops up again.
+  if (started) schedulePageCallout();
 }
 
 // The stored conversation has been quiet longer than this widget's inactivity timeout.
@@ -614,7 +617,11 @@ function calloutCount(stack) {
 
 function closed() {
   const cfg = state.config;
-  const title = cfg.callout_text || DEFAULT_CALLOUT;
+  // No greeting of the owner's own: this page's flow question rather than the default (Chris, 11 Dec 2026), also while a
+  // chat is under way (its pop-up, with the answers, only shows with no chat).
+  const pageFlow = typeof core.pageFlowFor === 'function' && typeof core.pageFlowTitle === 'function'
+    ? core.pageFlowFor(state.hostPath, cfg) : null;
+  const title = cfg.callout_text || (pageFlow && core.pageFlowTitle(pageFlow)) || DEFAULT_CALLOUT;
   const flow = popupFlow();
   const pop = flow && state.pageCalloutId === flow.id ? core.pageFlowCallout(flow, {
     fallback: title, session: state.flowSession?.flow.id === flow.id ? state.flowSession : null,
@@ -888,7 +895,38 @@ function formIntro() {
     if (!s.messages.length) return promptRow('How can we reach you?');
     return [h('div', { class: 'thread-rows' }, s.messages.map(localRow)), promptRow(core.PAGE_FLOW_DETAILS_PROMPT || 'Almost done. How can we reach you?')];
   }
+  // Opened from the launcher (no chip tapped in the pop-up): the first question keeps its answers here (Chris, 11 Dec
+  // 2026: it showed as plain text, with no Commercial / Residential). Answering is optional, as with the pop-up's chips.
+  const first = s.flow.steps[0];
+  if (!s.answers.length && first && first.prompt && Array.isArray(core.FLOW_CHOICE_TYPES)
+    && core.FLOW_CHOICE_TYPES.includes(first.type) && typeof core.pageFlowStepMessage === 'function') {
+    const m = core.pageFlowStepMessage(first, -1, s.flow.id);
+    return [promptRow(opening), h('div', { class: 'thread-rows' }, h('div', { class: 'msg bot first-q' }, firstChoices(s, first, m)))];
+  }
   return [promptRow(opening), s.messages.length > 0 && h('div', { class: 'thread-rows' }, s.messages.map(localRow))];
+}
+
+// Ask first: the first question's answers above the form. A pick is kept with the form (sent with /submit), as a chip
+// tapped in the pop-up is.
+function firstChoices(s, first, m) {
+  if (typeof core.flowStepView !== 'function') return null;
+  return core.flowStepView(h, m, {
+    answered: false,
+    chosen: s.ticks,
+    onPick: (ids) => {
+      if (!ids.length || s.answers.length) return;
+      s.answers = [core.pageFlowAnswer(first, ids)];
+      s.messages = [core.pageFlowAnswerMessage(first, ids, '', s.nextId--)];
+      s.ticks = [];
+      render();
+      scrollPanelToEnd();
+      if (usingKeyboard) focusId(firstFieldId());
+    },
+    onToggle: (id, checked) => {
+      const rest = s.ticks.filter((x) => x !== id);
+      s.ticks = checked ? [...rest, id] : rest;
+    },
+  });
 }
 
 // Mobile number (Chris's design): the country code and the number in one bordered box, the focus ring round both, the
@@ -2152,17 +2190,8 @@ function onHostPath(event) {
   }
 }
 
-// Everything after the config and the page check: runs once, on the first page the widget shows on.
-// The same run for every caller (an Ask us… tap can arrive while it is still under way).
-let startRun = null;
-function start() {
-  if (!startRun) startRun = startOnce();
-  return startRun;
-}
-
-async function startOnce() {
-  started = true;
-
+// The brand colours and panel size from the config (at start, and again when a fresh config changes them).
+function applyTheme() {
   const style = document.documentElement.style;
   style.setProperty('--brand', safeColor(state.config.theme?.primary_color));
   style.setProperty('--brand-ink', contrastInk(state.config.theme?.primary_color));
@@ -2177,6 +2206,63 @@ async function startOnce() {
       if (value) style.setProperty(name, value);
     }
   }
+}
+
+// A fresh config (Chris, 11 Dec 2026: flow edits only showed after a reload): fetched again when the chat opens and when
+// the tab comes back into view, at most every CONFIG_REFRESH_MIN_MS. A changed flow replaces one the visitor hasn't
+// answered yet; answers already given keep their flow until the form goes out.
+const CONFIG_REFRESH_MIN_MS = 10000;
+let configCheckedAt = Date.now();
+let configRefreshing = null;
+
+function refreshConfig() {
+  if (!started || configRefreshing || Date.now() - configCheckedAt < CONFIG_REFRESH_MIN_MS) return configRefreshing;
+  configCheckedAt = Date.now();
+  configRefreshing = (async () => {
+    try {
+      const res = await fetch(configUrl(API, widgetId, HOST_PAGE), { headers: { Accept: 'application/json' } });
+      const body = res.ok ? await res.json().catch(() => null) : null;
+      if (body && body.data) applyFreshConfig(body.data);
+    } catch { /* offline: keep the config we have */ }
+    configRefreshing = null;
+  })();
+  return configRefreshing;
+}
+
+function applyFreshConfig(next) {
+  if (!state.config || JSON.stringify(next) === JSON.stringify(state.config)) return;
+  state.config = next;
+  applyTheme();
+  const s = state.flowSession;
+  if (s && typeof core.pageFlowFor === 'function') {
+    const now = core.pageFlowFor(state.hostPath, next);
+    const unanswered = s.answers.length === 0 && !s.details;
+    if (!now) state.flowSession = null;
+    else if (unanswered && JSON.stringify(now) !== JSON.stringify(s.flow)) {
+      state.flowSession = null;
+      startSession(now);
+    }
+  }
+  schedulePageCallout();
+  render();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshConfig();
+});
+
+// Everything after the config and the page check: runs once, on the first page the widget shows on.
+// The same run for every caller (an Ask us… tap can arrive while it is still under way).
+let startRun = null;
+function start() {
+  if (!startRun) startRun = startOnce();
+  return startRun;
+}
+
+async function startOnce() {
+  started = true;
+
+  applyTheme();
 
   await resumeChat();
 

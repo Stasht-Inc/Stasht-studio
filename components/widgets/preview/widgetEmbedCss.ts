@@ -156,6 +156,8 @@ textarea.field { resize: none; min-height: 0; }
 /* Once a reply carries product cards the thread grows to min(560px, viewport - 215px) (--thread-tall) for the session. */
 .thread.tall { max-height: var(--thread-tall); }
 .intake .thread-rows { display: flex; flex-direction: column; gap: 11px; }
+/* Ask first, opened from the launcher: the first question's answers under its bubble (past the 28px disc + 10px gap). */
+.intake .msg.first-q { padding-left: 38px; }
 .msg { display: flex; flex-direction: column; gap: 4px; max-width: 88%; align-self: flex-start; align-items: flex-start; }
 .msg.me { align-self: flex-end; align-items: flex-end; }
 .msg.wide { max-width: 100%; width: 100%; }
