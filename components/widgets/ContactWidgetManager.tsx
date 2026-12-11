@@ -21,6 +21,7 @@ import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
 import AllowedDomainRow from './preview/AllowedDomainRow';
 import AskUsSettings from './AskUsSettings';
 import { ASK_LABEL_DEFAULT, askLabelProblem, askVariantOf, type AskVariant } from './askUs';
+import { defaultWidgetName } from './widgetNameDefault';
 import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
 import { AfterHoursSettings } from './AfterHoursSettings';
@@ -295,12 +296,15 @@ function WidgetBuilder({
 }) {
   const uid = useId();
   const [saved, setSaved] = useState<ContactWidget | null>(widget);
-  // A new widget starts on the owner's only dealership (the server does the same).
-  const baseline = useMemo(
-    () => (saved ? formFromWidget(saved) : { ...emptyForm, propertyId: propertyId ?? (teamOptions.length === 1 ? teamOptions[0].id : null) }),
-    [saved, teamOptions, propertyId],
-  );
   const { user } = useAuth();
+  // A new widget starts on the owner's only dealership (the server does the same), named after its business
+  // ("Front Desk - KHB Electric", Chris 11 Dec 2026) so nobody has to type a name.
+  const baseline = useMemo(() => {
+    if (saved) return formFromWidget(saved);
+    const startProperty = propertyId ?? (teamOptions.length === 1 ? teamOptions[0].id : null);
+    const business = teamOptions.find((t) => t.id === startProperty)?.name ?? propertyName ?? user?.name;
+    return { ...emptyForm, propertyId: startProperty, name: defaultWidgetName(business) };
+  }, [saved, teamOptions, propertyId, propertyName, user?.name]);
   const [form, setForm] = useState<FormState>(baseline);
   const [domainInput, setDomainInput] = useState('');
   // Homepage preview (D16): the domain being previewed replaces the editor; the editor stays mounted (hidden) so
@@ -1084,11 +1088,11 @@ function WidgetBuilder({
                   onChange={(e) => { setDomainInput(e.target.value); if (domainError) setDomainError(''); }}
                   onKeyDown={onDomainKey}
                   onBlur={() => { if (domainInput.trim()) commitDomain(); }}
-                  placeholder="example.com"
+                  placeholder={form.domains.length ? 'Add another domain' : 'example.com'}
                   autoCapitalize="none"
                   spellCheck={false}
                   aria-invalid={!!(domainError || errors.allowed_domains)}
-                  aria-describedby={id('domain-help') + ((domainError || errors.allowed_domains) ? ' ' + id('domain-err') : '')}
+                  aria-describedby={[form.domains.length === 0 ? id('domain-help') : '', (domainError || errors.allowed_domains) ? id('domain-err') : ''].filter(Boolean).join(' ') || undefined}
                   className={inputClass + ((domainError || errors.allowed_domains) ? errorInputClass : '')}
                 />
                 {/* Turns purple once something is typed, so it's clear the domain still needs adding. */}
@@ -1117,9 +1121,12 @@ function WidgetBuilder({
                   ))}
                 </ul>
               )}
-              <p id={id('domain-help')} className="text-xs text-gray-400 mt-1">
-                The domain(s) of the site where the widget will be installed, e.g. example.com. Press Enter to add each one.
-              </p>
+              {/* The example only until a domain is added (Chris 11 Dec 2026). */}
+              {form.domains.length === 0 && (
+                <p id={id('domain-help')} className="text-xs text-gray-400 mt-1">
+                  The domain(s) of the site where the widget will be installed, e.g. example.com. Press Enter to add each one.
+                </p>
+              )}
               <FieldError id={id('domain-err')} message={domainError || errors.allowed_domains} />
             </div>
 

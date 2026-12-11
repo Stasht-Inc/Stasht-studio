@@ -148,7 +148,11 @@ try {
     await page.waitForTimeout(200);
     expect(await urlInput.inputValue() === 'https://body.example', `${tag}: website field filled from the domain (${await urlInput.inputValue()})`);
 
-    // 3. No name yet: Import saves nothing and takes the owner to the name field.
+    // 3. A new widget starts named after the business (Chris 11 Dec 2026). Cleared, Import saves nothing and takes the
+    //    owner to the name field.
+    const startName = await dlg.getByLabel(/Widget name/).inputValue();
+    expect(/^Front Desk( - .+)?$/.test(startName), `${tag}: a new widget starts with a name (${startName})`);
+    await dlg.getByLabel(/Widget name/).fill('');
     await importBtn.scrollIntoViewIfNeeded();
     await importBtn.click();
     await page.waitForTimeout(500);
