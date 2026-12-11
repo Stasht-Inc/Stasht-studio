@@ -586,7 +586,8 @@ export function launcherStyleFrom(value) {
 
 /** The saved launcher icon; anything else is the support headset. */
 export function launcherIconFrom(value) {
-  return LAUNCHER_ICONS.indexOf(value) !== -1 ? value : 'support';
+  // Unset: today's chat glyph, so live widgets don't change on deploy (new widgets are saved with 'support').
+  return LAUNCHER_ICONS.indexOf(value) !== -1 ? value : 'chat';
 }
 
 /** The icons' strokes (24 x 24, lucide's Headphones, MessageCircle and MessageSquareText). */

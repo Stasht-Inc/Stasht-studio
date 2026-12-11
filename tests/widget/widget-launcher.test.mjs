@@ -18,14 +18,14 @@ const html = readFileSync(new URL('../../public/widget-embed.html', import.meta.
 const loader = readFileSync(new URL('../../public/widget-loader.js', import.meta.url), 'utf8');
 const squash = (s) => s.replace(/\s+/g, ' ').trim();
 
-test('styles and icons: the saved value, anything else the circle / the support headset', () => {
+test('styles and icons: the saved value, anything else the circle / the chat glyph (new widgets save support)', () => {
   assert.deepEqual(LAUNCHER_STYLES, ['circle', 'tab', 'bookmark']);
   assert.deepEqual(LAUNCHER_ICONS, ['support', 'chat', 'message']);
   for (const s of LAUNCHER_STYLES) assert.equal(launcherStyleFrom(s), s);
   for (const i of LAUNCHER_ICONS) assert.equal(launcherIconFrom(i), i);
   for (const bad of [undefined, null, '', 'banner', 'Tab', 1, {}, ['tab']]) {
     assert.equal(launcherStyleFrom(bad), 'circle', String(bad));
-    assert.equal(launcherIconFrom(bad), 'support', String(bad));
+    assert.equal(launcherIconFrom(bad), 'chat', String(bad));
   }
   assert.equal(LAUNCHER_NAME, 'Front Desk');
   assert.equal(TAB_INSET, 16);
@@ -36,7 +36,7 @@ test('icon strokes are lucide\'s Headphones, MessageCircle and MessageSquareText
   assert.deepEqual(LAUNCHER_ICON_PATHS.chat, ['M7.9 20A9 9 0 1 0 4 16.1L2 22Z']);
   assert.equal(LAUNCHER_ICON_PATHS.message.length, 3);
   assert.deepEqual(launcherIconPaths('chat'), LAUNCHER_ICON_PATHS.chat);
-  assert.deepEqual(launcherIconPaths('nope'), LAUNCHER_ICON_PATHS.support);
+  assert.deepEqual(launcherIconPaths('nope'), LAUNCHER_ICON_PATHS.chat); // unset: today's chat glyph
   for (const d of Object.values(LAUNCHER_ICON_PATHS).flat()) assert.match(d, /^[MmLlHhVvCcSsQqTtAaZz0-9 .,-]+$/, 'path data only');
 });
 

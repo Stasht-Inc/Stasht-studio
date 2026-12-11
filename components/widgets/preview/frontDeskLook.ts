@@ -127,7 +127,7 @@ export function launcherStyleFrom(value: unknown): LauncherStyle {
   return LAUNCHER_STYLES.includes(value as LauncherStyle) ? (value as LauncherStyle) : 'circle';
 }
 export function launcherIconFrom(value: unknown): LauncherIcon {
-  return LAUNCHER_ICONS.includes(value as LauncherIcon) ? (value as LauncherIcon) : 'support';
+  return LAUNCHER_ICONS.includes(value as LauncherIcon) ? (value as LauncherIcon) : 'chat'; // unset: today's chat glyph
 }
 export const CALLOUT_SUBTEXT = 'Chat with us here.';
 export const AI_NOTICE = "You're chatting with our AI assistant. A team member can join at any time.";
