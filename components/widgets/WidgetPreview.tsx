@@ -104,7 +104,7 @@ export function WidgetPreview({ values, mode }: { values: WidgetPreviewValues; m
             <PanelHead look={look} tabIndex={NO_TAB} />
             <div className="scroll">
               <div className="intake">
-                <div className="intro"><PromptRow text={welcome} /></div>
+                <div className="intro"><PromptRow text={welcome} avatarUrl={look.logoUrl} /></div>
                 {shown.map((key) => (
                   <Fragment key={key}>
                     {choice && key === 'mobile' ? (

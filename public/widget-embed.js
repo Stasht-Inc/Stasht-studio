@@ -618,10 +618,18 @@ function personInner(person) {
   return el;
 }
 
+// Chris, 11 Dec 2026: with an agent picture uploaded and the AI on, the picture is the last face (the AI's) and the
+// square mark and the chat glyph go: the people online, then the picture. A person whose photo is that same picture (the
+// owner, whose face defaults to it) shows their initials, so it never appears twice. No picture, or the AI off: as before.
 function stackRow(stack) {
-  const discs = [markDisc(), ...(stack ? stack.faces : []).map((f) => (f.person
-    ? h('span', { class: 'disc', role: 'img', 'aria-label': `${f.person.name}, online` }, personInner(f.person), h('span', { class: 'dot' }))
-    : h('span', { class: 'disc ai', role: 'img', 'aria-label': 'AI assistant, always on' }, chatIcon(), h('span', { class: 'dot' }))))];
+  const avatar = safeHttpsUrl(state.config.theme?.logo_url);
+  const faces = stack ? stack.faces : [];
+  const asAi = Boolean(avatar && faces.some((f) => f.assistant));
+  const person = (p) => (asAi && p.avatarUrl === avatar ? { ...p, avatarUrl: null } : p);
+  const discs = [!asAi && markDisc(), ...faces.map((f) => (f.person
+    ? h('span', { class: 'disc', role: 'img', 'aria-label': `${f.person.name}, online` }, personInner(person(f.person)), h('span', { class: 'dot' }))
+    : h('span', { class: asAi ? 'disc ai has-img' : 'disc ai', role: 'img', 'aria-label': 'AI assistant, always on' },
+      asAi ? h('img', { src: avatar, alt: '' }) : chatIcon(), h('span', { class: 'dot' }))))].filter(Boolean);
   // The front disc sits on top: each is drawn over the next one, which keeps every presence dot in view.
   discs.forEach((el, i) => { el.style.zIndex = String(discs.length - i); });
   return h('span', { class: 'stack' }, discs);
@@ -790,7 +798,10 @@ function botRow(text, time) {
 
 // The form's opening line (Chris's design): the chat glyph on the brand tint beside a warm grey bubble.
 function promptRow(text) {
-  return h('div', { class: 'prompt' }, h('span', { class: 'pdisc', 'aria-hidden': 'true' }, chatIcon()), h('p', {}, richText(text)));
+  // Chris, 11 Dec 2026: "this is the ai icon that you choose": the agent's picture when one is set, else the chat glyph.
+  const avatar = safeHttpsUrl(state.config?.theme?.logo_url);
+  return h('div', { class: 'prompt' }, h('span', { class: avatar ? 'pdisc has-img' : 'pdisc', 'aria-hidden': 'true' },
+    avatar ? h('img', { src: avatar, alt: '' }) : chatIcon()), h('p', {}, richText(text)));
 }
 
 // --- The intake form -------------------------------------------------------------------------------------------------

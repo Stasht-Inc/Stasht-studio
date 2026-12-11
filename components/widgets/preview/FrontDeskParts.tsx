@@ -91,23 +91,31 @@ function PersonFace({ person }: { person: StackPerson }) {
   return <span className="ini" style={{ background: color, color: initialsInk(color) }}>{person.initials}</span>;
 }
 
+// Chris, 11 Dec 2026 (as stackRow()): with an agent picture and the AI on, the picture is the last face and the square
+// mark and chat glyph go; a person whose photo is that picture shows initials, so it never appears twice.
 export function StackRow({ look }: { look: StackLook }) {
   const logo = safeHttpsUrl(look.logoUrl);
-  const total = 1 + look.people.length + (look.assistant ? 1 : 0);
+  const asAi = !!logo && look.assistant;
+  const lead = asAi ? 0 : 1;
+  const total = lead + look.people.length + (look.assistant ? 1 : 0);
   // The front disc sits on top: each is drawn over the next one, which keeps every presence dot in view.
   const z = (i: number): CSSProperties => ({ zIndex: total - i });
   return (
     <span className="stack">
-      <span className="disc mark" role="img" aria-label={headerTitle(look.businessName, look.agentName)} style={z(0)}>
-        {logo ? <img src={logo} alt="" /> : <ChatIcon />}
-      </span>
+      {!asAi && (
+        <span className="disc mark" role="img" aria-label={headerTitle(look.businessName, look.agentName)} style={z(0)}>
+          {logo ? <img src={logo} alt="" /> : <ChatIcon />}
+        </span>
+      )}
       {look.people.map((p, i) => (
-        <span key={`${i}-${p.name}`} className="disc" role="img" aria-label={`${p.name}, online`} style={z(i + 1)}>
-          <PersonFace person={p} /><span className="dot" />
+        <span key={`${i}-${p.name}`} className="disc" role="img" aria-label={`${p.name}, online`} style={z(i + lead)}>
+          <PersonFace person={asAi && safeHttpsUrl(p.avatarUrl ?? '') === logo ? { ...p, avatarUrl: null } : p} /><span className="dot" />
         </span>
       ))}
       {look.assistant && (
-        <span className="disc ai" role="img" aria-label="AI assistant, always on" style={z(total - 1)}><ChatIcon /><span className="dot" /></span>
+        <span className={asAi ? 'disc ai has-img' : 'disc ai'} role="img" aria-label="AI assistant, always on" style={z(total - 1)}>
+          {asAi ? <img src={logo} alt="" /> : <ChatIcon />}<span className="dot" />
+        </span>
       )}
     </span>
   );
@@ -206,11 +214,15 @@ export function PoweredBy({ tabIndex }: { tabIndex?: number }) {
   );
 }
 
-/** The form's opening line (promptRow()): the chat glyph on the brand tint beside a warm grey bubble. */
-export function PromptRow({ text }: { text: string }) {
+/**
+ * The form's opening line (promptRow()): the agent's picture (Chris, 11 Dec 2026: "this is the ai icon that you choose"),
+ * else the chat glyph on the brand tint, beside a warm grey bubble.
+ */
+export function PromptRow({ text, avatarUrl }: { text: string; avatarUrl?: string | null }) {
+  const avatar = safeHttpsUrl(avatarUrl ?? '');
   return (
     <div className="prompt">
-      <span className="pdisc" aria-hidden="true"><ChatIcon /></span>
+      <span className={avatar ? 'pdisc has-img' : 'pdisc'} aria-hidden="true">{avatar ? <img src={avatar} alt="" /> : <ChatIcon />}</span>
       <p>{text}</p>
     </div>
   );

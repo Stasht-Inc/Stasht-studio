@@ -138,6 +138,7 @@
       .disc.mark svg { width: 20px; height: 20px; }
       .disc.ai { background: var(--tint-8); color: var(--brand-text); }
       .disc.ai svg { width: 16px; height: 16px; }
+      .disc.ai.has-img { background: #fff; }
       .disc .dot { position: absolute; inset-inline-end: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: var(--presence);
         box-shadow: 0 0 0 2px var(--ring-bg, #fff); }
       .head { --ring-bg: var(--brand); }
@@ -167,6 +168,8 @@
       .prompt .pdisc { display: flex; align-items: center; justify-content: center; flex: none; width: 31px; height: 31px; margin-top: 2px;
         border-radius: 50%; background: var(--tint-8); color: var(--brand-text); }
       .prompt .pdisc svg { width: 16px; height: 16px; }
+      .prompt .pdisc.has-img { overflow: hidden; background: #fff; }
+      .prompt .pdisc img { width: 100%; height: 100%; object-fit: cover; }
       .prompt p { margin: 0; padding: 11px 13px; border-radius: 11px; background: #F4F2EF; color: var(--ink); font-size: 14px; line-height: 1.5;
         white-space: pre-wrap; overflow-wrap: anywhere; }
       .prompt p a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
