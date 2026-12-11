@@ -18,7 +18,7 @@ import { mkdirSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import pw from '/Users/deepaksharma/.nvm/versions/node/v24.5.0/lib/node_modules/@executeautomation/playwright-mcp-server/node_modules/playwright-core/index.js';
-import { LAUNCHER_ICON_PATHS } from '../../../public/widget-core.js';
+import { LAUNCHER_ICON_PATHS, WIDGET_INSET, NARROW_LAUNCHER_INSET } from '../../../public/widget-core.js';
 
 const { chromium } = pw;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -104,8 +104,8 @@ async function checkEmbed({ style, pos, icon, width, height, tag }) {
   const box = await btn.boundingBox(); // in the host page's coordinates
   const gap = side(pos) === 'right' ? width - (box.x + box.width) : box.x;
   if (style === 'circle') {
-    const inset = width < 620 ? 16 : 28; // as before this change: 28 px, 16 px on phones
-    expect(near(gap, inset) && near(height - (box.y + box.height), inset), `${label}: ${inset} px from the corner as before (${gap.toFixed(1)}, ${(height - box.y - box.height).toFixed(1)})`);
+    const inset = width < 620 ? NARROW_LAUNCHER_INSET : WIDGET_INSET; // the circle's corner gap (31 / 18 px since Chris's 10% bigger)
+    expect(near(gap, inset) && near(height - (box.y + box.height), inset), `${label}: ${inset} px from the corner (${gap.toFixed(1)}, ${(height - box.y - box.height).toFixed(1)})`);
   } else if (style === 'tab') {
     expect(near(box.y + box.height, height), `${label}: on the bottom edge (bottom ${(box.y + box.height).toFixed(1)} of ${height})`);
     expect(near(gap, 16), `${label}: 16 px in from the corner (${gap.toFixed(1)})`);
@@ -138,7 +138,7 @@ try {
           await page.waitForTimeout(300);
           const panel = await frame.locator('.panel').boundingBox();
           const pgap = side(pos) === 'right' ? 1280 - (panel.x + panel.width) : panel.x;
-          expect(near(pgap, 28) && near(800 - (panel.y + panel.height), 28), `${label}: opens the panel at the corner (${pgap.toFixed(1)}, ${(800 - panel.y - panel.height).toFixed(1)})`);
+          expect(near(pgap, WIDGET_INSET) && near(800 - (panel.y + panel.height), WIDGET_INSET), `${label}: opens the panel at the corner (${pgap.toFixed(1)}, ${(800 - panel.y - panel.height).toFixed(1)})`);
           await page.screenshot({ path: `${OUT}/embed-desktop-${style}-${side(pos)}-open.png` });
           await frame.locator('.panel .close').click();
           await frame.locator('#w-launcher').waitFor();

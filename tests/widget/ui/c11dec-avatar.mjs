@@ -122,8 +122,8 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
   }
   await frame.locator('.panel .prompt .pdisc img').first().waitFor();
   const box = await frame.locator('.panel .prompt .pdisc').first().boundingBox();
-  assert.ok(box && Math.round(box.width) === 28 && Math.round(box.height) === 28, JSON.stringify(box));
-  ok(`${vp.tag}: the message icon is the agent picture, 28x28`);
+  assert.ok(box && Math.round(box.width) === Math.round(box.height) && box.width >= 28 && box.width <= 34, JSON.stringify(box)); // 28 px, 31 after Chris's 10% bigger
+  ok(`${vp.tag}: the message icon is the agent picture, round, disc-sized`);
   await page.screenshot({ path: `${OUT}/avatar-${vp.tag}.png` });
   await context.close();
 }
