@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { toUploadableImage } from '../../utils/uploadFiles';
 import { widgetsAPI } from '../../services/widgetsAPI';
@@ -19,18 +19,24 @@ import type { WidgetPreviewValues } from './WidgetPreview';
 import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
 import AllowedDomainRow from './preview/AllowedDomainRow';
+import AskUsSettings from './AskUsSettings';
+import { ASK_LABEL_DEFAULT, askLabelProblem, askVariantOf, type AskVariant } from './askUs';
 import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
 import { AfterHoursSettings } from './AfterHoursSettings';
 import type { AfterHoursValue } from './AfterHoursSettings';
+import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 import { LeadRecipientsPanel } from './LeadRecipientsPanel';
 import ContextFlowsSection from './flows/ContextFlowsSection';
+import type { ContextFlow } from './flows/flowModel';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
 import {
   DEFAULT_BRAND, DEFAULT_CALLOUT, DEFAULT_WELCOME, DEFAULT_FORM_FIELD_SETTINGS, FORM_FIELD_KEYS, FORM_FIELD_LABEL_MAX, FORM_FIELD_NAMES, WELCOME_MAX, copyText,
   formCanReply, installSnippet, isContactChoice, withFormFieldChange, CONTACT_CHOICE_NOTE, isHexColor, isPlausibleDomain, normalizeDomain, resolveFormFields, safeColor,
   safeHttpsUrl, squareAvatarDataUrl,
   AI_NOTES_MAX, DEFAULT_WEEK_HOURS, weekFromApi, weekProblem, weekToApi, shownPathFromInput, shownPathsProblem, withShownPath, SHOWN_PATHS_MAX, hidePathFromInput,
+  hoursOnlyFromTheme,
+  hoursOnlyToSave,
 } from './widgetHelpers';
 
 const BRAND = '#6C60FF';
@@ -80,6 +86,10 @@ interface FormState extends AfterHoursValue {
   // Keys of unticked, unlocked "who gets this widget's leads" rows (spec 2026-09-30). Starts from
   // the widget's last-saved lead_recipients and is edited only by the panel's checkboxes.
   excludedRecipients: string[];
+  // Ask us… on product cards (Chris, 9 Dec 2026): off by default.
+  askEnabled: boolean;
+  askLabel: string;
+  askVariant: AskVariant;
 }
 
 const emptyForm: FormState = {
@@ -98,7 +108,11 @@ const emptyForm: FormState = {
   propertyId: null,
   chatTimeout: DEFAULT_CHAT_TIMEOUT,
   excludedRecipients: [],
+  askEnabled: false,
+  askLabel: ASK_LABEL_DEFAULT,
+  askVariant: 'button',
   hoursOn: false,
+  hoursOnly: false,
   hours: DEFAULT_WEEK_HOURS,
   timezone: '',
   // A new Front Desk starts with the AI on (Chris 28 Nov 2026: "it should always be active no matter what").
@@ -131,7 +145,11 @@ function formFromWidget(w: ContactWidget): FormState {
     propertyId: w.property_id ?? null,
     chatTimeout: CHAT_TIMEOUT_OPTIONS.some((o) => o.minutes === w.chat_timeout_minutes) ? (w.chat_timeout_minutes as number) : DEFAULT_CHAT_TIMEOUT,
     excludedRecipients: excludedKeysFrom(w.lead_recipients),
+    askEnabled: w.ask_us?.enabled === true,
+    askLabel: (w.ask_us?.label ?? '').trim() || ASK_LABEL_DEFAULT,
+    askVariant: askVariantOf(w.ask_us?.variant),
     hoursOn: week !== null,
+    hoursOnly: hoursOnlyFromTheme(w.theme),
     hours: week ?? DEFAULT_WEEK_HOURS,
     timezone: w.timezone || '',
     aiEnabled: !!w.ai_enabled,
@@ -143,8 +161,10 @@ function formFromWidget(w: ContactWidget): FormState {
 // withRecipients: true only once lead_recipients has actually been loaded for this widget (the
 // widget list/index response doesn't include it). Absent data must never be sent as "everyone
 // ticked" — that would silently clear whatever the owner had already unticked.
-function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hidePaths: string[], withTeam: boolean, withRecipients: boolean): ContactWidgetInput {
+// withAsk: only when the API reports ask_us (an older API has no Ask us…; a new widget gets it after its first save).
+function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hidePaths: string[], withTeam: boolean, withRecipients: boolean, withAsk = false): ContactWidgetInput {
   return {
+    ...(withAsk ? { ask_enabled: f.askEnabled, ask_label: f.askLabel.trim() || ASK_LABEL_DEFAULT, ask_variant: f.askVariant } : {}),
     ...(withTeam ? { property_id: f.propertyId } : {}),
     ...(withRecipients ? { excluded_recipients: f.excludedRecipients } : {}),
     name: f.name.trim(),
@@ -156,6 +176,7 @@ function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hi
       primary_color: f.primaryColor.trim() || null,
       logo_url: f.logoUrl.trim() || null,
       bubble_position: f.position,
+      hours_only: hoursOnlyToSave(f.hoursOn, f.hoursOnly),
     },
     allowed_domains: domains,
     shown_paths: shownPaths,
@@ -287,6 +308,18 @@ function WidgetBuilder({
   const [previewDomain, setPreviewDomain] = useState<string | null>(null);
   const lastPreviewRef = useRef<string | null>(null);
   const closePreview = useCallback(() => setPreviewDomain(null), []);
+  // Context flows in the preview (Chris, 9 Dec 2026: show prospects the flow working): the saved flows, the page the
+  // preview opens on, and the shown flows' pages for its address bar.
+  const [savedFlows, setSavedFlows] = useState<ContextFlow[]>([]);
+  const [previewPath, setPreviewPath] = useState('/');
+  const shownFlows = savedFlows.filter((f) => f.is_enabled && (f.trigger_pages?.length ?? 0) > 0);
+  const flowPages = Array.from(new Set(shownFlows.flatMap((f) => f.trigger_pages ?? [])));
+  const flowForPage = (path: string) => shownFlows.find((f) => (f.trigger_pages ?? []).includes(path)) ?? null;
+  const previewFlowPage = useCallback((path: string) => {
+    if (!form.domains[0]) return;
+    setPreviewPath(path);
+    setPreviewDomain(form.domains[0]);
+  }, [form.domains]);
   useEffect(() => {
     onPreviewChange?.(!!previewDomain);
     if (previewDomain) {
@@ -329,6 +362,10 @@ function WidgetBuilder({
   const savedIdRef = useRef<string | null>(widget?.id ?? null);
   const createdHereRef = useRef(false);
   const creatingRef = useRef<Promise<ContactWidget | null> | null>(null);
+  // "Import your website" alert at the top (Chris 9 Dec 2026: "they need to do this for Front Desk to work
+  // properly so we need the alert in their face"). AiKnowledge, at the bottom, owns the import and reports here.
+  const knowledgeRef = useRef<AiKnowledgeHandle>(null);
+  const [websiteImport, setWebsiteImport] = useState<WebsiteImportState>({ needed: false, busy: false });
 
   const onAvatarPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
@@ -382,7 +419,8 @@ function WidgetBuilder({
         primaryColor: 'theme.primary_color', logoUrl: 'theme.logo_url', position: 'theme.bubble_position',
         domains: 'allowed_domains', shownPaths: 'shown_paths', hidePaths: 'hide_paths', status: 'status', formFields: 'form_fields', propertyId: 'property_id',
         excludedRecipients: 'excluded_recipients', chatTimeout: 'chat_timeout_minutes',
-        hoursOn: 'business_hours', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
+        askEnabled: 'ask_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
+        hoursOn: 'business_hours', hoursOnly: 'theme.hours_only', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
       };
       if (!e[map[key]]) return e;
       const { [map[key]]: _drop, ...rest } = e;
@@ -404,7 +442,7 @@ function WidgetBuilder({
       // A save that landed first already brought fresher recipients; this older read would revert them.
       if (savedSinceOpenRef.current) return;
       const recipients = res.data.lead_recipients;
-      setSaved((prev) => (prev ? { ...prev, lead_recipients: recipients } : res.data));
+      setSaved((prev) => (prev ? { ...prev, lead_recipients: recipients, ask_us: res.data?.ask_us ?? prev.ask_us } : res.data));
       if (!recipientsEditedRef.current) set('excludedRecipients', excludedKeysFrom(recipients));
     })();
     return () => { cancelled = true; };
@@ -506,6 +544,10 @@ function WidgetBuilder({
     const pagesProblem = shownPathsProblem(shownPaths);
     if (pagesProblem) e.shown_paths = pagesProblem;
     if (form.aiNotes.length > AI_NOTES_MAX) e.faq_notes = 'Notes for the AI can be up to 2,000 characters.';
+    if (saved?.ask_us && form.askEnabled) {
+      const askProblem = askLabelProblem(form.askLabel);
+      if (askProblem) e.ask_label = askProblem;
+    }
     return e;
   };
 
@@ -528,7 +570,7 @@ function WidgetBuilder({
 
     setSaving(true);
     const existingId = saved?.id ?? savedIdRef.current;
-    const payload = inputFromForm(form, domains, shownPaths, hidePaths, propertyId != null || teamOptions.length > 0, !!saved?.lead_recipients);
+    const payload = inputFromForm(form, domains, shownPaths, hidePaths, propertyId != null || teamOptions.length > 0, !!saved?.lead_recipients, !!saved?.ask_us);
     const res = existingId ? await widgetsAPI.update(existingId, payload) : await widgetsAPI.create(payload);
     setSaving(false);
 
@@ -696,6 +738,7 @@ function WidgetBuilder({
     position: form.position,
     formFields: form.formFields,
     online: previewOnline,
+    assistant: form.aiEnabled, // the AI answers: its disc ends the stack, as on the live widget
     // Same as the server: the widget's dealership, else the owner's name.
     businessName: teamOptions.find((t) => t.id === form.propertyId)?.name ?? propertyName ?? user?.name,
   };
@@ -708,7 +751,9 @@ function WidgetBuilder({
         look={look}
         publicId={saved?.id ?? null}
         onBack={closePreview}
-        renderChat={(slot) => <FrontDeskPreviewChat {...slot} />}
+        pages={flowPages}
+        initialPath={previewPath}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} />}
       />
     )}
     <div className={previewDomain ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>
@@ -754,6 +799,27 @@ function WidgetBuilder({
 
       <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] gap-8 p-6">
+          {websiteImport.needed && (
+            <div role="status" data-testid="website-import-alert" className="lg:col-span-2 rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3">
+              <AlertTriangle className="w-6 h-6 text-amber-500 flex-shrink-0" aria-hidden="true" />
+              <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-amber-900">Import your website</p>
+                  <p className="text-sm text-amber-900">Front Desk needs it to answer questions.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => knowledgeRef.current?.importWebsite()}
+                  disabled={websiteImport.busy}
+                  // Secondary button in the alert's own colours (Chris 9 Dec 2026: "we are over using purple").
+                  className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:opacity-60 flex-shrink-0"
+                >
+                  {websiteImport.busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                  {websiteImport.busy ? 'Importing…' : 'Import now'}
+                </button>
+              </div>
+            </div>
+          )}
           {/* Form column */}
           <form
             className="space-y-5 min-w-0"
@@ -1006,7 +1072,7 @@ function WidgetBuilder({
               </fieldset>
             </div>
 
-            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} />
+            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} />
 
             <div>
               <label htmlFor={id('domain')} className="block text-sm font-medium text-gray-800 mb-1.5">Allowed domains</label>
@@ -1045,7 +1111,7 @@ function WidgetBuilder({
                     <AllowedDomainRow
                       key={d}
                       domain={d}
-                      onPreview={() => setPreviewDomain(d)}
+                      onPreview={() => { setPreviewPath('/'); setPreviewDomain(d); }}
                       onRemove={() => set('domains', form.domains.filter((x) => x !== d))}
                     />
                   ))}
@@ -1164,6 +1230,16 @@ function WidgetBuilder({
               <FieldError id={id('hide-err')} message={hideError || errors.hide_paths} />
             </div>
 
+            <AskUsSettings
+              info={saved?.ask_us}
+              unsaved={!saved}
+              value={{ askEnabled: form.askEnabled, askLabel: form.askLabel, askVariant: form.askVariant }}
+              onChange={(patch) => (Object.keys(patch) as (keyof typeof patch)[]).forEach((key) => set(key, patch[key] as never))}
+              error={errors.ask_label}
+              idPrefix={uid}
+              brandColor={form.primaryColor}
+            />
+
             {propertyId != null ? (
               <div>
                 <p className="block text-sm font-medium text-gray-800 mb-1.5">Who handles this widget's leads</p>
@@ -1230,12 +1306,14 @@ function WidgetBuilder({
 
             <AfterHoursSettings
               idPrefix={id('after-hours')}
-              value={{ hoursOn: form.hoursOn, hours: form.hours, timezone: form.timezone, aiEnabled: form.aiEnabled, aiNotes: form.aiNotes }}
+              value={{ hoursOn: form.hoursOn, hoursOnly: form.hoursOnly, hours: form.hours, timezone: form.timezone, aiEnabled: form.aiEnabled, aiNotes: form.aiNotes }}
               onChange={setAfterHours}
               errors={errors}
               publicId={saved?.id ?? null}
               firstDomain={form.domains[0]}
               ensurePublicId={saved ? undefined : ensureSavedForKnowledge}
+              knowledgeRef={knowledgeRef}
+              onImportNeededChange={setWebsiteImport}
             />
 
             {/* Submit on Enter from single-line inputs */}

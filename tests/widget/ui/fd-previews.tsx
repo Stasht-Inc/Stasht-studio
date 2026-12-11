@@ -1,0 +1,66 @@
+// Dev-only harness (Front Desk redesign, 9 Dec 2026): Studio's widget previews in the new look, for screenshots.
+// Not part of the app build (Vite builds index.html only). Open /tests/widget/ui/fd-previews.html with:
+//   ?view=setup&brand=%231F5742&pos=bottom-right&mode=open|closed&choice=1   the builder's live preview
+//   ?view=home&brand=…&pos=…&flow=none|first|after&saved=1                     the homepage preview + test chat
+// The homepage frame and the test-chat API are answered by the Playwright script (nothing real is called).
+import { createRoot } from 'react-dom/client';
+import '../../../styles/globals.css';
+import { WidgetPreview, type WidgetPreviewValues } from '../../../components/widgets/WidgetPreview';
+import FrontDeskHomepagePreview from '../../../components/widgets/preview/FrontDeskHomepagePreview';
+import FrontDeskPreviewChat from '../../../components/widgets/preview/FrontDeskPreviewChat';
+import { resolveFormFields } from '../../../components/widgets/widgetHelpers';
+import type { ContextFlow } from '../../../components/widgets/flows/flowModel';
+
+const q = new URLSearchParams(location.search);
+const fields = resolveFormFields(null);
+fields.company = { ...fields.company, label: 'Business' };
+if (q.get('choice') === '1') fields.email = { ...fields.email, show: true };
+
+const look: WidgetPreviewValues = {
+  agentName: 'Front Desk', calloutText: 'Hi there! Have a question?',
+  welcomeSubtext: 'Ask your question below and someone from the counter will get right back to you.',
+  primaryColor: q.get('brand') || '#6C60FF', logoUrl: '', position: q.get('pos') === 'bottom-left' ? 'bottom-left' : 'bottom-right',
+  formFields: fields, businessName: 'The Floor Company', assistant: true,
+  online: [{ name: 'Dana', initials: 'D', color: '#E07A5F', avatarUrl: 'https://avatars.example.test/fd-1.png' }],
+};
+
+const step = (id: string, type: ContextFlow['steps'][number]['type'], prompt: string, options: string[] = []) => ({
+  id, type, title: prompt, prompt, next: 'next', options: options.map((label, i) => ({ id: `${id}o${i}`, label, next: 'next' })),
+});
+const flowKind = q.get('flow') || 'none';
+const pageFlow: ContextFlow | null = flowKind === 'none' ? null : {
+  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: true, trigger_pages: ['/'], ask_details: flowKind === 'after' ? 'after' : 'first',
+  steps: [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring', 'Sheet goods', 'Veneer']), step('s2', 'ai', 'Recommend products.')],
+};
+
+function App() {
+  if (q.get('view') === 'setup') {
+    // As the builder lays it out (ContactWidgetManager "Live preview"): a grey page band, the widget in the corner.
+    return (
+      <main className="min-h-screen bg-white p-6">
+        <div data-shot="setup" className="mx-auto w-full max-w-[460px] rounded-2xl border border-gray-200 bg-gradient-to-b from-gray-100 to-gray-50 p-4 overflow-hidden"
+          style={{ minHeight: q.get('mode') === 'closed' ? 200 : 620 }}>
+          <div className="space-y-2 mb-4 opacity-60" aria-hidden="true">
+            <div className="h-3 w-1/3 rounded bg-gray-300" /><div className="h-2.5 w-full rounded bg-gray-200" /><div className="h-2.5 w-5/6 rounded bg-gray-200" />
+          </div>
+          <div style={{ minHeight: q.get('mode') === 'closed' ? 120 : 540 }} className="flex">
+            <div className="w-full"><WidgetPreview mode={q.get('mode') === 'closed' ? 'closed' : 'open'} values={look} /></div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+  return (
+    <div className="flex h-screen flex-col">
+      <FrontDeskHomepagePreview
+        domain="floor.example.test"
+        look={look}
+        publicId={q.get('saved') === '1' ? 'w_abcdefghij' : null}
+        onBack={() => {}}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={pageFlow} />}
+      />
+    </div>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<App />);

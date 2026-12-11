@@ -165,6 +165,15 @@ try {
           expect((await page.getByText(n, { exact: true }).filter({ visible: true }).count()) > 0, `${tag} D: profile menu lists ${n}`);
         }
         expect(!(await page.getByText(/Admin Account \d/).count()), `${tag} D: profile menu has no "Admin Account N"`);
+        // Chris 10 Dec 2026: each admin row shows the account's avatar (logo, else initials on its colour), not a switch icon.
+        const row = (n) => page.getByRole('button', { name: new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).filter({ visible: true }).last();
+        expect((await row('Royal Wood Shop').locator(`img[src="${LOGO}"]`).count()) === 1, `${tag} 10Dec: Royal Wood's menu row shows its logo`);
+        const menuSerpa = row('Serpa Chrysler').locator('[data-admin-avatar="initials"]', { hasText: /^SC$/ });
+        expect((await menuSerpa.count()) === 1, `${tag} 10Dec: Serpa's menu row shows "SC" initials`);
+        if (await menuSerpa.count()) expect((await look(menuSerpa)).bg === 'rgb(29, 78, 216)', `${tag} 10Dec: on its profile colour (got ${(await look(menuSerpa)).bg})`);
+        let switchIcons = 0;
+        for (const n of ['Royal Wood Shop', 'Serpa Chrysler', 'owner@noname.example', 'TheBodyPolitik']) switchIcons += await row(n).locator('path[d^="M8 7h12"]').count();
+        expect(switchIcons === 0, `${tag} 10Dec: no switch icon on the admin rows (got ${switchIcons})`);
         const m = await look(adminToggle);
         expect(m.outline === 'none' && m.bg === GRAY_100, `${tag} D: profile menu open header gray, no outline (got ${JSON.stringify(m)})`);
         await shot(page, `${tag}-D3-profile-menu-admin-accounts`);

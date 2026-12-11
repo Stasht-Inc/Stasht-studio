@@ -46,6 +46,17 @@ const CHAT_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'appli
 const CHAT_MAX_FILES = 3;
 const CHAT_MAX_BODY = 1000;
 const CHAT_OFFLINE_HINT = "They've left your site — reply by text or email";
+/** http(s) links only (a product page on the business's website). */
+function safeProductUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 type Via = 'email' | 'sms' | 'chat';
 const VIA_LABELS: Record<Via, string> = { email: 'Email', sms: 'SMS', chat: 'Website chat' };
 
@@ -1454,6 +1465,25 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
               return (
                 <div>
                   <FlowAnswersCard runs={flowRuns} />
+
+                  {/* Ask us… (Chris, 9 Dec 2026): the product card the visitor asked from. */}
+                  {lead.ask_product?.title?.trim() && (
+                    <div className="flex items-center gap-2 py-2.5" data-testid="lead-ask-product">
+                      <div className="h-8 w-8 rounded-full bg-white flex items-center justify-center shrink-0">
+                        <MessageCircle className="w-4 h-4 text-gray-400" aria-hidden="true" />
+                      </div>
+                      <span className="text-sm text-gray-600 flex-1">
+                        Asked about{' '}
+                        {safeProductUrl(lead.ask_product.url) ? (
+                          <a href={safeProductUrl(lead.ask_product.url)!} target="_blank" rel="noopener noreferrer" className="font-medium text-gray-700 underline underline-offset-2 hover:text-gray-900">
+                            {lead.ask_product.title.trim()}
+                          </a>
+                        ) : (
+                          <span className="font-medium text-gray-700">{lead.ask_product.title.trim()}</span>
+                        )}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Chris 7 Nov: a lead made from a newsletter list was added, not a campaign viewer. */}
                   {lead.source !== 'widget' && !lead.story && lead.source_list?.name?.trim() && (

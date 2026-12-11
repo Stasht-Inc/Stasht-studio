@@ -21,6 +21,9 @@ import { BUTTON_PRIMARY, BUTTON_SECONDARY } from '../components/newsletters/lib/
 import AskAlvinLink from '../components/alvin/AskAlvinLink';
 import { ASK_ALVIN_SUGGESTIONS } from '../components/alvin/askAlvinSuggestions';
 import { openAlvin } from '../components/alvin/useAlvinEnabled';
+import { widgetsAPI, type ContactWidget } from '../services/widgetsAPI';
+import { askableProduct, askWidgetOf } from '../components/widgets/askUs';
+import AskUsPreview from '../components/products/AskUsPreview';
 
 /**
  * Chris 17 Nov 2026: a product opens the same page as a Serpa car and a catalogue item (MemoryDetailsPage, `product:<id>`),
@@ -129,6 +132,33 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
   const editorOpener = useRef<HTMLElement | null>(null); // the Add a product button: focus goes back to it at the end
   const detailOpenRef = useRef(detailOpen);
   detailOpenRef.current = detailOpen;
+  // Ask us… (Chris, 9 Dec 2026; plan decision 5): with a Front Desk whose Ask us… is on and ready (the most recently
+  // updated), cards show the button; it opens that widget's homepage preview with the product's opener (nothing sent).
+  const [askWidget, setAskWidget] = useState<ContactWidget | null>(null);
+  const [askPreview, setAskPreview] = useState<{ name: string; nonce: number; productId?: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    widgetsAPI.list().then((res) => {
+      if (live && res.ok && Array.isArray(res.data)) setAskWidget(askWidgetOf(res.data));
+    }).catch(() => { /* no button */ });
+    return () => { live = false; };
+  }, [viewKey]);
+  const askOpener = useRef<HTMLElement | null>(null);
+  const closeAskPreview = useCallback(() => {
+    setAskPreview(null);
+    const back = askOpener.current;
+    askOpener.current = null;
+    if (back?.isConnected) window.setTimeout(() => back.focus(), 0);
+  }, []);
+  const cardAsk = askWidget?.ask_us ? {
+    label: askWidget.ask_us.label || undefined,
+    variant: askWidget.ask_us.variant || undefined,
+    brandColor: askWidget.theme?.primary_color ?? null,
+    onAsk: (p: ProductSummary) => {
+      askOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setAskPreview((prev) => ({ name: p.title, productId: p.id, nonce: (prev?.nonce ?? 0) + 1 }));
+    },
+  } : undefined;
 
   useEffect(() => {
     const t = window.setTimeout(() => setFilters((f) => ((f.q || '') === search ? f : { ...f, q: search, page: 1 })), 300);
@@ -299,7 +329,7 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 xl:grid-cols-4">
             {items.map((p) => (
-              <ProductCard key={p.id} product={p} selectable={!p.read_only} selected={selected.includes(p.id)} onToggle={() => toggle(p)} onOpen={() => openProduct(p.id)} websiteCategoryIds={websiteCategoryIds} shopifyCategoryIds={shopifyCategoryIds} />
+              <ProductCard key={p.id} product={p} selectable={!p.read_only} selected={selected.includes(p.id)} onToggle={() => toggle(p)} onOpen={() => openProduct(p.id)} websiteCategoryIds={websiteCategoryIds} shopifyCategoryIds={shopifyCategoryIds} ask={askableProduct(p) ? cardAsk : undefined} />
             ))}
           </div>
         )}
@@ -327,6 +357,7 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
           onOpen={(id) => { setLayer(null); toast.success('Saved.'); openProduct(id, editorOpener.current); }}
           onSaved={(d) => { setLayer(null); toast.success('Saved.'); openProduct(d.id, editorOpener.current); }} />
       )}
+      {askWidget && askPreview && <AskUsPreview widget={askWidget} ask={askPreview} onClose={closeAskPreview} />}
     </div>
   );
 }

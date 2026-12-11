@@ -1,8 +1,8 @@
-﻿import React, { useState, useEffect, useRef, useCallback } from "react";
+﻿import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
-import { Calendar, MapPin, MessageSquare, ArrowLeft, Clock, Lock, Circle, X, ChevronLeft, ChevronRight, Send, Link, Facebook, Linkedin, Code, Eye, Globe, ChevronDown, Download, Mail, FileText, Heart, Search, Play, Pause, Phone, Share2, Copy, MoreVertical, BookOpen, ArrowRight, ExternalLink, ShoppingCart, Star, Gift, Pointer, Quote, Plus, Upload, Loader2, Camera, Image as ImageIcon } from "lucide-react";
-import BeforeAfterCard, { beforeAfterFromRaw } from "../components/BeforeAfterCard";
+import { Calendar, MapPin, MessageSquare, ArrowLeft, Clock, Lock, Circle, X, ChevronLeft, ChevronRight, Send, Link, Facebook, Linkedin, Code, Eye, Globe, ChevronDown, Download, Mail, FileText, Heart, Search, Play, Pause, Phone, Share2, Copy, MoreVertical, BookOpen, ArrowRight, ExternalLink, ShoppingCart, Star, Gift, Pointer, Quote, Plus, Upload, Loader2, Camera, Image as ImageIcon, Columns2 } from "lucide-react";
+import BeforeAfterCard, { beforeAfterFromRaw, beforeAfterTitle } from "../components/BeforeAfterCard";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
@@ -13,7 +13,7 @@ import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from "../compon
 import { ImageWithFallback } from "../components/figma/ImageWithFallback";
 import CampaignCover from "../components/ui/CampaignCover";
 import { categoryDisplayName } from "../utils/products";
-import { campaignCover } from "../utils/campaignCover";
+import { campaignCover, ownerCoverColor } from "../utils/campaignCover";
 import { PdfThumbnail } from "../components/PdfThumbnail";
 import MemoryCard from "../components/MemoryCard";
 import { isCarCampaign } from "../utils/memoryUtils";
@@ -36,6 +36,9 @@ import ProductEnquireModal from "../components/ProductEnquireModal";
 import { enquireColorMap, enquirePostMap } from "../utils/productEnquiry";
 import { isProductPost, splitProductCaption, viewerDetails } from "../utils/productMoment";
 import { ProductEnquireButton, ProductPriceBadge } from "../components/ProductMomentParts";
+import AskUsButton from "../components/AskUsButton";
+import { askViewIds, catalogItemIdOf, frontDeskOf } from "../components/widgets/askUs";
+import useFrontDeskAsk from "../hooks/useFrontDeskAsk";
 import { UserFallbackAvatar, VideoThumbnail } from "../components/MemoryCard";
 import { qrFromSearch, withQr } from "../utils/qrAccess";
 import { DOCUSIGN_ENABLED } from "../constants/features.ts";
@@ -83,8 +86,14 @@ function pubNormalizeUrl(url: string): string {
 
 // Renders a single widget by its widget_type. `widget` is the raw API object
 // ({ id, widget_type, widget_data, ... }). memoryId is used for CTA click tracking.
-function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick }: {
+function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick, author, campaignLocation, isAuthenticated, currentUser }: {
   widget: any;
+  isAuthenticated?: boolean;
+  currentUser?: { name?: string | null; avatar?: string | null } | null;
+  // The campaign's location, shown on a Before & After card like a moment's.
+  campaignLocation?: string | null;
+  // The campaign owner, shown on a Before & After card like a moment's author.
+  author?: { name?: string; profile_image?: string } | null;
   memoryId?: string | number | null;
   // Invoked by a CTA saved with mode 'request_moment'; opens the submission form.
   onRequestMoment?: (afterPostId: string | null) => void;
@@ -110,7 +119,7 @@ function PublishedWidget({ widget, memoryId, onRequestMoment, onCtaClick }: {
       );
     case 'before_after':
       if (!data.before_url || !data.after_url) return null;
-      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} />;
+      return <BeforeAfterCard widget={beforeAfterFromRaw(widget)} authorName={author?.name} authorAvatar={author?.profile_image} location={campaignLocation} memoryId={memoryId} isAuthenticated={isAuthenticated} currentUser={currentUser} />;
     case 'quote':
       return (
         <div className="rounded-2xl bg-[#F0EEFF] p-5 border border-gray-100 border-l-4 border-l-[#6C60FF]">
@@ -572,6 +581,12 @@ export default function PublishedMemoryPage() {
       return true;
     }
   });
+  // Ask us… (Chris, 9 Dec 2026): the owner's Front Desk with Ask us… on and Storefront ready (payload front_desk) loads
+  // here and every product moment gets the button. No front_desk (an older API, or it's off): nothing new on the page.
+  // Not inside an iframe (the embed HTML): the host page has its own.
+  const frontDesk = useMemo(() => (isEmbedded ? null : frontDeskOf(memoryData)), [isEmbedded, memoryData]);
+  const askViewList = useMemo(() => (frontDesk ? askViewIds((memoryData?.posts || []).filter((p: any) => isProductPost(p))).filter((id) => frontDesk.productIds.has(id)) : []), [frontDesk, memoryData]);
+  const askFrontDesk = useFrontDeskAsk(frontDesk?.widgetId ?? null, askViewList);
   const [isLoadingSubMemory, setIsLoadingSubMemory] = useState(false);
   const sortedPostsRef = useRef<any[]>([]);
   useEffect(() => {
@@ -692,6 +707,8 @@ export default function PublishedMemoryPage() {
           unified_order: newMemory?.unified_order ?? rawData?.unified_order ?? null,
           widgets: newMemory?.widgets ?? rawData?.widgets ?? [],
           enquire_products: newMemory?.enquire_products ?? rawData?.enquire_products ?? [],
+          // Ask us… (Chris 9 Dec 2026): the owner's Front Desk + the askable product ids, sent beside the memory.
+          front_desk: newMemory?.front_desk ?? rawData?.front_desk ?? null,
         });
         setCombinedPublishedTimeline(null);
         setActivePubLmId(null);
@@ -1187,6 +1204,8 @@ export default function PublishedMemoryPage() {
               widgets: memory?.widgets ?? actualData?.widgets ?? [],
               // Product moments with an "Enquire" button (Chris 16 Nov 2026).
               enquire_products: memory?.enquire_products ?? actualData?.enquire_products ?? [],
+              // Ask us… (Chris 9 Dec 2026): the owner's Front Desk + the askable product ids, sent beside the memory.
+              front_desk: memory?.front_desk ?? actualData?.front_desk ?? null,
             });
             setSortOrder(actualData.order_by || 'asc');
             setRequiresToken(false);
@@ -1671,15 +1690,35 @@ export default function PublishedMemoryPage() {
   const enquirePosts = enquirePostMap(memoryData?.enquire_products);
   // Both buttons in the product's / brand colour from the payload (Chris 21 Nov 2026, R2-2), not purple.
   const enquireColors = enquireColorMap(memoryData?.enquire_products);
-  const renderProductButton = (postId: any) => {
+  const renderProductButton = (postId: any, post?: any) => {
     const w = publishedProductButtons.get(String(postId));
     const data = w ? productButtonData(w as any) : null;
-    const button = w && data ? <ProductCardButton button={data} memoryId={w.memory_id ?? memoryData?.id} onClick={() => trackStoreelCtaClick(w.id)} className="mt-3" /> : null;
     const enquireTitle = enquirePosts.get(String(postId));
-    if (enquireTitle === undefined) return button;
+    // Ask us… beside the product's button (the demo's row: the buy button grows, Ask us… sized to its words).
+    // Only the products the API will answer for (front_desk.product_ids: browsable website imports).
+    const catalogId = frontDesk && post && isProductPost(post) ? catalogItemIdOf(post) : null;
+    const askId = catalogId !== null && frontDesk?.productIds.has(catalogId) ? catalogId : null;
+    const askName = String(post?.title || enquireTitle || '').trim();
+    const ask = askId !== null && frontDesk ? (
+      <AskUsButton
+        productName={askName}
+        label={frontDesk.label}
+        variant={frontDesk.variant}
+        brandColor={enquireColors.get(String(postId)) ?? data?.buttonColor}
+        onAsk={() => askFrontDesk({ id: askId, name: askName })}
+      />
+    ) : null;
+    const button = w && data ? <ProductCardButton button={data} memoryId={w.memory_id ?? memoryData?.id} onClick={() => trackStoreelCtaClick(w.id)} className={ask ? '' : 'mt-3'} /> : null;
+    const row = ask ? (
+      <div className="mt-3 flex items-center gap-2" data-testid="product-ask-row">
+        {button && <div className="min-w-0 flex-1">{button}</div>}
+        {ask}
+      </div>
+    ) : button;
+    if (enquireTitle === undefined) return row;
     return (
       <>
-        {button}
+        {row}
         <ProductEnquireButton postId={String(postId)} color={enquireColors.get(String(postId)) ?? data?.buttonColor} onClick={() => setEnquireTarget({ postId: String(postId), title: enquireTitle })} />
       </>
     );
@@ -1707,8 +1746,8 @@ export default function PublishedMemoryPage() {
   const renderWidgets = (list: any[], withAnchor: boolean) =>
     list.map((w: any) => (
       withAnchor
-        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} /></div>
-        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} />
+        ? <div key={`widget-${w.id}`} data-pub-widget-id={w.id}><PublishedWidget widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} isAuthenticated={isAuthenticated} currentUser={user} /></div>
+        : <PublishedWidget key={`widget-${w.id}`} widget={w} memoryId={memoryData?.id} onRequestMoment={openRequestMoment} onCtaClick={trackStoreelCtaClick} author={memoryData?.user} campaignLocation={memoryData?.location} isAuthenticated={isAuthenticated} currentUser={user} />
     ));
   // The combined timeline actually rendered by both feeds. Falls back to a
   // post-only list before the API's unified_order has been merged in.
@@ -1718,8 +1757,12 @@ export default function PublishedMemoryPage() {
   // "N moments" in the Timeline header should count linked memories (incl. car listings) too,
   // not just this memory's own posts — otherwise a memory made entirely of linked items shows 0.
   // Chris, 26 Nov 2026: YouTube videos count too, and the header shows just the number ("Timeline • 4"), as on the card.
+  // Chris, 9 Dec 2026: "The before and after is a moment." — a Before & After card counts too.
+  const isBeforeAfterShown = (w: any) => w?.widget_type === 'before_after' && !!w?.widget_data?.before_url && !!w?.widget_data?.after_url;
   const totalMomentsCount = sortedPosts.length + (memoryData?.linked_memories?.length || 0)
-    + publishedTimelineWidgets.filter((w: any) => w?.widget_type === 'youtube').length;
+    + publishedTimelineWidgets.filter((w: any) => w?.widget_type === 'youtube' || isBeforeAfterShown(w)).length;
+  // The timeline is not empty while it shows a widget card (a Before & After, a video...): no "No moments to display".
+  const timelineHasContent = publishedTimelineItems.length > 0 || publishedTimelineWidgets.some((w: any) => w?.widget_type !== 'before_after' || isBeforeAfterShown(w));
 
   const openRequestMoment = (afterPostId?: string | null) => {
     setRequestMomentAfterPostId(afterPostId || null);
@@ -1747,6 +1790,8 @@ export default function PublishedMemoryPage() {
       case 'html': return { title: d.title || 'Note', subtitle: '', Icon: FileText };
       case 'youtube': return { title: d.title || 'Video', subtitle: '', Icon: Play };
       case 'product': return { title: d.title || 'Product', subtitle: d.price ? (d.currency ? `${d.currency} ${d.price}` : String(d.price)) : '', Icon: ShoppingCart };
+      // Named like a moment: its caption (or "Before & After"), and its date (Chris 9 Dec 2026).
+      case 'before_after': { const ba = beforeAfterFromRaw(w); return { title: beforeAfterTitle(ba), subtitle: ba.dateText || '', Icon: Columns2 }; }
       default: return { title: 'Widget', subtitle: '', Icon: Circle };
     }
   };
@@ -1760,6 +1805,7 @@ export default function PublishedMemoryPage() {
     return (
       <div
         key={`sidebar-widget-${w.id}`}
+        data-pub-timeline-entry={`widget-${w.id}`}
         ref={(el) => { sidebarWidgetRefs.current[String(w.id)] = el; }}
         className={`relative pl-8 pb-4 cursor-pointer transition-all duration-200 ml-3 ${showBorder ? 'border-l-2 border-gray-200' : ''}`}
         onClick={() => {
@@ -1807,13 +1853,12 @@ export default function PublishedMemoryPage() {
   const publishedCover = campaignCover({ chosen: memoryData.last_update_img, brand: memoryData.user?.profile_image, ownerAvatar: memoryData.user?.profile_image });
   // When the cover can't load: the author's avatar, unless the avatar is what failed — then their initials.
   const publishedCoverFallback = (rounded: string) => (
-    <div className={`absolute inset-0 ${rounded} bg-gray-100 flex items-center justify-center`}>
-      {!publishedCover.isBrand && memoryData.user?.profile_image ? (
-        <div className="w-28 h-28 rounded-full overflow-hidden border-4 border-white/60">
-          <img src={memoryData.user.profile_image} className="w-full h-full object-cover" alt={memoryData.user?.name || 'User'} />
-        </div>
+    <div className={`absolute inset-0 ${rounded} bg-gray-100 flex items-center justify-center overflow-hidden`}>
+      {memoryData.user?.profile_image ? (
+        // The cover can't load: the owner's photo fills the background, as in the app.
+        <img src={memoryData.user.profile_image} className="absolute inset-0 w-full h-full object-cover" alt={memoryData.user?.name || 'User'} />
       ) : (
-        <div className="w-28 h-28 rounded-full bg-gradient-to-br from-[#6C60FF] to-purple-600 flex items-center justify-center text-white text-4xl font-semibold border-4 border-white/60">
+        <div className="w-28 h-28 rounded-full flex items-center justify-center text-white text-4xl font-semibold border-4 border-white/60" style={{ backgroundColor: ownerCoverColor(memoryData.user?.profile_color) }}>
           {memoryData.user?.name?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}
         </div>
       )}
@@ -2148,7 +2193,10 @@ export default function PublishedMemoryPage() {
       {/* MOBILE LAYOUT */}
       <div className="lg:hidden min-h-screen bg-[#F8F8FA]" style={addMomentRoom}>
         {/* Header Image with Overlay - shorter height to allow cards to overlap */}
-        <div ref={mobileHeaderImageRef} className="relative" style={{ height: '78vh' }}>
+        {/* The photo stays at the top; the title and buttons scroll up over it. */}
+        <div className="relative">
+          <div className="sticky top-0 h-0 z-0">
+            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden" style={{ height: '78vh' }}>
           {(() => {
             const coverSrc = publishedCover.src;
             return isYoutubeUrl(coverSrc) ? (
@@ -2167,14 +2215,21 @@ export default function PublishedMemoryPage() {
               </div>
             ) : (
               // No cover of its own → the brand (the author's avatar), shown like the campaign page (CampaignCover).
-              <CampaignCover
+              (publishedCover.isBrand && memoryData.user?.profile_image ? (
+                <div className="w-full h-full absolute inset-0 rounded-b-3xl overflow-hidden">
+                  <img src={memoryData.user.profile_image} alt="" className="w-full h-full object-cover" />
+                </div>
+              ) : (
+                <CampaignCover
                 src={coverSrc}
                 alt={memoryData.title}
                 isFallback={publishedCover.isBrand}
+                brandSrc={publishedCover.brand}
                 color={memoryData.user?.profile_color}
                 className="w-full h-full absolute inset-0 rounded-b-3xl"
                 fallback={publishedCoverFallback('rounded-b-3xl')}
               />
+              ))
             );
           })()}
 
@@ -2215,6 +2270,9 @@ export default function PublishedMemoryPage() {
             </svg>
           </div>
 
+            </div>
+          </div>
+          <div className="relative" style={{ height: '78vh' }}>
           {/* Content Overlay at Bottom */}
           <div className="absolute bottom-20 left-0 right-0 p-4 z-40">
             {/* Tags and Stats Row */}
@@ -2412,16 +2470,17 @@ export default function PublishedMemoryPage() {
             )}
 
           </div>
+          </div>
         </div>
 
         {/* Memory Cards - Vertical Stack overlapping header */}
-        <div className="relative px-4 pb-4 -mt-20 space-y-4 z-30">
+        <div className="relative px-4 pb-4 -mt-20 space-y-8 z-30">
           {/* Timeline Info - outside header so play/pause button cannot interfere */}
           <div className="flex items-center justify-between">
             <div className="text-white text-lg">
               <span className="font-semibold">Timeline</span>
               <span className="mx-2 text-white/70">•</span>
-              <span className="text-white/80">{totalMomentsCount}</span>
+              <span className="text-white/80" data-pub-mobile-count>{totalMomentsCount}</span>
             </div>
             <button
               className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg"
@@ -2437,7 +2496,7 @@ export default function PublishedMemoryPage() {
           </div>
           <div ref={mobileFirstContentRef} />
           {renderWidgets(topWidgetList, false)}
-          {publishedTimelineItems.length > 0 ? (
+          {timelineHasContent ? (
             publishedTimelineItems.map((item: any, combinedIndex: number) => {
               if (item.type === 'linked') {
                 const lm = (memoryData?.linked_memories || []).find((l: any) => String(l.id) === item.id);
@@ -2495,7 +2554,7 @@ export default function PublishedMemoryPage() {
                       memoryData={memoryData}
                       onImageClick={handleImageClick}
                       onCommentClick={handleCommentClick}
-                      cardButton={renderProductButton(post.id)}
+                      cardButton={renderProductButton(post.id, post)}
                     />
                   </div>
                   {docusignDoc && (
@@ -2772,7 +2831,7 @@ export default function PublishedMemoryPage() {
                   <div className="flex items-center justify-between pb-4 mb-4 border-b" style={{ borderColor: '#BFBFBF' }}>
                     <div>
                       <h3 className="font-semibold text-gray-900 text-lg">Timeline</h3>
-                      <p className="text-base text-gray-500">{totalMomentsCount}</p>
+                      <p className="text-base text-gray-500" data-pub-timeline-count>{totalMomentsCount}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {/* Share Button */}
@@ -2811,7 +2870,7 @@ export default function PublishedMemoryPage() {
                   </div>
 
                   {/* Timeline Items - Scrollable */}
-                  <div className="space-y-0 flex-1 overflow-y-auto pr-2">
+                  <div className="space-y-0 flex-1 overflow-y-auto pr-2" data-pub-timeline-list>
                     {/* Introduction Item */}
                     <div
                       className="relative pl-8 pb-4 cursor-pointer transition-all duration-200 border-l-2 border-gray-200 ml-3"
@@ -2850,7 +2909,7 @@ export default function PublishedMemoryPage() {
                       </div>
                     </div>
 
-                    {topWidgetList.map((w: any) => renderSidebarWidgetNode(w, true))}
+                    {topWidgetList.map((w: any, wi: number) => renderSidebarWidgetNode(w, publishedTimelineItems.length > 0 || bottomWidgetList.length > 0 || wi !== topWidgetList.length - 1))}
                     {publishedTimelineItems.map((item: any, combinedSidebarIndex: number) => {
                       const totalItems = publishedTimelineItems.length;
                       if (item.type === 'linked') {
@@ -2863,6 +2922,7 @@ export default function PublishedMemoryPage() {
                         return (
                           <div
                             key={`lm-sidebar-${lm.id}`}
+                            data-pub-timeline-entry={`linked-${lm.id}`}
                             className={`relative pl-8 pb-4 cursor-pointer transition-all duration-200 ml-3 ${combinedSidebarIndex === totalItems - 1 ? '' : 'border-l-2 border-gray-200'}`}
                             onClick={() => {
                               const el = document.querySelector(`[data-pub-lm-id="${lm.id}"]`) as HTMLElement | null;
@@ -2897,6 +2957,7 @@ export default function PublishedMemoryPage() {
                         <React.Fragment key={post.id}>
                         <div
                           ref={(el) => { timelineItemRefs.current[index] = el; }}
+                          data-pub-timeline-entry={`post-${post.id}`}
                           className={`relative pl-8 pb-4 cursor-pointer transition-all duration-200 ml-3 ${
                             (isLastItem && postWidgets.length === 0) ? '' : 'border-l-2 border-gray-200'
                           }`}
@@ -3006,7 +3067,7 @@ export default function PublishedMemoryPage() {
                     <div className="text-gray-900 text-lg">
                       <span className="font-semibold">Timeline</span>
                       <span className="mx-2 text-gray-400">•</span>
-                      <span className="text-gray-500">{totalMomentsCount} moments</span>
+                      <span className="text-gray-500" data-pub-moments-count>{totalMomentsCount} moments</span>
                     </div>
                     <button className="px-4 py-2 bg-gray-100 text-gray-800 text-base font-medium rounded-lg hover:bg-gray-200 transition-colors" onClick={() => { if (firstContentRef.current) firstContentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
                       Continue
@@ -3055,14 +3116,21 @@ export default function PublishedMemoryPage() {
                           )}
                         </div>
                       ) : (
-                        <CampaignCover
+                        (publishedCover.isBrand && memoryData.user?.profile_image ? (
+                          <div className="w-full h-full overflow-hidden">
+                            <img src={memoryData.user.profile_image} alt="" className="w-full h-full object-cover" />
+                          </div>
+                        ) : (
+                          <CampaignCover
                           src={coverSrc}
                           alt={memoryData.title}
                           isFallback={publishedCover.isBrand}
+                brandSrc={publishedCover.brand}
                           color={memoryData.user?.profile_color}
                           className="w-full h-full"
                           fallback={publishedCoverFallback('')}
                         />
+                        ))
                       );
                     })()}
                     {/* Black Gradient Overlay */}
@@ -3105,13 +3173,13 @@ export default function PublishedMemoryPage() {
                   </div>
 
                   {/* Memory Cards - Scrolls over the header image */}
-                  <div className="relative z-10 space-y-6 -mt-48 px-4 mx-2">
+                  <div className="relative z-10 space-y-8 -mt-48 px-4 mx-2">
                     {/* Timeline Info Bar - Top of memory cards */}
                     <div className="flex items-center justify-between rounded-2xl">
                       <div className="text-gray-900 text-lg">
                         <span className="font-semibold text-white">Timeline</span>
                         <span className="mx-2 text-gray-400 text-white">•</span>
-                        <span className="text-gray-500 text-white">{totalMomentsCount} moments</span>
+                        <span className="text-gray-500 text-white" data-pub-moments-count>{totalMomentsCount} moments</span>
                       </div>
                       <button className="px-4 py-2 bg-gray-100 text-gray-800 text-base font-medium rounded-lg hover:bg-gray-200 transition-colors" onClick={() => { if (firstContentRef.current) firstContentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
                         Continue
@@ -3119,7 +3187,7 @@ export default function PublishedMemoryPage() {
                     </div>
                 <div ref={firstContentRef} />
                 {renderWidgets(topWidgetList, true)}
-                {publishedTimelineItems.length > 0 ? (
+                {timelineHasContent ? (
                   publishedTimelineItems.map((item: any, combinedIndex: number) => {
                     if (item.type === 'linked') {
                       const lm = (memoryData?.linked_memories || []).find((l: any) => String(l.id) === item.id);
@@ -3177,7 +3245,7 @@ export default function PublishedMemoryPage() {
                             memoryData={memoryData}
                             onImageClick={handleImageClick}
                             onCommentClick={handleCommentClick}
-                            cardButton={renderProductButton(post.id)}
+                            cardButton={renderProductButton(post.id, post)}
                           />
                         </div>
                         {docusignDoc && (

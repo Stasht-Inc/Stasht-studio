@@ -2,13 +2,14 @@
 import { X, User, Loader2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
+import AdminAccountAvatar from './AdminAccountAvatar';
 import { dashboardAPI, clearPartialAdminFlags } from '../utils/authUtils';
 import { toast } from 'sonner';
 import { useProperty } from '../contexts/PropertyContext';
 import { switchDataForPropertyAccount, switchDataIsStale } from '../utils/propertyAccountSwitch';
 import { findPropertyRow, needsFullPropertyRow, opensAsFullAccount, propertyRowActions } from '../utils/propertyRows';
 import { propertyAvatarImage } from '../utils/propertyImage';
-import { adminAccountDisplay, adminAccountsAfterChoice, adminRowUser, initialsInk, sameOwner } from '../utils/adminSwitchAccounts';
+import { adminAccountDisplay, adminAccountsAfterChoice, adminRowUser, sameOwner } from '../utils/adminSwitchAccounts';
 import { externalOnlyPropertyRow, externalRowAvatar, groupPropertyAccounts, isOwnExternalProperty, propertyAccountGroups } from '../utils/salespersonLanding';
 
 // A collapsible section header (Admin Accounts, Properties, External). Chris 23 Nov 2026: a click left a hard black
@@ -1110,15 +1111,6 @@ export function AccountChoiceModal({
                         filteredAdminCollaborators.map((adminCollab, index) => {
                           const shown = adminAccountDisplay(adminCollab);
                           const isCurrentLoading = loadingType === adminCollab.owner_id;
-                          const initialsCircle = (
-                            <span
-                              className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 font-semibold text-xs ${shown.color ? '' : 'bg-gradient-to-br from-[#6C60FF] to-purple-600 text-white'}`}
-                              style={shown.color ? { backgroundColor: shown.color, color: initialsInk(shown.color) } : undefined}
-                              aria-hidden="true"
-                            >
-                              {shown.initials}
-                            </span>
-                          );
 
                           return (
                             <button
@@ -1128,18 +1120,7 @@ export function AccountChoiceModal({
                               className="w-full p-3 hover:bg-white transition-all duration-200 text-left disabled:opacity-50 disabled:cursor-not-allowed border-b border-gray-200 last:border-b-0"
                             >
                               <div className="flex items-center gap-3">
-                                {shown.image ? (
-                                  <Avatar className="w-10 h-10 flex-shrink-0">
-                                    <AvatarImage
-                                      src={shown.image}
-                                      alt={shown.name}
-                                      className="object-cover"
-                                    />
-                                    <AvatarFallback className="p-0 bg-transparent">
-                                      {initialsCircle}
-                                    </AvatarFallback>
-                                  </Avatar>
-                                ) : initialsCircle}
+                                <AdminAccountAvatar shown={shown} />
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <h3 className="text-sm font-medium text-gray-900 truncate" data-testid="admin-account-name">

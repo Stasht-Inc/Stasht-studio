@@ -4,15 +4,18 @@
 // (only used to tell visitors when the team is in) and the notes it answers from. Same inputs,
 // SelectField, labels and help text as the rest of the builder.
 import { useState } from 'react';
+import type { Ref } from 'react';
 import { Switch } from '../ui/switch';
 import type { WeekdayKey } from '../../services/widgetsAPI';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
 import { AI_NOTES_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, browserTimeZone, timeLabel, timeZoneOptions } from './widgetHelpers';
 import type { DayHours, WeekHours } from './widgetHelpers';
 import { AiKnowledge } from './AiKnowledge';
+import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 
 export interface AfterHoursValue {
   hoursOn: boolean; // false = no hours set: the widget counts as always open (the AI answers either way)
+  hoursOnly: boolean; // "Business hours only" (theme.hours_only): off hours, everyone signed in shows as offline
   hours: WeekHours;
   timezone: string; // IANA name; '' until hours are first set
   aiEnabled: boolean;
@@ -21,7 +24,7 @@ export interface AfterHoursValue {
 
 export const AI_NOTES_NUDGE = 'Add a few notes so the AI can answer questions accurately.';
 
-export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId, firstDomain, ensurePublicId }: {
+export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId, firstDomain, ensurePublicId, knowledgeRef, onImportNeededChange }: {
   value: AfterHoursValue;
   onChange: (patch: Partial<AfterHoursValue>) => void;
   errors: Record<string, string>;
@@ -31,6 +34,9 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
   firstDomain?: string;
   // First setup: saves the new widget so files and the website can be added before it exists (see AiKnowledge).
   ensurePublicId?: () => Promise<string | null>;
+  // The builder's "Import your website" alert (Chris 9 Dec 2026): its button and show/hide state.
+  knowledgeRef?: Ref<AiKnowledgeHandle>;
+  onImportNeededChange?: (state: WebsiteImportState) => void;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   // Files/website feed the AI alongside notes; the nudge below should only fire when all three
@@ -133,6 +139,24 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
 
       <div>
         <div className="flex items-center justify-between gap-4">
+          <label htmlFor={id('hours-only')} className={`text-sm font-medium ${value.hoursOn ? 'text-gray-800' : 'text-gray-400'}`}>Business hours only</label>
+          <Switch
+            id={id('hours-only')}
+            checked={value.hoursOn && value.hoursOnly}
+            onCheckedChange={(on) => onChange({ hoursOnly: on })}
+            disabled={!value.hoursOn}
+            aria-describedby={id('hours-only-help')}
+            className="h-6 w-11 [&>span]:size-5"
+          />
+        </div>
+        <p id={id('hours-only-help')} className="text-xs text-gray-400 mt-1">
+          {value.hoursOn ? 'Outside these hours, everyone signed in shows as offline. Studio stays signed in.' : 'Set business hours first'}
+        </p>
+        <FieldError id={id('hours-only-err')} message={errors['theme.hours_only']} />
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between gap-4">
           <label htmlFor={id('ai')} className="text-sm font-medium text-gray-800">AI replies</label>
           <Switch
             id={id('ai')}
@@ -177,7 +201,9 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
         publicId={publicId}
         firstDomain={firstDomain}
         onHasContentChange={setHasKnowledgeContent}
+        onImportNeededChange={onImportNeededChange}
         ensurePublicId={ensurePublicId}
+        ref={knowledgeRef}
       />
     </section>
   );

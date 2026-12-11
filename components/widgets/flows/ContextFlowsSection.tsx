@@ -17,9 +17,13 @@ export interface ContextFlowsSectionProps {
   ensurePublicId?: () => Promise<string | null>;
   /** The widget's allowed domains (the editor's current list), for links pasted into a page trigger's Pages. */
   domains?: string[];
+  /** The saved flows whenever they change, so the homepage preview can show each page's flow (Chris, 9 Dec 2026). */
+  onFlowsChange?: (flows: ContextFlow[]) => void;
+  /** The builder's Preview: open the homepage preview on this page (the builder closes; the flow is saved). */
+  onPreview?: (path: string) => void;
 }
 
-export default function ContextFlowsSection({ publicId, ensurePublicId, domains = [] }: ContextFlowsSectionProps) {
+export default function ContextFlowsSection({ publicId, ensurePublicId, domains = [], onFlowsChange, onPreview }: ContextFlowsSectionProps) {
   // A widget that is new when the editor opens has no flows, so there is nothing to load (also after it is saved here).
   const [flows, setFlows] = useState<ContextFlow[] | null>(publicId ? null : []);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -28,6 +32,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
   const [editingId, setEditingId] = useState<number | undefined>(undefined);
   const open = (f: ContextFlow) => { setEditingId(f.id); setEditing(f); };
   const [preparing, setPreparing] = useState(false);
+  useEffect(() => { if (flows) onFlowsChange?.(flows); }, [flows, onFlowsChange]);
   const [removingId, setRemovingId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const labelId = useId();
@@ -186,6 +191,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
           otherPages={(flows ?? []).filter((x) => x.id !== (editing.id ?? editingId)).flatMap((x) => x.trigger_pages ?? [])}
           onSave={save}
           onClose={() => setEditing(null)}
+          onPreview={onPreview && domains.length ? (path) => { setEditing(null); onPreview(path); } : undefined}
         />,
         document.body,
       )}

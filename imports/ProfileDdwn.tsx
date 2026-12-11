@@ -17,6 +17,7 @@ import { PROPERTY_IMAGE_ACCEPT, canChangePropertyImage, propertyAvatarImage, pro
 import { externalRowAvatar, groupPropertyAccounts, groupedPropertyCounts, isExternalOnlyRow, isOwnExternalProperty, propertyAccountGroups, signedInUserOr, withoutCurrentAccountRow } from "../utils/salespersonLanding";
 import { planKey } from "../utils/effectivePlan";
 import { adminAccountDisplay } from "../utils/adminSwitchAccounts";
+import AdminAccountAvatar from "../components/AdminAccountAvatar";
 import { creditsLabel } from "../utils/creditsLabel";
 
 // __APP_BUILD_TIME__ is injected at build time (see vite.config.ts's `define`)
@@ -1140,14 +1141,12 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
                                 >
                                   <div className="flex items-center gap-3">
                                     {isCurrentlySwitching ? (
-                                      <svg className="w-4 h-4 animate-spin text-[#6C60FF]" fill="none" viewBox="0 0 24 24">
+                                      <svg className="w-8 h-8 p-2 flex-shrink-0 animate-spin text-[#6C60FF]" fill="none" viewBox="0 0 24 24">
                                         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                                         <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                                       </svg>
                                     ) : (
-                                      <svg className="w-4 h-4 text-[#6C60FF]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
-                                      </svg>
+                                      <AdminAccountAvatar shown={shown} size="w-8 h-8" />
                                     )}
                                     <div className="flex-1 min-w-0">
                                       <div className="flex items-center gap-1.5 flex-wrap">

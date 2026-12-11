@@ -36,6 +36,8 @@ export const CONNECTORS: ConnectorDef[] = [
     // Chris's Design Kit logos (5 Dec, his own commit, live since 8 Dec) win over the earlier brand avatars here.
     bannerLogo: '/connectors/frontdesk-logo.svg',
     iconImage: '/connectors/frontdesk-icon.svg',
+    // The Design Kit icon has its own rounded square: it fills the tile (9 Dec 2026: drawn smaller inside a second tile).
+    iconFill: true,
   },
   {
     id: 'website-catalogue',
@@ -45,6 +47,8 @@ export const CONNECTORS: ConnectorDef[] = [
     features: ['Works with most store and listing websites', 'Your items, synced nightly', 'Build campaigns from your items'],
     bannerLogo: '/connectors/storefront-logo.svg',
     iconImage: '/connectors/storefront-icon.svg',
+    // The Design Kit icon has its own rounded square: it fills the tile (9 Dec 2026: drawn smaller inside a second tile).
+    iconFill: true,
   },
   {
     id: 'shopify',

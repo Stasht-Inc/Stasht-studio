@@ -1057,7 +1057,7 @@ function PersonalInformation({ user, profileData, isLoadingProfile, sectionRef, 
                     href={profileData.tiktok_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-black hover:underline break-all"
+                    className="text-[#6C60FF] hover:underline break-all"
                   >
                     {profileData.tiktok_url}
                   </a>
@@ -1086,7 +1086,7 @@ function PersonalInformation({ user, profileData, isLoadingProfile, sectionRef, 
                     href={profileData.instagram_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[#E4405F] hover:underline break-all"
+                    className="text-[#6C60FF] hover:underline break-all"
                   >
                     {profileData.instagram_url}
                   </a>
@@ -1106,7 +1106,7 @@ function PersonalInformation({ user, profileData, isLoadingProfile, sectionRef, 
                     href={profileData.linkedin_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[#0077B5] hover:underline break-all"
+                    className="text-[#6C60FF] hover:underline break-all"
                   >
                     {profileData.linkedin_url}
                   </a>
@@ -1126,7 +1126,7 @@ function PersonalInformation({ user, profileData, isLoadingProfile, sectionRef, 
                     href={profileData.facebook_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[#1877F2] hover:underline break-all"
+                    className="text-[#6C60FF] hover:underline break-all"
                   >
                     {profileData.facebook_url}
                   </a>

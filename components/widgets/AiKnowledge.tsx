@@ -6,13 +6,16 @@
 // First setup (Chris 28 Nov 2026: "also needs to go on setup as well"): a widget that isn't saved
 // yet shows the same controls when the builder passes `ensurePublicId`. Picking a file or clicking
 // Import first saves the widget (that one call creates it; the builder stays open), then carries on.
-import { useEffect, useMemo, useRef, useState } from 'react';
+// The builder's "Import your website" alert at the top (Chris 9 Dec 2026) is driven from here: this reports
+// whether the website still needs importing (onImportNeededChange) and its Import now button calls
+// importWebsite() through the ref, so the import itself stays in this one place.
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { AlertTriangle, Copy, FileText, Loader2, RotateCw, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { widgetsAPI, KNOWLEDGE_CHAR_LIMIT, KNOWLEDGE_MAX_FILES } from '../../services/widgetsAPI';
 import type { KnowledgeSource } from '../../services/widgetsAPI';
-import { copyText } from './widgetHelpers';
+import { copyText, needsWebsiteImport } from './widgetHelpers';
 
 const ACCEPT = '.pdf,.docx,.txt,.csv,.md';
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -61,18 +64,30 @@ function FileRow({ source, busy, onRemove }: { source: KnowledgeSource; busy: bo
   );
 }
 
-export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChange, ensurePublicId }: {
+export interface AiKnowledgeHandle {
+  // Scrolls to "Your website" and starts the import when an address is filled in; otherwise focuses the field.
+  importWebsite: () => void;
+}
+
+export interface WebsiteImportState {
+  needed: boolean; // no website yet, or not ready (see needsWebsiteImport)
+  busy: boolean; // an import is running
+}
+
+export const AiKnowledge = forwardRef<AiKnowledgeHandle, {
   publicId: string | null;
   idPrefix: string;
   firstDomain?: string;
   onHasContentChange?: (hasContent: boolean) => void;
+  onImportNeededChange?: (state: WebsiteImportState) => void;
   // Unsaved widget: saves it and resolves with its id, or null if it couldn't be saved (the
   // builder shows why). Without it an unsaved widget only gets the "Save the widget" note.
   ensurePublicId?: () => Promise<string | null>;
-}) {
+}>(function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChange, onImportNeededChange, ensurePublicId }, ref) {
   const id = (name: string) => `${idPrefix}-${name}`;
   const [loading, setLoading] = useState(false);
   const [sources, setSources] = useState<KnowledgeSource[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [usedChars, setUsedChars] = useState(0);
   const [limitChars, setLimitChars] = useState(KNOWLEDGE_CHAR_LIMIT);
 
@@ -84,6 +99,7 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
   const [websiteBusy, setWebsiteBusy] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [copied, setCopied] = useState(false);
+  const websiteSectionRef = useRef<HTMLDivElement>(null);
   // The id this component's own first upload/import just created: a brand-new widget has no
   // sources, so there's nothing to load — and loading would race (and could undo) that upload.
   const createdHereRef = useRef<string | null>(null);
@@ -111,6 +127,7 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
       const res = await widgetsAPI.getKnowledge(publicId);
       if (cancelled) return;
       setLoading(false);
+      setLoadFailed(!(res.ok && res.data));
       if (res.ok && res.data) {
         setSources(res.data.sources);
         setUsedChars(res.data.used_chars);
@@ -142,6 +159,14 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
   useEffect(() => {
     onHasContentRef.current?.((sources || []).some((s) => s.status === 'ready'));
   }, [sources]);
+
+  // A failed load shows the empty controls below, but the alert stays off: we don't know what's there.
+  const importNeeded = !loadFailed && needsWebsiteImport(sources);
+  const onImportNeededRef = useRef(onImportNeededChange);
+  useEffect(() => { onImportNeededRef.current = onImportNeededChange; });
+  useEffect(() => {
+    onImportNeededRef.current?.({ needed: importNeeded, busy: websiteBusy });
+  }, [importNeeded, websiteBusy]);
 
   // The widget's id, saving the widget first if it's new. null = not saved (nothing to do).
   const resolvePublicId = async (): Promise<string | null> => {
@@ -269,6 +294,18 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
     setLimitChars(fin.data.limit_chars);
   };
 
+  useImperativeHandle(ref, () => ({
+    importWebsite: () => {
+      // Brings the website row (its progress bar, or why a site was blocked) into view either way.
+      websiteSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (websiteUrl.trim()) {
+        void startImport();
+      } else {
+        document.getElementById(id('website-url'))?.focus({ preventScroll: true });
+      }
+    },
+  }));
+
   const copyReaderInfo = async () => {
     const ok = await copyText(`${READER_IP}, ${READER_UA}`);
     if (ok) {
@@ -331,7 +368,7 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
       </div>
 
       {/* Website */}
-      <div>
+      <div ref={websiteSectionRef} data-section="website-import">
         <label htmlFor={id('website-url')} className="block text-sm font-medium text-gray-800 mb-1.5">Your website</label>
         <div className="flex flex-col sm:flex-row gap-2">
           <input
@@ -446,4 +483,4 @@ export function AiKnowledge({ publicId, idPrefix, firstDomain, onHasContentChang
       )}
     </div>
   );
-}
+});
