@@ -239,8 +239,10 @@ export function isNarrow(viewportWidth) {
  * The embed's geometry for the host viewport (?vw, ?vh from the loader): `pad` around the visible parts (#root's
  * padding, which is also the gap to the viewport's edges with an edge loader), the panel's width and max height, and
  * the thread's tall height. `edge`: the loader put the frame at the corner (?edge=1); `open`: the panel is showing.
+ * `launcher` (Chris, 11 Dec 2026): closed, the Tab sits on the bottom edge TAB_INSET px in from the corner and the Side
+ * bookmark on the side edge (the loader puts it halfway down: frameBottom); open, every style gets the panel as before.
  */
-export function widgetLayout({ vw, vh, edge = false, open = false } = {}) {
+export function widgetLayout({ vw, vh, edge = false, open = false, launcher = 'circle' } = {}) {
   const narrow = isNarrow(vw);
   const height = Number(vh);
   const knownH = Number.isFinite(height) && height > 0 ? Math.floor(height) : 0;
@@ -250,7 +252,10 @@ export function widgetLayout({ vw, vh, edge = false, open = false } = {}) {
     return { narrow, edge: false, pad: { ...ROOT_PAD }, panelW: panelWidth(vw), panelMaxH: panelMaxHeight(vh), threadTall };
   }
   const inset = narrow ? (open ? NARROW_PANEL_INSET : NARROW_LAUNCHER_INSET) : WIDGET_INSET;
-  const pad = { top: EDGE_TOP_PAD, x: inset, bottom: inset };
+  const style = open ? 'circle' : launcherStyleFrom(launcher);
+  const pad = style === 'tab' ? { top: EDGE_TOP_PAD, x: TAB_INSET, bottom: 0 }
+    : style === 'bookmark' ? { top: EDGE_TOP_PAD, x: 0, bottom: EDGE_TOP_PAD }
+      : { top: EDGE_TOP_PAD, x: inset, bottom: inset };
   const width = Number(vw);
   const panelW = narrow ? Math.max(240, Math.floor(width) - NARROW_PANEL_INSET * 2) : PANEL_MAX_W;
   const capH = Math.min(FRAME_MAX_H, knownH || FRAME_MAX_H);
@@ -561,6 +566,57 @@ export const CALLOUT_DELAY_MS = 5000;
 export const PAGE_FLOW_POPUP_DELAY_MS = CALLOUT_DELAY_MS;
 // The launcher's label when it grows into a pill on hover or keyboard focus (Chris's Front Desk design).
 export const LAUNCHER_LABEL = 'Ask Front Desk';
+
+// --- Front-end launcher (Chris, 11 Dec 2026) ---------------------------------------------------------------------
+// How Front Desk shows before a visitor opens it (theme.launcher_style): the callout card above the round button
+// (circle, the default and the look before this), a compact tab on the page's bottom edge, or a bookmark on the page's
+// side edge, about halfway down. Every style opens the same panel. theme.launcher_icon picks the icon on all three.
+
+export const LAUNCHER_STYLES = ['circle', 'tab', 'bookmark'];
+export const LAUNCHER_ICONS = ['support', 'chat', 'message'];
+// The words on the Tab and the Side bookmark.
+export const LAUNCHER_NAME = 'Front Desk';
+// The Tab sits this far in from the page's corner (Chris's prototype: 14 px at its 0.875 scale).
+export const TAB_INSET = 16;
+
+/** The saved launcher style; anything else (absent, an older API) is the circle. */
+export function launcherStyleFrom(value) {
+  return LAUNCHER_STYLES.indexOf(value) !== -1 ? value : 'circle';
+}
+
+/** The saved launcher icon; anything else is the support headset. */
+export function launcherIconFrom(value) {
+  return LAUNCHER_ICONS.indexOf(value) !== -1 ? value : 'support';
+}
+
+/** The icons' strokes (24 x 24, lucide's Headphones, MessageCircle and MessageSquareText). */
+export const LAUNCHER_ICON_PATHS = {
+  support: ['M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3'],
+  chat: ['M7.9 20A9 9 0 1 0 4 16.1L2 22Z'],
+  message: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'M13 8H7', 'M17 12H7'],
+};
+
+/** The strokes of the saved icon. */
+export function launcherIconPaths(value) {
+  return LAUNCHER_ICON_PATHS[launcherIconFrom(value)];
+}
+
+/**
+ * Where the loader puts the frame's bottom edge (a CSS length for `bottom`). The Side bookmark asks to sit at the
+ * viewport's middle: `anchor.mid` is the distance from the frame's bottom to the bookmark's centre, so the bookmark's
+ * centre lands halfway down whatever else (a page flow's card) the frame holds above it; the frame never rises past
+ * the viewport's top. Anything else (no anchor, an older embed): the viewport's bottom, as before.
+ */
+// <frame-anchor> Copied verbatim into widget-loader.js (tests/widget/widget-launcher.test.mjs checks they match).
+export function frameBottom(anchor, frameH) {
+  if (!anchor || typeof anchor !== 'object') return '0';
+  var mid = anchor.mid, h = frameH;
+  if (typeof mid !== 'number' || !isFinite(mid) || typeof h !== 'number' || !isFinite(h) || h <= 0 || mid < 0 || mid > h) return '0';
+  var px = function (n) { return String(Math.round(n)) + 'px'; };
+  return 'max(0px, min(calc(50% - ' + px(mid) + '), calc(100% - ' + px(h) + ')))';
+}
+// </frame-anchor>
+
 export const DEFAULT_WELCOME = 'Enter your question below and a representative will get right back to you.';
 const MESSAGE_PLACEHOLDER = 'I want to know more...';
 

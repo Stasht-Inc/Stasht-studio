@@ -78,6 +78,30 @@
       .launcher .unread { position: absolute; top: -4px; right: -4px; width: 15px; height: 15px; border-radius: 50%; background: #ef4444; border: 2.5px solid #fff; }
       .closed.left .launcher .unread { right: auto; left: -4px; }
 
+      /* ---- Closed: the Tab and the Side bookmark (Chris's "Front-end launcher", 11 Dec 2026) ---- */
+      /* The Tab sits on the page's bottom edge, 16 px in from the corner (widgetLayout pads #root); the Side bookmark on
+         the side edge, halfway down (the loader: frameBottom). Square where they meet the page's edge, rounded inside. */
+      .closed.tab, .closed.bookmark { min-width: 0; }
+      .closed.bookmark .callout { margin-inline: 16px; }
+      .tab-launcher, .mark-launcher { position: relative; display: flex; align-items: center; height: 56px; border: 0; background: var(--brand);
+        color: var(--brand-ink); white-space: nowrap; box-shadow: 0 12px 26px -8px rgba(20, 17, 14, .45); }
+      .tab-launcher { gap: 10px; padding: 0 20px; border-radius: 16px 16px 0 0; font: 500 16px/1 "Source Sans 3", system-ui, sans-serif; }
+      .tab-launcher > svg { width: 20px; height: 20px; }
+      .mark-launcher { justify-content: center; gap: 10px; min-width: 160px; padding: 0 16px; border-radius: 16px 0 0 16px;
+        font: 600 14px/1 "Source Sans 3", system-ui, sans-serif; }
+      .closed.left .mark-launcher { border-radius: 0 16px 16px 0; }
+      .mark-icon { display: flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; border-radius: 50%;
+        background: rgba(255, 255, 255, .15); }
+      .mark-icon svg { width: 20px; height: 20px; }
+      .tab-launcher:hover, .mark-launcher:hover { filter: brightness(1.06); }
+      /* The outline stays inside: outside it would be cut by the page's edge. */
+      .tab-launcher:focus-visible, .mark-launcher:focus-visible { outline: 2px solid var(--brand-ink); outline-offset: -6px; }
+      .tab-launcher .unread, .mark-launcher .unread { position: absolute; top: -4px; width: 15px; height: 15px; border-radius: 50%; background: #ef4444;
+        border: 2.5px solid #fff; }
+      .tab-launcher .unread { right: -4px; }
+      .closed.left .tab-launcher .unread, .mark-launcher .unread { right: auto; left: -4px; }
+      .closed.left .mark-launcher .unread { left: auto; right: -4px; }
+
       .callout { position: relative; width: min(318px, var(--panel-w)); padding: 18px 20px 20px; background: #fff; border-radius: 18px;
         box-shadow: 0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12); transition: transform .2s ease; }
       .callout:hover { transform: translateY(-2px); }
@@ -315,6 +339,7 @@
 
       /* A loader since 9 Dec 2026 draws these three shadows on the host page (?shade=1): the frame is clipped tight. */
       .host-shade .panel, .host-shade .callout, .host-shade .launcher { box-shadow: none; }
+      .host-shade .tab-launcher, .host-shade .mark-launcher { box-shadow: none; }
 
       @media (prefers-reduced-motion: reduce) {
         .callout.pop { animation: none; }

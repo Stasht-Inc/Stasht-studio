@@ -297,7 +297,10 @@ function hitRects() {
     if (!el) continue;
     // The callout's resting place, not its entrance's (it starts 10 px lower and 3% smaller): the clip never cuts it.
     const box = selector === '#w-launcher' ? launcherBox(el) : layoutBox(el);
-    if (box.width > 0 && box.height > 0) rects.push(pad ? hitRectFor(box, radius, pad) : hitRectFor(box, radius));
+    // The Tab and the Side bookmark sit on the page's edge with square corners there: a square clip (a rounded one,
+    // cut by the frame's edge, would round those corners off).
+    const r = selector === '#w-launcher' && launcherStyle() !== 'circle' ? 0 : radius;
+    if (box.width > 0 && box.height > 0) rects.push(pad ? hitRectFor(box, r, pad) : hitRectFor(box, r));
   }
   return rects.slice(0, HIT_RECTS_MAX);
 }
@@ -318,6 +321,7 @@ function layoutBox(el) {
 // page grows and shrinks with it (the loader eases it at the label's pace). It grows towards the page's middle.
 function launcherShadeBox(el) {
   const box = layoutBox(el);
+  if (launcherStyle() !== 'circle') return box; // the Tab and the Side bookmark never grow
   const label = el.querySelector('.launch-label');
   const square = parseFloat(getComputedStyle(el).minWidth) || 58;
   const width = launcherPill && label ? Math.max(square, LAUNCHER_PILL_EXTRA + label.scrollWidth) : square;
@@ -344,12 +348,27 @@ function shadeRects() {
 
 const isLeft = () => clampPosition(state.config?.theme?.bubble_position) === 'bottom-left';
 
+// "Front-end launcher" and "Launcher icon" (Chris, 11 Dec 2026). Through `core`: a cached older widget-core.js lacks
+// the helpers, and the widget then shows the circle with its icon as before.
+const launcherStyle = () => (typeof core.launcherStyleFrom === 'function' ? core.launcherStyleFrom(state.config?.theme?.launcher_style) : 'circle');
+const launcherIcon = () => (typeof core.launcherIconPaths === 'function' ? icon(core.launcherIconPaths(state.config?.theme?.launcher_icon)) : chatIcon());
+
+// The Side bookmark sits halfway down the page (frameBottom in widget-core.js): the distance from the frame's bottom
+// to its centre, sent with every resize. null for every other style and while the panel is open.
+function frameAnchor(rootRect) {
+  if (state.open || launcherStyle() !== 'bookmark') return null;
+  const el = root.querySelector('#w-launcher');
+  if (!el) return null;
+  const box = layoutBox(el);
+  return { mid: Math.max(0, Math.round(rootRect.height - (box.top - rootRect.top) - box.height / 2)) };
+}
+
 // The geometry for the host viewport (widgetLayout in widget-core.js): #root's padding, the panel's width and max
 // height, the thread's tall height, and html.narrow below 620 px. A cached older widget-core.js lacks widgetLayout:
 // the previous padding and sizes then, as set in start().
 function applyLayout() {
   if (typeof core.widgetLayout !== 'function') return null;
-  const l = core.widgetLayout({ vw: HOST_VW, vh: HOST_VH, edge: EDGE, open: state.open });
+  const l = core.widgetLayout({ vw: HOST_VW, vh: HOST_VH, edge: EDGE, open: state.open, launcher: launcherStyle() });
   root.style.padding = `${l.pad.top}px ${l.pad.x}px ${l.pad.bottom}px`;
   const style = document.documentElement.style;
   style.setProperty('--panel-w', `${l.panelW}px`);
@@ -368,10 +387,12 @@ function reportSize() {
   const position = clampPosition(state.config?.theme?.bubble_position);
   const hit = hitRects();
   const shade = shadeRects();
-  const key = JSON.stringify([width, height, position, hit, shade]);
+  const anchor = frameAnchor(rect);
+  const key = JSON.stringify([width, height, position, hit, shade, anchor]);
   if (key === lastReport) return;
   lastReport = key;
-  tell('resize', shade ? { width, height, position, hit, shade } : { width, height, position, hit });
+  const size = shade ? { width, height, position, hit, shade } : { width, height, position, hit };
+  tell('resize', anchor ? { ...size, anchor } : size);
 }
 
 // The chat log sticks to the newest message unless the visitor scrolled up to read.
@@ -619,12 +640,28 @@ function closed() {
   const pop = flow && state.pageCalloutId === flow.id ? core.pageFlowCallout(flow, {
     fallback: title, session: state.flowSession?.flow.id === flow.id ? state.flowSession : null,
   }) : null;
-  const greeting = !pop && state.calloutShown && !state.calloutDismissed && !pageFlowHidesGreeting();
+  const style = launcherStyle();
+  // The greeting card belongs to the Floating circle ("Callout with a round button"); a page flow's pop-up shows with
+  // every style, above the Tab or the Side bookmark.
+  const greeting = style === 'circle' && !pop && state.calloutShown && !state.calloutDismissed && !pageFlowHidesGreeting();
   const callout = pop ? pageCallout(flow, pop) : greeting && calloutCard({
     label: title, onOpen: openPanel, onDismiss: dismissCallout,
     content: [h('div', { class: 'ctitle' }, title), h('div', { class: 'csub' }, CALLOUT_SUBTEXT)],
   });
-  return h('div', { class: isLeft() ? 'closed left' : 'closed' }, callout, launcher(title));
+  const cls = ['closed', isLeft() && 'left', style !== 'circle' && style].filter(Boolean).join(' ');
+  return h('div', { class: cls }, callout, style === 'circle' ? launcher(title) : edgeLauncher(style, title));
+}
+
+// The Tab (on the page's bottom edge) and the Side bookmark (on its side edge): the icon and "Front Desk", always shown.
+// Same id, opening and accessible name as the circle's launcher.
+function edgeLauncher(style, title) {
+  const name = typeof core.LAUNCHER_NAME === 'string' ? core.LAUNCHER_NAME : 'Front Desk';
+  const glyph = style === 'bookmark' ? h('span', { class: 'mark-icon' }, launcherIcon()) : launcherIcon();
+  return h('button', {
+    id: 'w-launcher', class: style === 'tab' ? 'tab-launcher' : 'mark-launcher', type: 'button', onclick: openFromLauncher,
+    'aria-label': state.unread ? `${title} (new message)` : title,
+  }, glyph, h('span', { class: 'edge-label', 'aria-hidden': 'true' }, name),
+  state.unread && h('span', { class: 'unread', 'aria-hidden': 'true' }));
 }
 
 // The square launcher; on hover or keyboard focus it grows into a pill reading "Ask Front Desk" (the icon stays put).
@@ -638,7 +675,7 @@ function launcher(title) {
     onpointerleave: () => setLauncherWide(false),
     onfocus: () => { if (usingKeyboard) setLauncherWide(true); },
     onblur: () => setLauncherWide(false),
-  }, chatIcon(), h('span', { class: 'launch-label', 'aria-hidden': 'true' }, label),
+  }, launcherIcon(), h('span', { class: 'launch-label', 'aria-hidden': 'true' }, label),
   state.unread && h('span', { class: 'unread', 'aria-hidden': 'true' }));
 }
 

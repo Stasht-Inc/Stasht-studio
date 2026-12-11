@@ -7,7 +7,7 @@ import { toUploadableImage } from '../../utils/uploadFiles';
 import { widgetsAPI } from '../../services/widgetsAPI';
 import type {
   ContactWidget, ContactWidgetInput, FormFieldKey, FormFieldSetting, FormFieldSettings, LeadRecipient, WidgetBubblePosition, WidgetStatus,
-  WidgetTeamOption,
+  WidgetLauncherIcon, WidgetLauncherStyle, WidgetTeamOption,
 } from '../../services/widgetsAPI';
 import { useAuth } from '../../contexts/AuthContext';
 import { FRONT_DESK_AVATAR } from '../../constants/brandIcons';
@@ -15,6 +15,8 @@ import { openBillingUpgrade } from '../connectors/websiteCatalogue';
 import { liveToast, teamsRowActions, statusFromShowSwitch } from '../connectors/contactWidget';
 import { Switch } from '../ui/switch';
 import { WidgetPreview } from './WidgetPreview';
+import { LauncherSettings } from './LauncherSettings';
+import { launcherIconFrom, launcherStyleFrom } from './preview/frontDeskLook';
 import type { WidgetPreviewValues } from './WidgetPreview';
 import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
@@ -73,6 +75,9 @@ interface FormState extends AfterHoursValue {
   primaryColor: string; // '' = embed default
   logoUrl: string;
   position: WidgetBubblePosition;
+  // "Front-end launcher" and "Launcher icon" (Chris 11 Dec 2026): how Front Desk shows before it is opened.
+  launcherStyle: WidgetLauncherStyle;
+  launcherIcon: WidgetLauncherIcon;
   domains: string[];
   // "Also show on these pages" (owner decision 2026-10-15): page addresses ("/contact",
   // "/inventory/*") besides the home page, where the widget always shows.
@@ -100,6 +105,8 @@ const emptyForm: FormState = {
   primaryColor: DEFAULT_BRAND,
   logoUrl: '',
   position: 'bottom-right',
+  launcherStyle: 'circle',
+  launcherIcon: 'support',
   domains: [],
   shownPaths: [],
   hidePaths: [],
@@ -137,6 +144,8 @@ function formFromWidget(w: ContactWidget): FormState {
     primaryColor: w.theme?.primary_color || '',
     logoUrl: w.theme?.logo_url || '',
     position: w.theme?.bubble_position === 'bottom-left' ? 'bottom-left' : 'bottom-right',
+    launcherStyle: launcherStyleFrom(w.theme?.launcher_style),
+    launcherIcon: launcherIconFrom(w.theme?.launcher_icon),
     domains: [...(w.allowed_domains || [])],
     shownPaths: [...(w.shown_paths || [])],
     hidePaths: [...(w.hide_paths || [])],
@@ -177,6 +186,8 @@ function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hi
       logo_url: f.logoUrl.trim() || null,
       bubble_position: f.position,
       hours_only: hoursOnlyToSave(f.hoursOn, f.hoursOnly),
+      launcher_style: f.launcherStyle,
+      launcher_icon: f.launcherIcon,
     },
     allowed_domains: domains,
     shown_paths: shownPaths,
@@ -417,6 +428,7 @@ function WidgetBuilder({
       const map: Record<string, string> = {
         name: 'name', agentName: 'agent_name', calloutText: 'callout_text', welcomeSubtext: 'welcome_subtext',
         primaryColor: 'theme.primary_color', logoUrl: 'theme.logo_url', position: 'theme.bubble_position',
+        launcherStyle: 'theme.launcher_style', launcherIcon: 'theme.launcher_icon',
         domains: 'allowed_domains', shownPaths: 'shown_paths', hidePaths: 'hide_paths', status: 'status', formFields: 'form_fields', propertyId: 'property_id',
         excludedRecipients: 'excluded_recipients', chatTimeout: 'chat_timeout_minutes',
         askEnabled: 'ask_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
@@ -736,6 +748,8 @@ function WidgetBuilder({
     primaryColor: form.primaryColor,
     logoUrl: form.logoUrl,
     position: form.position,
+    launcherStyle: form.launcherStyle,
+    launcherIcon: form.launcherIcon,
     formFields: form.formFields,
     online: previewOnline,
     assistant: form.aiEnabled, // the AI answers: its disc ends the stack, as on the live widget
@@ -1072,6 +1086,19 @@ function WidgetBuilder({
               </fieldset>
             </div>
 
+            <div>
+              <LauncherSettings
+                idPrefix={id('launcher')}
+                style={form.launcherStyle}
+                icon={form.launcherIcon}
+                position={form.position}
+                brand={form.primaryColor}
+                onStyle={(v) => set('launcherStyle', v)}
+                onIcon={(v) => set('launcherIcon', v)}
+              />
+              <FieldError id={id('launcher-err')} message={errors['theme.launcher_style'] || errors['theme.launcher_icon']} />
+            </div>
+
             <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} />
 
             <div>
@@ -1351,8 +1378,10 @@ function WidgetBuilder({
                 </div>
               </div>
               <div
-                className="rounded-2xl border border-gray-200 bg-gradient-to-b from-gray-100 to-gray-50 p-4 overflow-hidden"
-                style={{ minHeight: previewMode === 'open' ? 620 : 200 }}
+                className="relative rounded-2xl border border-gray-200 bg-gradient-to-b from-gray-100 to-gray-50 p-4 overflow-hidden"
+                // The Tab and the Side bookmark sit on this page's edges: a taller page so the bookmark sits halfway down.
+                style={{ minHeight: previewMode === 'open' ? 620 : form.launcherStyle === 'circle' ? 200 : 320 }}
+                data-testid="widget-live-preview"
               >
                 <div className="space-y-2 mb-4 opacity-60" aria-hidden="true">
                   <div className="h-3 w-1/3 rounded bg-gray-300" />

@@ -1,9 +1,10 @@
 import { useLayoutEffect, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import {
-  CALLOUT_SUBTEXT, FRONT_DESK_PREVIEW_CSS, LAUNCHER_LABEL, WIDGET_FONTS_URL, WIDGET_SCOPE, calloutCountText, headerStatusText,
+  CALLOUT_SUBTEXT, FRONT_DESK_PREVIEW_CSS, LAUNCHER_ICON_PATHS, LAUNCHER_LABEL, LAUNCHER_NAME, WIDGET_FONTS_URL, WIDGET_SCOPE, calloutCountText, headerStatusText,
   headerTitle, initialsInk, safeBrand, widgetVars,
 } from './frontDeskLook';
+import { launcherIconFrom, type LauncherIcon, type LauncherStyle } from './frontDeskLook';
 import { POWERED_BY_URL, STASHT_MARK_PATH, STASHT_MARK_VIEWBOX, safeHttpsUrl } from '../widgetHelpers';
 
 // The live widget's parts (public/widget-embed.js closed(), calloutCard(), stackRow(), head(), poweredBy(), promptRow())
@@ -66,6 +67,8 @@ export const ClipIcon = () => <Icon paths={['M21.4 11.1l-8.8 8.8a5.5 5.5 0 0 1-7
 export const SendIcon = () => <Icon paths={['M4 12h15M13 6l6 6-6 6']} width="2.2" />;
 export const PhoneIcon = () => <Icon paths={['M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z']} width="1.9" />;
 export const MailIcon = () => <Icon paths={['M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', 'M3.3 6.2L12 12.6l8.7-6.4']} width="1.9" />;
+/** The saved "Launcher icon" (Chris, 11 Dec 2026): the support headset, a chat bubble or a message box. */
+export const LauncherGlyph = ({ icon }: { icon?: LauncherIcon }) => <Icon paths={LAUNCHER_ICON_PATHS[launcherIconFrom(icon)]} />;
 export const BagIcon = () => <Icon paths={['M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z', 'M3 6h18', 'M16 10a4 4 0 0 1-8 0']} />;
 
 // --- The avatar stack: business mark, online people, the AI last (stackRow) --------------------------------------------
@@ -113,11 +116,27 @@ export function StackRow({ look }: { look: StackLook }) {
 // --- Closed: the callout card above the square launcher -----------------------------------------------------------------
 
 /** The square launcher that grows into "Ask Front Desk" on hover / keyboard focus (launcher()). */
-export function Launcher({ ariaLabel, onClick, tabIndex }: { ariaLabel: string; onClick?: () => void; tabIndex?: number }) {
+export function Launcher({ ariaLabel, onClick, tabIndex, icon }: { ariaLabel: string; onClick?: () => void; tabIndex?: number; icon?: LauncherIcon }) {
   return (
     <button className="launcher" type="button" aria-label={ariaLabel} onClick={onClick} tabIndex={tabIndex}>
-      <ChatIcon />
+      <LauncherGlyph icon={icon} />
       <span className="launch-label" aria-hidden="true">{LAUNCHER_LABEL}</span>
+    </button>
+  );
+}
+
+/**
+ * The Tab (on the page's bottom edge) and the Side bookmark (on its side edge) of Chris's "Front-end launcher"
+ * (11 Dec 2026; edgeLauncher()): the icon and "Front Desk", always shown. Wrap in `.closed.tab` / `.closed.bookmark`
+ * (plus `.left`) as the live widget does.
+ */
+export function EdgeLauncher({ style, icon, ariaLabel, onClick, tabIndex }: {
+  style: Exclude<LauncherStyle, 'circle'>; icon?: LauncherIcon; ariaLabel: string; onClick?: () => void; tabIndex?: number;
+}) {
+  return (
+    <button className={style === 'tab' ? 'tab-launcher' : 'mark-launcher'} type="button" aria-label={ariaLabel} onClick={onClick} tabIndex={tabIndex}>
+      {style === 'bookmark' ? <span className="mark-icon"><LauncherGlyph icon={icon} /></span> : <LauncherGlyph icon={icon} />}
+      <span className="edge-label" aria-hidden="true">{LAUNCHER_NAME}</span>
     </button>
   );
 }

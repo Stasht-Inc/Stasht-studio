@@ -19,6 +19,9 @@ export interface HomepageChatSlot {
   // page change and reload: a new visit, so the chat starts over.
   path: string;
   visit: number;
+  // The page's own box (Chris's "Front-end launcher", 11 Dec 2026): the Tab and the Side bookmark are drawn here, on the
+  // page's edges, not in the 28 px corner slot. null until it has mounted.
+  edgeLayer?: HTMLElement | null;
 }
 
 /** The address a page pattern loads in the frame: a whole section (/inventory/*) opens at its start (/inventory/). */
@@ -50,6 +53,7 @@ export default function FrontDeskHomepagePreview({
   const [reloadKey, setReloadKey] = useState(0);
   const [path, setPath] = useState(initialPath);
   const [fullscreen, setFullscreen] = useState(false);
+  const [edgeLayer, setEdgeLayer] = useState<HTMLDivElement | null>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const regionRef = useRef<HTMLElement>(null);
   const enterRef = useRef<HTMLButtonElement>(null);
@@ -213,6 +217,8 @@ export default function FrontDeskHomepagePreview({
                 className="h-full w-full min-w-[1024px] border-0 bg-white"
               />
             </div>
+            {/* The Tab and the Side bookmark sit on the page's edges (FrontDeskPreviewChat draws them in here). */}
+            {renderChat && <div ref={setEdgeLayer} className="pointer-events-none absolute inset-0 z-10" data-edge-layer="" />}
             {renderChat && (
               // The widget's corner, 28 px from the page's edges as on a customer's site (Chris's Front Desk design).
               <div
@@ -220,7 +226,7 @@ export default function FrontDeskHomepagePreview({
                   left ? 'left-7 items-start' : 'right-7 items-end'
                 }`}
               >
-                {renderChat({ look, publicId, position: look.position, fullscreen, path, visit: reloadKey })}
+                {renderChat({ look, publicId, position: look.position, fullscreen, path, visit: reloadKey, edgeLayer })}
               </div>
             )}
           </div>

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { CSSProperties, FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import type { FormFieldKey } from '../../../services/widgetsAPI';
 import { askDetailsOf, type ContextFlow, type FlowTeam } from '../flows/flowModel';
@@ -14,10 +15,11 @@ import {
 } from './previewChat';
 import PreviewChatThread, { ThreadRows } from './PreviewChatThread';
 import {
-  CalloutCard, CalloutText, ClipIcon, Launcher, MailIcon, PanelHead, PhoneIcon, PoweredBy, PromptRow, WidgetRoot,
+  CalloutCard, CalloutText, ClipIcon, EdgeLauncher, Launcher, MailIcon, PanelHead, PhoneIcon, PoweredBy, PromptRow, WidgetRoot,
 } from './FrontDeskParts';
 import {
-  CONTACT_CHOICE_LEGEND, DEFAULT_DIAL_CODE, END_CHAT_DETAIL, END_CHAT_QUESTION, MESSAGE_PLACEHOLDER, PHONE_COUNTRIES,
+  CONTACT_CHOICE_LEGEND, DEFAULT_DIAL_CODE, END_CHAT_DETAIL, END_CHAT_QUESTION, MESSAGE_PLACEHOLDER, PHONE_COUNTRIES, TAB_INSET,
+  launcherStyleFrom,
 } from './frontDeskLook';
 import { stackLookOf } from '../WidgetPreview';
 import { askOpenerText } from '../askUs';
@@ -32,7 +34,7 @@ const FAILED = 'Something went wrong. Please try again.';
 type Method = 'mobile' | 'email';
 interface Field { key: FormFieldKey; label: string; required: boolean }
 
-export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null, ask = null }: HomepageChatSlot & {
+export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null, ask = null, edgeLayer = null }: HomepageChatSlot & {
   // This page's context flow (Chris, 9 Dec 2026): it pops up 5 s after the page opens, and runs as on the live widget.
   pageFlow?: ContextFlow | null;
   // Ask us… tapped on a product (Studio's Products page; surface 'preview'): opens as the live widget does (plan
@@ -61,6 +63,12 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   const uid = useId();
 
   const left = look.position === 'bottom-left';
+  // "Front-end launcher" (Chris, 11 Dec 2026): the circle keeps the greeting card; the Tab sits on the page's bottom edge
+  // TAB_INSET px in, the Side bookmark on its side edge halfway down. Every style opens the same panel.
+  const launcherStyle = launcherStyleFrom(look.launcherStyle);
+  const edgeAt: CSSProperties = launcherStyle === 'tab'
+    ? { position: 'absolute', bottom: 0, [left ? 'left' : 'right']: TAB_INSET }
+    : { position: 'absolute', top: '50%', transform: 'translateY(-50%)', [left ? 'left' : 'right']: 0 };
   const stack = stackLookOf(look);
   const settings = resolveFormFields(look.formFields);
   const choice = isContactChoice(settings); // visitors fill one of the two; neither is required on its own
@@ -398,12 +406,28 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
             >
               <CalloutText title={pop.title} clamp sub={pop.greeting} />
             </CalloutCard>
-          ) : !pageFlow && !dismissed ? (
+          ) : launcherStyle === 'circle' && !pageFlow && !dismissed ? (
             <CalloutCard key="greeting" look={stack} label={title} pop={!shownCards.greeting} onPopped={() => setShownCards((p) => ({ ...p, greeting: true }))} onOpen={() => setOpen(true)} onDismiss={() => setDismissed(true)}>
               <CalloutText title={title} />
             </CalloutCard>
           ) : null}
-          <Launcher ariaLabel="Open Front Desk chat" onClick={toggle} />
+          {launcherStyle === 'circle' ? (
+            <Launcher ariaLabel="Open Front Desk chat" onClick={toggle} icon={look.launcherIcon} />
+          ) : edgeLayer ? (
+            // The Tab / the Side bookmark on the page's edges (live edgeLauncher()), drawn in the page's own box.
+            createPortal(
+              <div style={edgeAt} className="pointer-events-auto" data-launcher-preview={launcherStyle}>
+                <WidgetRoot brand={look.primaryColor}>
+                  <div className={`closed ${left ? 'left ' : ''}${launcherStyle}`}>
+                    <EdgeLauncher style={launcherStyle} icon={look.launcherIcon} ariaLabel="Open Front Desk chat" onClick={toggle} />
+                  </div>
+                </WidgetRoot>
+              </div>,
+              edgeLayer,
+            )
+          ) : (
+            <EdgeLauncher style={launcherStyle} icon={look.launcherIcon} ariaLabel="Open Front Desk chat" onClick={toggle} />
+          )}
         </div>
       )}
     </WidgetRoot>

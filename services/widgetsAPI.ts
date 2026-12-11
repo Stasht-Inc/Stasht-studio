@@ -25,7 +25,13 @@ export interface WidgetTheme {
   bubble_position: WidgetBubblePosition;
   // "Business hours only" (Chris 10 Dec 2026): outside business hours everyone shows as offline. Absent = false.
   hours_only?: boolean;
+  // "Front-end launcher" and "Launcher icon" (Chris 11 Dec 2026). Absent (an older API) = circle / support.
+  launcher_style?: WidgetLauncherStyle;
+  launcher_icon?: WidgetLauncherIcon;
 }
+
+export type WidgetLauncherStyle = 'circle' | 'tab' | 'bookmark';
+export type WidgetLauncherIcon = 'support' | 'chat' | 'message';
 
 // Built-in form fields (see WidgetFormFields.php). Mobile or Email must be shown + required.
 export type FormFieldKey = 'name' | 'mobile' | 'email' | 'company' | 'message';
