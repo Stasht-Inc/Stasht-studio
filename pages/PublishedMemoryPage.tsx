@@ -1853,11 +1853,10 @@ export default function PublishedMemoryPage() {
   const publishedCover = campaignCover({ chosen: memoryData.last_update_img, brand: memoryData.user?.profile_image, ownerAvatar: memoryData.user?.profile_image });
   // When the cover can't load: the author's avatar, unless the avatar is what failed — then their initials.
   const publishedCoverFallback = (rounded: string) => (
-    <div className={`absolute inset-0 ${rounded} bg-gray-100 flex items-center justify-center`}>
-      {!publishedCover.isBrand && memoryData.user?.profile_image ? (
-        <div className="w-28 h-28 rounded-full overflow-hidden border-4 border-white/60">
-          <img src={memoryData.user.profile_image} className="w-full h-full object-cover" alt={memoryData.user?.name || 'User'} />
-        </div>
+    <div className={`absolute inset-0 ${rounded} bg-gray-100 flex items-center justify-center overflow-hidden`}>
+      {memoryData.user?.profile_image ? (
+        // The cover can't load: the owner's photo fills the background, as in the app.
+        <img src={memoryData.user.profile_image} className="absolute inset-0 w-full h-full object-cover" alt={memoryData.user?.name || 'User'} />
       ) : (
         <div className="w-28 h-28 rounded-full flex items-center justify-center text-white text-4xl font-semibold border-4 border-white/60" style={{ backgroundColor: ownerCoverColor(memoryData.user?.profile_color) }}>
           {memoryData.user?.name?.split(' ').map((n: string) => n[0]).join('').toUpperCase() || 'U'}
@@ -2194,7 +2193,10 @@ export default function PublishedMemoryPage() {
       {/* MOBILE LAYOUT */}
       <div className="lg:hidden min-h-screen bg-[#F8F8FA]" style={addMomentRoom}>
         {/* Header Image with Overlay - shorter height to allow cards to overlap */}
-        <div ref={mobileHeaderImageRef} className="relative" style={{ height: '78vh' }}>
+        {/* The photo stays at the top; the title and buttons scroll up over it. */}
+        <div className="relative">
+          <div className="sticky top-0 h-0 z-0">
+            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden" style={{ height: '78vh' }}>
           {(() => {
             const coverSrc = publishedCover.src;
             return isYoutubeUrl(coverSrc) ? (
@@ -2268,6 +2270,9 @@ export default function PublishedMemoryPage() {
             </svg>
           </div>
 
+            </div>
+          </div>
+          <div className="relative" style={{ height: '78vh' }}>
           {/* Content Overlay at Bottom */}
           <div className="absolute bottom-20 left-0 right-0 p-4 z-40">
             {/* Tags and Stats Row */}
@@ -2464,6 +2469,7 @@ export default function PublishedMemoryPage() {
               </div>
             )}
 
+          </div>
           </div>
         </div>
 

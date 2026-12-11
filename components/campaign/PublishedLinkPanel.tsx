@@ -27,9 +27,11 @@ export interface PublishedLinkPanelProps {
   setApiMemoryData: (update: (prev: any) => any) => void;
   /** Inside a card (the stepper): no outer margin. */
   inCard?: boolean;
+  /** The page's Unpublish (the same call as the Publishing card's). Shown beside Live for the owner. */
+  onUnpublish?: () => void;
 }
 
-export default function PublishedLinkPanel({ apiMemoryData, uiMemory, isOwner, currentUserRole, setApiMemoryData, inCard = false }: PublishedLinkPanelProps) {
+export default function PublishedLinkPanel({ apiMemoryData, uiMemory, isOwner, currentUserRole, setApiMemoryData, inCard = false, onUnpublish }: PublishedLinkPanelProps) {
   const [isSharePopoverOpen, setIsSharePopoverOpen] = useState(false);
   const [isQRPopoverOpen, setIsQRPopoverOpen] = useState(false);
   const [shareMessage, setShareMessage] = useState('');
@@ -139,6 +141,16 @@ export default function PublishedLinkPanel({ apiMemoryData, uiMemory, isOwner, c
             <Badge variant="secondary" className="bg-green-100 text-green-700 border-green-200 text-xs">
               Live
             </Badge>
+            {isOwner && onUnpublish && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onUnpublish}
+                className="ml-auto h-8 hover:bg-red-500 hover:text-white border-red-500 text-red-500"
+              >
+                Unpublish
+              </Button>
+            )}
             {/* Privacy Badge */}
             {role === 1 && (
               <Badge variant="secondary" className="bg-blue-100 text-blue-700 border-blue-200 text-xs">

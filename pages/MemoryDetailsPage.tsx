@@ -2846,6 +2846,11 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   };
 
   // Utility function to format profile color for CSS
+  // The cover can't load: the owner's avatar fills the background, as it always has (the profile colour only if there is no photo).
+  const ownerAvatarCoverFallback = apiMemoryData?.user?.profile_image ? (
+    <img src={apiMemoryData.user.profile_image} className="absolute inset-0 w-full h-full object-cover" alt={apiMemoryData?.user?.name || ''} />
+  ) : undefined;
+
   const formatProfileColor = (profileColor?: string): string => {
     if (!profileColor) return '';
     // If it's already a valid hex color, add # prefix if missing
@@ -6842,7 +6847,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
   const renderBeforeAfterWidgets = (afterPostId: string | null, plus?: (w: BeforeAfterItem) => React.ReactNode, gap = 'gap-6') =>
     beforeAfterWidgets.filter(w => w.afterPostId === afterPostId).map(w => slotItem(w, (
       <div key={w.id} ref={(el) => { beforeAfterCardRefs.current[w.id] = el; }} data-ba-card={w.id} data-tl-card={`widget-${w.id}`}>
-        <BeforeAfterCard widget={w} authorName={apiMemoryData?.user?.name} authorAvatar={apiMemoryData?.user?.profile_image} />
+        <BeforeAfterCard widget={w} authorName={apiMemoryData?.user?.name} authorAvatar={apiMemoryData?.user?.profile_image} location={apiMemoryData?.location} memoryId={apiMemoryData?.id} isAuthenticated={!!user} currentUser={user ? { name: user.name, avatar: user.avatar } : null} />
       </div>
     ), plus?.(w), gap));
   // Its entry in the left timeline, laid out like the YouTube entries: type icon, its caption (or "Before & After"),
@@ -9236,7 +9241,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                 />
               );
               // centerY: this phone header carries its title in the middle, so the brand sits higher.
-              return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} brandSrc={sharedCover.brand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="absolute inset-0 w-full h-full" centerY={0.2} />;
+              return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} brandSrc={sharedCover.brand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="absolute inset-0 w-full h-full" centerY={0.2} fallback={ownerAvatarCoverFallback} />;
             })()}
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent pointer-events-none" />
             {/* Cover video play/pause — shared-view cover previously relied on bare native
@@ -9691,7 +9696,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                             onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
                           />
                         );
-                        return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} brandSrc={sharedCover.brand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="w-full h-full" />;
+                        return <CampaignCover src={coverSrc} alt={apiMemoryData?.title || 'Memory'} isFallback={sharedCover.isBrand} brandSrc={sharedCover.brand} color={ownerCoverColor(apiMemoryData?.user?.profile_color, (user as any)?.profile_color, isOwner)} className="w-full h-full" fallback={ownerAvatarCoverFallback} />;
                       })()}
                       <div className="absolute inset-0 pointer-events-none" style={{ background: 'linear-gradient(0deg,rgba(0,0,0,0.80) 11.54%,rgba(0,0,0,0.30) 55.77%,rgba(0,0,0,0.00) 100%)' }} />
                       {/* Cover video play/pause — shared-view cover previously relied on bare native
@@ -11441,6 +11446,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
           isOwner={isOwner}
           currentUserRole={currentUserRole}
           setApiMemoryData={setApiMemoryData}
+          onUnpublish={() => { void handlePublish(); }}
         />
 
         {/* Website Catalogue: "N items changed on your website" + Refresh (renders nothing otherwise) */}
@@ -11535,8 +11541,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               brandSrc={ownerCover.brand}
                               color={profileColor}
                               className="w-full h-full"
-                              fallback={
-                                <div
+                              fallback={ownerAvatarCoverFallback ?? <div
                                   className="w-full h-full flex items-center justify-center"
                                   style={{ backgroundColor: profileColor }}
                                 >
@@ -13515,8 +13520,7 @@ export default function MemoryDetailsPage({ memoryId, onBack, forceSharedView = 
                               brandSrc={ownerCover.brand}
                                 color={profileColor}
                                 className="w-full h-full"
-                                fallback={
-                                  <div className="w-full h-full flex items-center justify-center" style={{ backgroundColor: profileColor }}>
+                                fallback={ownerAvatarCoverFallback ?? <div className="w-full h-full flex items-center justify-center" style={{ backgroundColor: profileColor }}>
                                     <span className="text-white font-bold text-6xl uppercase">
                                       {userInitial}
                                     </span>

@@ -172,7 +172,12 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
   };
 
   // The initial sits in the cover's upper part (as the brand logo does, centerY 0.3), clear of the details at its foot.
-  const initialCover = (
+  // The account's avatar fills the cover background (as in the app) when there is one; the initial on the profile colour otherwise.
+  const initialCover = avatarUrl ? (
+    <div className="relative h-full w-full" style={{ backgroundColor: color }}>
+      <img src={avatarUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+    </div>
+  ) : (
     <div className="relative h-full w-full" style={{ backgroundColor: color }}>
       <span className="absolute left-1/2 top-[30%] -translate-x-1/2 -translate-y-1/2 text-8xl font-bold uppercase text-white">{m.initial}</span>
     </div>
@@ -217,7 +222,9 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
             >
               <Cover m={m} width={device.width} height={device.height} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
-              <ul ref={momentsRef} data-testid="storeel-preview-moments" aria-label="Moments" className="relative z-10 px-4" style={{ marginTop: -CARD_OVERLAP }}>
+              {/* White from the cover's bottom edge down: the moments scroll over the sticky photo and cover it (as the published page). */}
+              <div className="relative z-10 min-h-full bg-white">
+              <ul ref={momentsRef} data-testid="storeel-preview-moments" aria-label="Moments" className="px-4">
                 {/* The campaign's top widgets (before its first moment), as on the campaign page. */}
                 {widgetGroups.get(WIDGET_TOP)?.length ? <li data-moment-kind="widgets" className="-mt-3 mb-[18px]">{widgetStack(WIDGET_TOP)}</li> : null}
                 {m.momentCards.length ? m.momentCards.map((moment, i) => (
@@ -258,6 +265,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
                   </li>
                 )}
               </ul>
+              </div>
               <p className="py-7 text-center text-[15px] text-gray-400">Powered by <span className="font-semibold text-[#6C60FF]">Stasht</span></p>
             </div>
           </div>
@@ -278,7 +286,10 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
 }) {
   const chip = 'flex items-center justify-center bg-black/25 text-white backdrop-blur-sm';
   return (
-    <div className="relative overflow-hidden" style={{ height }} data-testid="storeel-preview-cover" data-cover-kind={m.coverKind ?? 'none'}>
+    <>
+    {/* The photo stays at the top while the title, buttons and moments scroll up over it (as the published page). */}
+    <div className="sticky top-0 z-0 h-0">
+    <div className="absolute inset-x-0 top-0 overflow-hidden" style={{ height }}>
       {m.coverKind === 'video' && m.cover ? (
         <>
           <video src={VIDEO_FRAME(m.cover)} muted playsInline preload="metadata" className="h-full w-full object-cover" />
@@ -294,6 +305,9 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           judgeBox={{ width, height: width }} />
       ) : initialCover}
       <div className="pointer-events-none absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0) 38%, rgba(0,0,0,0.45) 62%, rgba(0,0,0,0.82) 100%)' }} />
+    </div>
+    </div>
+    <div className="relative" style={{ height }} data-testid="storeel-preview-cover" data-cover-kind={m.coverKind ?? 'none'}>
       {/* Edit Cover: the form's Cover photo / Intro video pickers (Chris, 7 Nov 2026). The design's ✕ closes the app's
           screen, which means nothing here, so it is not drawn. */}
       <div className="absolute left-[27px] top-[18px] flex items-center">
@@ -367,6 +381,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
         <div className="mt-[25px]"><Divider controls={controls} label="Add a moment at the start" anchorKey={null} onAdd={() => controls?.onAddAfter(null)} /></div>
       </div>
     </div>
+    </>
   );
 }
 
