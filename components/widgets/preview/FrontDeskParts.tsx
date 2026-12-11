@@ -187,11 +187,15 @@ export function PoweredBy({ tabIndex }: { tabIndex?: number }) {
   );
 }
 
-/** The form's opening line (promptRow()): the chat glyph on the brand tint beside a warm grey bubble. */
-export function PromptRow({ text }: { text: string }) {
+/**
+ * The form's opening line (promptRow()): the agent's picture (Chris, 11 Dec 2026: "this is the ai icon that you choose"),
+ * else the chat glyph on the brand tint, beside a warm grey bubble.
+ */
+export function PromptRow({ text, avatarUrl }: { text: string; avatarUrl?: string | null }) {
+  const avatar = safeHttpsUrl(avatarUrl ?? '');
   return (
     <div className="prompt">
-      <span className="pdisc" aria-hidden="true"><ChatIcon /></span>
+      <span className={avatar ? 'pdisc has-img' : 'pdisc'} aria-hidden="true">{avatar ? <img src={avatar} alt="" /> : <ChatIcon />}</span>
       <p>{text}</p>
     </div>
   );

@@ -305,7 +305,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
         <form className="intake" noValidate aria-label="Your details" onSubmit={send}>
           <div className="intro">
             {rows.length > 0 && <div className="thread-rows"><ThreadRows items={rows} assistantSpeaks={false} locked timeOf={() => ''} /></div>}
-            <PromptRow text={rows.length > 0 ? PAGE_FLOW_DETAILS_PROMPT : 'How can we reach you?'} />
+            <PromptRow text={rows.length > 0 ? PAGE_FLOW_DETAILS_PROMPT : 'How can we reach you?'} avatarUrl={stack.logoUrl} />
           </div>
           {controls}
           {actions}
@@ -342,7 +342,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
         <form className="intake" noValidate onSubmit={send}>
           {/* Ask first on a page flow: its opening line, and the pop-up chip tapped (live formIntro()). */}
           <div className="intro">
-            <PromptRow text={(flow && pageFlowTitle(flow)) || look.welcomeSubtext.trim() || DEFAULT_WELCOME} />
+            <PromptRow text={(flow && pageFlowTitle(flow)) || look.welcomeSubtext.trim() || DEFAULT_WELCOME} avatarUrl={stack.logoUrl} />
             {chipLabels && <div className="thread-rows"><div className="msg me"><div className="bubble">{chipLabels}</div></div></div>}
           </div>
           {controls}

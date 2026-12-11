@@ -111,6 +111,8 @@ svg { display: block; flex: none; }
 .prompt .pdisc { display: flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; margin-top: 2px;
   border-radius: 50%; background: var(--tint-8); color: var(--brand-text); }
 .prompt .pdisc svg { width: 15px; height: 15px; }
+.prompt .pdisc.has-img { overflow: hidden; background: #fff; }
+.prompt .pdisc img { width: 100%; height: 100%; object-fit: cover; }
 .prompt p { margin: 0; padding: 10px 12px; border-radius: 10px; background: #F4F2EF; color: var(--ink); font-size: 13px; line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt p a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

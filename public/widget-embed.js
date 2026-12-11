@@ -746,7 +746,10 @@ function botRow(text, time) {
 
 // The form's opening line (Chris's design): the chat glyph on the brand tint beside a warm grey bubble.
 function promptRow(text) {
-  return h('div', { class: 'prompt' }, h('span', { class: 'pdisc', 'aria-hidden': 'true' }, chatIcon()), h('p', {}, richText(text)));
+  // Chris, 11 Dec 2026: "this is the ai icon that you choose": the agent's picture when one is set, else the chat glyph.
+  const avatar = safeHttpsUrl(state.config?.theme?.logo_url);
+  return h('div', { class: 'prompt' }, h('span', { class: avatar ? 'pdisc has-img' : 'pdisc', 'aria-hidden': 'true' },
+    avatar ? h('img', { src: avatar, alt: '' }) : chatIcon()), h('p', {}, richText(text)));
 }
 
 // --- The intake form -------------------------------------------------------------------------------------------------
