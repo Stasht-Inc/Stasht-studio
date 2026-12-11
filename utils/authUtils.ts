@@ -3680,6 +3680,23 @@ export const dashboardAPI = {
     });
   },
 
+  // The Leads Report's "Ask us" section (Chris 11 Dec 2026): same scope and From / To as getStoreelReport; no group_by.
+  getAskUsReport: async (params: {
+    propertyId?: number | string | null;
+    from?: string;
+    to?: string;
+  }): Promise<ApiResponse<any>> => {
+    const query = new URLSearchParams();
+    if (params.propertyId !== undefined && params.propertyId !== null && params.propertyId !== '') {
+      query.set('property_id', String(params.propertyId));
+    }
+    if (params.from) query.set('from', params.from);
+    if (params.to) query.set('to', params.to);
+    return await apiRequest(`/storeels/report/ask-us?${query.toString()}`, {
+      method: 'GET',
+    });
+  },
+
   // Lightweight property list for the report screen's selector — see the
   // matching endpoint's own comment for why this isn't the full Properties
   // tab fetch.

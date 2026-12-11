@@ -3,6 +3,9 @@ import { ArrowLeft, RefreshCw, Info } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
 import { dashboardAPI } from '../utils/authUtils';
+import {
+  normalizeAskReport, isAskReportEmpty, askReportTiles, activeAskSurfaces, ASK_REPORT_EMPTY_TEXT, type AskReport,
+} from '../components/widgets/askUsReport';
 
 // Hover/tap target explaining a stat — Chris couldn't tell what "Median Depth" or
 // "Median Response" meant at a glance (2026-09-22).
@@ -175,6 +178,41 @@ export default function StoreelReportPage({ property: suppliedProperty, onBack }
     fetchReport();
   }, [fetchReport]);
 
+  // "Ask us" section (Chris 11 Dec 2026): its own request, so a By Rep / Lead / Campaign switch doesn't refetch it and
+  // a failure here never hides the report above. Follows the same scope and From / To.
+  const [askReport, setAskReport] = useState<AskReport | null>(null);
+  const [askLoading, setAskLoading] = useState(true);
+  const [askError, setAskError] = useState(false);
+  const latestAskRequest = useRef(0);
+  const fetchAskReport = useCallback(async () => {
+    const requestId = ++latestAskRequest.current;
+    setAskLoading(true);
+    setAskError(false);
+    try {
+      const res: any = await dashboardAPI.getAskUsReport({ propertyId: selectedPropertyId, from, to });
+      if (requestId !== latestAskRequest.current) return;
+      const report = res?.success === false ? null : normalizeAskReport(res);
+      setAskReport(report);
+      setAskError(report === null);
+    } catch {
+      if (requestId === latestAskRequest.current) {
+        setAskReport(null);
+        setAskError(true);
+      }
+    } finally {
+      if (requestId === latestAskRequest.current) setAskLoading(false);
+    }
+  }, [selectedPropertyId, from, to]);
+
+  useEffect(() => {
+    fetchAskReport();
+  }, [fetchAskReport]);
+
+  const refreshAll = () => {
+    fetchReport();
+    fetchAskReport();
+  };
+
   const hintByColumn = Object.fromEntries(COLUMNS.map((c) => [c.key, c.hint])) as Record<string, string>;
   const summaryStats = totals
     ? [
@@ -190,7 +228,7 @@ export default function StoreelReportPage({ property: suppliedProperty, onBack }
     : [];
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto">
+    <div className="p-4 pb-28 sm:p-6 max-w-7xl mx-auto">
       <div className="flex items-center gap-3 mb-6">
         <Button variant="ghost" size="sm" onClick={onBack} className="p-2">
           <ArrowLeft className="w-5 h-5" />
@@ -267,7 +305,7 @@ export default function StoreelReportPage({ property: suppliedProperty, onBack }
             By Campaign
           </button>
         </div>
-        <Button variant="outline" size="sm" onClick={fetchReport} disabled={loading} className="ml-auto">
+        <Button variant="outline" size="sm" onClick={refreshAll} disabled={loading} className="ml-auto">
           <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} /> Refresh
         </Button>
       </div>
@@ -331,6 +369,92 @@ export default function StoreelReportPage({ property: suppliedProperty, onBack }
           </tbody>
         </table>
       </div>
+
+      <section className="mt-8" aria-labelledby="ask-us-report-heading" data-testid="ask-us-report">
+        <h2 id="ask-us-report-heading" className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
+          Ask us
+          <InfoHint>The Ask us button on product cards (Storeels, newsletters, your website) that opens a Front Desk chat about that product.</InfoHint>
+        </h2>
+        {askLoading && !askReport ? (
+          <div className="bg-white border border-gray-100 rounded-xl px-4 py-8 text-center text-sm text-gray-400">Loading…</div>
+        ) : askError ? (
+          <div className="p-3 rounded-lg bg-red-50 text-red-700 text-sm">Could not load Ask us numbers.</div>
+        ) : isAskReportEmpty(askReport) ? (
+          <div className="bg-white border border-gray-100 rounded-xl px-4 py-8 text-center text-sm text-gray-400">{ASK_REPORT_EMPTY_TEXT}</div>
+        ) : askReport ? (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+              {askReportTiles(askReport.totals).map((stat) => (
+                <div key={stat.label} className="bg-white border border-gray-100 rounded-xl p-3">
+                  <p className="text-xs text-gray-500 flex items-center">
+                    {stat.label}
+                    <InfoHint>{stat.hint}</InfoHint>
+                  </p>
+                  <p className="text-lg font-semibold text-gray-900">{stat.value}</p>
+                </div>
+              ))}
+            </div>
+            <div className="grid gap-4 lg:grid-cols-3">
+              <div className="bg-white border border-gray-100 rounded-xl overflow-x-auto lg:col-span-2">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-gray-100 text-left text-gray-500">
+                      <th className="px-4 py-3 font-medium">Product</th>
+                      <th className="px-4 py-3 font-medium text-right whitespace-nowrap">Views</th>
+                      <th className="px-4 py-3 font-medium text-right whitespace-nowrap">Taps</th>
+                      <th className="px-4 py-3 font-medium text-right whitespace-nowrap">Leads</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {askReport.products.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-6 text-center text-gray-400">No products asked about yet.</td>
+                      </tr>
+                    ) : (
+                      askReport.products.map((p) => (
+                        <tr key={p.id} className="border-b border-gray-50 last:border-0 hover:bg-gray-50">
+                          <td className="px-4 py-3 font-medium text-gray-900 break-words">{p.name}</td>
+                          <td className="px-4 py-3 text-gray-700 text-right">{p.views}</td>
+                          <td className="px-4 py-3 text-gray-700 text-right">{p.taps}</td>
+                          <td className="px-4 py-3 text-gray-700 text-right">{p.leads}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="bg-white border border-gray-100 rounded-xl overflow-x-auto self-start">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-gray-100 text-left text-gray-500">
+                      <th className="px-4 py-3 font-medium">Where</th>
+                      <th className="px-4 py-3 font-medium text-right">Views</th>
+                      <th className="px-4 py-3 font-medium text-right">Taps</th>
+                      <th className="px-4 py-3 font-medium text-right">Leads</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeAskSurfaces(askReport).length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-6 text-center text-gray-400">No card activity yet.</td>
+                      </tr>
+                    ) : (
+                      activeAskSurfaces(askReport).map((s) => (
+                        <tr key={s.surface} className="border-b border-gray-50 last:border-0">
+                          <td className="px-4 py-3 font-medium text-gray-900">{s.label}</td>
+                          <td className="px-4 py-3 text-gray-700 text-right">{s.views}</td>
+                          <td className="px-4 py-3 text-gray-700 text-right">{s.taps}</td>
+                          <td className="px-4 py-3 text-gray-700 text-right">{s.leads}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        ) : null}
+      </section>
     </div>
   );
 }
