@@ -348,6 +348,7 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.ok(sub.ask_turns.length <= 20 && sub.ask_turns.every((t) => t.body.length <= 1000));
     await frame.locator('#c-input').waitFor();
     assert.equal(await lastBubble(frame), 'Thanks Sam. A representative has your question about the White Oak Engineered 7″ and will be in touch first thing. Anything else in the meantime?');
+    assert.equal((await bubbles(frame)).filter((b) => b === 'I need 1,200 sq ft for a basement').length, 1, 'the question shows once, as the form message (as the server saves it)');
     ok(`${T} AC11 (hand-over): the Email channel, validation, fold away, composer back, confirmation by first name and product; /submit carried ask_intent=handover`);
     await shot(page, `${T}-10-handover-sent`);
 

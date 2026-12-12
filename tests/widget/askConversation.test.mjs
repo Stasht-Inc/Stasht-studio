@@ -95,3 +95,12 @@ test('Quotation opens the quote form; a second tap carries on in the same thread
   assert.equal(ask.askVisitorSend(c, 'hi'), null, 'no typing while the form is open');
   assert.deepEqual(ask.askFormFields([{ key: 'name', label: 'Name', required: true }]).map((f) => f.key), ['name', 'message']);
 });
+
+test('askWithoutRepeatedQuestion: the hand-over question once, as the form message (mirror agrees with widget-core)', () => {
+  const turns = [{ from: 'visitor', body: 'I want to know more about X.' }, { from: 'ai', body: 'A' }, { from: 'visitor', body: 'I need  1,200 sq ft' }, { from: 'ai', body: 'That one is better answered…' }];
+  for (const [message, len] of [['I need 1,200 sq ft ', 3], ['I need 1,200 sq ft, by Friday', 4], ['', 4]]) {
+    assert.deepEqual(ask.askWithoutRepeatedQuestion(turns, message), core.askWithoutRepeatedQuestion(turns, message));
+    assert.equal(core.askWithoutRepeatedQuestion(turns, message).length, len, message);
+  }
+  assert.equal(core.askWithoutRepeatedQuestion(turns, 'I need 1,200 sq ft').at(-1).body, 'That one is better answered…');
+});

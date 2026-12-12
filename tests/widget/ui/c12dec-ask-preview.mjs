@@ -139,6 +139,7 @@ for (const vp of [{ width: 1280, height: 860, tag: '1280' }, { width: 390, heigh
     await form.locator('button[type="submit"]').click();
     await bubble(page, 'Thanks Sam. A representative has your question about the White Oak Engineered 7″ and will be in touch first thing. Anything else in the meantime?').waitFor();
     assert.equal(await panel(page).locator('.askform').count(), 0, 'the form folds away');
+    assert.equal((await texts(panel(page).locator('.thread .msg .bubble'))).filter((b) => b === 'I need 1,200 sq ft').length, 1, 'the question shows once');
     await panel(page).locator('.composer textarea').waitFor();
     assert.deepEqual(api.other.filter((x) => /submit|pick-flow/.test(x)), [], 'nothing sent: no /submit, no pick-flow');
     await page.screenshot({ path: `${OUT}/${T}-4-sent.png` });

@@ -126,6 +126,17 @@ export function askReplyOutcome(status: number, body: unknown): AskReplyOutcome 
   return reply ? { kind: 'answer', reply } : { kind: 'handover', teamClosed };
 }
 
+/** widget-core askWithoutRepeatedQuestion: a hand-over's question shows once, as the form's message. */
+export function askWithoutRepeatedQuestion<T extends { from: string; body: string }>(turns: T[], message: string): T[] {
+  const same = (t: string) => String(t || '').replace(/\s+/g, ' ').trim();
+  const sent = same(message);
+  if (!sent) return turns;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (turns[i].from === 'visitor') return same(turns[i].body) === sent ? [...turns.slice(0, i), ...turns.slice(i + 1)] : turns;
+  }
+  return turns;
+}
+
 // --- Preview only: the confirmation the live server writes after /submit (WidgetSubmissionController) --------------------
 
 /** "Thanks Jordan. The team at ‹business› has your request for the ‹p› and will come back with a price shortly. …" */

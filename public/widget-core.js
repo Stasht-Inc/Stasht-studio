@@ -2356,3 +2356,19 @@ export function inThreadChoice(h, { name, legend, options = [], chosen = null, d
       }),
       h('span', {}, o.label))));
 }
+
+/**
+ * The turns to show (and that the server saved) after a hand-over form went out: the API drops the visitor's last turn
+ * when the form's message repeats it (trimmed, whitespace collapsed; WidgetAskReply::withoutRepeatedQuestion), since the
+ * form is pre-filled with that question. An edited message keeps both. Turn objects are kept as they are.
+ */
+export function askWithoutRepeatedQuestion(turns, message) {
+  const list = Array.isArray(turns) ? turns : [];
+  const same = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const sent = same(message);
+  if (!sent) return list;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i] && list[i].from === 'visitor') return same(list[i].body) === sent ? [...list.slice(0, i), ...list.slice(i + 1)] : list;
+  }
+  return list;
+}
