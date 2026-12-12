@@ -69,7 +69,7 @@ function MiniPage({ style, icon, left, brand }: { style: WidgetLauncherStyle; ic
   );
 }
 
-export function LauncherSettings({ idPrefix, style, icon, position, brand, onStyle, onIcon, greeting = 'all', onGreeting, askOn = true }: {
+export function LauncherSettings({ idPrefix, style, icon, position, brand, onStyle, onIcon, greeting = 'home', onGreeting, askOn = true }: {
   idPrefix: string;
   style: WidgetLauncherStyle;
   icon: WidgetLauncherIcon;

@@ -20,7 +20,7 @@ export interface WidgetPreviewValues {
   // "Front-end launcher" and "Launcher icon" (Chris 11 Dec 2026). Absent = circle / support.
   launcherStyle?: WidgetLauncherStyle;
   launcherIcon?: WidgetLauncherIcon;
-  greetingPages?: WidgetGreetingPages; // "Initiate chat response" (Chris 12 Dec 2026). Absent = all.
+  greetingPages?: WidgetGreetingPages; // "Initiate chat response" (Chris 12 Dec 2026). Absent = home.
   formFields?: FormFieldSettings;
   // Sample "who's online" (the embed shows the real team from the server).
   online?: { name: string; initials: string; color: string; avatarUrl?: string | null }[];

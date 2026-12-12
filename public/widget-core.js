@@ -1619,13 +1619,14 @@ export function pathShown(path, patterns) {
  */
 /**
  * "Initiate chat response" (Chris, 12 Dec 2026: on the home page, not on interior pages): may the greeting card pop up
- * on its own on this page? config.theme.greeting_pages: 'all' (or absent: an older API), 'home', or 'off'.
+ * on its own on this page? config.theme.greeting_pages: 'all', 'home', or 'off'. Unset means 'home' (Chris, 12 Dec 2026:
+ * "a reasonable default is the callout on the home page only"); a saved 'all' stays 'all'. The launcher always shows.
  */
 export function greetingShownOn(path, config) {
   const setting = config?.theme?.greeting_pages;
   if (setting === 'off') return false;
-  if (setting === 'home') return isHomePath(path);
-  return true;
+  if (setting === 'all') return true;
+  return isHomePath(path);
 }
 
 export function widgetShownOn(path, config) {

@@ -284,11 +284,12 @@ export const WIDGET_FONTS_URL = 'https://fonts.googleapis.com/css2?family=Archiv
 
 /**
  * "Initiate chat response" (Chris, 12 Dec 2026), as widget-core greetingShownOn(): may the greeting card pop up on its
- * own on this page? 'all' (or unset), 'home' (/, /index.html, /index.htm, /index.php, any case) or 'off'.
+ * own on this page? 'all', 'home' (/, /index.html, /index.htm, /index.php, any case) or 'off'; unset = 'home' (Chris,
+ * 12 Dec 2026).
  */
 export function greetingShownOn(path: string, setting: string | undefined | null): boolean {
   if (setting === 'off') return false;
-  if (setting !== 'home') return true;
+  if (setting === 'all') return true;
   const p = (path || '').trim().replace(/\/+$/, '');
   return /^(?:\/(?:index\.(?:html?|php))?)?$/i.test(p);
 }

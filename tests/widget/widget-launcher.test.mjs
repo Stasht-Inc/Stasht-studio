@@ -131,9 +131,9 @@ test('genie is a launcher style in the widget and in Studio', () => {
   assert.equal(coreLauncherStyleFrom('lamp'), 'circle');
 });
 
-test('greetingShownOn: all / unset everywhere, home on the home page only, off nowhere (widget and Studio agree)', () => {
+test('greetingShownOn: all everywhere, home (and unset, Chris 12 Dec) on the home page only, off nowhere (widget and Studio agree)', () => {
   const cases = [
-    ['all', '/', true], ['all', '/about', true], [undefined, '/about', true],
+    ['all', '/', true], ['all', '/about', true], [undefined, '/about', false], [undefined, '/', true], [null, '/inventory', false],
     ['home', '/', true], ['home', '/index.html', true], ['home', '/INDEX.PHP', true], ['home', '/about', false], ['home', '/inventory/', false],
     ['off', '/', false], ['off', '/about', false],
   ];
@@ -141,5 +141,6 @@ test('greetingShownOn: all / unset everywhere, home on the home page only, off n
     assert.equal(coreGreetingShownOn(path, { theme: { greeting_pages: setting } }), want, `core ${setting} ${path}`);
     assert.equal(studioGreetingShownOn(path, setting), want, `studio ${setting} ${path}`);
   }
-  assert.equal(coreGreetingShownOn('/x', null), true, 'no config: as before');
+  assert.equal(coreGreetingShownOn('/x', null), false, 'no setting: home page only');
+  assert.equal(coreGreetingShownOn('/', null), true, 'no setting: the home page shows it');
 });

@@ -113,7 +113,7 @@ const emptyForm: FormState = {
   position: 'bottom-right',
   launcherStyle: 'circle',
   launcherIcon: 'support',
-  greetingPages: 'all',
+  greetingPages: 'home', // Chris 12 Dec 2026: the greeting on the home page only, unless the owner picks otherwise
   domains: [],
   shownPaths: [],
   hidePaths: [],
@@ -153,7 +153,8 @@ function formFromWidget(w: ContactWidget): FormState {
     position: w.theme?.bubble_position === 'bottom-left' ? 'bottom-left' : 'bottom-right',
     launcherStyle: launcherStyleFrom(w.theme?.launcher_style),
     launcherIcon: launcherIconFrom(w.theme?.launcher_icon),
-    greetingPages: w.theme?.greeting_pages === 'home' || w.theme?.greeting_pages === 'off' ? w.theme.greeting_pages : 'all',
+    // Unset = home page only (Chris 12 Dec 2026); a saved 'all' stays 'all'.
+    greetingPages: w.theme?.greeting_pages === 'all' || w.theme?.greeting_pages === 'off' ? w.theme.greeting_pages : 'home',
     domains: [...(w.allowed_domains || [])],
     shownPaths: [...(w.shown_paths || [])],
     hidePaths: [...(w.hide_paths || [])],
