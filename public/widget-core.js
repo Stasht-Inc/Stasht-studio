@@ -2172,3 +2172,187 @@ export function askSubmitFields(ask, { hasMessage, message = '' } = {}) {
   if (hasMessage && !String(message).includes(ask.opener)) return {};
   return askSendFields(ask);
 }
+
+// ---- Ask us… as a conversation (Chris, 12 Dec 2026: "Front Desk — conversation flow update") ---------------------------
+// Tapping Ask us… with no conversation running opens the chat, not the form: the product title as the visitor's first
+// message, then "What are you inquiring about?" with two radio pills inside that AI message (General question,
+// Quotation). General question: the chosen product's card (its family's variants too, chosen first) and free chat, each
+// message answered about that product by POST …/ask/reply or handed to a representative. Quotation, or a hand-over: the
+// existing intake form inside the thread with the kind's wording, and /submit carries ask_intent + ask_turns. Nothing is
+// stored before that /submit. The launcher path and a running chat are unchanged.
+//
+// All pure and DOM-free (inThreadChoice takes the embed's h()), so the Studio preview can mirror them; the embed reaches
+// them through `import * as core` with typeof guards (a cached older widget-core.js: the intake form as before).
+
+export const ASK_INTENT_QUESTION = 'Happy to help. What are you inquiring about?';
+/** The intent control's visually hidden <legend>: the pills mean nothing to a screen reader without it. */
+export const ASK_INTENT_LEGEND = 'What are you inquiring about?';
+export const ASK_INTENTS = [{ id: 'general', label: 'General question' }, { id: 'quote', label: 'Quotation' }];
+/** The AI's question this long after the visitor's opener; a choice's branch this long after its echo. */
+export const ASK_OPEN_DELAY_MS = 600;
+export const ASK_STEP_DELAY_MS = 550;
+export const ASK_QUOTE_LEAD = 'I can get a quote over to you. I just need a few details and the team will price it up.';
+/** At most this many cards for a chosen product: itself and its family's variants (the API sends ≤ 6). */
+export const ASK_CARDS_MAX = 6;
+/** /submit's ask_turns: at most 20 turns of at most 1,000 characters each. …/ask/reply's turns: at most 16. */
+export const ASK_TURNS_MAX = 20;
+export const ASK_REPLY_TURNS_MAX = 16;
+export const ASK_TURN_BODY_MAX = 1000;
+/** The View link beside a card that has a page (the card itself chooses the product). */
+export const ASK_CARD_VIEW = 'View';
+
+/** A product name for a sentence: one line, no trailing full stop ("Rift White Oak 4″"). */
+function askSentenceName(name) {
+  return typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '') : '';
+}
+
+/**
+ * General question's reply with the chosen product's card(s): "What would you like to know about the ‹p›?", plus "We keep
+ * it in N forms — tap another if it suits better." when `forms` (the cards shown) is more than one.
+ */
+export function askGeneralText(name, forms = 1) {
+  const q = `What would you like to know about the ${askSentenceName(name)}?`;
+  return forms > 1 ? `${q} We keep it in ${forms} forms — tap another if it suits better.` : q;
+}
+
+/** A card tapped in the thread: the visitor's words, then the assistant's. */
+export function askChoiceEcho(name) {
+  return `Tell me about the ${askSentenceName(name)}.`;
+}
+export function askChoiceReply(name) {
+  return `What would you like to know about the ${askSentenceName(name)} — stock, sizes, lead time or price?`;
+}
+
+/** The hand-over's lead-in: "— first thing if we are closed" only when the API says the team is closed. */
+export function askHandoverText(teamClosed = false) {
+  const base = 'That one is better answered by someone on our team. Leave your details and a representative will come back to you';
+  return teamClosed ? `${base} — first thing if we are closed.` : `${base}.`;
+}
+
+/**
+ * The intake form inside the thread, by kind: 'quote' (Quotation) or 'rep' (a hand-over). Same form; only the
+ * pre-filled message (cut to the form's 320), its placeholder and the button change. `intent` is /submit's ask_intent.
+ */
+export function askFormFor(kind, { name = '', question = '' } = {}) {
+  if (kind === 'quote') {
+    return {
+      kind: 'quote', intent: 'quote', prefill: `Quote request — ${askSentenceName(name)}.`,
+      placeholder: 'How many, and when do you need it?', button: 'Send request',
+    };
+  }
+  return {
+    kind: 'rep', intent: 'handover', prefill: [...String(question || '').trim()].slice(0, MESSAGE_MAX).join(''),
+    placeholder: 'Anything else that would help?', button: 'Send to a rep',
+  };
+}
+
+/**
+ * The form's fields for an inline Ask us… form: the widget's own, with the message box carrying the kind's placeholder.
+ * A form the owner set up without a message box gets an optional one, since the pre-filled message has to show.
+ */
+export function askFormFields(fields, form) {
+  const list = Array.isArray(fields) ? fields : [];
+  const placeholder = form && typeof form.placeholder === 'string' ? form.placeholder : '';
+  const withMessage = list.some((f) => f && f.key === 'message')
+    ? list : [...list, { key: 'message', label: DEFAULT_LABELS.message, required: false }];
+  return withMessage.map((f) => (f.key === 'message' && placeholder ? { ...f, placeholder } : f));
+}
+
+/** One card from …/ask/products/{id} (WidgetAskUs::card), or null: { id, title, url|null, image|null, sku, spec, price }. */
+function askCardFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = askProductId(raw.id);
+  const title = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, ASK_NAME_MAX) : '';
+  if (id === null || !title) return null;
+  return {
+    id, title, url: safeWebUrl(raw.url), image: safeHttpsUrl(raw.image),
+    sku: shortText(raw.sku, PRODUCT_SKU_MAX), spec: shortText(raw.spec, PRODUCT_SPEC_MAX), price: shortText(raw.price, PRODUCT_PRICE_MAX),
+  };
+}
+
+/**
+ * The cards for the product a visitor chose, from …/ask/products/{id}'s body: the product itself first, then its family's
+ * variants (`variants`, from the catalogue's family key, never name similarity), one per id, at most 6. [] when the body
+ * names no usable product; just the one card when it has no variants (or an older API sends none).
+ */
+export function askCardsFrom(body) {
+  const data = body && typeof body === 'object' ? body.data : null;
+  const chosen = askCardFrom(data);
+  if (!chosen) return [];
+  const cards = [chosen];
+  for (const raw of Array.isArray(data.variants) ? data.variants : []) {
+    if (cards.length === ASK_CARDS_MAX) break;
+    const card = askCardFrom(raw);
+    if (card && !cards.some((c) => c.id === card.id)) cards.push(card);
+  }
+  return cards;
+}
+
+/**
+ * The anonymous conversation as the API takes it: [{ from: 'visitor' | 'ai', body }], empty turns dropped, each body cut to
+ * 1,000 characters; over `max`, the opener (it names the product) and the most recent max - 1.
+ */
+export function askTurnsFrom(turns, max = ASK_TURNS_MAX) {
+  const list = [];
+  for (const t of Array.isArray(turns) ? turns : []) {
+    if (!t || (t.from !== 'visitor' && t.from !== 'ai')) continue;
+    const body = [...String(t.body || '').trim()].slice(0, ASK_TURN_BODY_MAX).join('').trim();
+    if (body) list.push({ from: t.from, body });
+  }
+  if (list.length <= max) return list;
+  return max > 1 ? [list[0], ...list.slice(list.length - (max - 1))] : list.slice(-max);
+}
+
+/** POST /widgets/{publicId}/ask/reply (B): the assistant's answer about the chosen product, or a hand-over. */
+export function askReplyUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/ask/reply`;
+}
+
+/** …/ask/reply's body: { product_id, turns (≤ 16, the last the visitor's), host_origin? }; null when it can't be asked. */
+export function askReplyBody({ productId, turns, hostOrigin = null } = {}) {
+  const id = askProductId(productId);
+  const list = askTurnsFrom(turns, ASK_REPLY_TURNS_MAX);
+  if (id === null || !list.length || list[list.length - 1].from !== 'visitor') return null;
+  return { product_id: id, turns: list, ...(typeof hostOrigin === 'string' && hostOrigin ? { host_origin: hostOrigin } : {}) };
+}
+
+/**
+ * What …/ask/reply's response means: { kind: 'answer', reply } (an AI bubble, no form), { kind: 'busy' } (429: too many
+ * messages, try again), else { kind: 'handover', teamClosed }: the API said so, or anything it could not answer cleanly
+ * (404, 422, a server error, offline: status 0). The default is a person, never a dead end.
+ */
+export function askReplyOutcome(status, body) {
+  if (status === 429) return { kind: 'busy' };
+  const data = status >= 200 && status < 300 && body && body.success !== false && body.data && typeof body.data === 'object' ? body.data : null;
+  const teamClosed = !!data && data.team_closed === true;
+  const reply = data && data.handover !== true && typeof data.reply === 'string' ? data.reply.trim() : '';
+  return reply ? { kind: 'answer', reply } : { kind: 'handover', teamClosed };
+}
+
+/**
+ * /submit's keys for an inline Ask us… form (C): product_id, ask_surface, ask_intent ('quote' | 'handover') and ask_turns
+ * (askTurnsFrom, ≤ 20). {} without a usable product or intent.
+ */
+export function askIntentSubmitFields({ productId, surface, intent, turns } = {}) {
+  const base = askSendFields({ productId, surface });
+  if (!base.product_id || (intent !== 'quote' && intent !== 'handover')) return {};
+  return { ...base, ask_intent: intent, ask_turns: askTurnsFrom(turns, ASK_TURNS_MAX) };
+}
+
+/**
+ * The reusable in-thread choice (Chris: "any in-thread choice the assistant offers later … should use the same
+ * control"): a <fieldset> with a visually hidden <legend> and real radio inputs drawn as pills (widget-embed.html
+ * .ichoice). `h` is the embed's DOM builder. Once `chosen` is set both radios are disabled, the chosen pill is filled
+ * with the brand colour and the other dims (a record, not a live control). onChange(optionId) fires on change.
+ */
+export function inThreadChoice(h, { name, legend, options = [], chosen = null, disabled = false, onChange = () => {} } = {}) {
+  const done = chosen !== null && chosen !== undefined;
+  return h('fieldset', { class: done ? 'ichoice done' : 'ichoice' },
+    h('legend', { class: 'sr' }, legend),
+    options.map((o) => h('label', {},
+      h('input', {
+        type: 'radio', id: `${name}-${o.id}`, name, value: o.id, checked: done && o.id === chosen, disabled: done || disabled,
+        onchange: (ev) => { if (ev.target.checked) onChange(o.id); },
+      }),
+      h('span', {}, o.label))));
+}

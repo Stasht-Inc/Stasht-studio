@@ -57,6 +57,10 @@ const ASK_READY = typeof core.askProductFrom === 'function' && typeof core.askOp
 const PAGE_SURFACE = ASK_READY ? core.askSurfaceFrom(params.get('surface')) : null;
 const PAGE_ASK = ASK_READY ? core.askProductFrom({ id: params.get('ask'), name: '' }) : null;
 const PAGE_ASK_SURFACE = PAGE_ASK ? (core.askSurfaceFrom(params.get('ask_src')) || 'site') : null;
+// Ask us… as a conversation (Chris, 12 Dec 2026). A cached older widget-core.js lacks the helpers: a tap then opens the
+// intake form with the opener written in, as before.
+const ASK_CONVO_READY = typeof core.inThreadChoice === 'function' && typeof core.askReplyUrl === 'function'
+  && typeof core.askIntentSubmitFields === 'function' && typeof core.askCardsFrom === 'function' && typeof core.askFormFields === 'function';
 
 const DISMISS_KEY = `stasht-widget-callout-dismissed:${widgetId}`;
 // Set just before a chat link takes the visitor to another page of the same site, so the chat panel
@@ -127,7 +131,16 @@ const state = {
   // lead records which product started it; and an opener to send after /submit when the form has no message box.
   ask: null, // { productId, surface }
   askOpener: '',
+  // Ask us… as a conversation (Chris, 12 Dec 2026): the anonymous exchange after a tap with no chat running (askStart).
+  // For this page view only: nothing is stored before the inline form's /submit, so a reload starts fresh.
+  // { product: {id, name}, surface, cards, turns, nextId, form, replying, typing, error, gen } or null.
+  askConvo: null,
 };
+
+// The Ask us… conversation while it is still anonymous (no chat yet), else null.
+const askNow = () => (state.phase === 'form' && !state.token ? state.askConvo : null);
+// Its inline form (askFormFor) while it is open, else null.
+const askFormNow = () => askNow()?.form || null;
 
 // Page flows dismissed this visit when sessionStorage is blocked.
 const dismissedFlows = new Set();
@@ -144,6 +157,9 @@ const activeSession = () => {
 // it (Ask after answers).
 const fields = () => {
   const all = formFieldsFrom(state.config);
+  // The Ask us… form inside the thread: the widget's own fields, the message box with the kind's placeholder.
+  const askForm = askFormNow();
+  if (askForm) return core.askFormFields(all, askForm);
   const s = activeSession();
   return s && typeof core.pageFlowFormFields === 'function' ? core.pageFlowFormFields(all, s.flow.askDetails) : all;
 };
@@ -406,6 +422,8 @@ let stick = true;
 function render() {
   const active = document.activeElement;
   const caret = active && active.id === 'c-input' ? [active.selectionStart, active.selectionEnd] : null;
+  // An Ask us… intent pill keeps the keyboard focus across a redraw (a team refresh, a reply) while it is still open.
+  const keepFocus = active && /^ask-intent-/.test(active.id || '') ? active.id : null;
   const oldLog = document.getElementById('c-log');
   const oldTop = oldLog ? oldLog.scrollTop : 0;
   const formTop = root.querySelector('.panel .scroll')?.scrollTop || 0; // a redraw of the form keeps its place
@@ -430,6 +448,7 @@ function render() {
       input.setSelectionRange(caret[0], caret[1]);
     }
   }
+  if (keepFocus) document.getElementById(keepFocus)?.focus({ preventScroll: true });
   reportSize();
 }
 
@@ -490,7 +509,7 @@ setInterval(() => {
   if (typeof core.sharedScreenIdle !== 'function' || !state.config) return;
   if (!core.sharedScreenIdle({ config: state.config, lastTouchAt: lastTouch, lastActivityAt: state.lastActivity })) return;
   const typed = Object.values(state.values || {}).some((v) => typeof v === 'string' && v.trim() !== '');
-  if (!state.token && !state.open && !typed && state.messages.length === 0) return;
+  if (!state.token && !state.open && !typed && state.messages.length === 0 && !state.askConvo) return;
   lastTouch = Date.now();
   if (state.token) { endChat(); return; }
   forgetChat();
@@ -511,8 +530,9 @@ function openPanel() {
   }
   render();
   if (state.phase === 'chat') schedulePoll(true);
-  // Keyboard users land in the form (or the typing box); a mouse click leaves it unfocused, as in the design.
-  if (usingKeyboard) focusId(state.phase === 'form' ? firstFieldId() : 'c-input');
+  // Keyboard users land in the form (or the typing box); a mouse click leaves it unfocused, as in the design. An Ask us…
+  // conversation reopens at its typing box, or at its form when that is open.
+  if (usingKeyboard) focusId(state.phase === 'form' && (!askNow() || askFormNow()) ? firstFieldId() : 'c-input');
 }
 
 function closePanel() {
@@ -576,6 +596,7 @@ function forgetChat() {
     unread: false, pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, lastActivity: 0, ended: false,
     sending: false, errors: {}, visitorName: '', values: { name: '', mobile: '', email: '', company: '', message: '' },
     flowSending: null, flowTicks: {}, flowDone: new Set(), intakeFiles: [], intakeError: '', ask: null, askOpener: '',
+    askConvo: null,
   });
   // Chris, 11 Dec 2026: after a chat the card fell back to "Hi there!": this page's flow question pops up again.
   if (started) schedulePageCallout();
@@ -759,13 +780,17 @@ function pageCallout(flow, pop) {
 
 function panel() {
   const inChat = state.phase === 'chat';
-  const s = activeSession();
+  // Ask us… (Chris, 12 Dec 2026): the conversation, with the form inside it only when one is needed.
+  const ask = inChat ? null : askNow();
+  const s = ask ? null : activeSession();
   // Ask after answers: the flow's questions first; the form once a step needs the server (pageFlowNeedsDetails).
   const local = !inChat && s && s.flow.askDetails === 'after' && !s.details;
-  const cls = ['panel', inChat && 'chat', isLeft() && 'left'].filter(Boolean).join(' ');
-  return h('div', { class: cls, role: 'dialog', 'aria-labelledby': 'w-title' },
-    head(), inChat ? [chatLog(), composer()] : local ? pageFlowBody(s) : h('div', { class: 'scroll' }, form()),
-    poweredBy(), state.confirmEnd && endConfirm());
+  const cls = ['panel', (inChat || ask) && 'chat', isLeft() && 'left'].filter(Boolean).join(' ');
+  let body;
+  if (inChat) body = [chatLog(), composer()];
+  else if (ask) body = askBody(ask);
+  else body = local ? pageFlowBody(s) : h('div', { class: 'scroll' }, form());
+  return h('div', { class: cls, role: 'dialog', 'aria-labelledby': 'w-title' }, head(), body, poweredBy(), state.confirmEnd && endConfirm());
 }
 
 // ✕ with a conversation (Chris, 10 Nov 2026): "Would you like to end this chat?" over the panel.
@@ -891,7 +916,7 @@ function fieldControl(f) {
   const error = state.errors[f.key];
   const labelText = f.required ? f.label : `${f.label} (optional)`;
   const common = {
-    id, name: f.key, required: f.required, placeholder: placeholderFor(f),
+    id, name: f.key, required: f.required, placeholder: f.placeholder || placeholderFor(f),
     'aria-invalid': error ? 'true' : false, 'aria-describedby': error ? `${id}-err` : false, oninput: bind(f.key),
   };
   if (f.key === 'mobile' && state.mobileCode) return phoneRow(common, labelText, Boolean(error));
@@ -931,7 +956,7 @@ function form() {
         onclick: () => document.getElementById('f-file')?.click(),
       }, clipIcon()),
       canAttach && h('input', { id: 'f-file', type: 'file', accept: CHAT_FILE_TYPES.join(','), multiple: true, hidden: true, onchange: onIntakeFilesPicked }),
-      h('button', { id: 'f-send', class: 'send', type: 'submit', disabled: state.sending }, state.sending ? 'Sending…' : 'Send message')));
+      h('button', { id: 'f-send', class: 'send', type: 'submit', disabled: state.sending }, state.sending ? 'Sending…' : (askFormNow()?.button || 'Send message'))));
 }
 
 // Files picked with the form's paperclip: the chat's limits (3 files, 5 MB, photos and PDFs), shown as removable chips;
@@ -1104,13 +1129,17 @@ function messageRow(m, choices = flowChoices) {
   // The agent's picture beside every AI reply when one is set (staging test 12 Dec, Chris's point 2: "this is the ai
   // icon that you choose"), like the opening question. No picture: the replies look as before.
   const avatar = m.isAi ? safeHttpsUrl(state.config?.theme?.logo_url) : null;
-  const cls = `${products.length > 0 ? 'msg bot wide' : 'msg bot'}${avatar ? ' has-av' : ''}`;
+  // An Ask us… turn (Chris, 12 Dec 2026): the intent pills inside the message, above its tag; the chosen product's cards.
+  const askCards = m.askTurn && Array.isArray(m.askTurn.cards) ? m.askTurn.cards : [];
+  const cls = `${products.length > 0 || askCards.length > 0 ? 'msg bot wide' : 'msg bot'}${avatar ? ' has-av' : ''}`;
   return h('div', { class: cls },
     avatar && h('span', { class: 'mav', 'aria-hidden': 'true' }, h('img', { src: avatar, alt: '' })),
     text.trim() !== '' && h('div', { class: 'bubble' }, richText(text)),
     m.flowStep && choices(m),
+    m.askTurn?.choice && askChoiceView(m.askTurn),
     m.campaign && h('div', { class: 'camps' }, campaignCard(m.campaign)),
     products.length > 0 && productCards(products),
+    askCards.length > 0 && askCardList(askCards, m.askTurn),
     m.attachments.length > 0 && h('div', { class: 'atts' }, m.attachments.map(attachmentView)),
     meta.length > 0 && h('span', { class: 'meta' }, meta));
 }
@@ -1348,7 +1377,7 @@ function pageFlowDismissed(id) {
 
 // The page flow for the host page now: none during a chat (a chat in progress always wins), or once dismissed.
 function popupFlow() {
-  if (typeof core.pageFlowFor !== 'function' || !state.config || state.phase === 'chat' || state.token) return null;
+  if (typeof core.pageFlowFor !== 'function' || !state.config || state.phase === 'chat' || state.token || state.askConvo) return null;
   const flow = core.pageFlowFor(state.hostPath, state.config);
   return flow && !pageFlowDismissed(flow.id) ? flow : null;
 }
@@ -1800,7 +1829,7 @@ function startTyping() {
   typingTimer = setTimeout(() => {
     typingTimer = null;
     if (state.phase === 'form') {
-      if (!state.sending) return;
+      if (!state.sending || state.askConvo) return; // an Ask us… form: its conversation stays until /submit answers
       state.phase = 'chat';
       state.provisional = true;
       state.typing = true;
@@ -1952,6 +1981,9 @@ async function submit(ev) {
   // Only a message box the visitor can see counts: an Ask after answers form has none, and an old draft typed in the
   // normal form must never show as sent. A page flow sent without a message shows what the server writes for it.
   const flowPath = activeSession() ? state.hostPath : null;
+  // The Ask us… form inside the thread (Chris, 12 Dec 2026): /submit carries the product, the intent and the turns.
+  const askConvo = askNow();
+  const askForm = askConvo?.form || null;
   const typed = shown.some((f) => f.key === 'message') ? v.message.trim() : '';
   const shownText = typed || (flowPath !== null && typeof core.pageFlowStartedText === 'function' ? core.pageFlowStartedText(flowPath) : '');
   state.pending = { text: shownText, files: [] };
@@ -1966,7 +1998,10 @@ async function submit(ev) {
         ...submissionValues(all, v, state.contactMethod, phone),
         host_origin: HOST_PAGE,
         ...pageFlowFields(),
-        ...(state.ask && typeof core.askSubmitFields === 'function'
+        ...(askForm ? core.askIntentSubmitFields({
+          productId: askConvo.product.id, surface: askConvo.surface, intent: askForm.intent, turns: askConvo.turns,
+        }) : {}),
+        ...(!askForm && state.ask && typeof core.askSubmitFields === 'function'
           ? core.askSubmitFields(state.ask, { hasMessage: shown.some((f) => f.key === 'message'), message: v.message })
           : {}),
       }),
@@ -2002,6 +2037,12 @@ async function submit(ev) {
         state.flowSession = null; // sent: the server's flow carries on in the chat
         state.pageCalloutId = null;
         startChat(body.data, sentText);
+        // Ask us…: the form folds away and this is the normal chat now, the conversation so far above the form's message
+        // and the server's confirmation (the server saved the same turns; a reload shows its copies).
+        if (askForm && state.askConvo === askConvo) {
+          state.messages = mergeMessages(askConvo.turns.map(askMessage), state.messages);
+          state.askConvo = null;
+        }
         focusTarget = 'chat';
       }
     }
@@ -2082,9 +2123,12 @@ async function performAsk({ product, surface }) {
   // Always the server's lookup: its name, and whether it can be asked about at all (404: unknown, retired, or not
   // a browsable website import).
   let name = '';
+  let cards = []; // the product's card and its family's variants, chosen first (askCardsFrom)
   try {
     const res = await fetch(core.askProductUrl(API, widgetId, product.id), { headers: { Accept: 'application/json' } });
-    name = res.ok ? core.askProductNameFrom(await res.json().catch(() => null)) : '';
+    const body = res.ok ? await res.json().catch(() => null) : null;
+    name = core.askProductNameFrom(body);
+    if (ASK_CONVO_READY) cards = core.askCardsFrom(body);
   } catch { name = ''; }
   const opener = core.askOpener(name);
   // Unknown product on a page the widget doesn't show on: nothing at all. Elsewhere it just opens (no opener).
@@ -2123,6 +2167,14 @@ async function performAsk({ product, surface }) {
   if (action === 'chat') {
     if (!state.open) openPanel();
     await sendOpener(opener, ask);
+    return;
+  }
+  // No conversation running (Chris, 12 Dec 2026): the conversation opens, not the form; the form comes only for a quote
+  // or a hand-over. A cached older widget-core.js: the form with the opener, below.
+  if (ASK_CONVO_READY) {
+    state.ask = null;
+    state.askOpener = '';
+    askStart({ productId: product.id, name, surface, cards });
     return;
   }
   // No conversation yet: the intake form with the opener written in (editable), the focus on its first field. A form
@@ -2173,6 +2225,267 @@ function sendHeldOpener() {
   state.askOpener = '';
   state.ask = null; // /submit carried the product: the lead has it
   if (opener && ask && state.phase === 'chat' && state.token) sendOpener(opener, ask);
+}
+
+// --- Ask us… as a conversation (Chris, 12 Dec 2026: "Front Desk — conversation flow update"; the demo's askAbout,
+// askIntent, generalPath, quotePath, repPath, answerGeneral, collectDetails) --------------------------------------------
+// The visitor's opener, then "What are you inquiring about?" with General question / Quotation as pills inside that AI
+// message. General question: the chosen product's card(s) and free chat, each message answered by …/ask/reply or handed
+// over. Quotation or a hand-over: the intake form inside the thread. Nothing is sent to the team before that form's
+// /submit (which carries ask_intent and the turns); then this becomes the normal chat. Not stored: a reload starts fresh.
+
+// A tap with no chat running. A tap while one of these is under way carries on in the same thread, as in the demo (an
+// open form folds away; its typed details stay in the fields for when it opens again).
+function askStart({ productId, name, surface, cards }) {
+  let c = state.askConvo;
+  if (!c) {
+    c = { product: null, surface, cards: [], turns: [], nextId: -100000, form: null, replying: false, typing: false, error: '', gen: 0 };
+    state.askConvo = c;
+  }
+  c.gen += 1; // the earlier tap's pending steps stand down
+  c.product = { id: productId, name };
+  c.surface = surface;
+  c.cards = cards;
+  c.form = null;
+  c.error = '';
+  for (const t of c.turns) if (t.choice && !t.choice.chosen) t.choice.locked = true; // an earlier question left unanswered
+  askPush(c, 'visitor', core.askOpener(name));
+  stick = true;
+  if (state.open) render();
+  else openPanel();
+  askLater(c, core.ASK_OPEN_DELAY_MS, () => {
+    const turn = askPush(c, 'ai', core.ASK_INTENT_QUESTION);
+    turn.choice = { name: `ask-intent-${-turn.id}`, chosen: null, locked: false };
+    render();
+    if (usingKeyboard) focusId(`${turn.choice.name}-${core.ASK_INTENTS[0].id}`);
+  });
+}
+
+// A turn in the thread, shown as the chat's own bubbles (askMessage). Negative ids: never a server id, and they sort
+// before the conversation's real messages once /submit has made it.
+function askPush(c, from, body, extra = {}) {
+  const turn = { id: c.nextId++, from, body, sentAt: new Date(), ...extra };
+  c.turns.push(turn);
+  return turn;
+}
+
+// After `ms`, unless the conversation was cleared or a newer tap took over meanwhile.
+function askLater(c, ms, fn) {
+  const gen = c.gen;
+  setTimeout(() => { if (state.askConvo === c && c.gen === gen) fn(); }, ms);
+}
+
+// A turn as a chat message for messageRow (it keeps the turn for its pills and cards).
+function askMessage(t) {
+  const ai = t.from === 'ai';
+  return {
+    id: t.id, from: ai ? 'team' : 'visitor', body: t.body, sentAt: t.sentAt, attachments: [], sender: null, isAi: ai,
+    autoReply: false, campaign: null, products: [], event: null, askTurn: t,
+  };
+}
+
+// The pills inside the AI's question (widget-core inThreadChoice). Choosing acts at once: both lock, the choice is
+// echoed as the visitor's message, and its branch runs ASK_STEP_DELAY_MS later.
+function askChoiceView(turn) {
+  const ch = turn.choice;
+  return core.inThreadChoice(h, {
+    name: ch.name, legend: core.ASK_INTENT_LEGEND, options: core.ASK_INTENTS, chosen: ch.chosen,
+    disabled: ch.locked || !askNow(), onChange: (id) => askChooseIntent(turn, id),
+  });
+}
+
+function askChooseIntent(turn, intentId) {
+  const c = askNow();
+  if (!c || turn.choice.chosen || turn.choice.locked) return;
+  const intent = core.ASK_INTENTS.find((i) => i.id === intentId);
+  if (!intent) return;
+  turn.choice.chosen = intent.id;
+  askPush(c, 'visitor', intent.label);
+  stick = true;
+  render();
+  askLater(c, core.ASK_STEP_DELAY_MS, () => (intent.id === 'quote' ? askQuote(c) : askGeneral(c)));
+}
+
+// General question: the chosen product's card (its variants too, chosen first, and how many forms) and the open question.
+function askGeneral(c) {
+  askPush(c, 'ai', core.askGeneralText(c.product.name, c.cards.length), { cards: c.cards, surface: c.surface });
+  if (c.cards.length) state.tall = true;
+  stick = true;
+  render();
+  focusId('c-input');
+}
+
+// Quotation: the quote lead-in, then the form inside the thread.
+function askQuote(c) {
+  askPush(c, 'ai', core.ASK_QUOTE_LEAD);
+  askOpenForm(c, core.askFormFor('quote', { name: c.product.name }));
+}
+
+// The existing intake form, inside the thread between it and the composer (which hides): the message pre-filled, its
+// placeholder and the button the kind's, the focus on Name.
+function askOpenForm(c, form) {
+  c.form = form;
+  state.values.message = form.prefill;
+  state.errors = {};
+  stick = true;
+  render();
+  focusId(fields().some((f) => f.key === 'name') ? 'f-name' : firstFieldId());
+}
+
+// A card in the thread chooses that product: later answers, a hand-over and a quote are about it.
+function askChooseCard(c, card) {
+  c.product = { id: card.id, name: card.title };
+  c.form = null; // a form open for the earlier product folds away
+  askPush(c, 'visitor', core.askChoiceEcho(card.title));
+  stick = true;
+  render();
+  askLater(c, core.ASK_STEP_DELAY_MS, () => {
+    askPush(c, 'ai', core.askChoiceReply(card.title));
+    render();
+    focusId('c-input');
+  });
+}
+
+// A typed message: answered about the chosen product, or handed to a representative (the form, the question pre-filled).
+async function askSend() {
+  const c = askNow();
+  if (!c || c.replying || c.form) return;
+  const text = state.draft.trim();
+  const problem = chatSendProblem(text, 0);
+  if (problem) {
+    c.error = problem;
+    render();
+    return;
+  }
+  state.draft = '';
+  const turn = askPush(c, 'visitor', text);
+  const gen = c.gen;
+  c.replying = true;
+  c.error = '';
+  stick = true;
+  render();
+  const typingTimer = setTimeout(() => {
+    if (state.askConvo !== c || !c.replying) return;
+    c.typing = true;
+    render();
+  }, TYPING_DELAY_MS);
+  let status = 0;
+  let json = null;
+  try {
+    const body = core.askReplyBody({ productId: c.product.id, turns: c.turns, hostOrigin: HOST_PAGE });
+    if (body) {
+      const res = await fetch(core.askReplyUrl(API, widgetId), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
+      });
+      status = res.status;
+      json = await res.json().catch(() => null);
+    }
+  } catch { status = 0; /* offline: a person, as for any reply it can't give */ }
+  clearTimeout(typingTimer);
+  if (state.askConvo !== c) return; // cleared meanwhile (kiosk reset, end)
+  c.replying = false;
+  c.typing = false;
+  const outcome = core.askReplyOutcome(status, json);
+  if (outcome.kind === 'busy') {
+    // Too many messages: it goes back into the typing box, before anything typed meanwhile.
+    c.turns = c.turns.filter((t) => t !== turn);
+    state.draft = [text, state.draft.trim()].filter(Boolean).join('\n');
+    c.error = "You're sending messages quickly. Please wait a moment and try again.";
+    render();
+    return;
+  }
+  if (outcome.kind === 'answer') {
+    askPush(c, 'ai', outcome.reply);
+    stick = true;
+    render();
+    return;
+  }
+  if (c.gen !== gen) { render(); return; } // a newer tap's question is up now: no form for this one
+  askPush(c, 'ai', core.askHandoverText(outcome.teamClosed));
+  askOpenForm(c, core.askFormFor('rep', { name: c.product.name, question: text }));
+}
+
+// The conversation so far (the chat's own bubbles, the AI notice before the assistant's first reply), then the form
+// when one is open, else the typing box.
+function askBody(c) {
+  const msgs = c.turns.map(askMessage);
+  const notices = aiNoticeBefore(msgs);
+  const rows = [];
+  for (const m of msgs) {
+    if (notices.has(m.id)) rows.push(aiNoticeRow());
+    rows.push(messageRow(m));
+  }
+  if (c.typing) rows.push(typingRow());
+  const cls = ['thread', 'log', c.form ? 'withform' : state.tall && 'tall'].filter(Boolean).join(' ');
+  return [
+    h('div', { id: 'c-log', class: cls, 'aria-live': 'polite', onscroll: onLogScroll }, rows),
+    c.form ? h('div', { class: 'scroll askform' }, form()) : askComposer(c),
+  ];
+}
+
+// The typing box (the chat's, without the paperclip: files go with the form, once there is a conversation).
+function askComposer(c) {
+  const canSend = () => !c.replying && chatSendProblem(state.draft, 0) === null;
+  const send = h('button', { id: 'c-send', class: 'sendbtn', type: 'button', 'aria-label': 'Send message', disabled: !canSend(), onclick: askSend }, sendIcon());
+  return h('div', { class: 'composer' },
+    h('div', { class: 'bar' },
+      h('label', { class: 'sr', for: 'c-input' }, 'Type a message'),
+      h('textarea', {
+        id: 'c-input', rows: 1, maxlength: CHAT_MESSAGE_MAX, placeholder: 'Type a message…',
+        oninput: (ev) => {
+          state.draft = ev.target.value;
+          growInput();
+          send.disabled = !canSend();
+          if (c.error) {
+            c.error = '';
+            document.querySelector('.composer .err')?.remove();
+            reportSize();
+          }
+        },
+        onkeydown: (ev) => {
+          if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+            ev.preventDefault();
+            askSend();
+          }
+        },
+      }, state.draft),
+      send),
+    c.error && h('div', { class: 'err', role: 'alert' }, c.error));
+}
+
+// The cards under General question: each a button choosing that product, with a small View link to its page when it has
+// one (on the widget's own site the page replaces the visitor's and the chat opens again there, as for links).
+function askCardList(cards, turn) {
+  return h('div', { class: 'cards' },
+    h('span', { class: 'cards-label' }, typeof core.PRODUCT_CARDS_LABEL === 'string' ? core.PRODUCT_CARDS_LABEL : 'From the stock list'),
+    cards.map((p) => askCard(p, turn)));
+}
+
+function askCard(p, turn) {
+  const spec = core.productSpecLine(p);
+  const how = p.url ? linkTarget(p.url, HOST_PAGE) : null;
+  return h('div', { class: 'pc pick' },
+    h('button', { class: 'pc-choose', type: 'button', disabled: state.ended, onclick: () => askPickCard(p, turn) },
+      productThumb(p.image),
+      h('span', { class: 'pc-main' }, h('span', { class: 'pc-name' }, p.title), spec && h('span', { class: 'pc-spec' }, spec)),
+      p.price && h('span', { class: 'pc-price' }, p.price)),
+    how && h('a', {
+      class: 'pc-view', href: p.url, ...how, 'aria-label': `${core.ASK_CARD_VIEW} ${p.title}`,
+      onclick: how.target === '_top' ? rememberReopen : undefined,
+    }, core.ASK_CARD_VIEW));
+}
+
+// Before the form went out: choose the product here. In the chat it became (the cards stay in its thread): the same as an
+// Ask us… tap with a chat running, the opener goes into the chat with that product.
+function askPickCard(p, turn) {
+  const c = askNow();
+  if (c) {
+    askChooseCard(c, p);
+    return;
+  }
+  if (state.phase !== 'chat' || !state.token || state.ended) return;
+  const opener = core.askOpener(p.title);
+  if (opener) sendOpener(opener, { productId: p.id, surface: turn?.surface || 'site', opener });
 }
 
 // G: card views and taps (best effort, never in the way).

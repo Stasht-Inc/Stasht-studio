@@ -313,6 +313,35 @@ export const WIDGET_EMBED_CSS = `
       /* A page flow's pop-up (Chris, 7 Dec 2026): the callout card, its question as the headline, the answers below. */
       .callout .pchips { position: relative; z-index: 3; margin-top: 15px; }
 
+      /* ---- Ask us… as a conversation (Chris, 12 Dec 2026) ---- */
+      /* The in-thread choice (widget-core inThreadChoice): real radios drawn as pills inside the AI's message, above its
+         tag. Chosen: filled with the brand colour, the other dimmed, both disabled. */
+      .ichoice { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 4px 0 0; padding: 0; border: 0; }
+      .ichoice label { display: block; }
+      .ichoice input { position: absolute; width: 0; height: 0; margin: 0; opacity: 0; }
+      .ichoice span { display: inline-flex; align-items: center; height: 34px; padding: 0 15px; border: 1px solid var(--tint-24); border-radius: 999px;
+        background: #fff; color: var(--brand-text); font-size: 13.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+      .ichoice input:not(:disabled) + span:hover { border-color: var(--brand-text); }
+      .ichoice input:focus-visible + span { box-shadow: 0 0 0 3px var(--ring); }
+      .ichoice input:checked + span { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+      .ichoice input:disabled + span { cursor: default; }
+      .ichoice.done input:not(:checked) + span { opacity: .45; }
+      /* The intake form inside the thread, between it and the composer: a hairline and the thread's background. The thread
+         keeps room above it, so the exchange stays in view. */
+      .askform { border-top: 1px solid var(--hair-2); background: var(--thread); }
+      .thread.withform { min-height: 150px; }
+      /* A card in the conversation chooses that product (a button); its page opens from the small View link beside it. */
+      .pc.pick { padding: 0; gap: 0; }
+      .pc.pick:hover { border-color: var(--hair); }
+      .pc.pick:has(.pc-choose:hover:not([disabled])) { border-color: var(--brand-text); }
+      .pc-choose { display: flex; align-items: center; gap: 11px; flex: 1 1 auto; min-width: 0; margin: 0; padding: 9px; border: 0; border-radius: 11px;
+        background: transparent; color: inherit; text-align: left; }
+      .pc-choose[disabled] { cursor: default; }
+      .pc-view { display: flex; align-items: center; flex: none; align-self: stretch; padding: 0 13px; border-left: 1px solid var(--hair);
+        color: var(--brand-text); font-size: 13px; font-weight: 600; text-decoration: none; }
+      .pc-view:hover { text-decoration: underline; text-underline-offset: 2px; }
+      .pc-view:focus-visible { outline-offset: -3px; border-radius: 0 11px 11px 0; }
+
       /* ---- Phones (host page below 620 px, html.narrow): 16 px fields so iOS Safari never zooms ---- */
       .narrow .field, .narrow .num, .narrow .cc, .narrow .bar textarea { font-size: 18px; }
 
