@@ -269,7 +269,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
       );
     }
     if (f.key === 'message') return <>{label}<textarea {...common} className="field" rows={4} /></>;
-    return <>{label}<input {...common} className="field" type={inputType(f.key)} /></>;
+    return <>{label}<input {...common} className={f.key === 'name' ? 'field cue' : 'field'} type={inputType(f.key)} /></>;
   };
   const controls = shown.map((f) => (choice && f.key === method ? (
     <fieldset key={f.key} className="contact">

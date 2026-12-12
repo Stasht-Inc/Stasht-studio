@@ -70,7 +70,7 @@ export function WidgetPreview({ values, mode }: { values: WidgetPreviewValues; m
       );
     }
     if (key === 'message') return <textarea className="field" rows={4} placeholder={placeholder} readOnly tabIndex={NO_TAB} />;
-    return <input className="field" type={key === 'email' ? 'email' : 'text'} placeholder={placeholder} readOnly tabIndex={NO_TAB} />;
+    return <input className={key === 'name' ? 'field cue' : 'field'} type={key === 'email' ? 'email' : 'text'} placeholder={placeholder} readOnly tabIndex={NO_TAB} />;
   };
 
   const style = values.launcherStyle ?? 'circle';

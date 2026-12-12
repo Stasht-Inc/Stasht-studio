@@ -343,9 +343,9 @@ export function hasContactChoice(fields) {
   return CONTACT_METHODS.every((key) => fields.some((f) => f.key === key));
 }
 
-/** The radio's text: "Mobile phone" / "Email", or the owner's own label when they renamed the field. */
+/** The radio's text: "Phone" / "Email" (Chris 12 Dec 2026), or the owner's own label when they renamed the field. */
 export function contactMethodLabel(field) {
-  if (field.key === 'mobile' && field.label === DEFAULT_LABELS.mobile) return 'Mobile phone';
+  if (field.key === 'mobile' && field.label === DEFAULT_LABELS.mobile) return 'Phone';
   return field.label;
 }
 

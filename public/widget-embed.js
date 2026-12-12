@@ -886,7 +886,8 @@ function fieldControl(f) {
     'aria-invalid': error ? 'true' : false, 'aria-describedby': error ? `${id}-err` : false, oninput: bind(f.key),
   };
   if (f.key === 'mobile' && state.mobileCode) return phoneRow(common, labelText, Boolean(error));
-  const cls = error ? 'field is-err' : 'field';
+  // Name carries the opening highlight (the .cue rule: only while no field has the focus and it is empty).
+  const cls = `${error ? 'field is-err' : 'field'}${f.key === 'name' ? ' cue' : ''}`;
   const label = h('label', { class: 'sr', for: id }, labelText);
   if (f.key === 'message') return [label, h('textarea', { ...common, class: cls, rows: 4, maxlength: MESSAGE_MAX }, state.values.message)];
   return [label, h('input', { ...common, ...INPUTS[f.key], class: cls, value: state.values[f.key] })];

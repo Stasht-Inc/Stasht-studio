@@ -155,8 +155,8 @@ test('hasContactChoice: mobile and email both shown', () => {
   assert.equal(DEFAULT_CONTACT_METHOD, 'mobile');
 });
 
-test('contactMethodLabel says "Mobile phone" / "Email", or the owner\'s own label', () => {
-  assert.equal(contactMethodLabel(CHOICE[1]), 'Mobile phone');
+test('contactMethodLabel says "Phone" / "Email", or the owner\'s own label', () => {
+  assert.equal(contactMethodLabel(CHOICE[1]), 'Phone');
   assert.equal(contactMethodLabel(CHOICE[2]), 'Email');
   assert.equal(contactMethodLabel({ key: 'mobile', label: 'Cell', required: false }), 'Cell');
   assert.equal(contactMethodLabel({ key: 'email', label: 'Work email', required: false }), 'Work email');

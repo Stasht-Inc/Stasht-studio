@@ -146,6 +146,8 @@ export const WIDGET_EMBED_CSS = `
       textarea.field { resize: none; min-height: 0; }
       .field::placeholder, .num::placeholder, .composer textarea::placeholder { color: var(--faint); opacity: 1; }
       .field:focus { border-color: var(--brand-text); box-shadow: 0 0 0 3px var(--ring); }
+      /* Name is highlighted when the form opens, to prompt the visitor (Chris, 12 Dec 2026), until any field takes the focus or it has a value. */
+      .intake:not(:focus-within) .field.cue:placeholder-shown:not(.is-err) { border-color: var(--brand-text); box-shadow: 0 0 0 3px var(--ring); }
       .field.is-err, .phonebox.is-err { border-color: var(--error); }
       .field.is-err:focus, .phonebox.is-err:focus-within { border-color: var(--error); box-shadow: 0 0 0 3px rgba(179, 38, 30, .15); }
       .err { margin: -4px 0 0; color: var(--error); font-size: 14px; font-weight: 500; line-height: 1.35; }
