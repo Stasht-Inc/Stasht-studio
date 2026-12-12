@@ -56,7 +56,7 @@ test('builder: hide entries accept paths, links on the site and the home page', 
 
 // --- The loader in a minimal fake browser --------------------------------------------------------
 
-function runLoader(startPath) {
+function runLoader(startPath, windowName = '') {
   const src = readFileSync(new URL('../../public/widget-loader.js', import.meta.url), 'utf8');
   const listeners = {};
   const posted = [];
@@ -88,7 +88,7 @@ function runLoader(startPath) {
     body: { appendChild: (el) => { el.isConnected = true; } },
   };
   const window = {
-    location: loc, innerWidth: 1280, innerHeight: 800, history,
+    location: loc, innerWidth: 1280, innerHeight: 800, history, name: windowName,
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
   };
   vm.runInNewContext(src, { window, document, URL, setTimeout: (fn) => timers.push(fn), Object, Array, Math, Number, String, isFinite });
@@ -136,4 +136,12 @@ test('loader: SPA navigation (pushState, replaceState, back button) reports each
   assert.deepEqual(env.posted.map((p) => p.msg.path), ['/catalogue', '/contact', '/catalogue']);
   // The wrapped history methods still do their job.
   assert.equal(env.window.location.pathname, '/catalogue');
+});
+
+test("loader: Studio's Front Desk preview frame gets no live widget (12 Dec 2026)", () => {
+  const name = 'stasht-front-desk-preview';
+  assert.equal(runLoader('/', name).frame(), null, 'nothing installed inside the preview frame');
+  assert.ok(runLoader('/', 'some-other-name').frame(), 'any other window still gets the widget');
+  const src = readFileSync(new URL('../../components/widgets/preview/FrontDeskHomepagePreview.tsx', import.meta.url), 'utf8');
+  assert.match(src, /PREVIEW_FRAME_NAME = 'stasht-front-desk-preview'/, 'Studio names the frame with the string the loader skips');
 });

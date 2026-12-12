@@ -381,7 +381,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
           )}
         </section>
       ) : (
-        <div className={left ? 'closed left' : 'closed'}>
+        <div className={left ? 'closed left' : 'closed'} style={launcherStyle === 'tab' && edgeLayer ? tabCardRoom(left) : undefined}>
           {pop ? (
             // The page flow's pop-up (live pageCallout()): the callout card, its first question as the headline, up to 4
             // answers as chips; × hides it for this visit.
@@ -433,6 +433,18 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
       )}
     </WidgetRoot>
   );
+}
+
+/**
+ * With the Tab (drawn on the page's bottom edge), the pop-up card sits above it as on the live widget (Chris, 12 Dec
+ * 2026): the card's bottom TAB_HEIGHT + the closed stack's 15 px gap off the page's edge and TAB_INSET px in, where the
+ * homepage preview's corner box is PREVIEW_CORNER px from both edges.
+ */
+const TAB_HEIGHT = 56; // .tab-launcher
+const CLOSED_GAP = 15; // .closed gap
+const PREVIEW_CORNER = 28; // FrontDeskHomepagePreview: bottom-7 / right-7
+function tabCardRoom(left: boolean): CSSProperties {
+  return { paddingBottom: TAB_HEIGHT + CLOSED_GAP - PREVIEW_CORNER, [left ? 'marginLeft' : 'marginRight']: TAB_INSET - PREVIEW_CORNER };
 }
 
 function inputType(key: FormFieldKey): string {

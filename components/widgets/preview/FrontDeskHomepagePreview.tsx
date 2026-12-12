@@ -6,6 +6,9 @@ import type { WidgetBubblePosition } from '../../../services/widgetsAPI';
 import type { WidgetPreviewValues } from '../WidgetPreview';
 import { homepageUrl } from '../widgetHelpers';
 
+/** The preview frame's window name: public/widget-loader.js installs nothing in a window with it. */
+export const PREVIEW_FRAME_NAME = 'stasht-front-desk-preview';
+
 // Chris's "Front Desk on your homepage" screen (prototype FrontDeskHomepagePreview.tsx), opened from an Allowed
 // domains row's "Preview" link. It replaces the widget editor inside the Front Desk modal (D16): the visitor's view
 // of https://{domain}/ in a desktop browser frame, with the current unsaved widget look over it.
@@ -212,6 +215,9 @@ export default function FrontDeskHomepagePreview({
                 key={reloadKey}
                 src={url}
                 title={`${host} homepage`}
+                // The site's own Front Desk stays out of this frame (widget-loader.js skips this window name, which the
+                // frame keeps across the site's own links): only the preview's widget shows (Chris, 12 Dec 2026).
+                name={PREVIEW_FRAME_NAME}
                 sandbox="allow-scripts allow-same-origin allow-forms"
                 referrerPolicy="no-referrer"
                 className="h-full w-full min-w-[1024px] border-0 bg-white"

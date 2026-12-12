@@ -23,6 +23,11 @@
   // </admin-skip>
   if (isAdminPath(window.location.pathname)) return;
 
+  // Studio's Front Desk preview frames the customer's own site and draws its own widget over it (Chris, 12 Dec 2026):
+  // the site's live widget stays out of that frame, or the two cards show at once. The frame keeps its name across
+  // the site's links. Same string as PREVIEW_FRAME_NAME in components/widgets/preview/FrontDeskHomepagePreview.tsx.
+  try { if (window.name === 'stasht-front-desk-preview') return; } catch (e) { /* no window name: carry on */ }
+
   // currentScript is null for some async/injected loads; fall back to finding our own tag.
   var script = document.currentScript
     || document.querySelector('script[data-widget-id][src*="widget-loader.js"]');
