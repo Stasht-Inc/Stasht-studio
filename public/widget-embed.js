@@ -943,8 +943,10 @@ function form() {
   });
 
   // Validation runs on submit (Chris): the button stays enabled so the messages can show.
+  // Inside an Ask us… conversation the AI's lead-in (the quote or hand-over wording) already says what the form is for:
+  // no welcome bubble there (the form sits in the thread). Everywhere else, as before.
   return h('form', { class: 'intake', novalidate: true, onsubmit: submit },
-    h('div', { class: 'intro' }, formIntro()),
+    !askFormNow() && h('div', { class: 'intro' }, formIntro()),
     controls,
     h('p', { class: 'legal' }, consentText(state.config.business_name, activeFields().some((f) => f.key === 'mobile') ? 'sms' : 'email')),
     canAttach && state.intakeFiles.length > 0 && h('div', { class: 'queue' }, state.intakeFiles.map((item, i) => chip(item, () => removeIntakeFile(i)))),

@@ -141,6 +141,7 @@ test('embed: the conversation is guarded on the new core helpers and only replac
   assert.match(embedSrc, /action === 'chat'/, 'a running chat still gets the opener');
   assert.match(embedSrc, /core\.askIntentSubmitFields\(/, '/submit carries ask_intent + ask_turns');
   assert.match(embedSrc, /core\.askReplyUrl\(API, widgetId\)/);
+  assert.match(embedSrc, /!askFormNow\(\) && h\('div', \{ class: 'intro' \}, formIntro\(\)\)/, 'no welcome bubble in the inline form only');
 });
 
 test('stylesheet: the pills are 34px, fully rounded, brand text on white with the AI-bubble border; the inline form has a hairline and the thread background', () => {

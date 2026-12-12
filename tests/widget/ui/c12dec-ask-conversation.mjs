@@ -234,6 +234,8 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(await frame.locator('.askform .seg input[type="radio"]').count(), 2, 'the channel toggle comes along');
     assert.equal(await frame.locator('.askform #f-mobile-cc').count(), 1, 'and the country code');
     assert.equal(await frame.locator('.askform #f-attach').count(), 1, 'and the paperclip');
+    assert.equal(await frame.locator('.askform .intro, .askform .prompt').count(), 0, 'no welcome bubble inside the thread: the lead-in says it');
+    assert.equal(await frame.locator('.askform .intake > *').first().evaluate((el) => el.id || el.className), 'sr', 'the form starts with Name');
     const formLook = await frame.locator('.askform').evaluate((el) => ({ bt: getComputedStyle(el).borderTopWidth, bg: getComputedStyle(el).backgroundColor }));
     assert.deepEqual(formLook, { bt: '1px', bg: 'rgb(248, 250, 249)' }, 'hairline top border, the thread background');
     ok(`${T} AC9: Quotation opens the same form with quote wording (prefill, placeholder) and Send request; focus on Name`);
@@ -322,6 +324,7 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(await frame.locator('#f-message').inputValue(), 'I need 1,200 sq ft for a basement', 'their question, verbatim');
     assert.equal(await frame.locator('#f-message').getAttribute('placeholder'), 'Anything else that would help?');
     assert.equal((await frame.locator('#f-send').textContent()).trim(), 'Send to a rep');
+    assert.equal(await frame.locator('.askform .prompt').count(), 0, 'no welcome bubble in the hand-over form');
     assert.equal(await frame.locator('#c-input').count(), 0, 'composer hidden');
     assert.ok(await isFocused(frame.locator('#f-name')), 'focus on Name');
     const logH = await frame.locator('#c-log').evaluate((el) => el.getBoundingClientRect().height);
@@ -408,6 +411,8 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     await frame.locator('#w-launcher').click();
     await frame.locator('.panel .scroll .intake').waitFor();
     assert.equal(await frame.locator('#c-log').count(), 0, 'the intake form first');
+    assert.equal((await frame.locator('.panel .intake .intro .prompt p').textContent()).trim(),
+      'Enter your question below and a representative will get right back to you.', 'the welcome bubble stays on the launcher path');
     assert.equal((await frame.locator('#f-send').textContent()).trim(), 'Send message');
     assert.notEqual(await frame.locator('#f-message').getAttribute('placeholder'), 'How many, and when do you need it?');
     await fillContact(frame, { name: 'Ali Khan', mobile: '4165550199' });
