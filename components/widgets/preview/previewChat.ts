@@ -4,6 +4,7 @@
 import {
   answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
+import type { AskCard, AskIntentId } from './askConversation.ts';
 
 // sku / spec / price (a display string such as "$148") when the reply carries them, as on the live widget's cards.
 export interface Product { title: string; url: string; image: string | null; sku?: string | null; spec?: string | null; price?: string | null }
@@ -15,6 +16,9 @@ export type ChatItem =
     id: number; kind: 'agent'; body: string; products?: Product[];
     // A scripted choice question: its chips. `answered` disables them; `chosen` shows the picked ones pressed.
     step?: { stepId: string; type: StepType; options: FlowOption[]; answered: boolean; chosen: string[] };
+    // Ask us… (Chris, 12 Dec 2026): the intent pills inside this message, and the chosen product's card(s) as a picker.
+    choice?: { chosen: AskIntentId | null; locked: boolean };
+    askCards?: AskCard[];
   }
   | { id: number; kind: 'system'; body: string }; // a gray line (handoff note, errors); never sent to the AI
 
@@ -240,6 +244,29 @@ export function startPageFlow(form: Record<string, string>, flow: ContextFlow, p
   if (opening) s = push(s, { kind: 'visitor', body: opening });
   if (!flow.steps.length) return { ...s, pending: { fromStep: null, flowPayload: null } };
   return advance(s, chosen.length ? routeTarget(flow.steps, 0, answerRoute(first, chosen.map((o) => o.id))) : 0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ask us… as a conversation (Chris, 12 Dec 2026; askConversation.ts runs it until the form is sent).
+
+/** The Ask us… turns as thread items: the visitor's bubbles, the assistant's (pills and cards kept), gray lines. */
+export function askChatItems(turns: ReadonlyArray<{ id: number; from: 'visitor' | 'ai' | 'system'; body: string; choice?: { chosen: AskIntentId | null; locked: boolean }; cards?: AskCard[] }>): ChatItem[] {
+  return turns.map((t): ChatItem => {
+    if (t.from === 'visitor') return { id: t.id, kind: 'visitor', body: t.body };
+    if (t.from === 'system') return { id: t.id, kind: 'system', body: t.body };
+    return { id: t.id, kind: 'agent', body: t.body, ...(t.choice ? { choice: t.choice } : {}), ...(t.cards?.length ? { askCards: t.cards } : {}) };
+  });
+}
+
+/**
+ * The Ask us… form was sent. The preview sends nothing (the live widget's /submit would make the lead): the conversation
+ * so far, the form's message and the confirmation the live server writes, then the normal test chat carries on.
+ */
+export function startFromAsk(turns: Parameters<typeof askChatItems>[0], message: string, confirmation: string): ChatState {
+  const items = askChatItems(turns).map((it) => (it.kind === 'agent' && it.choice ? { ...it, choice: { ...it.choice, locked: true } } : it));
+  let s: ChatState = { items, flow: null, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: turns.reduce((m, t) => Math.max(m, t.id), 0) + 1 };
+  if (message.trim()) s = push(s, { kind: 'visitor', body: clip(message.trim()) });
+  return push(s, { kind: 'agent', body: confirmation });
 }
 
 /** The visitor tapped chips (optionIds) or typed (text). Ignored while an AI reply is pending. */

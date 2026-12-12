@@ -519,4 +519,31 @@ export const widgetsAPI = {
     productId?: number, // an Ask us… opener's turn: the reply answers about this catalogue item, its card first
   ) =>
     runTestChat<{ reply: string; products: Product[]; ai: boolean }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, { transcript, flow, ...(productId ? { product_id: productId } : {}) }),
+
+  // Ask us… as a conversation (Chris, 12 Dec 2026). The product a tap names and its family's variants, from the widget's
+  // public lookup (GET …/ask/products/{id}): the raw body for askCardsFrom, or null when it can't be asked about.
+  askProductBody: async (publicId: string, itemId: number): Promise<unknown> => {
+    try {
+      const r = await apiRequest(`/widgets/${encodeURIComponent(publicId)}/ask/products/${encodeURIComponent(String(itemId))}`, { method: 'GET', skipCache: true } as RequestInit);
+      return r.success ? r.data : null;
+    } catch {
+      return null;
+    }
+  },
+
+  // The preview's general-question answers: test-chat/reply's ask mode ({ask_product_id, ask_turns} → {handover, reply,
+  // team_closed}), free, within the day's test cap. The HTTP status and raw body for askReplyOutcome; `error` is the
+  // cap's own sentence on a 429 (else the friendly throttle copy).
+  testChatAskReply: async (publicId: string, productId: number, turns: { from: 'visitor' | 'ai'; body: string }[]): Promise<{ status: number; body: unknown; error?: string }> => {
+    try {
+      const r = await apiRequest(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, {
+        method: 'POST', body: JSON.stringify({ ask_product_id: productId, ask_turns: turns }), noRateLimitRetry: true,
+      } as RequestInit);
+      if (r.success) return { status: 200, body: r.data };
+      const status = (r as { statusCode?: number }).statusCode ?? 0;
+      return { status, body: null, ...(status === 429 ? { error: testChatServerMessage(r.message) || TOO_MANY_REQUESTS } : {}) };
+    } catch {
+      return { status: 0, body: null };
+    }
+  },
 };
