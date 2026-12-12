@@ -32,8 +32,10 @@ function useItemTimes(items: ChatItem[]): (id: number) => string {
  * The thread's rows. `assistantSpeaks` false while an "Ask after answers" flow runs before its form: those questions
  * are the widget's own, not yet the assistant's (live: no AI tag, no disclosure). `locked` disables every answer.
  */
-export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {}, onTick, onAnswer, timeOf }: {
+export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {}, onTick, onAnswer, timeOf, avatarUrl = null }: {
   items: ChatItem[];
+  /** The agent's picture beside each AI reply, as on the live widget (12 Dec 2026); none: as before. */
+  avatarUrl?: string | null;
   assistantSpeaks: boolean;
   locked?: boolean;
   ticks?: Record<string, string[]>;
@@ -41,6 +43,7 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
   onAnswer?: (input: { optionIds?: string[]; text?: string }) => void;
   timeOf: (id: number) => string;
 }) {
+  const avatar = avatarUrl && /^https:\/\//i.test(avatarUrl) ? avatarUrl : null;
   const firstAgent = assistantSpeaks ? items.find((it) => it.kind === 'agent')?.id : undefined;
   return (
     <>
@@ -57,7 +60,8 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
         const products = (it.products ?? []).filter((p) => /^https?:\/\//i.test(p.url)).slice(0, PRODUCT_CARDS_MAX);
         return [
           it.id === firstAgent && <p key={`n${it.id}`} className="sys" role="note">{AI_NOTICE}</p>,
-          <div key={it.id} className={products.length > 0 ? 'msg bot wide' : 'msg bot'}>
+          <div key={it.id} className={`${products.length > 0 ? 'msg bot wide' : 'msg bot'}${assistantSpeaks && avatar ? ' has-av' : ''}`}>
+            {assistantSpeaks && avatar && <span className="mav" aria-hidden="true"><img src={avatar} alt="" /></span>}
             {it.body.trim() !== '' && <div className="bubble">{it.body}</div>}
             {it.step && (
               <Choices item={it} locked={locked} ticks={ticks[it.step.stepId] ?? []}
@@ -84,8 +88,9 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
 }
 
 export default function PreviewChatThread({
-  pendingMessage, chat, typing, onAnswer, composer = true, agentName = '',
+  pendingMessage, chat, typing, onAnswer, composer = true, agentName = '', avatarUrl = null,
 }: {
+  avatarUrl?: string | null;
   pendingMessage: string | null; // the form message while pick-flow runs (before the chat state exists)
   chat: ChatState | null;
   typing: boolean;
@@ -133,7 +138,7 @@ export default function PreviewChatThread({
     <>
       <div ref={listRef} className={tallRef.current ? 'thread log tall' : 'thread log'} aria-live="polite">
         {/* An Ask after flow's own questions carry no time (live: they aren't sent yet); the server's thread does. */}
-        <ThreadRows items={items} assistantSpeaks={assistantSpeaks} locked={busy} ticks={ticks} timeOf={assistantSpeaks ? timeOf : () => ''}
+        <ThreadRows items={items} assistantSpeaks={assistantSpeaks} avatarUrl={avatarUrl} locked={busy} ticks={ticks} timeOf={assistantSpeaks ? timeOf : () => ''}
           onTick={(stepId, ids) => setTicks((t) => ({ ...t, [stepId]: ids }))} onAnswer={onAnswer} />
         {typing && (
           <div className="msg bot">

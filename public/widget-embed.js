@@ -476,6 +476,23 @@ let usingKeyboard = false;
 document.addEventListener('keydown', () => { usingKeyboard = true; }, true);
 document.addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
 
+// Kiosk reset (12 Dec 2026, staging test K-04): on a shared screen ("End the chat after" 2 or 5 minutes) the widget
+// clears itself once nobody has touched it for that long, so the next customer never sees the last one's chat or
+// half-filled form. A chat is ended exactly like "End chat" (the team sees it end); the flow question card comes back.
+let lastTouch = Date.now();
+for (const type of ['pointerdown', 'keydown', 'input']) document.addEventListener(type, () => { lastTouch = Date.now(); }, true);
+setInterval(() => {
+  if (typeof core.sharedScreenIdle !== 'function' || !state.config) return;
+  if (!core.sharedScreenIdle({ config: state.config, lastTouchAt: lastTouch, lastActivityAt: state.lastActivity })) return;
+  const typed = Object.values(state.values || {}).some((v) => typeof v === 'string' && v.trim() !== '');
+  if (!state.token && !state.open && !typed && state.messages.length === 0) return;
+  lastTouch = Date.now();
+  if (state.token) { endChat(); return; }
+  forgetChat();
+  state.open = false;
+  render();
+}, 15000);
+
 function openPanel() {
   state.open = true;
   refreshConfig();
@@ -1074,7 +1091,12 @@ function messageRow(m, choices = flowChoices) {
     time && (m.isAi || who) && h('span', { 'aria-hidden': 'true' }, '·'),
     time && h('span', {}, time),
   ].filter(Boolean);
-  return h('div', { class: products.length > 0 ? 'msg bot wide' : 'msg bot' },
+  // The agent's picture beside every AI reply when one is set (staging test 12 Dec, Chris's point 2: "this is the ai
+  // icon that you choose"), like the opening question. No picture: the replies look as before.
+  const avatar = m.isAi ? safeHttpsUrl(state.config?.theme?.logo_url) : null;
+  const cls = `${products.length > 0 ? 'msg bot wide' : 'msg bot'}${avatar ? ' has-av' : ''}`;
+  return h('div', { class: cls },
+    avatar && h('span', { class: 'mav', 'aria-hidden': 'true' }, h('img', { src: avatar, alt: '' })),
     text.trim() !== '' && h('div', { class: 'bubble' }, richText(text)),
     m.flowStep && choices(m),
     m.campaign && h('div', { class: 'camps' }, campaignCard(m.campaign)),

@@ -6,7 +6,7 @@ import {
   newFlow, normalizeFlow, validateFlow, flowStart, withPageFields, triggerPagesProblem, triggerSummary, triggerPageLabel,
   pageUrlFor, websiteUrl, askDetailsOf, PAGE_URL_REQUIRED_MESSAGE, DEFAULT_TRIGGER, PAGE_TRIGGER, PAGE_URL_HELP, PAGE_TAKEN_MESSAGE,
   CONTACT_ID, CONTACT_TITLE, CONTACT_HELP, contactSummary, contactSlot, maxContactSlot, withContactSlot, mainOrder, arrangeMain, moveMainItem,
-  canMoveMainItem, hasContactNode, newStep, addBranch,
+  canMoveMainItem, hasContactNode, newStep, addBranch, contactBefore,
 } from '../../components/widgets/flows/flowModel.ts';
 
 const pageFlow = (url, extra = {}) => ({ ...newFlow('Finance'), page_url: url, ...extra });
@@ -185,4 +185,21 @@ test('keyboard moves: a step swaps with its neighbouring step, the node with its
   assert.equal(canMoveMainItem(f, CONTACT_ID, 1), false); // can't go below the handoff
   assert.equal(canMoveMainItem(f, 'r1', -1), false);
   assert.equal(canMoveMainItem(withContactSlot(f, 0), CONTACT_ID, -1), false);
+});
+
+test('Test flow asks for contact details where the website does (staging FD-17)', () => {
+  // Ask first: before step 1. Message flows never show the node.
+  assert.equal(contactBefore(withContactSlot(khb(), 0), 'r1'), true);
+  assert.equal(contactBefore({ ...khb(), page_url: '', trigger_pages: [] }, 'r1'), false);
+  // Marker on step 1: not before step 1, before step 2 and the handoff.
+  const mid = withContactSlot(khb(), 1);
+  assert.equal(contactBefore(mid, 'r1'), false);
+  assert.equal(contactBefore(mid, 't2'), true);
+  assert.equal(contactBefore(mid, 'h3'), true);
+  // Default (right above the handoff): only the handoff waits for it; the end of the flow always asks.
+  assert.equal(contactBefore(khb(), 't2'), false);
+  assert.equal(contactBefore(khb(), 'h3'), true);
+  assert.equal(contactBefore(khb(), null), true);
+  // A branch step is not on the main path: the form waits for the main path or the end.
+  assert.equal(contactBefore(mid, 'not-a-main-step'), false);
 });

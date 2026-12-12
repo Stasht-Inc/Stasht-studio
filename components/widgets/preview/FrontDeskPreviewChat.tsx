@@ -328,6 +328,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
         typing={picking || !!chat?.pending}
         composer={composer}
         agentName={look.agentName}
+        avatarUrl={stack.logoUrl}
         onAnswer={(input) => setChat((c) => (c ? answer(c, input) : c))}
       />
     );

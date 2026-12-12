@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { ArrowRight, Check, ChevronRight, RotateCcw } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Textarea } from '../../ui/textarea';
-import { answerRoute, handedToNote, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowTeam, type Route } from './flowModel';
+import { answerRoute, CONTACT_TITLE, contactBefore, contactSummary, handedToNote, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowTeam, type Route } from './flowModel';
 import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
 
 interface Exchange { prompt: string; answer: string; note?: string | null }
@@ -17,14 +17,21 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
   const [history, setHistory] = useState<Exchange[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [typed, setTyped] = useState('');
+  const [contactDone, setContactDone] = useState(false);
   const step = flow.steps[index];
+  // The Contact details node (Chris 11 Dec 2026) is asked here where the website asks it (staging test FD-17).
+  const contactNow = !contactDone && contactBefore(flow, step ? step.id : null);
+  const sendContact = () => {
+    setHistory((h) => [...h, { prompt: CONTACT_TITLE, answer: contactSummary(flow) }]);
+    setContactDone(true);
+  };
   // A Team handoff to a known property: "Handed to {name}" under its bubble.
   const noteFor = (s: typeof step) => {
     const name = s ? handoffPropertyName(s, teams) : null;
     return name ? handedToNote(name) : null;
   };
 
-  const restart = () => { setIndex(0); setHistory([]); setPicked([]); setTyped(''); };
+  const restart = () => { setIndex(0); setHistory([]); setPicked([]); setTyped(''); setContactDone(false); };
 
   const answer = (text: string, route: Route = step.next) => {
     setHistory((h) => [...h, { prompt: step.prompt, answer: text, note: noteFor(step) }]);
@@ -66,7 +73,20 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
             <p data-flow-answer className="ml-8 whitespace-pre-wrap break-words rounded-xl rounded-tr-sm border border-[#6C60FF]/40 bg-[#6C60FF]/20 p-3 text-sm leading-6 text-white">{h.answer}</p>
           </div>
         ))}
-        {!step ? (
+        {contactNow ? (
+          <div data-contact-step className="space-y-3">
+            <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-4 text-sm leading-6 text-white">
+              Almost done. How can we reach you?
+            </p>
+            <div className="space-y-2 rounded-xl border border-[#3C3C48] p-3 text-sm text-slate-300">
+              <p className="font-medium text-white">{CONTACT_TITLE}</p>
+              <p>{contactSummary(flow)}</p>
+            </div>
+            <Button className="min-h-11 w-full bg-[#6C60FF] text-white hover:bg-[#5A4FE5]" onClick={sendContact}>
+              Send details<ArrowRight className={ICON} />
+            </Button>
+          </div>
+        ) : !step ? (
           <>
             <div className="rounded-xl border border-emerald-700 bg-emerald-950 p-4 text-sm text-emerald-200">
               <Check className="mb-2 h-5 w-5 shrink-0" />

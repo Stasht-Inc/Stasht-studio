@@ -188,6 +188,10 @@ export const WIDGET_EMBED_CSS = `
       .msg { display: flex; flex-direction: column; gap: 4px; max-width: 88%; align-self: flex-start; align-items: flex-start; }
       .msg.me { align-self: flex-end; align-items: flex-end; }
       .msg.wide { max-width: 100%; width: 100%; }
+      /* AI replies with the agent's picture (12 Dec 2026): the 31px disc beside the bubble, as on the opening question. */
+      .msg.bot.has-av { position: relative; padding-left: 42px; }
+      .msg.bot.has-av .mav { position: absolute; left: 0; top: 2px; width: 31px; height: 31px; border-radius: 50%; overflow: hidden; background: #fff; }
+      .msg.bot.has-av .mav img { width: 100%; height: 100%; object-fit: cover; display: block; }
       .bubble { padding: 10px 13px; border: 1px solid var(--tint-24); border-radius: 13px 13px 13px 3px; background: #fff; color: var(--ink);
         font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
       .msg.me .bubble { border-color: transparent; border-radius: 13px 13px 3px 13px; background: var(--tint-13); }

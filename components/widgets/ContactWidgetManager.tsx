@@ -49,7 +49,10 @@ const AGENT_MAX = 40;
 const NAME_MAX = 80;
 
 // "End the chat after" (Chris 11 Nov 2026): no message either way for this long and the chat ends.
-const CHAT_TIMEOUT_OPTIONS: { minutes: number; label: string }[] = [
+const CHAT_TIMEOUT_OPTIONS: { minutes: number; label: string; kiosk?: boolean }[] = [
+  // Shared screens (12 Dec 2026, Royal Wood kiosks): the widget also clears itself after this long untouched.
+  { minutes: 2, label: '2 minutes', kiosk: true },
+  { minutes: 5, label: '5 minutes', kiosk: true },
   { minutes: 15, label: '15 minutes' },
   { minutes: 30, label: '30 minutes' },
   { minutes: 60, label: '1 hour' },
@@ -1330,7 +1333,7 @@ function WidgetBuilder({
                 aria-describedby={id('chat-timeout-help')}
                 wrapperClassName="sm:max-w-xs"
               >
-                {CHAT_TIMEOUT_OPTIONS.map((o) => <option key={o.minutes} value={o.minutes}>{o.label} with no messages</option>)}
+                {CHAT_TIMEOUT_OPTIONS.map((o) => <option key={o.minutes} value={o.minutes}>{o.label} with no messages{o.kiosk ? ' (kiosk)' : ''}</option>)}
               </SelectField>
               <p id={id('chat-timeout-help')} className="text-xs text-gray-400 mt-1">
                 The visitor starts a new chat next time and won't see the old one. You keep the whole conversation in Leads.

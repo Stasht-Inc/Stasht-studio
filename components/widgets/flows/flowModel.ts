@@ -309,6 +309,19 @@ export function mainOrder(flow: ContextFlow): string[] {
 }
 
 /**
+ * Test flow (12 Dec 2026, staging test FD-17): whether the contact form comes before this step, as on the website. A
+ * main-path step below the Contact details node: yes. A branch step: no (the form waits for the main path). The end of
+ * the flow (`null`): yes, so a branch that ends the flow still asks for details, like the widget does.
+ */
+export function contactBefore(flow: ContextFlow, stepId: string | null): boolean {
+  if (!hasContactNode(flow)) return false;
+  if (stepId === null) return true;
+  const order = mainOrder(flow);
+  const at = order.indexOf(stepId);
+  return at >= 0 && at > order.indexOf(CONTACT_ID);
+}
+
+/**
  * True when a main-path step can't be dragged and nothing can go below it: the last step once every answer of it has a
  * branch (the steps after it would be copied into the branches).
  */

@@ -777,7 +777,10 @@ export function chatForgottenElsewhere(ev, widgetId) {
 // and an open one says "This chat has ended." with a button to start a new one.
 
 export const CHAT_TIMEOUT_DEFAULT_MINUTES = 30;
-export const CHAT_TIMEOUT_OPTIONS = [15, 30, 60, 240, 1440];
+// 2 and 5 minutes (12 Dec 2026, staging test K-04): shared screens such as the Royal Wood store kiosks.
+export const CHAT_TIMEOUT_OPTIONS = [2, 5, 15, 30, 60, 240, 1440];
+/** A timeout this short means a shared screen: the widget also clears itself once nobody has touched it. */
+export const SHARED_SCREEN_MAX_MINUTES = 5;
 export const CHAT_ENDED_TEXT = 'This chat has ended.';
 export const START_NEW_CHAT = 'Start a new one';
 
@@ -785,6 +788,18 @@ export const START_NEW_CHAT = 'Start a new one';
 export function chatTimeoutMs(config) {
   const minutes = Number(config?.chat_timeout_minutes);
   return (CHAT_TIMEOUT_OPTIONS.includes(minutes) ? minutes : CHAT_TIMEOUT_DEFAULT_MINUTES) * 60 * 1000;
+}
+
+/**
+ * Kiosk reset (12 Dec 2026, staging test K-04): with "End the chat after" 2 or 5 minutes, true once nobody has touched
+ * the widget and no message has come or gone for that long, chat open or closed, half-filled form included. The next
+ * person at the screen then never sees the last one's chat. Longer timeouts: never (a home visitor keeps their chat).
+ */
+export function sharedScreenIdle({ config, lastTouchAt = 0, lastActivityAt = 0, now = Date.now() } = {}) {
+  const minutes = Number(config?.chat_timeout_minutes);
+  if (!CHAT_TIMEOUT_OPTIONS.includes(minutes) || minutes > SHARED_SCREEN_MAX_MINUTES) return false;
+  const last = Math.max(Number(lastTouchAt) || 0, Number(lastActivityAt) || 0);
+  return last > 0 && now - last > minutes * 60 * 1000;
 }
 
 /** True once the conversation has been quiet for longer than the timeout (no activity known: not expired). */
