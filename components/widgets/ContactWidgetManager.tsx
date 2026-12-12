@@ -412,15 +412,15 @@ function WidgetBuilder({
       setUploadingAvatar(false);
     }
   };
-  // The preview shows you as the online team member; visitors see whoever is really online.
-  // As the widget's owner your face is the agent photo once one is uploaded (the API does the same).
+  // The preview shows you as the online team member only with your own photo (Chris, 12 Dec 2026: an initials disc
+  // like "KI" read as a stranger); visitors see whoever is really online.
   const previewOnline = useMemo(() => {
-    const full = (user?.name || 'You').trim();
-    const words = full.split(/\s+/).filter(Boolean);
+    const photo = safeHttpsUrl(user?.avatar || '');
+    if (!photo) return [];
+    const words = (user?.name || 'You').trim().split(/\s+/).filter(Boolean);
     const initials = ((words[0]?.[0] || 'Y') + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
-    const avatarUrl = safeHttpsUrl(form.logoUrl) || user?.avatar || null;
-    return [{ name: words[0] || 'You', initials, color: user?.profile_color || '#6C60FF', avatarUrl }];
-  }, [user, form.logoUrl]);
+    return [{ name: words[0] || 'You', initials, color: user?.profile_color || '#6C60FF', avatarUrl: photo }];
+  }, [user]);
 
   const dirty = useMemo(
     () => JSON.stringify(form) !== JSON.stringify(baseline) || domainInput.trim() !== '' || pageInput.trim() !== '' || hideInput.trim() !== '',

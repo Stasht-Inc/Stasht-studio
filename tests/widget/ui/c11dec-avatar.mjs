@@ -1,6 +1,6 @@
-// Front Desk avatar (Chris, 11 Dec 2026, points 1-2): with an agent picture uploaded and the AI on, the stack is the
-// people online then the picture as the AI's face (no square mark, no chat glyph; the owner whose photo defaults to the
-// picture shows initials), on the greeting card and in the header; the disc beside the opening message is the picture.
+// Front Desk avatar (Chris, 11 Dec 2026, points 1-2; order changed 12 Dec): the square company mark (the uploaded
+// picture) always first, then the people online (one whose photo is that picture shows initials), then the AI's chat
+// disc, on the greeting card and in the header; the disc beside the opening message is the picture.
 //
 //   node tests/widget/ui/c11dec-avatar.mjs
 //
@@ -109,15 +109,15 @@ const shot = (page, name) => page.screenshot({ path: `${OUT}/${name}.png` });
 
 for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, height: 844, tag: '390' }]) {
   const { context, page, frame } = await openSite({ ...vp, label: vp.tag });
-  // Closed card (the page flow's pop-up after 5 s): Chris's initials, then the picture as the AI; no mark, no glyph.
+  // Closed card (the page flow's pop-up after 5 s): the square picture, Chris's initials, then the AI's chat disc.
   await frame.locator('.callout').waitFor({ timeout: 9000 });
   for (const where of ['.callout', '.panel .head']) {
     if (where === '.panel .head') await frame.locator('#w-launcher').click();
     const discs = frame.locator(`${where} .stack .disc`);
     await discs.first().waitFor();
     const kinds = await discs.evaluateAll((els) => els.map((e) => `${e.className}:${e.querySelector('img') ? 'img' : e.querySelector('.ini') ? 'ini' : 'svg'}`));
-    assert.deepEqual(kinds, ['disc:ini', 'disc ai has-img:img'], `${where} ${kinds}`);
-    ok(`${vp.tag} ${where}: people then the picture as the AI face, no square mark, no chat glyph (${kinds.join(', ')})`);
+    assert.deepEqual(kinds, ['disc mark:img', 'disc:ini', 'disc ai:svg'], `${where} ${kinds}`);
+    ok(`${vp.tag} ${where}: square company picture first, then the people, then the AI's chat disc (${kinds.join(', ')})`);
     await page.screenshot({ path: `${OUT}/stack-${vp.tag}-${where === '.callout' ? 'card' : 'head'}.png` });
   }
   await frame.locator('.panel .prompt .pdisc img').first().waitFor();

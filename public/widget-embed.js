@@ -639,14 +639,14 @@ function personInner(person) {
 // square mark and the chat glyph go: the people online, then the picture. A person whose photo is that same picture (the
 // owner, whose face defaults to it) shows their initials, so it never appears twice. No picture, or the AI off: as before.
 function stackRow(stack) {
+  // Chris, 12 Dec 2026: the square company mark always comes first (the uploaded picture, else the chat glyph), then
+  // the people online, then the AI's chat disc. A person whose photo is that picture shows initials: never twice.
   const avatar = safeHttpsUrl(state.config.theme?.logo_url);
   const faces = stack ? stack.faces : [];
-  const asAi = Boolean(avatar && faces.some((f) => f.assistant));
-  const person = (p) => (asAi && p.avatarUrl === avatar ? { ...p, avatarUrl: null } : p);
-  const discs = [!asAi && markDisc(), ...faces.map((f) => (f.person
+  const person = (p) => (avatar && p.avatarUrl === avatar ? { ...p, avatarUrl: null } : p);
+  const discs = [markDisc(), ...faces.map((f) => (f.person
     ? h('span', { class: 'disc', role: 'img', 'aria-label': `${f.person.name}, online` }, personInner(person(f.person)), h('span', { class: 'dot' }))
-    : h('span', { class: asAi ? 'disc ai has-img' : 'disc ai', role: 'img', 'aria-label': 'AI assistant, always on' },
-      asAi ? h('img', { src: avatar, alt: '' }) : chatIcon(), h('span', { class: 'dot' }))))].filter(Boolean);
+    : h('span', { class: 'disc ai', role: 'img', 'aria-label': 'AI assistant, always on' }, chatIcon(), h('span', { class: 'dot' }))))];
   // The front disc sits on top: each is drawn over the next one, which keeps every presence dot in view.
   discs.forEach((el, i) => { el.style.zIndex = String(discs.length - i); });
   return h('span', { class: 'stack' }, discs);
