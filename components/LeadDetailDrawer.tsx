@@ -19,6 +19,7 @@ import LeadDetailsSidebar, { StatusChip } from './LeadDetailsSidebar';
 import CampaignDeletedTag from './leads/CampaignDeletedTag';
 import LeadBusinessTag from './leads/LeadBusinessTag';
 import TextsOffTag from './leads/TextsOffTag';
+import AskIntentTag from './leads/AskIntentTag';
 import LeadDetailsSheet from './leads/LeadDetailsSheet';
 import FlowAnswersCard, { FlowTag } from './leads/FlowAnswersCard';
 import { leadAvatarStyle } from '../utils/leadAvatar';
@@ -1481,6 +1482,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                         ) : (
                           <span className="font-medium text-gray-700">{lead.ask_product.title.trim()}</span>
                         )}
+                        {/* Chris, 12 Dec 2026: "Quote" or "Rep" when it came in through the Ask us… conversation. */}
+                        <AskIntentTag intent={lead.ask_intent} className="ml-2 align-middle" />
                       </span>
                     </div>
                   )}

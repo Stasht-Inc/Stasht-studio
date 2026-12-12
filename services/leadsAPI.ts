@@ -183,6 +183,9 @@ export interface Lead {
   wants_more?: boolean;
   // Ask us… (Chris, 9 Dec 2026): the product whose "Ask us…" button started this lead; null / absent otherwise.
   ask_product?: { id: number; title: string; url: string | null } | null;
+  // Ask us… as a conversation (Chris, 12 Dec 2026): came in as a quote request or a question handed to a rep; null /
+  // absent otherwise (or before the API's SQL). The "Quote" / "Rep" badge beside the product.
+  ask_intent?: 'quote' | 'handover' | null;
   // Opted out (texted STOP, said NO to a Storeel, or unsubscribed from Leads email): the API refuses texts and emails.
   opted_out?: boolean;
   opted_out_at?: string | null;
