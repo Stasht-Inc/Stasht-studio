@@ -4,7 +4,7 @@ import {
   consentLine, DEFAULT_CALLOUT, DEFAULT_WELCOME, FORM_FIELD_KEYS, contactMethodLabel, fieldPlaceholder, isContactChoice,
   resolveFormFields,
 } from './widgetHelpers';
-import type { FormFieldSettings, WidgetBubblePosition, WidgetLauncherIcon, WidgetLauncherStyle } from '../../services/widgetsAPI';
+import type { FormFieldSettings, WidgetBubblePosition, WidgetGreetingPages, WidgetLauncherIcon, WidgetLauncherStyle } from '../../services/widgetsAPI';
 import {
   CalloutCard, CalloutText, ClipIcon, EdgeLauncher, Launcher, MailIcon, PanelHead, PhoneIcon, PoweredBy, PromptRow, WidgetRoot, type StackLook,
 } from './preview/FrontDeskParts';
@@ -20,6 +20,7 @@ export interface WidgetPreviewValues {
   // "Front-end launcher" and "Launcher icon" (Chris 11 Dec 2026). Absent = circle / support.
   launcherStyle?: WidgetLauncherStyle;
   launcherIcon?: WidgetLauncherIcon;
+  greetingPages?: WidgetGreetingPages; // "Initiate chat response" (Chris 12 Dec 2026). Absent = all.
   formFields?: FormFieldSettings;
   // Sample "who's online" (the embed shows the real team from the server).
   online?: { name: string; initials: string; color: string; avatarUrl?: string | null }[];
@@ -76,6 +77,14 @@ export function WidgetPreview({ values, mode }: { values: WidgetPreviewValues; m
   const style = values.launcherStyle ?? 'circle';
   // The Tab and the Side bookmark sit on the preview page's own edges (its nearest positioned box, as the live widget
   // sits on the viewport's): the Tab on the bottom edge TAB_INSET px in, the bookmark on the side edge halfway down.
+  // Genie (Chris, 12 Dec 2026): closed, nothing of the widget shows on the page; Ask us… opens the panel.
+  if (mode === 'closed' && style === 'genie') {
+    return (
+      <div className="flex h-full items-center justify-center" data-launcher-preview="genie">
+        <p className="rounded-lg border border-dashed border-gray-300 bg-white/70 px-3 py-2 text-xs text-gray-600">No launcher. The chat opens when a visitor taps Ask us…</p>
+      </div>
+    );
+  }
   if (mode === 'closed' && style !== 'circle') {
     const at: CSSProperties = style === 'tab'
       ? { position: 'absolute', bottom: 0, [left ? 'left' : 'right']: TAB_INSET }
@@ -84,7 +93,7 @@ export function WidgetPreview({ values, mode }: { values: WidgetPreviewValues; m
       <div style={at} data-launcher-preview={style}>
         <WidgetRoot brand={values.primaryColor} hidden inert>
           <div className={`closed ${left ? 'left ' : ''}${style}`}>
-            <EdgeLauncher style={style} icon={values.launcherIcon} ariaLabel={title} tabIndex={NO_TAB} />
+            <EdgeLauncher style={style as 'tab' | 'bookmark'} icon={values.launcherIcon} ariaLabel={title} tabIndex={NO_TAB} />
           </div>
         </WidgetRoot>
       </div>

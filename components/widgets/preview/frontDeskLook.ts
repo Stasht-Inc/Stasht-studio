@@ -112,9 +112,9 @@ export function widgetVars(hex: string | null | undefined): Record<string, strin
 export const LAUNCHER_LABEL = 'Ask Front Desk';
 
 // "Front-end launcher" and "Launcher icon" (Chris, 11 Dec 2026; widget-core.js launcherStyleFrom, launcherIconFrom).
-export type LauncherStyle = 'circle' | 'tab' | 'bookmark';
+export type LauncherStyle = 'circle' | 'tab' | 'bookmark' | 'genie';
 export type LauncherIcon = 'support' | 'chat' | 'message';
-export const LAUNCHER_STYLES: LauncherStyle[] = ['circle', 'tab', 'bookmark'];
+export const LAUNCHER_STYLES: LauncherStyle[] = ['circle', 'tab', 'bookmark', 'genie'];
 export const LAUNCHER_ICONS: LauncherIcon[] = ['support', 'chat', 'message'];
 export const LAUNCHER_NAME = 'Front Desk';
 export const TAB_INSET = 16;
@@ -281,3 +281,14 @@ export const FRONT_DESK_PREVIEW_CSS = `${scopeWidgetCss(WIDGET_EMBED_CSS)}\n${PR
 
 /** Chris's type, as the live widget loads it inside its frame (Archivo 600/700, Source Sans 3 400/500/600). */
 export const WIDGET_FONTS_URL = 'https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=Source+Sans+3:wght@400;500;600&display=swap';
+
+/**
+ * "Initiate chat response" (Chris, 12 Dec 2026), as widget-core greetingShownOn(): may the greeting card pop up on its
+ * own on this page? 'all' (or unset), 'home' (/, /index.html, /index.htm, /index.php, any case) or 'off'.
+ */
+export function greetingShownOn(path: string, setting: string | undefined | null): boolean {
+  if (setting === 'off') return false;
+  if (setting !== 'home') return true;
+  const p = (path || '').trim().replace(/\/+$/, '');
+  return /^(?:\/(?:index\.(?:html?|php))?)?$/i.test(p);
+}

@@ -22,6 +22,7 @@ import {
   launcherStyleFrom,
 } from './frontDeskLook';
 import { stackLookOf } from '../WidgetPreview';
+import { greetingShownOn } from './frontDeskLook';
 import { askOpenerText } from '../askUs';
 
 // The chat bubble + panel over the homepage preview, drawn exactly as the live widget (Chris's Front Desk design,
@@ -239,7 +240,8 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   const composer = !chat?.details && !(chat?.askAfter && waiting?.type !== 'text');
   const chipLabels = flow && active?.chipIds.length
     ? (flow.steps[0]?.options ?? []).filter((o) => active.chipIds.includes(o.id)).map((o) => o.label).join(', ') : '';
-  const pop = pageFlow && !dismissed && popped && !open ? pageFlowPopup(pageFlow, title) : null;
+  // Genie (Chris, 12 Dec 2026): no pop-ups of any kind; the chat opens from Ask us… only.
+  const pop = pageFlow && !dismissed && popped && !open && launcherStyle !== 'genie' ? pageFlowPopup(pageFlow, title) : null;
 
   // The intake form's controls (live form()): builder order, the chosen contact field only when both are shown.
   const shown = formFields.filter((f) => !(choice && (f.key === 'mobile' || f.key === 'email') && f.key !== method));
@@ -407,12 +409,17 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
             >
               <CalloutText title={pop.title} clamp sub={pop.greeting} />
             </CalloutCard>
-          ) : launcherStyle === 'circle' && !pageFlow && !dismissed ? (
+          ) : launcherStyle === 'circle' && !pageFlow && !dismissed && greetingShownOn(path, look.greetingPages) ? (
             <CalloutCard key="greeting" look={stack} label={title} pop={!shownCards.greeting} onPopped={() => setShownCards((p) => ({ ...p, greeting: true }))} onOpen={() => setOpen(true)} onDismiss={() => setDismissed(true)}>
               <CalloutText title={title} />
             </CalloutCard>
           ) : null}
-          {launcherStyle === 'circle' ? (
+          {launcherStyle === 'genie' ? (
+            // Genie: no launcher on the site. The preview gives the owner a way in (on the site: tapping Ask us…).
+            <button type="button" className="rounded-lg border border-dashed border-gray-400 bg-white/90 px-3 py-2 text-xs font-medium text-gray-700 shadow-sm" onClick={toggle} data-genie-open="">
+              No launcher (Genie). Open as if Ask us… was tapped
+            </button>
+          ) : launcherStyle === 'circle' ? (
             <Launcher ariaLabel="Open Front Desk chat" onClick={toggle} icon={look.launcherIcon} />
           ) : edgeLayer ? (
             // The Tab / the Side bookmark on the page's edges (live edgeLauncher()), drawn in the page's own box.

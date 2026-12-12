@@ -19,7 +19,7 @@ const loader = readFileSync(new URL('../../public/widget-loader.js', import.meta
 const squash = (s) => s.replace(/\s+/g, ' ').trim();
 
 test('styles and icons: the saved value, anything else the circle / the chat glyph (new widgets save support)', () => {
-  assert.deepEqual(LAUNCHER_STYLES, ['circle', 'tab', 'bookmark']);
+  assert.deepEqual(LAUNCHER_STYLES, ['circle', 'tab', 'bookmark', 'genie']);
   assert.deepEqual(LAUNCHER_ICONS, ['support', 'chat', 'message']);
   for (const s of LAUNCHER_STYLES) assert.equal(launcherStyleFrom(s), s);
   for (const i of LAUNCHER_ICONS) assert.equal(launcherIconFrom(i), i);
@@ -105,7 +105,7 @@ test('the embed reads the style and icon through core., guarded, and sends the b
   assert.match(embed, /launcher: launcherStyle\(\)/, 'widgetLayout gets the style');
   assert.match(embed, /tell\('resize', anchor \? \{ \.\.\.size, anchor \} : size\)/);
   // The greeting card is the Floating circle's only.
-  assert.match(embed, /const greeting = style === 'circle' && !pop/);
+  assert.match(embed, /const greeting = style === 'circle' && greetingHere && !pop/);
 });
 
 test('the stylesheet: the Tab square at the bottom, the bookmark square on the page side; Studio\'s copy matches', () => {
@@ -119,4 +119,27 @@ test('the stylesheet: the Tab square at the bottom, the bookmark square on the p
   for (const rule of ['.tab-launcher {', '.mark-launcher {', '.mark-icon {', '.closed.tab, .closed.bookmark { min-width: 0; }']) {
     assert.ok(WIDGET_EMBED_CSS.includes(rule), rule);
   }
+});
+
+// --- Chris, 12 Dec 2026: Genie (no launcher) and "Initiate chat response" -----------------------------------------------
+import { greetingShownOn as coreGreetingShownOn, launcherStyleFrom as coreLauncherStyleFrom } from '../../public/widget-core.js';
+import { greetingShownOn as studioGreetingShownOn, launcherStyleFrom as studioLauncherStyleFrom } from '../../components/widgets/preview/frontDeskLook.ts';
+
+test('genie is a launcher style in the widget and in Studio', () => {
+  assert.equal(coreLauncherStyleFrom('genie'), 'genie');
+  assert.equal(studioLauncherStyleFrom('genie'), 'genie');
+  assert.equal(coreLauncherStyleFrom('lamp'), 'circle');
+});
+
+test('greetingShownOn: all / unset everywhere, home on the home page only, off nowhere (widget and Studio agree)', () => {
+  const cases = [
+    ['all', '/', true], ['all', '/about', true], [undefined, '/about', true],
+    ['home', '/', true], ['home', '/index.html', true], ['home', '/INDEX.PHP', true], ['home', '/about', false], ['home', '/inventory/', false],
+    ['off', '/', false], ['off', '/about', false],
+  ];
+  for (const [setting, path, want] of cases) {
+    assert.equal(coreGreetingShownOn(path, { theme: { greeting_pages: setting } }), want, `core ${setting} ${path}`);
+    assert.equal(studioGreetingShownOn(path, setting), want, `studio ${setting} ${path}`);
+  }
+  assert.equal(coreGreetingShownOn('/x', null), true, 'no config: as before');
 });

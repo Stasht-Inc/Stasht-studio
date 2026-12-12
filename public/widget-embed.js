@@ -381,6 +381,11 @@ function applyLayout() {
 function reportSize() {
   // Hidden on this page of the host site ("Hide on these pages" / SPA navigation): a resize would show the frame.
   if (!hostShown) return;
+  // Genie (Chris, 12 Dec 2026): closed, nothing shows; the frame stays (hidden, zero-sized) so Ask us… can open it.
+  if (launcherStyle() === 'genie' && !state.open) {
+    if (lastReport !== 'genie') { lastReport = 'genie'; tell('hide', { soft: true }); }
+    return;
+  }
   const rect = root.getBoundingClientRect();
   const width = Math.ceil(rect.width);
   const height = Math.ceil(rect.height);
@@ -663,6 +668,8 @@ function calloutCount(stack) {
 
 function closed() {
   const cfg = state.config;
+  // Genie: no launcher, no greeting, no page-flow pop-up; Ask us… opens the panel (reportSize hides the frame).
+  if (launcherStyle() === 'genie') return h('div', { class: 'closed genie' });
   // No greeting of the owner's own: this page's flow question rather than the default (Chris, 11 Dec 2026), also while a
   // chat is under way (its pop-up, with the answers, only shows with no chat).
   const pageFlow = typeof core.pageFlowFor === 'function' && typeof core.pageFlowTitle === 'function'
@@ -675,7 +682,9 @@ function closed() {
   const style = launcherStyle();
   // The greeting card belongs to the Floating circle ("Callout with a round button"); a page flow's pop-up shows with
   // every style, above the Tab or the Side bookmark.
-  const greeting = style === 'circle' && !pop && state.calloutShown && !state.calloutDismissed && !pageFlowHidesGreeting();
+  // "Initiate chat response" (Chris, 12 Dec 2026) can keep it to the home page, or off.
+  const greetingHere = typeof core.greetingShownOn === 'function' ? core.greetingShownOn(state.hostPath, cfg) : true;
+  const greeting = style === 'circle' && greetingHere && !pop && state.calloutShown && !state.calloutDismissed && !pageFlowHidesGreeting();
   const callout = pop ? pageCallout(flow, pop) : greeting && calloutCard({
     label: title, onOpen: openPanel, onDismiss: dismissCallout,
     content: [h('div', { class: 'ctitle' }, title), h('div', { class: 'csub' }, CALLOUT_SUBTEXT)],
@@ -1878,7 +1887,11 @@ function applyIncoming(list) {
     markSeen();
     refreshChat();
   } else {
-    if (fresh.some((m) => m.from === 'team' && !m.event)) state.unread = true;
+    if (fresh.some((m) => m.from === 'team' && !m.event)) {
+      // Genie has no launcher to carry the unread dot: a reply from the team opens the chat.
+      if (launcherStyle() === 'genie') { openPanel(); return true; }
+      state.unread = true;
+    }
     render();
   }
   return true;

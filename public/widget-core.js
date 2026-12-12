@@ -572,7 +572,9 @@ export const LAUNCHER_LABEL = 'Ask Front Desk';
 // (circle, the default and the look before this), a compact tab on the page's bottom edge, or a bookmark on the page's
 // side edge, about halfway down. Every style opens the same panel. theme.launcher_icon picks the icon on all three.
 
-export const LAUNCHER_STYLES = ['circle', 'tab', 'bookmark'];
+// 'genie' (Chris, 12 Dec 2026): no launcher at all; the panel only opens when a visitor taps Ask us… (a dealer who keeps
+// their own chat service). Closed, nothing of the widget shows.
+export const LAUNCHER_STYLES = ['circle', 'tab', 'bookmark', 'genie'];
 export const LAUNCHER_ICONS = ['support', 'chat', 'message'];
 // The words on the Tab and the Side bookmark.
 export const LAUNCHER_NAME = 'Front Desk';
@@ -1615,6 +1617,17 @@ export function pathShown(path, patterns) {
  * shown_paths say where it may show (pathShown); hide_paths then removes pages. No usable path: as
  * pathShown (shown). The loader reports SPA navigation, so the embed calls this again on each new path.
  */
+/**
+ * "Initiate chat response" (Chris, 12 Dec 2026: on the home page, not on interior pages): may the greeting card pop up
+ * on its own on this page? config.theme.greeting_pages: 'all' (or absent: an older API), 'home', or 'off'.
+ */
+export function greetingShownOn(path, config) {
+  const setting = config?.theme?.greeting_pages;
+  if (setting === 'off') return false;
+  if (setting === 'home') return isHomePath(path);
+  return true;
+}
+
 export function widgetShownOn(path, config) {
   if (!pathShown(path, config?.shown_paths)) return false;
   return !pathMatchesAny(path, config?.hide_paths);

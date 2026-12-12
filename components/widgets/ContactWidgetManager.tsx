@@ -7,7 +7,7 @@ import { toUploadableImage } from '../../utils/uploadFiles';
 import { widgetsAPI } from '../../services/widgetsAPI';
 import type {
   ContactWidget, ContactWidgetInput, FormFieldKey, FormFieldSetting, FormFieldSettings, LeadRecipient, WidgetBubblePosition, WidgetStatus,
-  WidgetLauncherIcon, WidgetLauncherStyle, WidgetTeamOption,
+  WidgetGreetingPages, WidgetLauncherIcon, WidgetLauncherStyle, WidgetTeamOption,
 } from '../../services/widgetsAPI';
 import { useAuth } from '../../contexts/AuthContext';
 import { FRONT_DESK_AVATAR } from '../../constants/brandIcons';
@@ -49,10 +49,7 @@ const AGENT_MAX = 40;
 const NAME_MAX = 80;
 
 // "End the chat after" (Chris 11 Nov 2026): no message either way for this long and the chat ends.
-const CHAT_TIMEOUT_OPTIONS: { minutes: number; label: string; kiosk?: boolean }[] = [
-  // Shared screens (12 Dec 2026, Royal Wood kiosks): the widget also clears itself after this long untouched.
-  { minutes: 2, label: '2 minutes', kiosk: true },
-  { minutes: 5, label: '5 minutes', kiosk: true },
+const CHAT_TIMEOUT_OPTIONS: { minutes: number; label: string }[] = [
   { minutes: 15, label: '15 minutes' },
   { minutes: 30, label: '30 minutes' },
   { minutes: 60, label: '1 hour' },
@@ -60,6 +57,10 @@ const CHAT_TIMEOUT_OPTIONS: { minutes: number; label: string; kiosk?: boolean }[
   { minutes: 1440, label: '24 hours' },
 ];
 const DEFAULT_CHAT_TIMEOUT = 30;
+// "Kiosk mode" (12 Dec 2026, off by default; Chris: keep it for a kiosk one day): on a shared screen the chat ends and
+// the widget clears itself after this long untouched. Saved as the chat timeout: 2 or 5 minutes = kiosk mode.
+const KIOSK_TIMEOUT = 2;
+const KIOSK_TIMEOUTS = [2, 5];
 
 const STATUS_META: Record<WidgetStatus, { label: string; dot: string; text: string }> = {
   live: { label: 'Live', dot: 'bg-green-500', text: 'text-green-700' },
@@ -82,6 +83,7 @@ interface FormState extends AfterHoursValue {
   // "Front-end launcher" and "Launcher icon" (Chris 11 Dec 2026): how Front Desk shows before it is opened.
   launcherStyle: WidgetLauncherStyle;
   launcherIcon: WidgetLauncherIcon;
+  greetingPages: WidgetGreetingPages; // "Initiate chat response" (Chris 12 Dec 2026)
   domains: string[];
   // "Also show on these pages" (owner decision 2026-10-15): page addresses ("/contact",
   // "/inventory/*") besides the home page, where the widget always shows.
@@ -111,6 +113,7 @@ const emptyForm: FormState = {
   position: 'bottom-right',
   launcherStyle: 'circle',
   launcherIcon: 'support',
+  greetingPages: 'all',
   domains: [],
   shownPaths: [],
   hidePaths: [],
@@ -150,13 +153,14 @@ function formFromWidget(w: ContactWidget): FormState {
     position: w.theme?.bubble_position === 'bottom-left' ? 'bottom-left' : 'bottom-right',
     launcherStyle: launcherStyleFrom(w.theme?.launcher_style),
     launcherIcon: launcherIconFrom(w.theme?.launcher_icon),
+    greetingPages: w.theme?.greeting_pages === 'home' || w.theme?.greeting_pages === 'off' ? w.theme.greeting_pages : 'all',
     domains: [...(w.allowed_domains || [])],
     shownPaths: [...(w.shown_paths || [])],
     hidePaths: [...(w.hide_paths || [])],
     status: w.status || 'draft',
     formFields: resolveFormFields(w.form_fields),
     propertyId: w.property_id ?? null,
-    chatTimeout: CHAT_TIMEOUT_OPTIONS.some((o) => o.minutes === w.chat_timeout_minutes) ? (w.chat_timeout_minutes as number) : DEFAULT_CHAT_TIMEOUT,
+    chatTimeout: [...KIOSK_TIMEOUTS, ...CHAT_TIMEOUT_OPTIONS.map((o) => o.minutes)].includes(w.chat_timeout_minutes as number) ? (w.chat_timeout_minutes as number) : DEFAULT_CHAT_TIMEOUT,
     excludedRecipients: excludedKeysFrom(w.lead_recipients),
     askEnabled: w.ask_us?.enabled === true,
     askLabel: (w.ask_us?.label ?? '').trim() || ASK_LABEL_DEFAULT,
@@ -192,6 +196,7 @@ function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hi
       hours_only: hoursOnlyToSave(f.hoursOn, f.hoursOnly),
       launcher_style: f.launcherStyle,
       launcher_icon: f.launcherIcon,
+      greeting_pages: f.greetingPages,
     },
     allowed_domains: domains,
     shown_paths: shownPaths,
@@ -435,7 +440,7 @@ function WidgetBuilder({
       const map: Record<string, string> = {
         name: 'name', agentName: 'agent_name', calloutText: 'callout_text', welcomeSubtext: 'welcome_subtext',
         primaryColor: 'theme.primary_color', logoUrl: 'theme.logo_url', position: 'theme.bubble_position',
-        launcherStyle: 'theme.launcher_style', launcherIcon: 'theme.launcher_icon',
+        launcherStyle: 'theme.launcher_style', launcherIcon: 'theme.launcher_icon', greetingPages: 'theme.greeting_pages',
         domains: 'allowed_domains', shownPaths: 'shown_paths', hidePaths: 'hide_paths', status: 'status', formFields: 'form_fields', propertyId: 'property_id',
         excludedRecipients: 'excluded_recipients', chatTimeout: 'chat_timeout_minutes',
         askEnabled: 'ask_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
@@ -757,6 +762,7 @@ function WidgetBuilder({
     position: form.position,
     launcherStyle: form.launcherStyle,
     launcherIcon: form.launcherIcon,
+    greetingPages: form.greetingPages,
     formFields: form.formFields,
     online: previewOnline,
     assistant: form.aiEnabled, // the AI answers: its disc ends the stack, as on the live widget
@@ -1102,8 +1108,11 @@ function WidgetBuilder({
                 brand={form.primaryColor}
                 onStyle={(v) => set('launcherStyle', v)}
                 onIcon={(v) => set('launcherIcon', v)}
+                greeting={form.greetingPages}
+                onGreeting={(v) => set('greetingPages', v)}
+                askOn={!!saved?.ask_us?.ready && form.askEnabled}
               />
-              <FieldError id={id('launcher-err')} message={errors['theme.launcher_style'] || errors['theme.launcher_icon']} />
+              <FieldError id={id('launcher-err')} message={errors['theme.launcher_style'] || errors['theme.launcher_icon'] || errors['theme.greeting_pages']} />
             </div>
 
             <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} />
@@ -1325,20 +1334,37 @@ function WidgetBuilder({
             </div>
 
             <div>
-              <label htmlFor={id('chat-timeout')} className="block text-sm font-medium text-gray-800 mb-1.5">End the chat after</label>
-              <SelectField
-                id={id('chat-timeout')}
-                value={form.chatTimeout}
-                onChange={(e) => set('chatTimeout', Number(e.target.value))}
-                aria-describedby={id('chat-timeout-help')}
-                wrapperClassName="sm:max-w-xs"
-              >
-                {CHAT_TIMEOUT_OPTIONS.map((o) => <option key={o.minutes} value={o.minutes}>{o.label} with no messages{o.kiosk ? ' (kiosk)' : ''}</option>)}
-              </SelectField>
-              <p id={id('chat-timeout-help')} className="text-xs text-gray-400 mt-1">
-                The visitor starts a new chat next time and won't see the old one. You keep the whole conversation in Leads.
-              </p>
+              {!KIOSK_TIMEOUTS.includes(form.chatTimeout) && (
+                <>
+                  <label htmlFor={id('chat-timeout')} className="block text-sm font-medium text-gray-800 mb-1.5">End the chat after</label>
+                  <SelectField
+                    id={id('chat-timeout')}
+                    value={form.chatTimeout}
+                    onChange={(e) => set('chatTimeout', Number(e.target.value))}
+                    aria-describedby={id('chat-timeout-help')}
+                    wrapperClassName="sm:max-w-xs"
+                  >
+                    {CHAT_TIMEOUT_OPTIONS.map((o) => <option key={o.minutes} value={o.minutes}>{o.label} with no messages</option>)}
+                  </SelectField>
+                  <p id={id('chat-timeout-help')} className="text-xs text-gray-400 mt-1">
+                    The visitor starts a new chat next time and won't see the old one. You keep the whole conversation in Leads.
+                  </p>
+                </>
+              )}
               <FieldError id={id('chat-timeout-err')} message={errors.chat_timeout_minutes} />
+              <div className={`flex items-center justify-between gap-4 ${KIOSK_TIMEOUTS.includes(form.chatTimeout) ? '' : 'mt-4'}`}>
+                <label htmlFor={id('kiosk')} className="text-sm font-medium text-gray-800">Kiosk mode</label>
+                <Switch
+                  id={id('kiosk')}
+                  checked={KIOSK_TIMEOUTS.includes(form.chatTimeout)}
+                  onCheckedChange={(on) => set('chatTimeout', on ? KIOSK_TIMEOUT : DEFAULT_CHAT_TIMEOUT)}
+                  aria-describedby={id('kiosk-help')}
+                  className="h-6 w-11 [&>span]:size-5"
+                />
+              </div>
+              <p id={id('kiosk-help')} className="text-xs text-gray-400 mt-1">
+                For a shared screen in your store: after {KIOSK_TIMEOUTS.includes(form.chatTimeout) ? form.chatTimeout : KIOSK_TIMEOUT} minutes untouched the chat ends and the screen clears for the next customer.
+              </p>
             </div>
 
             <AfterHoursSettings

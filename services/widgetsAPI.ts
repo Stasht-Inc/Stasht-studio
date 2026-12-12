@@ -28,9 +28,12 @@ export interface WidgetTheme {
   // "Front-end launcher" and "Launcher icon" (Chris 11 Dec 2026). Absent (an older API) = circle / support.
   launcher_style?: WidgetLauncherStyle;
   launcher_icon?: WidgetLauncherIcon;
+  greeting_pages?: WidgetGreetingPages; // absent (an older API) = all
 }
 
-export type WidgetLauncherStyle = 'circle' | 'tab' | 'bookmark';
+export type WidgetLauncherStyle = 'circle' | 'tab' | 'bookmark' | 'genie';
+/** "Initiate chat response" (Chris 12 Dec 2026): where the greeting card pops up on its own. */
+export type WidgetGreetingPages = 'all' | 'home' | 'off';
 export type WidgetLauncherIcon = 'support' | 'chat' | 'message';
 
 // Built-in form fields (see WidgetFormFields.php). Mobile or Email must be shown + required.

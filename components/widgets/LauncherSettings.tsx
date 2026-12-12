@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { Headphones, MessageCircle, MessageSquareText } from 'lucide-react';
-import type { WidgetBubblePosition, WidgetLauncherIcon, WidgetLauncherStyle } from '../../services/widgetsAPI';
+import type { WidgetBubblePosition, WidgetGreetingPages, WidgetLauncherIcon, WidgetLauncherStyle } from '../../services/widgetsAPI';
+import { SelectField } from './builderFields';
 import { safeBrand } from './preview/frontDeskLook';
 
 // Chris's "Front-end launcher" and "Launcher icon" (Front Desk prototype, 11 Dec 2026), under Brand color / Position:
@@ -11,6 +12,15 @@ const STYLES: { value: WidgetLauncherStyle; title: string; help: string }[] = [
   { value: 'circle', title: 'Floating circle', help: 'Callout with a round button' },
   { value: 'tab', title: 'Tab', help: 'Compact chat button' },
   { value: 'bookmark', title: 'Side bookmark', help: 'Attached to the page edge' },
+  // Chris, 12 Dec 2026: no launcher; the chat opens when a visitor taps Ask us… (dealers keeping their own chat service).
+  { value: 'genie', title: 'Genie', help: 'Opens chat directly' },
+];
+
+// "Initiate chat response" (Chris, 12 Dec 2026): where the greeting card pops up on its own.
+const GREETINGS: { value: WidgetGreetingPages; label: string }[] = [
+  { value: 'all', label: 'On every page' },
+  { value: 'home', label: 'Home page only' },
+  { value: 'off', label: 'Off' },
 ];
 
 const ICONS: { value: WidgetLauncherIcon; Icon: typeof Headphones }[] = [
@@ -32,6 +42,9 @@ function MiniPage({ style, icon, left, brand }: { style: WidgetLauncherStyle; ic
       data-launcher-mini={style}
       data-side={left ? 'left' : 'right'}
     >
+      {style === 'genie' && (
+        <span className="absolute inset-0 flex items-center justify-center text-xs font-medium text-gray-600">No launcher</span>
+      )}
       {style === 'circle' && (
         <span className="flex h-9 w-9 items-center justify-center rounded-full text-white shadow-md" style={bg}>
           <Icon className="h-4 w-4" />
@@ -56,7 +69,7 @@ function MiniPage({ style, icon, left, brand }: { style: WidgetLauncherStyle; ic
   );
 }
 
-export function LauncherSettings({ idPrefix, style, icon, position, brand, onStyle, onIcon }: {
+export function LauncherSettings({ idPrefix, style, icon, position, brand, onStyle, onIcon, greeting = 'all', onGreeting, askOn = true }: {
   idPrefix: string;
   style: WidgetLauncherStyle;
   icon: WidgetLauncherIcon;
@@ -64,6 +77,10 @@ export function LauncherSettings({ idPrefix, style, icon, position, brand, onSty
   brand: string;
   onStyle: (value: WidgetLauncherStyle) => void;
   onIcon: (value: WidgetLauncherIcon) => void;
+  greeting?: WidgetGreetingPages;
+  onGreeting?: (value: WidgetGreetingPages) => void;
+  /** Ask us… is on and ready: Genie's only way in. */
+  askOn?: boolean;
 }) {
   const left = position === 'bottom-left';
   const color = safeBrand(brand);
@@ -71,7 +88,7 @@ export function LauncherSettings({ idPrefix, style, icon, position, brand, onSty
     <div className="space-y-5">
       <fieldset>
         <legend id={`${idPrefix}-style`} className="block text-sm font-medium text-gray-800 mb-1.5">Front-end launcher</legend>
-        <div className="grid grid-cols-1 gap-2 min-[540px]:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 min-[540px]:grid-cols-2 min-[900px]:grid-cols-4">
           {STYLES.map((s) => {
             const on = style === s.value;
             return (
@@ -96,10 +113,13 @@ export function LauncherSettings({ idPrefix, style, icon, position, brand, onSty
             );
           })}
         </div>
-        <p className="text-xs text-gray-400 mt-1">Choose how Front Desk appears before a visitor opens it.</p>
+        <p className="text-xs text-gray-400 mt-1">Choose how visitors open Front Desk. Genie opens chat on activation without a visible launcher.</p>
+        {style === 'genie' && !askOn && (
+          <p className="text-xs text-amber-700 mt-1" data-testid="genie-ask-off">Genie opens from Ask us… only. Turn on Ask us… below, or visitors can't open the chat.</p>
+        )}
       </fieldset>
 
-      <div>
+      {style !== 'genie' && (<div>
         <p id={`${idPrefix}-icon`} className="block text-sm font-medium text-gray-800 mb-1.5">Launcher icon</p>
         <div className="flex flex-wrap gap-2" role="group" aria-labelledby={`${idPrefix}-icon`}>
           {ICONS.map(({ value, Icon }) => {
@@ -121,8 +141,24 @@ export function LauncherSettings({ idPrefix, style, icon, position, brand, onSty
             );
           })}
         </div>
-        <p className="text-xs text-gray-400 mt-1">Used on every closed launcher style.</p>
-      </div>
+        <p className="text-xs text-gray-400 mt-1">Shown on the circle, tab, and side bookmark.</p>
+      </div>)}
+
+      {style === 'circle' && onGreeting && (
+        <div>
+          <label htmlFor={`${idPrefix}-greeting`} className="block text-sm font-medium text-gray-800 mb-1.5">Initiate chat response</label>
+          <SelectField
+            id={`${idPrefix}-greeting`}
+            value={greeting}
+            onChange={(e) => onGreeting(e.target.value as WidgetGreetingPages)}
+            aria-describedby={`${idPrefix}-greeting-help`}
+            wrapperClassName="sm:max-w-xs"
+          >
+            {GREETINGS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+          </SelectField>
+          <p id={`${idPrefix}-greeting-help`} className="text-xs text-gray-400 mt-1">The card that pops up on its own to start a chat. Page flows still pop up on their own pages.</p>
+        </div>
+      )}
     </div>
   );
 }

@@ -135,7 +135,7 @@ export function Launcher({ ariaLabel, onClick, tabIndex, icon }: { ariaLabel: st
  * (plus `.left`) as the live widget does.
  */
 export function EdgeLauncher({ style, icon, ariaLabel, onClick, tabIndex }: {
-  style: Exclude<LauncherStyle, 'circle'>; icon?: LauncherIcon; ariaLabel: string; onClick?: () => void; tabIndex?: number;
+  style: Exclude<LauncherStyle, 'circle' | 'genie'>; icon?: LauncherIcon; ariaLabel: string; onClick?: () => void; tabIndex?: number;
 }) {
   return (
     <button className={style === 'tab' ? 'tab-launcher' : 'mark-launcher'} type="button" aria-label={ariaLabel} onClick={onClick} tabIndex={tabIndex}>
