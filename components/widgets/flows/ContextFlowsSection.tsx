@@ -1,5 +1,6 @@
 // "Context Flows" in the Front Desk widget editor (Chris's prototype, ContactWidgetModal.tsx): one outline row per
-// saved flow ("{name}" … "{n} steps · Edit", or "· Hidden") that opens the Context flow builder, a remove (×) icon, then "+ Add" and
+// saved flow ("{name}" … "{n} steps · Edit", or "· Hidden") that opens the Context flow builder, show/hide and remove (×) inside
+// the same card (Chris 13 Dec 2026: purple outline + faint purple, same card as Allowed domains), then "+ Add" and
 // the helper. Flows are saved on their own (not with "Save changes"), straight from the builder.
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -9,6 +10,7 @@ import { Button } from '../../ui/button';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import ContextFlowBuilder from './ContextFlowBuilder';
 import { FLOW_LIMITS, newFlow, type ContextFlow } from './flowModel';
+import { SAVED_ROW_CARD } from '../savedRowCard';
 
 export interface ContextFlowsSectionProps {
   // The saved widget's public id; null while the widget is new.
@@ -124,21 +126,21 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
       <p id={labelId} className="block text-sm font-medium text-gray-800 mb-1.5">Context Flows</p>
       <div className="space-y-2">
         {flows?.map((f) => (
-          <div key={f.id} data-flow-row className="flex gap-2">
+          <div key={f.id} data-flow-row className={`${SAVED_ROW_CARD} gap-1 pl-1 pr-1`}>
             <Button
               type="button"
-              variant="outline"
-              className="min-h-12 min-w-0 flex-1 justify-between whitespace-normal text-left border-gray-200 hover:bg-gray-50"
+              variant="ghost"
+              className="min-h-11 min-w-0 flex-1 justify-between whitespace-normal text-left hover:bg-[#ECEAFF]"
               onClick={() => open(f)}
             >
-              <span className={`min-w-0 break-words ${f.is_enabled ? '' : 'text-gray-500'}`}>{f.name}</span>
+              <span className={`min-w-0 break-words ${f.is_enabled ? 'text-gray-900' : 'text-gray-500'}`}>{f.name}</span>
               <span className="shrink-0 text-xs text-gray-600">{f.steps.length} steps · {f.is_enabled ? 'Edit' : 'Hidden'}</span>
             </Button>
             <Button
               type="button"
               variant="ghost"
               aria-label={`${f.is_enabled ? 'Hide' : 'Show'} ${f.name}`}
-              className="h-12 w-11"
+              className="h-11 w-11 p-0 hover:bg-[#ECEAFF]"
               disabled={togglingId === f.id}
               onClick={() => void toggle(f)}
             >
@@ -150,7 +152,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
               type="button"
               variant="ghost"
               aria-label={`Remove ${f.name}`}
-              className="h-12 w-11"
+              className="h-11 w-11 p-0 hover:bg-[#ECEAFF]"
               disabled={removingId === f.id}
               onClick={() => void remove(f)}
             >

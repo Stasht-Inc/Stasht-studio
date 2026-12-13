@@ -93,6 +93,22 @@ async function open({ width, height }) {
   const dlg = page.getByRole('dialog');
   await dlg.getByRole('button', { name: 'Edit Homepage' }).click();
   const root = page.locator('[data-cfb-root]');
+  // Chris 13 Dec 2026: a saved flow and an Allowed domain are the same card (purple outline, faint purple), actions inside.
+  const flowCard = dlg.locator('[data-flow-row]').first();
+  await flowCard.waitFor({ timeout: 15000 });
+  await flowCard.scrollIntoViewIfNeeded();
+  const cards = await dlg.locator('[data-flow-row], ul[aria-label="Allowed domains"] > li').evaluateAll((els) => els.map((e) => {
+    const cs = getComputedStyle(e);
+    const b = e.getBoundingClientRect();
+    const inside = [...e.querySelectorAll('button')].every((btn) => { const r = btn.getBoundingClientRect(); return r.left >= b.left && r.right <= b.right; });
+    return { border: cs.borderTopColor, bg: cs.backgroundColor, radius: cs.borderTopLeftRadius, inside, buttons: e.querySelectorAll('button').length };
+  }));
+  expect(cards.length >= 2, `${width}: flow + domain cards found`);
+  expect(cards.every((c) => c.border === cards[0].border && c.bg === cards[0].bg && c.radius === cards[0].radius), `${width}: cards share one style`);
+  expect(cards[0].border === 'rgb(108, 96, 255)' && cards[0].bg === 'rgb(245, 244, 255)', `${width}: purple outline + faint purple`);
+  expect(cards[0].buttons === 3 && cards.every((c) => c.inside), `${width}: view and X inside the flow card`);
+  await dlg.locator('[data-context-flows]').screenshot({ path: `${OUT}/editor-${width}-cards-flow.png` });
+  await dlg.locator('ul[aria-label="Allowed domains"]').screenshot({ path: `${OUT}/editor-${width}-cards-domain.png` });
   const reopen = async () => {
     const row = dlg.locator('[data-flow-row]').filter({ hasText: 'KHB services' }).getByRole('button').first();
     await row.waitFor({ timeout: 15000 });
