@@ -2042,8 +2042,9 @@ async function submit(ev) {
         // Ask us…: the form folds away and this is the normal chat now, the conversation so far above the form's message
         // and the server's confirmation (the server saved the same turns; a reload shows its copies).
         if (askForm && state.askConvo === askConvo) {
-          // A hand-over's question shows once, as the form's message (the server saves it once too).
-          const shownTurns = typeof core.askWithoutRepeatedQuestion === 'function' ? core.askWithoutRepeatedQuestion(askConvo.turns, sentText) : askConvo.turns;
+          // A hand-over's question shows once, as the form's message, in its place: the turns before it here; the AI's
+          // hand-over after it came back in `replies` (the server saves them in that order too).
+          const shownTurns = typeof core.askSplitAtRepeatedQuestion === 'function' ? core.askSplitAtRepeatedQuestion(askConvo.turns, sentText).before : askConvo.turns;
           state.messages = mergeMessages(shownTurns.map(askMessage), state.messages);
           state.askConvo = null;
         }

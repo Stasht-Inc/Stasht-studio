@@ -4,7 +4,7 @@
 import {
   answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
-import { askWithoutRepeatedQuestion, type AskCard, type AskIntentId } from './askConversation.ts';
+import { askSplitAtRepeatedQuestion, type AskCard, type AskIntentId } from './askConversation.ts';
 
 // sku / spec / price (a display string such as "$148") when the reply carries them, as on the live widget's cards.
 export interface Product { title: string; url: string; image: string | null; sku?: string | null; spec?: string | null; price?: string | null }
@@ -263,10 +263,12 @@ export function askChatItems(turns: ReadonlyArray<{ id: number; from: 'visitor' 
  * so far, the form's message and the confirmation the live server writes, then the normal test chat carries on.
  */
 export function startFromAsk(turns: Parameters<typeof askChatItems>[0], message: string, confirmation: string): ChatState {
-  // A hand-over's question shows once, as the form's message (as live, and as the server saves it).
-  const items = askChatItems(askWithoutRepeatedQuestion([...turns], message)).map((it) => (it.kind === 'agent' && it.choice ? { ...it, choice: { ...it.choice, locked: true } } : it));
-  let s: ChatState = { items, flow: null, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: turns.reduce((m, t) => Math.max(m, t.id), 0) + 1 };
+  // A hand-over's question shows once, as the form's message, in its place (as live, and as the server saves it).
+  const { before, after } = askSplitAtRepeatedQuestion([...turns], message);
+  const lock = (it: ChatItem) => (it.kind === 'agent' && it.choice ? { ...it, choice: { ...it.choice, locked: true } } : it);
+  let s: ChatState = { items: askChatItems(before).map(lock), flow: null, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: turns.reduce((m, t) => Math.max(m, t.id), 0) + 1 };
   if (message.trim()) s = push(s, { kind: 'visitor', body: clip(message.trim()) });
+  for (const it of askChatItems(after).map(lock)) s = push(s, it.kind === 'visitor' ? { kind: 'visitor', body: it.body } : { kind: 'agent', body: it.body });
   return push(s, { kind: 'agent', body: confirmation });
 }
 

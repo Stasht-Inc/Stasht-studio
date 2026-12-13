@@ -82,6 +82,16 @@ const pageErrors = [];
 const checks = [];
 const ok = (what) => { checks.push(what); console.log('PASS', what); };
 
+// WidgetAskReply::splitAtRepeatedQuestion: the turns after the visitor's last turn when the form message repeats it.
+const handoverAfter = (body) => {
+  const same = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const turns = Array.isArray(body.ask_turns) ? body.ask_turns : [];
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (turns[i].from === 'visitor') return same(turns[i].body) === same(body.message) ? turns.slice(i + 1).filter((t) => t.from === 'ai') : [];
+  }
+  return [];
+};
+
 async function openSite({ width, height, tag, config = baseConfig(), pagePath = '/hardwood', storage = null }) {
   const api = { submits: [], replies: [], posts: [], events: [], products: [] };
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', timezoneId: 'America/Toronto', locale: 'en-US', storageState: storage || undefined });
@@ -114,7 +124,8 @@ async function openSite({ width, height, tag, config = baseConfig(), pagePath = 
       const replies = body.ask_intent === 'quote'
         ? [msg({ is_ai: true, body: `Thanks ${first}. The team at The Floor Company has your request for the ${prodName} and will come back with a price first thing. Anything else in the meantime?` })]
         : body.ask_intent === 'handover'
-          ? [msg({ is_ai: true, body: `Thanks ${first}. A representative has your question about the ${prodName} and will be in touch first thing. Anything else in the meantime?` })]
+          // As the web API: the form message takes the repeated question's place, the AI's turns after it come back too.
+          ? [...handoverAfter(body).map((t) => msg({ is_ai: true, body: t.body })), msg({ is_ai: true, body: `Thanks ${first}. A representative has your question about the ${prodName} and will be in touch first thing. Anything else in the meantime?` })]
           // The launcher path: the AI's keyword match with three cards, as today.
           : [msg({ is_ai: true, body: 'Here is what I would pull for that.', products: Object.values(PRODUCTS).map((x) => ({ title: x.name, url: `${SITE}/p/${x.id}`, image: null, sku: x.sku, spec: x.spec, price: x.price })) })];
       return json({ success: true, data: { conversation_token: `tok-${tag}`, message: own, replies } });
@@ -349,6 +360,12 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     await frame.locator('#c-input').waitFor();
     assert.equal(await lastBubble(frame), 'Thanks Sam. A representative has your question about the White Oak Engineered 7″ and will be in touch first thing. Anything else in the meantime?');
     assert.equal((await bubbles(frame)).filter((b) => b === 'I need 1,200 sq ft for a basement').length, 1, 'the question shows once, as the form message (as the server saves it)');
+    {
+      const all = await bubbles(frame);
+      const q = all.indexOf('I need 1,200 sq ft for a basement');
+      const h = all.findIndex((b) => b.startsWith('That one is better answered by someone on our team.'));
+      assert.ok(q >= 0 && h > q && all.filter((b) => b.startsWith('That one is better answered')).length === 1, `the question stays before the hand-over, once each: ${JSON.stringify(all.slice(-4))}`);
+    }
     ok(`${T} AC11 (hand-over): the Email channel, validation, fold away, composer back, confirmation by first name and product; /submit carried ask_intent=handover`);
     await shot(page, `${T}-10-handover-sent`);
 

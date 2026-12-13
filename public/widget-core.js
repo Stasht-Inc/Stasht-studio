@@ -2358,17 +2358,23 @@ export function inThreadChoice(h, { name, legend, options = [], chosen = null, d
 }
 
 /**
- * The turns to show (and that the server saved) after a hand-over form went out: the API drops the visitor's last turn
- * when the form's message repeats it (trimmed, whitespace collapsed; WidgetAskReply::withoutRepeatedQuestion), since the
- * form is pre-filled with that question. An edited message keeps both. Turn objects are kept as they are.
+ * A hand-over form went out: the turns split at the visitor's last turn when the form's message repeats it (trimmed,
+ * whitespace collapsed; WidgetAskReply::splitAtRepeatedQuestion), since the form is pre-filled with that question. The
+ * server saves the form message in that turn's place, so the question shows once and before the AI's hand-over reply:
+ * `before` shows above the form's message, `after` below it (live, the server sends `after` back in `replies`). No repeat
+ * (an edited message, a quote): every turn is `before`. Turn objects are kept as they are.
  */
-export function askWithoutRepeatedQuestion(turns, message) {
+export function askSplitAtRepeatedQuestion(turns, message) {
   const list = Array.isArray(turns) ? turns : [];
   const same = (t) => String(t || '').replace(/\s+/g, ' ').trim();
   const sent = same(message);
-  if (!sent) return list;
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i] && list[i].from === 'visitor') return same(list[i].body) === sent ? [...list.slice(0, i), ...list.slice(i + 1)] : list;
+  if (sent) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i] && list[i].from === 'visitor') {
+        if (same(list[i].body) === sent) return { before: list.slice(0, i), after: list.slice(i + 1) };
+        break;
+      }
+    }
   }
-  return list;
+  return { before: list, after: [] };
 }

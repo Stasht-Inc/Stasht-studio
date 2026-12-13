@@ -126,15 +126,19 @@ export function askReplyOutcome(status: number, body: unknown): AskReplyOutcome 
   return reply ? { kind: 'answer', reply } : { kind: 'handover', teamClosed };
 }
 
-/** widget-core askWithoutRepeatedQuestion: a hand-over's question shows once, as the form's message. */
-export function askWithoutRepeatedQuestion<T extends { from: string; body: string }>(turns: T[], message: string): T[] {
+/** widget-core askSplitAtRepeatedQuestion: a hand-over's question shows once, as the form's message, in its place. */
+export function askSplitAtRepeatedQuestion<T extends { from: string; body: string }>(turns: T[], message: string): { before: T[]; after: T[] } {
   const same = (t: string) => String(t || '').replace(/\s+/g, ' ').trim();
   const sent = same(message);
-  if (!sent) return turns;
-  for (let i = turns.length - 1; i >= 0; i--) {
-    if (turns[i].from === 'visitor') return same(turns[i].body) === sent ? [...turns.slice(0, i), ...turns.slice(i + 1)] : turns;
+  if (sent) {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].from === 'visitor') {
+        if (same(turns[i].body) === sent) return { before: turns.slice(0, i), after: turns.slice(i + 1) };
+        break;
+      }
+    }
   }
-  return turns;
+  return { before: turns, after: [] };
 }
 
 // --- Preview only: the confirmation the live server writes after /submit (WidgetSubmissionController) --------------------

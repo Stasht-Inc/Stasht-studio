@@ -96,11 +96,13 @@ test('Quotation opens the quote form; a second tap carries on in the same thread
   assert.deepEqual(ask.askFormFields([{ key: 'name', label: 'Name', required: true }]).map((f) => f.key), ['name', 'message']);
 });
 
-test('askWithoutRepeatedQuestion: the hand-over question once, as the form message (mirror agrees with widget-core)', () => {
+test('askSplitAtRepeatedQuestion: the hand-over question once, as the form message, in its place (mirror agrees with widget-core)', () => {
   const turns = [{ from: 'visitor', body: 'I want to know more about X.' }, { from: 'ai', body: 'A' }, { from: 'visitor', body: 'I need  1,200 sq ft' }, { from: 'ai', body: 'That one is better answered…' }];
-  for (const [message, len] of [['I need 1,200 sq ft ', 3], ['I need 1,200 sq ft, by Friday', 4], ['', 4]]) {
-    assert.deepEqual(ask.askWithoutRepeatedQuestion(turns, message), core.askWithoutRepeatedQuestion(turns, message));
-    assert.equal(core.askWithoutRepeatedQuestion(turns, message).length, len, message);
+  for (const [message, before, after] of [['I need 1,200 sq ft ', 2, 1], ['I need 1,200 sq ft, by Friday', 4, 0], ['', 4, 0]]) {
+    assert.deepEqual(ask.askSplitAtRepeatedQuestion(turns, message), core.askSplitAtRepeatedQuestion(turns, message));
+    const split = core.askSplitAtRepeatedQuestion(turns, message);
+    assert.equal(split.before.length, before, message);
+    assert.equal(split.after.length, after, message);
   }
-  assert.equal(core.askWithoutRepeatedQuestion(turns, 'I need 1,200 sq ft').at(-1).body, 'That one is better answered…');
+  assert.equal(core.askSplitAtRepeatedQuestion(turns, 'I need 1,200 sq ft').after[0].body, 'That one is better answered…');
 });
