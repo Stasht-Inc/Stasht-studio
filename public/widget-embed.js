@@ -1127,6 +1127,7 @@ function messageRow(m, choices = flowChoices) {
   if (!m.isAi && (products.length > 0 || m.campaign) && typeof core.repBodyWithoutCards === 'function') {
     text = core.repBodyWithoutCards(m.body, products, m.campaign);
   }
+  const wholeSet = !m.isAi && typeof core.repShowsWholeSet === 'function' && core.repShowsWholeSet(products, m.campaign);
   const meta = [
     m.isAi && h('span', { class: 'ai-tag' }, 'AI'),
     !m.isAi && who && h('span', { class: 'who-name' }, who),
@@ -1144,8 +1145,10 @@ function messageRow(m, choices = flowChoices) {
     text.trim() !== '' && h('div', { class: 'bubble' }, richText(text)),
     m.flowStep && choices(m),
     m.askTurn?.choice && askChoiceView(m.askTurn),
-    m.campaign && h('div', { class: 'camps' }, campaignCard(m.campaign)),
+    // A rep's 4+ products (FD-44): the first products' cards, then the campaign card for the whole set ("View all 6").
+    m.campaign && !wholeSet && h('div', { class: 'camps' }, campaignCard(m.campaign)),
     products.length > 0 && productCards(products),
+    wholeSet && h('div', { class: 'camps' }, campaignCard(m.campaign, core.repWholeSetText(m.campaign.products))),
     askCards.length > 0 && askCardList(askCards, m.askTurn),
     m.attachments.length > 0 && h('div', { class: 'atts' }, m.attachments.map(attachmentView)),
     meta.length > 0 && h('span', { class: 'meta' }, meta));
@@ -1193,13 +1196,13 @@ function leftRow(name) {
 
 // The vehicles the AI shared: a card under its reply, opening the campaign in a new tab. Products
 // (wdy2xh2ecy) use the same card with the first product's photo (a bag icon without one) and "View 3 products".
-function campaignCard(c) {
+function campaignCard(c, cta = null) {
   const products = c.kind === 'products';
   return h('a', { class: 'camp', href: c.url, target: '_blank', rel: 'noopener noreferrer' },
     products ? productThumb(c.image) : h('span', { class: 'thumb', 'aria-hidden': 'true' }, carIcon()),
     h('span', { class: 'pc-main' },
       h('span', { class: 'pc-name' }, c.title),
-      h('span', { class: 'camp-cta' }, products ? campaignCardText(c.products, 'products') : campaignCardText(c.vehicles))),
+      h('span', { class: 'camp-cta' }, cta || (products ? campaignCardText(c.products, 'products') : campaignCardText(c.vehicles)))),
     h('span', { class: 'camp-go', 'aria-hidden': 'true' }, chevronIcon()));
 }
 

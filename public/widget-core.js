@@ -1146,6 +1146,44 @@ const repListLine = (line) => {
  * a product picked for you: {page}") and the campaign link anywhere (as the AI's) are cut from it. A link no card
  * carries stays, as an ordinary link. '' when nothing else is left: the bubble is then just the cards.
  */
+/**
+ * A rep's 4+ products (coordinator review of FD-44, 14 Dec 2026): the first products' cards AND the campaign card for
+ * the whole set ("View all 6"). Then every line of the product list goes from the bubble, carded or not.
+ */
+export function repShowsWholeSet(products, campaign) {
+  return Array.isArray(products) && products.length > 0 && !!campaign && campaign.kind === 'products';
+}
+
+/** "View all 6" under a rep's first product cards ("View all" with no count). */
+export function repWholeSetText(count) {
+  return Number.isInteger(count) && count > 0 ? `View all ${count}` : 'View all';
+}
+
+/**
+ * The line indexes of every product list ("{Name}: {link}" lines and "+N more: {link}", one after another) that has at
+ * least one link `isCarded` accepts: the list the cards stand for.
+ */
+function repListRuns(lines, isCarded) {
+  const drop = new Set();
+  let run = [];
+  let hit = false;
+  const close = () => {
+    if (hit) run.forEach((i) => drop.add(i));
+    run = [];
+    hit = false;
+  };
+  lines.forEach((raw, i) => {
+    const line = raw.trim();
+    const m = repListLine(line) || REP_MORE_LINE.exec(line);
+    if (!m) return close();
+    run.push(i);
+    const url = m.length > 2 ? m[2] : m[1];
+    if (isCarded(url)) hit = true;
+  });
+  close();
+  return drop;
+}
+
 export function repBodyWithoutCards(body, products, campaign) {
   const text = String(body || '');
   const pages = new Set((Array.isArray(products) ? products : []).map((p) => p && p.linkText).filter(Boolean));
@@ -1154,8 +1192,11 @@ export function repBodyWithoutCards(body, products, campaign) {
 
   const lines = text.split(/\r?\n/);
   const isList = lines.filter((l) => repListLine(l.trim())).length >= 2;
+  const whole = repShowsWholeSet(products, campaign);
+  const dropped = whole ? repListRuns(lines, (url) => pages.has(url) || url === camp) : new Set();
   const kept = [];
-  for (const raw of lines) {
+  for (const [i, raw] of lines.entries()) {
+    if (dropped.has(i)) continue;
     const line = raw.trim();
     if (pages.has(line) || (camp && line === camp)) continue;
     const more = REP_MORE_LINE.exec(line);

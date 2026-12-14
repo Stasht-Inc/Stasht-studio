@@ -57,10 +57,27 @@ const SCENARIOS = [
     cards: 3, camp: false, text: 'Here are 3 products picked for you:',
   },
   {
-    name: 'rep-5-products',
-    messages: [ask, rep(112, `Here are 6 products picked for you:\n${[P.oak, P.walnut, P.pine, P.cedar, P.maple].map(line).join('\n')}\n+1 more: ${CAMP}`,
-      { campaign: { title: 'Products for Pat', url: CAMP, kind: 'products', products: 6, image: photo('oak.svg') } })],
-    cards: 0, camp: true, textHas: ['Here are 6 products picked for you:', line(P.maple).replace('https://', '')] /* links show without https:// */, textHasNot: ['+1 more', CAMP],
+    // 6 products: the first 3 as cards, then "View all 6"; the whole list and "+1 more" leave the bubble.
+    name: 'rep-6-products',
+    messages: [ask, rep(112, `Hi Pat!\n\nHere are 6 products picked for you:\n${[P.oak, P.walnut, P.pine, P.cedar, P.maple].map(line).join('\n')}\n+1 more: ${CAMP}`,
+      { products: [P.oak, P.walnut, P.pine], campaign: { title: 'Products for Pat', url: CAMP, kind: 'products', products: 6, image: photo('oak.svg') } })],
+    cards: 3, camp: true, campCta: 'View all 6', campAfterCards: true, text: 'Hi Pat!\n\nHere are 6 products picked for you:',
+  },
+  {
+    // 6 products none of which has a photo: the campaign card alone (today's behaviour), the list stays as links.
+    name: 'rep-6-products-no-photos',
+    messages: [ask, rep(115, `Here are 6 products picked for you:\n${[P.oak, P.walnut, P.pine, P.cedar, P.maple].map(line).join('\n')}\n+1 more: ${CAMP}`,
+      { campaign: { title: 'Products for Pat', url: CAMP, kind: 'products', products: 6, image: null } })],
+    cards: 0, camp: true, campCta: 'View 6 products', textHas: ['Here are 6 products picked for you:', line(P.maple).replace('https://', '')] /* links show without https:// */, textHasNot: ['+1 more', CAMP],
+  },
+  {
+    // Manual products (Studio's Products page): one with a buy link, one whose line carries the campaign link.
+    name: 'rep-manual-products',
+    messages: [ask, rep(116, `Here are 2 products picked for you:\nWalnut Stool: https://pay.example.com/walnut-stool\nCherry Bench: ${CAMP}`, { products: [
+      { title: 'Walnut Stool', url: 'https://pay.example.com/walnut-stool', image: photo('walnut.svg'), sku: 'HM-1', spec: null, price: '$180' },
+      { title: 'Cherry Bench', url: CAMP, image: photo('cedar.svg'), sku: 'HM-2', spec: null, price: '$640' },
+    ] })],
+    cards: 2, camp: false, text: 'Here are 2 products picked for you:',
   },
   {
     name: 'rep-vehicles',
@@ -136,6 +153,11 @@ async function run(s, { width, height, tag }) {
   // The rep's message: its cards, its campaign card, and the text left in its bubble.
   assert.equal(await repMsg.locator('.pc').count(), s.cards, `${label}: product cards`);
   assert.equal(await repMsg.locator('.camp').count(), s.camp ? 1 : 0, `${label}: campaign card`);
+  if (s.campCta) assert.equal((await repMsg.locator('.camp .camp-cta').textContent()).trim(), s.campCta, `${label}: campaign card text`);
+  if (s.campAfterCards) {
+    const order = await repMsg.evaluate((el) => [...el.children].map((c) => c.className));
+    assert.ok(order.indexOf('camps') > order.indexOf('cards'), `${label}: the campaign card under the product cards (${order})`);
+  }
   const bubble = (await repMsg.locator('.bubble').count()) ? await repMsg.locator('.bubble').innerText() : '';
   if (s.text !== undefined) assert.equal(bubble.trim(), s.text, `${label}: bubble text`);
   for (const t of s.textHas || []) assert.ok(bubble.includes(t), `${label}: keeps ${t}`);

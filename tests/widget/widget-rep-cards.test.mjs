@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { chatMessageFrom, repBodyWithoutCards, productsFrom, campaignFrom } from '../../public/widget-core.js';
+import { chatMessageFrom, repBodyWithoutCards, repShowsWholeSet, repWholeSetText, productsFrom, campaignFrom } from '../../public/widget-core.js';
 
 const OAK = 'https://www.shop.example.com/products/oak-table';
 const WALNUT = 'https://www.shop.example.com/products/walnut-chair';
@@ -53,6 +53,34 @@ test('repBodyWithoutCards: more products — the "+N more" line goes under the c
     `Here are 5 products picked for you:\n${lines}`, 'no campaign link in the text: nothing to drop');
 });
 
+test('repBodyWithoutCards: 4+ products with cards — the whole list goes (carded or not), the rep\'s text stays', () => {
+  const lines = [1, 2, 3, 4, 5].map((n) => `Item ${n}: https://www.shop.example.com/products/item-${n}`).join('\n');
+  const first3 = [1, 2, 3].map((n) => `https://www.shop.example.com/products/item-${n}`);
+  const whole = campaign({ kind: 'products', products: 6 });
+  assert.equal(repBodyWithoutCards(`Hi Pat!\n\nHere are 6 products picked for you:\n${lines}\n+1 more: ${CAMP}\n\nCall me any time.`, cards(...first3), whole),
+    'Hi Pat!\n\nHere are 6 products picked for you:\n\nCall me any time.');
+  assert.equal(repBodyWithoutCards(`${lines}`, cards(...first3), campaign({ kind: 'products', products: 5 })), '', 'nothing typed: just the cards');
+  assert.equal(repBodyWithoutCards(`Also see: https://elsewhere.example/p\n\nHere are 5 products picked for you:\n${lines}`, cards(...first3), campaign({ kind: 'products', products: 5 })),
+    'Also see: https://elsewhere.example/p\n\nHere are 5 products picked for you:', 'a link of the rep\'s own, apart from the list, stays');
+});
+
+test('repShowsWholeSet / repWholeSetText: products AND a products campaign card', () => {
+  assert.equal(repShowsWholeSet(cards(OAK), campaign({ kind: 'products', products: 6 })), true);
+  assert.equal(repShowsWholeSet([], campaign({ kind: 'products', products: 6 })), false, 'campaign card alone (no photos)');
+  assert.equal(repShowsWholeSet(cards(OAK), campaign({ vehicles: 3 })), false);
+  assert.equal(repShowsWholeSet(cards(OAK), null), false);
+  assert.equal(repWholeSetText(6), 'View all 6');
+  assert.equal(repWholeSetText(0), 'View all');
+});
+
+test('repBodyWithoutCards: a manual product whose card links to the campaign (no buy link)', () => {
+  const manual = productsFrom([{ title: 'Walnut Stool', url: 'https://pay.example.com/stool' }, { title: 'Cherry Bench', url: CAMP }]);
+  assert.equal(repBodyWithoutCards(`Here are 2 products picked for you:\nWalnut Stool: https://pay.example.com/stool\nCherry Bench: ${CAMP}`, manual, null),
+    'Here are 2 products picked for you:');
+  assert.equal(repBodyWithoutCards(`Here is a product picked for you: ${CAMP}`, productsFrom([{ title: 'Cherry Bench', url: CAMP }]), null),
+    'Here is a product picked for you:');
+});
+
 test('repBodyWithoutCards: vehicles — the campaign link goes, as under the AI\'s card', () => {
   assert.equal(repBodyWithoutCards(`Here are 4 new car listings that match your criteria: ${CAMP}`, [], campaign({ vehicles: 4 })),
     'Here are 4 new car listings that match your criteria:');
@@ -71,5 +99,6 @@ test('repBodyWithoutCards: other links and plain text are untouched', () => {
 test('embed: rep messages use repBodyWithoutCards, guarded for an older cached widget-core.js', () => {
   const embed = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
   assert.match(embed, /!m\.isAi && \(products\.length > 0 \|\| m\.campaign\) && typeof core\.repBodyWithoutCards === 'function'/);
-  assert.doesNotMatch(embed, /import \{[^}]*repBodyWithoutCards/, 'never a named import (an older cached core would stop the embed)');
+  assert.doesNotMatch(embed, /import \{[^}]*(repBodyWithoutCards|repShowsWholeSet|repWholeSetText)/, 'never a named import (an older cached core would stop the embed)');
+  assert.match(embed, /typeof core\.repShowsWholeSet === 'function' && core\.repShowsWholeSet\(products, m\.campaign\)/);
 });
