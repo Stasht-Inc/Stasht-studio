@@ -867,8 +867,9 @@ export function chatMessageFrom(raw) {
     isAi,
     autoReply: isAi && raw.auto_reply === true,
     campaign: fromTeam ? campaignFrom(raw.campaign) : null,
-    // One card per product, each opening its page on the business's website (wdy2xh2kp0).
-    products: isAi ? productsFrom(raw.products) : [],
+    // One card per product, each opening its page on the business's website (wdy2xh2kp0). FD-44: a rep's message has
+    // them too when the rep sent products from Studio ("+ Campaign"); repBodyWithoutCards() then tidies its text.
+    products: fromTeam ? productsFrom(raw.products) : [],
     // 'takeover' | 'handback' | null (wdy2xh2upu): drawn as a line (or nothing), never as a bubble.
     event,
     ...(flowStep ? { flowStep } : {}),
@@ -1120,6 +1121,55 @@ export function bodyWithoutProducts(body, products) {
     if (links.has(words[i])) words[i] = '';
   }
   return words.join('').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
+}
+
+// --- A rep's products and vehicles (FD-44) ----------------------------------------------------------
+// Products or vehicles a rep sends into the chat from Studio ("+ Campaign") get the AI's cards too. The rep's message
+// keeps its links (an older cached widget, and the text/email copy of an unseen message, still need them), written by
+// Studio's composer as: one product → "Here is a product picked for you: {page}"; several → one "{Name}: {page}" line
+// each, then "+N more: {campaign link}"; vehicles → "… your criteria: {campaign link}". Where the cards are drawn,
+// those links go from the bubble; whatever the rep typed stays.
+
+const REP_LIST_LINE = /^(.+?):[ \t]*(https?:\/\/\S+)$/i;
+const REP_MORE_LINE = /^\+\d+ more:[ \t]*(https?:\/\/\S+)$/i;
+// The one-product wording ("Here is a product picked for you: {page}"): never a list line, only its page goes.
+const REP_INTRO = /picked for you$/i;
+const repListLine = (line) => {
+  const m = REP_LIST_LINE.exec(line);
+  return m && !REP_INTRO.test(m[1].trim()) ? m : null;
+};
+
+/**
+ * A rep's message text without the links its cards carry (FD-44): a carded product's own "{Name}: {page}" line in a
+ * list of two or more, a line that is only a carded page or the campaign link, and the "+N more: {campaign link}" line
+ * when the campaign card stands for the whole set. A carded page at the end of any other line (one product: "Here is
+ * a product picked for you: {page}") and the campaign link anywhere (as the AI's) are cut from it. A link no card
+ * carries stays, as an ordinary link. '' when nothing else is left: the bubble is then just the cards.
+ */
+export function repBodyWithoutCards(body, products, campaign) {
+  const text = String(body || '');
+  const pages = new Set((Array.isArray(products) ? products : []).map((p) => p && p.linkText).filter(Boolean));
+  const camp = campaign && typeof campaign.linkText === 'string' && campaign.linkText ? campaign.linkText : null;
+  if (!pages.size && !camp) return text;
+
+  const lines = text.split(/\r?\n/);
+  const isList = lines.filter((l) => repListLine(l.trim())).length >= 2;
+  const kept = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (pages.has(line) || (camp && line === camp)) continue;
+    const more = REP_MORE_LINE.exec(line);
+    if (more && camp && more[1] === camp) continue;
+    const item = repListLine(line);
+    if (item && isList && pages.has(item[2])) continue;
+    let rest = raw;
+    const words = rest.trimEnd().split(/(\s+)/);
+    const last = words[words.length - 1];
+    if (words.length > 1 && pages.has(last)) rest = words.slice(0, -2).join('');
+    if (camp) rest = rest.split(camp).join('');
+    kept.push(rest.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+$/, ''));
+  }
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /**

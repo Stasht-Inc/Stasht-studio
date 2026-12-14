@@ -1122,6 +1122,11 @@ function messageRow(m, choices = flowChoices) {
   const products = Array.isArray(m.products) && typeof core.bodyWithoutProducts === 'function' ? m.products : [];
   let text = m.campaign ? bodyWithoutLink(m.body, m.campaign.linkText) : m.body;
   if (products.length > 0) text = core.bodyWithoutProducts(text, products);
+  // A rep's products / vehicles sent from Studio (FD-44): their link lines go too. A cached older widget-core.js lacks
+  // the helper (and sends a rep no products): the text is then tidied as above.
+  if (!m.isAi && (products.length > 0 || m.campaign) && typeof core.repBodyWithoutCards === 'function') {
+    text = core.repBodyWithoutCards(m.body, products, m.campaign);
+  }
   const meta = [
     m.isAi && h('span', { class: 'ai-tag' }, 'AI'),
     !m.isAi && who && h('span', { class: 'who-name' }, who),
