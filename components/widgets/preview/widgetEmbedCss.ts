@@ -85,7 +85,7 @@ export const WIDGET_EMBED_CSS = `
       .ctop { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
       .count { display: flex; align-items: center; gap: 7px; margin-right: auto; color: var(--brand-text); font-size: 14px; font-weight: 600; white-space: nowrap; }
       .closed.left .count { margin-right: auto; }
-      .count .cdot { width: 8px; height: 8px; border-radius: 50%; background: var(--presence); }
+      .count .cdot { display: none; } /* the presence dot is on the avatar (Chris 15 Dec 2026) */
       .dismiss { position: relative; z-index: 3; display: flex; align-items: center; justify-content: center; flex: none; width: 29px; height: 29px;
         margin-left: auto; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--faint); }
       .dismiss:hover { background: #F1F4F2; color: #4A433C; }
@@ -107,8 +107,9 @@ export const WIDGET_EMBED_CSS = `
       .disc.ai { background: var(--tint-8); color: var(--brand-text); }
       .disc.ai svg { width: 16px; height: 16px; }
       /* The agent photo (Chris 15 Dec 2026): a thin grey ring so a photo with a white background still reads as a circle
-         on the white callout; no presence dot ("Online now" beside it says so). */
+         on the white callout, its presence dot on it. The square account logo and the first circle sit apart, not tucked. */
       .disc.ai.has-img { box-sizing: border-box; background: #fff; border: 1px solid rgba(17, 24, 39, 0.16); }
+      .disc.mark + .disc { margin-inline-start: 6px; }
       .disc .dot { position: absolute; inset-inline-end: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: var(--presence);
         box-shadow: 0 0 0 2px var(--ring-bg, #fff); }
       .head { --ring-bg: var(--brand); }

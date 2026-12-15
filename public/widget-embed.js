@@ -675,7 +675,7 @@ function stackRow(stack) {
   const aiName = state.config.agent_name || 'AI assistant';
   const discs = [markDisc(), ...faces.map((f) => (f.person
     ? h('span', { class: 'disc', role: 'img', 'aria-label': `${f.person.name}, online` }, personInner(person(f.person)), h('span', { class: 'dot' }))
-    : h('span', { class: agent ? 'disc ai has-img' : 'disc ai', role: 'img', 'aria-label': `${aiName}, always on` }, agent ? h('img', { src: agent, alt: '' }) : chatIcon())))];
+    : h('span', { class: agent ? 'disc ai has-img' : 'disc ai', role: 'img', 'aria-label': `${aiName}, always on` }, agent ? h('img', { src: agent, alt: '' }) : chatIcon(), h('span', { class: 'dot' }))))];
   // The front disc sits on top: each is drawn over the next one, which keeps every presence dot in view.
   discs.forEach((el, i) => { el.style.zIndex = String(discs.length - i); });
   return h('span', { class: 'stack' }, discs);

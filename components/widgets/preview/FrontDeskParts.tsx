@@ -115,7 +115,7 @@ export function StackRow({ look }: { look: StackLook }) {
       ))}
       {look.assistant && (
         <span className={agent ? "disc ai has-img" : "disc ai"} role="img" aria-label={`${look.agentName || 'AI assistant'}, always on`} style={z(total - 1)}>
-          {agent ? <img src={agent} alt="" /> : <ChatIcon />}
+          {agent ? <img src={agent} alt="" /> : <ChatIcon />}<span className="dot" />
         </span>
       )}
     </span>
