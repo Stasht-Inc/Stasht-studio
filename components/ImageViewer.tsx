@@ -2175,9 +2175,9 @@ export function ImageViewer({
               )}
               <div>
                 {/* Filename */}
-                {(currentFilename || currentTitle) && (
-                  <h2 className="text-lg font-medium">
-                    {currentFilename || currentTitle}
+                {currentImageSrc && (
+                  <h2 className="text-sm font-mono font-normal break-all select-all max-w-2xl">
+                    {currentImageSrc}
                   </h2>
                 )}
 
