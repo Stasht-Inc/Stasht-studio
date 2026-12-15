@@ -106,7 +106,9 @@ export const WIDGET_EMBED_CSS = `
       .disc.mark svg { width: 20px; height: 20px; }
       .disc.ai { background: var(--tint-8); color: var(--brand-text); }
       .disc.ai svg { width: 16px; height: 16px; }
-      .disc.ai.has-img { background: #fff; }
+      /* The agent photo (Chris 15 Dec 2026): a thin grey ring so a photo with a white background still reads as a circle
+         on the white callout; no presence dot ("Online now" beside it says so). */
+      .disc.ai.has-img { box-sizing: border-box; background: #fff; border: 1px solid rgba(17, 24, 39, 0.16); }
       .disc .dot { position: absolute; inset-inline-end: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: var(--presence);
         box-shadow: 0 0 0 2px var(--ring-bg, #fff); }
       .head { --ring-bg: var(--brand); }
