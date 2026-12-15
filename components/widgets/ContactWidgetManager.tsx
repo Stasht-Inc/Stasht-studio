@@ -297,6 +297,7 @@ function WidgetBuilder({
   teamOptions,
   propertyId,
   propertyName,
+  propertyLogo,
 }: {
   teamOptions: WidgetTeamOption[];
   widget: ContactWidget | null; // null = creating
@@ -313,6 +314,7 @@ function WidgetBuilder({
   onPreviewChange?: (open: boolean) => void;
   propertyId?: number;
   propertyName?: string;
+  propertyLogo?: string | null;
 }) {
   const uid = useId();
   const [saved, setSaved] = useState<ContactWidget | null>(widget);
@@ -769,6 +771,9 @@ function WidgetBuilder({
     assistant: form.aiEnabled, // the AI answers: its disc ends the stack, as on the live widget
     // Same as the server: the widget's dealership, else the owner's name.
     businessName: teamOptions.find((t) => t.id === form.propertyId)?.name ?? propertyName ?? user?.name,
+    // The square tile (Chris 15 Dec 2026): the account's own avatar, as the server sends it (Widget::businessLogo):
+    // the property's image, else the owner's photo. Never the agent photo, which is the AI's round face.
+    businessLogo: safeHttpsUrl(propertyLogo || '') || safeHttpsUrl(user?.avatar || '') || '',
   };
 
   return (
@@ -1502,6 +1507,7 @@ export function ContactWidgetManager({
   onWidgetsChange,
   propertyId,
   propertyName,
+  propertyLogo,
 }: {
   onClose: () => void;
   // Called with the current list after it loads and after every create/save/delete.
@@ -1509,6 +1515,8 @@ export function ContactWidgetManager({
   // Property view: list and create that property's widgets (its owner and admins manage them).
   propertyId?: number;
   propertyName?: string;
+  /** The property's own image (properties.image): the header's square tile in the preview. */
+  propertyLogo?: string | null;
 }) {
   const [widgets, setWidgets] = useState<ContactWidget[] | null>(null);
   const [teamOptions, setTeamOptions] = useState<WidgetTeamOption[]>([]);
@@ -1771,6 +1779,7 @@ export function ContactWidgetManager({
             teamOptions={teamOptions}
             propertyId={propertyId}
             propertyName={propertyName}
+            propertyLogo={propertyLogo}
           />
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-6">

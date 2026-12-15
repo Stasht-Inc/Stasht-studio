@@ -76,7 +76,8 @@ export const BagIcon = () => <Icon paths={['M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0
 export interface StackPerson { name: string; initials: string; color: string; avatarUrl?: string | null }
 
 export interface StackLook {
-  logoUrl: string;
+  logoUrl: string; // the agent photo: the AI's round face
+  businessLogo?: string; // the account's avatar: the square tile
   businessName?: string | null;
   agentName: string;
   people: StackPerson[]; // online, front first (at most STACK_PEOPLE_MAX)
@@ -91,26 +92,30 @@ function PersonFace({ person }: { person: StackPerson }) {
   return <span className="ini" style={{ background: color, color: initialsInk(color) }}>{person.initials}</span>;
 }
 
-// Chris, 12 Dec 2026 (as stackRow()): the square company mark always first (the uploaded picture, else the chat glyph),
-// then the people online, then the AI's chat disc; a person whose photo is that picture shows initials, never twice.
+// Chris, 15 Dec 2026 (as stackRow()): the square tile is the Stasht account's avatar (else the chat glyph), then the
+// people online, then the AI's round face: the agent photo (else the chat glyph). A person whose photo is the account's
+// avatar is the business itself (the owner) and is left out, and one whose photo is the agent photo shows initials:
+// never the same picture twice.
 export function StackRow({ look }: { look: StackLook }) {
-  const logo = safeHttpsUrl(look.logoUrl);
-  const total = 1 + look.people.length + (look.assistant ? 1 : 0);
+  const mark = safeHttpsUrl(look.businessLogo ?? '');
+  const agent = safeHttpsUrl(look.logoUrl);
+  const people = look.people.filter((p) => !mark || safeHttpsUrl(p.avatarUrl ?? '') !== mark);
+  const total = 1 + people.length + (look.assistant ? 1 : 0);
   // The front disc sits on top: each is drawn over the next one, which keeps every presence dot in view.
   const z = (i: number): CSSProperties => ({ zIndex: total - i });
   return (
     <span className="stack">
       <span className="disc mark" role="img" aria-label={headerTitle(look.businessName, look.agentName)} style={z(0)}>
-        {logo ? <img src={logo} alt="" /> : <ChatIcon />}
+        {mark ? <img src={mark} alt="" /> : <ChatIcon />}
       </span>
-      {look.people.map((p, i) => (
+      {people.map((p, i) => (
         <span key={`${i}-${p.name}`} className="disc" role="img" aria-label={`${p.name}, online`} style={z(i + 1)}>
-          <PersonFace person={logo && safeHttpsUrl(p.avatarUrl ?? '') === logo ? { ...p, avatarUrl: null } : p} /><span className="dot" />
+          <PersonFace person={look.assistant && agent && safeHttpsUrl(p.avatarUrl ?? '') === agent ? { ...p, avatarUrl: null } : p} /><span className="dot" />
         </span>
       ))}
       {look.assistant && (
-        <span className="disc ai" role="img" aria-label="AI assistant, always on" style={z(total - 1)}>
-          <ChatIcon /><span className="dot" />
+        <span className={agent ? "disc ai has-img" : "disc ai"} role="img" aria-label={`${look.agentName || 'AI assistant'}, always on`} style={z(total - 1)}>
+          {agent ? <img src={agent} alt="" /> : <ChatIcon />}<span className="dot" />
         </span>
       )}
     </span>

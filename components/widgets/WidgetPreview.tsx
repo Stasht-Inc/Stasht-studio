@@ -25,6 +25,7 @@ export interface WidgetPreviewValues {
   // Sample "who's online" (the embed shows the real team from the server).
   online?: { name: string; initials: string; color: string; avatarUrl?: string | null }[];
   businessName?: string | null; // the header's title and the consent line
+  businessLogo?: string; // the account's avatar: the header's square tile (else the chat glyph)
   assistant?: boolean; // the AI answers (its disc ends the stack)
 }
 
@@ -32,6 +33,7 @@ export interface WidgetPreviewValues {
 export function stackLookOf(values: WidgetPreviewValues): StackLook {
   return {
     logoUrl: values.logoUrl,
+    businessLogo: values.businessLogo || '',
     businessName: values.businessName,
     agentName: values.agentName,
     people: (values.online || []).slice(0, STACK_PEOPLE_MAX),

@@ -647,8 +647,10 @@ function businessName() {
   return typeof core.headerTitle === 'function' ? core.headerTitle(cfg) : (cfg.agent_name || 'Chat with us');
 }
 
+// The square tile (Chris 15 Dec 2026): the Stasht account's avatar (config.business_logo: the property's image, else the
+// owner's photo), else the chat glyph. Never the agent photo: that is the AI's round face.
 function markDisc() {
-  const logo = safeHttpsUrl(state.config.theme?.logo_url);
+  const logo = safeHttpsUrl(state.config.business_logo);
   return h('span', { class: 'disc mark', role: 'img', 'aria-label': businessName() }, logo ? h('img', { src: logo, alt: '' }) : chatIcon());
 }
 
@@ -661,18 +663,19 @@ function personInner(person) {
   return el;
 }
 
-// Chris, 11 Dec 2026: with an agent picture uploaded and the AI on, the picture is the last face (the AI's) and the
-// square mark and the chat glyph go: the people online, then the picture. A person whose photo is that same picture (the
-// owner, whose face defaults to it) shows their initials, so it never appears twice. No picture, or the AI off: as before.
+// Chris, 15 Dec 2026 ("it's backwards, and there is an extra avatar at the end"): the square account avatar first, then
+// the people online, then the AI's round face, which is the agent photo (else the chat glyph). A person whose photo is
+// the account's avatar is the business itself (the owner) and is left out; one whose photo is the agent photo shows
+// initials. The same picture never shows twice.
 function stackRow(stack) {
-  // Chris, 12 Dec 2026: the square company mark always comes first (the uploaded picture, else the chat glyph), then
-  // the people online, then the AI's chat disc. A person whose photo is that picture shows initials: never twice.
-  const avatar = safeHttpsUrl(state.config.theme?.logo_url);
-  const faces = stack ? stack.faces : [];
-  const person = (p) => (avatar && p.avatarUrl === avatar ? { ...p, avatarUrl: null } : p);
+  const mark = safeHttpsUrl(state.config.business_logo);
+  const agent = safeHttpsUrl(state.config.theme?.logo_url);
+  const faces = (stack ? stack.faces : []).filter((f) => !(f.person && mark && f.person.avatarUrl === mark));
+  const person = (p) => (agent && stack?.assistant && p.avatarUrl === agent ? { ...p, avatarUrl: null } : p);
+  const aiName = state.config.agent_name || 'AI assistant';
   const discs = [markDisc(), ...faces.map((f) => (f.person
     ? h('span', { class: 'disc', role: 'img', 'aria-label': `${f.person.name}, online` }, personInner(person(f.person)), h('span', { class: 'dot' }))
-    : h('span', { class: 'disc ai', role: 'img', 'aria-label': 'AI assistant, always on' }, chatIcon(), h('span', { class: 'dot' }))))];
+    : h('span', { class: agent ? 'disc ai has-img' : 'disc ai', role: 'img', 'aria-label': `${aiName}, always on` }, agent ? h('img', { src: agent, alt: '' }) : chatIcon(), h('span', { class: 'dot' }))))];
   // The front disc sits on top: each is drawn over the next one, which keeps every presence dot in view.
   discs.forEach((el, i) => { el.style.zIndex = String(discs.length - i); });
   return h('span', { class: 'stack' }, discs);
