@@ -772,6 +772,15 @@ export const leadsAPI = {
     });
   },
 
+  // Chris 16 Dec 2026: close (closed true) or reopen the chosen leads; each goes by its own Close button's rules, the
+  // rest are skipped (a teammate accepts a lead first).
+  closeBulk: async (leadIds: number[], closed: boolean) => {
+    return apiRequest<{ lead_ids: number[]; count: number; skipped: number; closed: boolean }>(`/leads/bulk/close`, {
+      method: 'POST',
+      body: JSON.stringify({ lead_ids: leadIds, closed, ...partialAdminBody() }),
+    });
+  },
+
   markCommentsRead: async (leadId: number) => {
     return apiRequest<{ marked_read: number }>(`/leads/${leadId}/comments/mark-read`, {
       method: 'POST',
