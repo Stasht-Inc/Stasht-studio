@@ -43,11 +43,10 @@ const TOASTER_ID = 'app-update';
 const TOAST_ID = 'app-update';
 const TOAST_CLASS = 'stasht-app-update-toast';
 const MESSAGE = 'A new version of Stasht Studio is available.';
-// Below md (768px) App.tsx shows the fixed bottom nav: a 96px bar (h-24, plus the safe-area inset) with a 96px
-// "+" button sticking 80px above it, so its top edge is 176px up. The campaign page's own nav reaches 123px. The
-// banner sits 12px above that, clear of both.
+// Below md (768px) the banner sits at the top, under the status bar (Deepak 16 Dec 2026): at the bottom it covered a
+// lead's reply box (the full-screen lead view has no bottom nav, so it landed on the typing area).
 const WIDE = '(min-width: 768px)';
-const ABOVE_BOTTOM_NAV = 'calc(188px + env(safe-area-inset-bottom, 0px))';
+const BELOW_STATUS_BAR = 'calc(12px + env(safe-area-inset-top, 0px))';
 
 let registration: ServiceWorkerRegistration | undefined;
 let started = false;
@@ -304,13 +303,13 @@ export default function AppUpdatePrompt() {
 
   // Its own Toaster so it shows on every screen (App's Toaster only exists once signed in) and does not stack
   // with ordinary toasts top-right. Bottom-right on desktop (clear of the header search); on phones and narrow
-  // windows bottom-center, above the bottom nav. Same look as App's Toaster; Refresh in Studio purple.
+  // windows top-center, clear of every typing box. Same look as App's Toaster; Refresh in Studio purple.
   return (
     <Toaster
       id={TOASTER_ID}
-      position={wide ? 'bottom-right' : 'bottom-center'}
-      offset={wide ? 24 : { bottom: ABOVE_BOTTOM_NAV, left: 16, right: 16 }}
-      mobileOffset={{ bottom: ABOVE_BOTTOM_NAV, left: 12, right: 12 }}
+      position={wide ? 'bottom-right' : 'top-center'}
+      offset={wide ? 24 : { top: BELOW_STATUS_BAR, left: 16, right: 16 }}
+      mobileOffset={{ top: BELOW_STATUS_BAR, left: 12, right: 12 }}
       toastOptions={{
         unstyled: false,
         style: { background: 'white', color: '#374151', border: '1px solid #E5E7EB' },

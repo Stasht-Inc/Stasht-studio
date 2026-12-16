@@ -363,7 +363,7 @@ try {
   }
 
   // 6. Where the banner sits: bottom-right on desktop, clear of the header search; on phones / narrow windows
-  //    bottom-center, above the bottom nav and its "+" button. (version.json newer → start-up check shows it.)
+  //    top-center, under the status bar. (version.json newer → start-up check shows it.)
   const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
   for (const [width, height] of [[1280, 900], [1440, 900], [700, 900], [390, 844]]) {
     root = DIST_A; versionRoot = DIST_B;
@@ -377,10 +377,11 @@ try {
       expect(!!search && !overlaps(box, search), `6 @${width}: does not cover the header search`);
       expect(width - (box.x + box.width) <= 40 && height - (box.y + box.height) <= 40, `6 @${width}: bottom-right (right gap ${Math.round(width - box.x - box.width)}, bottom gap ${Math.round(height - box.y - box.height)})`);
     } else {
+      // Deepak 16 Dec 2026: on phones at the top, under the status bar, clear of every typing box (at the bottom it
+      // covered a lead's reply box) and of the bottom nav.
       const nav = await page.locator('nav.fixed.bottom-0').filter({ visible: true }).first().boundingBox();
-      const plus = await page.locator('nav.fixed.bottom-0 button.rounded-full').filter({ visible: true }).first().boundingBox();
-      const clearTop = Math.min(nav.y, plus ? plus.y : nav.y);
-      expect(box.y + box.height <= clearTop, `6 @${width}: above the bottom nav and its + button (banner bottom ${Math.round(box.y + box.height)}, nav/+ top ${Math.round(clearTop)})`);
+      expect(box.y <= 40, `6 @${width}: at the top (banner top ${Math.round(box.y)})`);
+      expect(!nav || box.y + box.height <= nav.y, `6 @${width}: clear of the bottom nav`);
       expect(Math.abs(box.x + box.width / 2 - width / 2) <= 4, `6 @${width}: centered`);
     }
     await shot(page, `06-position-${width}`);
