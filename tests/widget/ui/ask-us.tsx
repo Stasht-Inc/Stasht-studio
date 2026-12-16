@@ -57,9 +57,9 @@ createRoot(document.getElementById('root')!).render(
   <div className="flex flex-wrap gap-6 bg-gray-50 p-6">
     <div className="flex flex-col gap-4"><Card variant="button" /><Card variant="icon" /><Card variant="link" /></div>
     <div className="flex flex-col gap-4">
-      <Settings info={undefined} initial={{ askEnabled: false, askLabel: 'Ask us…', askVariant: 'button' }} />
-      <Settings info={{ enabled: false, ready: false, reason: 'importing', product_count: 0 }} initial={{ askEnabled: false, askLabel: 'Ask us…', askVariant: 'button' }} />
-      <Settings info={ready} initial={{ askEnabled: true, askLabel: 'Ask us…', askVariant: 'button' }} />
+      <Settings info={undefined} initial={{ askEnabled: false, askPagesEnabled: false, askLabel: 'Ask us…', askVariant: 'button' }} />
+      <Settings info={{ enabled: false, ready: false, reason: 'importing', product_count: 0 }} initial={{ askEnabled: false, askPagesEnabled: false, askLabel: 'Ask us…', askVariant: 'button' }} />
+      <Settings info={ready} initial={{ askEnabled: true, askPagesEnabled: false, askLabel: 'Ask us…', askVariant: 'button' }} />
     </div>
     <Chat />
   </div>,

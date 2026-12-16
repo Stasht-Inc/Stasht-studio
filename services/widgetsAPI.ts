@@ -189,6 +189,7 @@ export interface ContactWidgetInput {
   excluded_recipients?: string[];
   // Ask us… (sent only when the API reports ask_us).
   ask_enabled?: boolean;
+  ask_pages_enabled?: boolean;
   ask_label?: string;
   ask_variant?: AskVariant;
 }

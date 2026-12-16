@@ -99,6 +99,7 @@ interface FormState extends AfterHoursValue {
   excludedRecipients: string[];
   // Ask us… on product cards (Chris, 9 Dec 2026): off by default.
   askEnabled: boolean;
+  askPagesEnabled: boolean;
   askLabel: string;
   askVariant: AskVariant;
 }
@@ -123,6 +124,7 @@ const emptyForm: FormState = {
   chatTimeout: DEFAULT_CHAT_TIMEOUT,
   excludedRecipients: [],
   askEnabled: false,
+  askPagesEnabled: false,
   askLabel: ASK_LABEL_DEFAULT,
   askVariant: 'button',
   hoursOn: false,
@@ -164,6 +166,8 @@ function formFromWidget(w: ContactWidget): FormState {
     chatTimeout: [...KIOSK_TIMEOUTS, ...CHAT_TIMEOUT_OPTIONS.map((o) => o.minutes)].includes(w.chat_timeout_minutes as number) ? (w.chat_timeout_minutes as number) : DEFAULT_CHAT_TIMEOUT,
     excludedRecipients: excludedKeysFrom(w.lead_recipients),
     askEnabled: w.ask_us?.enabled === true,
+    // An older API without the split: newsletters and Storeels followed the website switch.
+    askPagesEnabled: typeof w.ask_us?.pages_enabled === 'boolean' ? w.ask_us.pages_enabled : w.ask_us?.enabled === true,
     askLabel: (w.ask_us?.label ?? '').trim() || ASK_LABEL_DEFAULT,
     askVariant: askVariantOf(w.ask_us?.variant),
     hoursOn: week !== null,
@@ -182,7 +186,7 @@ function formFromWidget(w: ContactWidget): FormState {
 // withAsk: only when the API reports ask_us (an older API has no Ask us…; a new widget gets it after its first save).
 function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hidePaths: string[], withTeam: boolean, withRecipients: boolean, withAsk = false): ContactWidgetInput {
   return {
-    ...(withAsk ? { ask_enabled: f.askEnabled, ask_label: f.askLabel.trim() || ASK_LABEL_DEFAULT, ask_variant: f.askVariant } : {}),
+    ...(withAsk ? { ask_enabled: f.askEnabled, ask_pages_enabled: f.askPagesEnabled, ask_label: f.askLabel.trim() || ASK_LABEL_DEFAULT, ask_variant: f.askVariant } : {}),
     ...(withTeam ? { property_id: f.propertyId } : {}),
     ...(withRecipients ? { excluded_recipients: f.excludedRecipients } : {}),
     name: f.name.trim(),
@@ -446,7 +450,7 @@ function WidgetBuilder({
         launcherStyle: 'theme.launcher_style', launcherIcon: 'theme.launcher_icon', greetingPages: 'theme.greeting_pages',
         domains: 'allowed_domains', shownPaths: 'shown_paths', hidePaths: 'hide_paths', status: 'status', formFields: 'form_fields', propertyId: 'property_id',
         excludedRecipients: 'excluded_recipients', chatTimeout: 'chat_timeout_minutes',
-        askEnabled: 'ask_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
+        askEnabled: 'ask_enabled', askPagesEnabled: 'ask_pages_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
         hoursOn: 'business_hours', hoursOnly: 'theme.hours_only', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
       };
       if (!e[map[key]]) return e;
@@ -1285,7 +1289,7 @@ function WidgetBuilder({
             <AskUsSettings
               info={saved?.ask_us}
               unsaved={!saved}
-              value={{ askEnabled: form.askEnabled, askLabel: form.askLabel, askVariant: form.askVariant }}
+              value={{ askEnabled: form.askEnabled, askPagesEnabled: form.askPagesEnabled, askLabel: form.askLabel, askVariant: form.askVariant }}
               onChange={(patch) => (Object.keys(patch) as (keyof typeof patch)[]).forEach((key) => set(key, patch[key] as never))}
               error={errors.ask_label}
               idPrefix={uid}
@@ -1294,12 +1298,13 @@ function WidgetBuilder({
 
             {propertyId != null ? (
               <div>
-                <p className="block text-sm font-medium text-gray-800 mb-1.5">Who handles this widget's leads</p>
-                <p className="text-sm text-gray-600">Leads go to the {propertyName || 'property'} team.</p>
+                <p className="block text-sm font-medium text-gray-800 mb-1.5">New leads go to</p>
+                <p className="text-sm text-gray-600">The {propertyName || 'property'} team.</p>
               </div>
             ) : teamOptions.length > 0 && (
               <div>
-                <label htmlFor={id('team')} className="block text-sm font-medium text-gray-800 mb-1.5">Who handles this widget's leads</label>
+                {/* Deepak 16 Dec 2026: "Who handles this widget's leads" read as who replies; it is who gets new leads. */}
+                <label htmlFor={id('team')} className="block text-sm font-medium text-gray-800 mb-1.5">New leads go to</label>
                 <SelectField
                   id={id('team')}
                   value={form.propertyId ?? ''}
@@ -1308,12 +1313,12 @@ function WidgetBuilder({
                   wrapperClassName="sm:max-w-xs"
                 >
                   {teamOptions.map((t) => <option key={t.id} value={t.id}>{t.name} team</option>)}
-                  <option value="">Only me</option>
+                  <option value="">Me only</option>
                 </SelectField>
                 <p id={id('team-help')} className="text-xs text-gray-400 mt-1">
                   {form.propertyId
-                    ? 'Everyone on the team is alerted to new leads, the first to accept takes the lead, and the widget shows who is online.'
-                    : 'New leads go to you only.'}
+                    ? 'Everyone on the team gets an alert. The first to accept takes the lead. The chat shows who is online.'
+                    : 'Only you get an alert. Your team is not told about new leads from this chat.'}
                 </p>
                 <FieldError id={id('team-err')} message={errors.property_id} />
               </div>
