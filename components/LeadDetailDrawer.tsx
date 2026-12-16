@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Mail, Phone, MessageSquare, X, Paperclip, Send, ChevronDown, Smile, RefreshCw, Eye, Sparkles, Search, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, Lightbulb, FileText, UserRound, Plus, ChevronLeft, Check, UserPlus } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { Lead, LeadMessage, LeadMessageAttachment, LeadThreadEvent, leadsAPI, CommentaryTarget, messageChannelLabel, WidgetAiState, FlowRun } from '../services/leadsAPI';
@@ -185,10 +185,12 @@ interface Props {
 
 // The website chat's AI bar (ClickUp wdy2xh2upu): "Chip is answering this chat · Take over", then
 // "You're handling this chat · Hand back to Chip" (or "{Name} is handling this chat" for teammates).
-export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack }: {
+export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack, offChat = false }: {
   state: WidgetAiState;
   assistantName: string;
   busy: boolean;
+  /** The customer last wrote by text or email: the AI never answers those (Deepak 16 Dec 2026), a person must. */
+  offChat?: boolean;
   onTakeOver: () => void;
   onHandBack: () => void;
 }) {
@@ -203,7 +205,9 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
         {handler ? <UserRound className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
       </span>
       <p className="flex-1 min-w-0 text-sm text-gray-700" role="status">
-        {!handler && state.handoff_waiting ? (
+        {!handler && offChat ? (
+          <><span className="font-semibold text-gray-900">Reply needed</span> · {assistantName} only answers website chat</>
+        ) : !handler && state.handoff_waiting ? (
           <>This chat is <span className="font-semibold text-gray-900">waiting for your team</span></>
         ) : !handler && state.limit_reached ? (
           <><span className="font-semibold text-gray-900">{assistantName}</span> reached today's limit for this chat</>
@@ -215,7 +219,7 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
           <><span className="font-semibold text-gray-900">{handler.name}</span> is handling this chat</>
         )}
       </p>
-      {!handler && state.handoff_waiting ? (
+      {!handler && offChat ? null : !handler && state.handoff_waiting ? (
         <button type="button" onClick={onHandBack} disabled={busy} className={`${button} bg-white text-[#202224] border border-gray-300 hover:bg-gray-100`}>
           {busy ? 'Handing back…' : `Hand back to ${assistantName}`}
         </button>
@@ -654,6 +658,15 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   // people who may message the lead (rollup/archived leads have no composer, so no bar either).
   const showWidgetAiBar = isWidgetLead && (!!widgetAi?.ai_enabled || widgetAi?.handoff_waiting === true) && !lead?.is_rollup && !isArchived && lead?.can_message !== false;
   const assistantName = widgetAi?.assistant_name || 'Chip';
+  // The customer's latest message came by text or email (Deepak 16 Dec 2026): the AI only answers website chat.
+  const lastInboundOffChat = useMemo(() => {
+    let latest: LeadMessage | null = null;
+    for (const m of messages) {
+      if (m.direction !== 'inbound') continue;
+      if (!latest || new Date(m.sent_at).getTime() >= new Date(latest.sent_at).getTime()) latest = m;
+    }
+    return !!latest && (latest.channel === 'sms' || latest.channel === 'email');
+  }, [messages]);
 
   // Take over: the AI stops at once, no message is sent (the visitor's widget says you joined).
   // Hand back: the AI answers again from the visitor's next message.
@@ -1701,6 +1714,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
               busy={widgetAiBusy}
               onTakeOver={() => handleWidgetAi('take-over')}
               onHandBack={() => handleWidgetAi('hand-back')}
+              offChat={lastInboundOffChat}
             />
           )}
           <div className="border border-gray-200 rounded-2xl bg-white px-5 pt-4 pb-4 shadow-sm">

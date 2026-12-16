@@ -5,20 +5,22 @@ import '../../../styles/globals.css';
 import { WidgetAiBar } from '../../../components/LeadDetailDrawer';
 import type { WidgetAiState } from '../../../services/leadsAPI';
 
-const states: [string, WidgetAiState][] = [
+const states: [string, WidgetAiState, boolean?][] = [
   ['Chip answers', { ai_enabled: true, assistant_name: 'Chip', handled_by: null }],
   ['You took over', { ai_enabled: true, assistant_name: 'Chip', handled_by: { user_id: 1, name: 'Chris', is_me: true } }],
   ['A teammate took over', { ai_enabled: true, assistant_name: 'Chip', handled_by: { user_id: 2, name: 'Sam', is_me: false } }],
   // Deepak 16 Dec 2026: the bar said "Chip is answering" while the daily limit kept him quiet.
   ['Chip reached the limit', { ai_enabled: true, assistant_name: 'Chip', handled_by: null, limit_reached: true }],
+  // The customer last texted / emailed: the AI never answers those.
+  ['Customer texted', { ai_enabled: true, assistant_name: 'Chip', handled_by: null }, true],
 ];
 
-function Composer({ title, state }: { title: string; state: WidgetAiState }) {
+function Composer({ title, state, offChat = false }: { title: string; state: WidgetAiState; offChat?: boolean }) {
   return (
     <section className="mb-6" data-state={title}>
       <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</h2>
       <div className="px-6 pt-4 pb-5 bg-white border border-gray-200 rounded-xl">
-        <WidgetAiBar state={state} assistantName={state.assistant_name} busy={false} onTakeOver={() => {}} onHandBack={() => {}} />
+        <WidgetAiBar state={state} assistantName={state.assistant_name} busy={false} onTakeOver={() => {}} onHandBack={() => {}} offChat={offChat} />
         <div className="border border-gray-200 rounded-2xl bg-white px-5 pt-4 pb-4 shadow-sm">
           <textarea rows={3} placeholder="Type a message to Jordan..." className="w-full text-base text-gray-700 placeholder:text-gray-400 resize-none rounded-xl bg-gray-50 border border-gray-200 px-4 py-3" />
           <div className="mt-3 flex justify-end text-sm text-gray-600"><span className="bg-gray-100 rounded-lg px-3 py-2">via Website chat</span></div>
@@ -30,6 +32,6 @@ function Composer({ title, state }: { title: string; state: WidgetAiState }) {
 
 createRoot(document.getElementById('root')!).render(
   <main className="min-h-screen bg-gray-100 p-8" style={{ width: 760 }}>
-    {states.map(([title, state]) => <Composer key={title} title={title} state={state} />)}
+    {states.map(([title, state, offChat]) => <Composer key={title} title={title} state={state} offChat={offChat} />)}
   </main>,
 );

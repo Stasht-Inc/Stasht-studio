@@ -1294,12 +1294,13 @@ function WidgetBuilder({
 
             {propertyId != null ? (
               <div>
-                <p className="block text-sm font-medium text-gray-800 mb-1.5">Who handles this widget's leads</p>
-                <p className="text-sm text-gray-600">Leads go to the {propertyName || 'property'} team.</p>
+                <p className="block text-sm font-medium text-gray-800 mb-1.5">New leads go to</p>
+                <p className="text-sm text-gray-600">The {propertyName || 'property'} team.</p>
               </div>
             ) : teamOptions.length > 0 && (
               <div>
-                <label htmlFor={id('team')} className="block text-sm font-medium text-gray-800 mb-1.5">Who handles this widget's leads</label>
+                {/* Deepak 16 Dec 2026: "Who handles this widget's leads" read as who replies; it is who gets new leads. */}
+                <label htmlFor={id('team')} className="block text-sm font-medium text-gray-800 mb-1.5">New leads go to</label>
                 <SelectField
                   id={id('team')}
                   value={form.propertyId ?? ''}
@@ -1308,12 +1309,12 @@ function WidgetBuilder({
                   wrapperClassName="sm:max-w-xs"
                 >
                   {teamOptions.map((t) => <option key={t.id} value={t.id}>{t.name} team</option>)}
-                  <option value="">Only me</option>
+                  <option value="">Me only</option>
                 </SelectField>
                 <p id={id('team-help')} className="text-xs text-gray-400 mt-1">
                   {form.propertyId
-                    ? 'Everyone on the team is alerted to new leads, the first to accept takes the lead, and the widget shows who is online.'
-                    : 'New leads go to you only.'}
+                    ? 'Everyone on the team gets an alert. The first to accept takes the lead. The chat shows who is online.'
+                    : 'Only you get an alert. Your team is not told about new leads from this chat.'}
                 </p>
                 <FieldError id={id('team-err')} message={errors.property_id} />
               </div>
