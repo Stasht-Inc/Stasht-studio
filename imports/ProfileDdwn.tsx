@@ -123,6 +123,35 @@ function CreditsIcon({ className, clipId }: { className: string; clipId: string 
   );
 }
 
+/**
+ * Brings this browser's copies of the signed-in person (stasht_user, and their row in admin_switch_data: the "Switch
+ * to …" card) to the location the server has now. Only the location; nothing is written when it already matches.
+ */
+function syncStoredLocation(userId: unknown, location: string, updateUser: (u: any) => void) {
+  try {
+    const stored = JSON.parse(localStorage.getItem('stasht_user') || 'null');
+    if (stored && String(stored.id) === String(userId) && (stored.location || '') !== location) {
+      updateUser({ location });
+    }
+    const raw = localStorage.getItem('admin_switch_data');
+    const sw = raw ? JSON.parse(raw) : null;
+    let changed = false;
+    const fix = (u: any) => {
+      if (u && String(u.id) === String(userId) && (u.location || '') !== location) {
+        u.location = location;
+        changed = true;
+      }
+    };
+    if (sw) {
+      fix(sw.personal_account?.user);
+      (sw.admin_accounts || []).forEach((a: any) => fix(a?.user));
+      if (changed) localStorage.setItem('admin_switch_data', JSON.stringify(sw));
+    }
+  } catch {
+    // leave the copies as they are
+  }
+}
+
 // "Property" (the account-type badge). Shown under the name in the menu; the header shows the credits instead.
 function PropertyBadge({ className = '' }: { className?: string }) {
   return <span data-testid="account-type-badge" className={`inline-flex px-2 py-0.5 bg-purple-100 text-purple-700 text-[12px] font-medium rounded-full ${className}`}>Property</span>;
@@ -489,6 +518,9 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
             // This prevents messing up profile picture, badges, or any other data
             setFreshUserData({ location: apiUser.location });
             console.log('✅ ProfileDropdownMenu: Stored only location in freshUserData');
+            // The server's location wins, empty included (Chris 16 Dec 2026: an address cleared long ago still showed,
+            // from the copies of the user this browser kept): those copies are brought in line too.
+            syncStoredLocation(apiUser.id, typeof apiUser.location === 'string' ? apiUser.location.trim() : '', updateUser);
 
             setIsLoadingFresh(false);
           } else {
@@ -625,7 +657,8 @@ export function ProfileDropdownMenu({ isOpen, onClose, user, onShowProfileSettin
 
   // IMPORTANT: Only use fresh location from API, keep everything else from user prop
   // This prevents UI changes to badges and other elements
-  const displayLocation = freshUserData?.location || user?.location;
+  // Once the server has answered, its location (hidden when empty); before that, the stored one.
+  const displayLocation = freshUserData !== null ? (freshUserData.location || '').trim() : (user?.location || '').trim();
 
   console.log('🎨 ===== ProfileDropdownMenu RENDER =====');
   console.log('🎨 freshUserData?.location:', freshUserData?.location);
