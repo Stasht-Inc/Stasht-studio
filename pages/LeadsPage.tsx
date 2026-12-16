@@ -7,6 +7,7 @@ import SendMessageDialog from '../components/leads/SendMessageDialog';
 import { Plus } from 'lucide-react';
 import { Lead, CommentaryTarget, Conversation, leadsAPI } from '../services/leadsAPI';
 import { useAuth } from '../contexts/AuthContext';
+import { LEADS_SHOW_LIST_EVENT } from '../utils/leadsNav';
 
 interface LeadsPageProps {
   // Set by App when a lead_message notification is clicked; consumed (and cleared)
@@ -67,6 +68,20 @@ export default function LeadsPage({ openConversationLeadId, onConversationOpened
       onFlashLeadHandled?.();
     }
   }, [requestedFlashLeadId]);
+  // The sidebar's / bottom bar's Leads tap (utils/leadsNav): back to the list, as "‹ Leads" does.
+  useEffect(() => {
+    const showList = () => {
+      // As the lead view's own "‹ Leads": the list refreshes and so does the unread count.
+      setSelectedLead(null);
+      setSelectedGroupId(null);
+      setSelectedConversation(null);
+      setCommentaryTarget(null);
+      setLeadsRefreshTrigger((t) => t + 1);
+      window.dispatchEvent(new CustomEvent('leads-unread-count-refresh'));
+    };
+    window.addEventListener(LEADS_SHOW_LIST_EVENT, showList);
+    return () => window.removeEventListener(LEADS_SHOW_LIST_EVENT, showList);
+  }, []);
   useEffect(() => {
     if (openSendMessage) {
       setShowSendMessage(true);

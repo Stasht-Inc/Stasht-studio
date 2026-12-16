@@ -2305,9 +2305,12 @@ function askLater(c, ms, fn) {
 
 // A turn as a chat message for messageRow (it keeps the turn for its pills and cards).
 function askMessage(t) {
-  const ai = t.from === 'ai';
+  // With the AI off (Chris 17 Dec 2026: "Even with Chip off. He is still active on Ask Us?") the scripted turns are the
+  // business's: no AI notice, no agent picture, no AI tag; signed with the business name (messageRow's unsigned).
+  const team = t.from === 'ai';
+  const ai = team && state.config?.assistant_online !== false;
   return {
-    id: t.id, from: ai ? 'team' : 'visitor', body: t.body, sentAt: t.sentAt, attachments: [], sender: null, isAi: ai,
+    id: t.id, from: team ? 'team' : 'visitor', body: t.body, sentAt: t.sentAt, attachments: [], sender: null, isAi: ai,
     autoReply: false, campaign: null, products: [], event: null, askTurn: t,
   };
 }

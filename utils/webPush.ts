@@ -54,6 +54,12 @@ export function initWebPush(): Promise<OneSignalApi | null> {
           allowLocalhostAsSecureOrigin: window.location.hostname === 'localhost',
           // We ask from our own "Enable desktop alerts" button, never on page load.
           promptOptions: { slidedown: { prompts: [] } },
+          // A tap on a notification while Studio is open (the installed app on a phone, in the background) brings that
+          // window forward instead of opening another; onWebPushClick then opens the lead in place (Chris 17 Dec 2026:
+          // "when you tap these notifications they aren't taking you to the conversation"). Not open: OneSignal opens
+          // the notification's link and the start-up URL handling opens the lead.
+          notificationClickHandlerMatch: 'origin',
+          notificationClickHandlerAction: 'focus',
           notifyButton: { enable: false },
         });
         resolve(OneSignal);
@@ -131,4 +137,22 @@ export async function disableWebPush(): Promise<WebPushState> {
     console.warn('[WebPush] disable failed', e);
   }
   return getWebPushState();
+}
+
+
+/**
+ * Calls back with the tapped notification's link (its web_url, e.g. /leads?lead=123) when a push notification is clicked
+ * while this page is open. Never throws; nothing happens where web push isn't available.
+ */
+export function onWebPushClick(handler: (url: string | null) => void): void {
+  void initWebPush().then((OneSignal) => {
+    try {
+      OneSignal?.Notifications?.addEventListener?.('click', (event: any) => {
+        const url = event?.result?.url || event?.notification?.launchURL || null;
+        handler(typeof url === 'string' ? url : null);
+      });
+    } catch {
+      // an older SDK without the click event: the start-up URL handling still opens leads
+    }
+  });
 }
