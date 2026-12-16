@@ -3,6 +3,7 @@ import { Mail, Phone, MessageSquare, X, Paperclip, Send, ChevronDown, Smile, Ref
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { Lead, LeadMessage, LeadMessageAttachment, LeadThreadEvent, leadsAPI, CommentaryTarget, messageChannelLabel, WidgetAiState, FlowRun } from '../services/leadsAPI';
 import { listAddedAt } from '../utils/leadVia';
+import { formatPhone } from '../utils/leadInbox';
 import { useAuth } from '../contexts/AuthContext';
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
 import { useDialogBehavior } from '../hooks/useDialogBehavior';
@@ -1052,7 +1053,11 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
           <div className="flex flex-col items-end">
             <div className="flex items-center gap-1.5 mb-1">
               <span className="text-sm text-gray-600">{formatShortDate(msg.sent_at)}</span>
-              <span className="text-sm text-gray-600">· via {channelLabel}</span>
+              <span className="text-sm text-gray-600">
+                · via {channelLabel}
+                {/* The customer got this text from the business's own number, not from the person who typed it (Chris 16 Dec 2026). */}
+                {msg.sent_from ? ` from ${formatPhone(msg.sent_from)}` : ''}
+              </span>
               {msg.is_ai ? (
                 // The website widget's after-hours AI (spec 2026-09-29 part 2 §4.4): its replies and its
                 // after-hours notices carry the badge. A rep's reply takes over from it.

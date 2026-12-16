@@ -97,6 +97,8 @@ export interface LeadMessage {
   is_ai?: boolean;
   // Who on the team wrote an outbound reply (several people answer one lead), null for the AI / inbound.
   sender_name?: string | null;
+  // The business's own texting number an outbound SMS left from (e.g. Royal Wood's main line); null = the shared number.
+  sent_from?: string | null;
   // Set on a scripted Front Desk flow bubble (Task 12); null/absent on every other message.
   flow_step_id?: string | null;
 }
