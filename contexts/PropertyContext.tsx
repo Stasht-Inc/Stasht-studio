@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import { dashboardAPI } from '../utils/authUtils';
+import { ACCOUNT_IDENTITY_CHANGED_EVENT, freshPropertyIdentity } from '../utils/accountIdentity';
 import { setTabPropertyView } from '../utils/inventoryView';
 import { ACCOUNT_STATE_CLEARED_EVENT, PROPERTY_VIEW_OWNER_KEY } from '../utils/accountState';
 
@@ -137,6 +139,32 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
       current && String(current.id) === String(propertyId) ? { ...current, ...patch } : current,
     );
   };
+
+  // The open property's name and photo as the server has them now (utils/accountIdentity): once when Studio loads a
+  // property view, and after Profile Settings saves. The header used to keep the copy stored when it was opened.
+  const currentRef = useRef(currentProperty);
+  currentRef.current = currentProperty;
+  const currentId = viewType === 'property' ? currentProperty?.id ?? null : null;
+  useEffect(() => {
+    if (currentId === null) return undefined;
+    let stopped = false;
+    const refresh = async () => {
+      try {
+        const res: any = await dashboardAPI.getProperties();
+        if (stopped || !(res?.success || res?.status === 'success')) return;
+        const patch = freshPropertyIdentity(res.data, currentRef.current);
+        if (patch) updateCurrentProperty(currentId, patch);
+      } catch {
+        // keep what is shown
+      }
+    };
+    refresh();
+    window.addEventListener(ACCOUNT_IDENTITY_CHANGED_EVENT, refresh);
+    return () => {
+      stopped = true;
+      window.removeEventListener(ACCOUNT_IDENTITY_CHANGED_EVENT, refresh);
+    };
+  }, [currentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cancelPendingPropertySwitch = () => {
     localStorage.removeItem('pending_property_switch');
