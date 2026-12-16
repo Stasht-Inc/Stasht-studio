@@ -12,11 +12,14 @@ import AskUsButton from '../AskUsButton';
  */
 export interface AskUsValue {
   askEnabled: boolean;
+  /** Newsletters and Storeels: their own switch, not the website's (Deepak 16 Dec 2026). */
+  askPagesEnabled: boolean;
   askLabel: string;
   askVariant: AskVariant;
 }
 
-const WHERE = ['Storeel pages', 'Newsletters', 'Studio Products'];
+// The website switch (Deepak 16 Dec 2026): newsletters and Storeels have their own switch below.
+const WHERE = ['Your website', 'Studio Products'];
 
 export default function AskUsSettings({ info, value, onChange, error, idPrefix, brandColor, unsaved = false }: {
   info: AskUsInfo | null | undefined;
@@ -69,6 +72,22 @@ export default function AskUsSettings({ info, value, onChange, error, idPrefix, 
             </>
           )}
       </p>
+
+      {usable && (
+        <div className="mt-4">
+          <div className="flex items-center justify-between gap-4">
+            <label htmlFor={id('pages')} className="text-sm text-gray-700">Show in newsletters and Storeels</label>
+            <Switch
+              id={id('pages')}
+              checked={value.askPagesEnabled}
+              onCheckedChange={(on) => onChange({ askPagesEnabled: on })}
+              aria-describedby={id('pages-help')}
+              className="h-6 w-11 [&>span]:size-5"
+            />
+          </div>
+          <p id={id('pages-help')} className="text-xs text-gray-400 mt-1">An Ask us link on the products in your newsletters and Storeel pages.</p>
+        </div>
+      )}
 
       {usable && value.askEnabled && (
         <div className="mt-4 space-y-4">
