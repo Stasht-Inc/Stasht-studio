@@ -429,7 +429,12 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       fetchMessages(lead.id);
       const hasEmail = !!lead.user?.email;
       const hasPhone = !!(lead.user?.phone_number || lead.user?.phone);
-      const startVia: Via = hasEmail ? 'email' : hasPhone ? 'sms' : 'email';
+      // Answer on the channel the conversation is on (Chris 16 Dec 2026: a customer who TEXTED the business number got
+      // the reply by email): the latest message's SMS/Email when that channel is available, else email first as before.
+      const lastChannel = lead.latest_message?.channel;
+      const startVia: Via = lastChannel === 'sms' && hasPhone ? 'sms'
+        : lastChannel === 'email' && hasEmail ? 'email'
+        : hasEmail ? 'email' : hasPhone ? 'sms' : 'email';
       setVia(startVia);
       // Opened for Alvin's "Use this reply": that reply goes in the box now.
       const fill = takePendingLeadFill(lead.id);
