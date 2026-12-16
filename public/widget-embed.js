@@ -1127,7 +1127,10 @@ function messageRow(m, choices = flowChoices) {
   // Team: the rep's first name under the bubble; the AI's replies carry the "AI" tag instead and, when the AI shared
   // vehicles, a campaign card under the text (which then drops the raw link); products it found are rows under "From
   // the stock list", and the text drops their pages too (wdy2xh2kp0). A message with cards spans the thread's width.
-  const who = m.sender ? m.sender.name : (m.isAi ? '' : (state.config.agent_name || ''));
+  // A team message with no named sender (a page flow's question): the agent's name while the AI answers this widget,
+  // else the business's (Deepak 16 Dec 2026: with the AI off, "Chip" must not sign anything).
+  const unsigned = state.config.assistant_online === false ? businessName() : (state.config.agent_name || '');
+  const who = m.sender ? m.sender.name : (m.isAi ? '' : unsigned);
   // An older cached widget-core.js gives no `products`: the pages then stay in the text as links.
   const products = Array.isArray(m.products) && typeof core.bodyWithoutProducts === 'function' ? m.products : [];
   let text = m.campaign ? bodyWithoutLink(m.body, m.campaign.linkText) : m.body;
@@ -1267,7 +1270,7 @@ function pendingRow(p) {
 
 // "typing…" while the reply is written.
 function typingRow() {
-  const who = state.config.agent_name || 'The team';
+  const who = state.config.assistant_online === false ? businessName() : (state.config.agent_name || 'The team');
   return h('div', { class: 'msg bot' },
     h('div', { class: 'bubble typing', role: 'status', 'aria-label': `${who} is typing` },
       h('span', { class: 'tdot' }), h('span', { class: 'tdot' }), h('span', { class: 'tdot' })));
