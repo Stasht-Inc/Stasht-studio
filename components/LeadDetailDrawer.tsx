@@ -25,6 +25,7 @@ import LeadDetailsSheet from './leads/LeadDetailsSheet';
 import FlowAnswersCard, { FlowTag } from './leads/FlowAnswersCard';
 import { leadAvatarStyle } from '../utils/leadAvatar';
 import AskAlvinLink from './alvin/AskAlvinLink';
+import { flowStartedNote } from '../utils/flowStarted';
 import { ASK_ALVIN_SUGGESTIONS } from './alvin/askAlvinSuggestions';
 import { ALVIN_FILL_LEAD_EVENT, clearAlvinContext, clearAlvinPageItem, isAlvinPanelOpen, openAlvin, setAlvinPageItem, takePendingLeadFill, type AlvinLeadFill } from './alvin/useAlvinEnabled';
 
@@ -1109,6 +1110,18 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
             )}
           </div>
           {children.map((child) => renderMessage(child, true))}
+        </div>
+      );
+    }
+
+    // A page flow sent with no message typed: the server's "Started from /" placeholder is a note, not the visitor's
+    // words (Deepak 16 Dec 2026).
+    const startedNote = msg.channel === 'widget' && !(msg.attachments && msg.attachments.length) ? flowStartedNote(msg.body) : null;
+    if (startedNote) {
+      return (
+        <div key={`msg-${msg.id}`} ref={(el) => { rowRefs.current[`message-${msg.id}`] = el; }}
+          data-flow-started="" className={`py-2 text-center text-xs text-gray-500 ${rowHl(`message-${msg.id}`)}`} role="note">
+          {startedNote} · {formatShortDate(msg.sent_at)}
         </div>
       );
     }

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { ChatItem, ChatState, Product } from './previewChat';
 import { TEXT_MAX } from './previewChat';
+import { flowStartedNote } from '../../../utils/flowStarted';
 import { AI_NOTICE, COMPOSER_PLACEHOLDER, FLOW_CONTINUE, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_MAX, productSpecLine } from './frontDeskLook';
 import { BagIcon, ClipIcon, SendIcon } from './FrontDeskParts';
 import { ASK_CARD_VIEW, ASK_INTENT_LEGEND, ASK_INTENTS, type AskCard, type AskIntentId } from './askConversation';
@@ -54,6 +55,9 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
       {items.map((it) => {
         if (it.kind === 'system') return <div key={it.id} className="sys joined" role="note">{it.body}</div>;
         if (it.kind === 'visitor') {
+          // A page flow sent with no message: the "Started from /page" placeholder is a note (as the live widget).
+          const started = flowStartedNote(it.body);
+          if (started) return <div key={it.id} className="sys joined" role="note">{started}</div>;
           return (
             <div key={it.id} className="msg me">
               {it.body.trim() !== '' && <div className="bubble">{it.body}</div>}

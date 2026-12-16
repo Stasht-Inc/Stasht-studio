@@ -1096,6 +1096,13 @@ function logRows() {
     if (m.event === 'left' && m.sender) rows.push(leftRow(m.sender.name));
     // A "Take over" is only its joined line; a hand back shows nothing (wdy2xh2upu).
     if (m.event) continue;
+    // A page flow sent with no message typed: the server's "Started from /" placeholder is a note, not the visitor's
+    // words. A cached older widget-core.js lacks the helper: the bubble shows as before.
+    const started = m.from === 'visitor' && m.attachments.length === 0 && typeof core.flowStartedNote === 'function' ? core.flowStartedNote(m.body) : null;
+    if (started) {
+      rows.push(h('div', { class: 'sys joined', role: 'note' }, started));
+      continue;
+    }
     rows.push(messageRow(m));
     if (m.id === anchor) rows.push(botRow(autoReplyText(state.visitorName), m.sentAt ? clock(m.sentAt) : null));
   }
@@ -1247,6 +1254,8 @@ function productThumb(image) {
 
 // The visitor's message on its way: shown at once (the AI answers inside the request).
 function pendingRow(p) {
+  const started = p.files.length === 0 && typeof core.flowStartedNote === 'function' ? core.flowStartedNote(p.text) : null;
+  if (started) return h('div', { class: 'sys joined', role: 'note' }, started);
   const files = p.files.map((item) => (item.previewUrl
     ? h('span', { class: 'att-img' }, h('img', { src: item.previewUrl, alt: item.file.name }))
     : h('span', { class: 'att-file' }, h('span', { class: 'ficon' }, fileIcon()), h('span', { class: 'fname' }, item.file.name))));

@@ -2098,6 +2098,27 @@ export function pageFlowStartedText(path) {
   return typeof path === 'string' && path.startsWith('/') ? `Started from ${path.slice(0, SHOWN_PATH_LENGTH_MAX)}` : 'Started from your website';
 }
 
+/**
+ * The page a page-flow chat started on, when a visitor message is only the server's placeholder for "no message typed"
+ * ("Started from /", "Started from your website"): '/' or the path, '' for "your website", else null (a real message).
+ * Shown as a small note, never as words the visitor wrote (Deepak 16 Dec 2026, staging test).
+ */
+export function flowStartedPage(body) {
+  if (typeof body !== 'string') return null;
+  const text = body.trim();
+  if (text === 'Started from your website') return '';
+  const m = /^Started from (\/\S{0,200})$/.exec(text);
+  return m ? m[1] : null;
+}
+
+/** The note for a placeholder (flowStartedPage): "Chat started on the home page" / "…on /financing" / "…on your website". */
+export function flowStartedNote(body) {
+  const page = flowStartedPage(body);
+  if (page === null) return null;
+  if (page === '') return 'Chat started on your website';
+  return page === '/' ? 'Chat started on the home page' : `Chat started on ${page}`;
+}
+
 /** /submit's extra keys for a page flow: flow_id, flow_answers (max 25) and page_path (max 200 characters). */
 export function pageFlowSubmitFields({ flowId, answers = [], path = '' } = {}) {
   const fields = { flow_id: flowId, flow_answers: (Array.isArray(answers) ? answers : []).slice(0, PAGE_FLOW_ANSWERS_MAX) };
