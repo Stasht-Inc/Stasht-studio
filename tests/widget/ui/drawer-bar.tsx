@@ -9,6 +9,8 @@ const states: [string, WidgetAiState][] = [
   ['Chip answers', { ai_enabled: true, assistant_name: 'Chip', handled_by: null }],
   ['You took over', { ai_enabled: true, assistant_name: 'Chip', handled_by: { user_id: 1, name: 'Chris', is_me: true } }],
   ['A teammate took over', { ai_enabled: true, assistant_name: 'Chip', handled_by: { user_id: 2, name: 'Sam', is_me: false } }],
+  // Deepak 16 Dec 2026: the bar said "Chip is answering" while the daily limit kept him quiet.
+  ['Chip reached the limit', { ai_enabled: true, assistant_name: 'Chip', handled_by: null, limit_reached: true }],
 ];
 
 function Composer({ title, state }: { title: string; state: WidgetAiState }) {

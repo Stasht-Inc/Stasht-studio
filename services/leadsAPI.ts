@@ -207,6 +207,8 @@ export interface WidgetAiState {
   handled_by: { user_id: number; name: string; is_me: boolean } | null;
   // A flow's Team handoff step is waiting for a person and nobody holds the chat (key only present when true).
   handoff_waiting?: boolean;
+  // Chip has used this chat's replies for today, so he stays quiet (Deepak 16 Dec 2026; key only present when true).
+  limit_reached?: boolean;
 }
 
 export interface LeadAssignee {

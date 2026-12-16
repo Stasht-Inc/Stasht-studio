@@ -205,6 +205,8 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
       <p className="flex-1 min-w-0 text-sm text-gray-700" role="status">
         {!handler && state.handoff_waiting ? (
           <>This chat is <span className="font-semibold text-gray-900">waiting for your team</span></>
+        ) : !handler && state.limit_reached ? (
+          <><span className="font-semibold text-gray-900">{assistantName}</span> reached today's limit for this chat</>
         ) : !handler ? (
           <><span className="font-semibold text-gray-900">{assistantName}</span> is answering this chat</>
         ) : handler.is_me ? (
