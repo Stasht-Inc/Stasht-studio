@@ -13,6 +13,9 @@ test('✕ asks to end only once there is a conversation', () => {
   assert.equal(shouldConfirmEnd({ phase: 'chat', token: null, provisional: true }), false); // first send still on its way
   assert.equal(shouldConfirmEnd({ phase: 'chat', token: '' }), false);
   assert.equal(shouldConfirmEnd(), false);
+  // Chris 16 Dec 2026: an Ask us… conversation with the AI (no form yet, so no token) asks too.
+  assert.equal(shouldConfirmEnd({ phase: 'form', token: null, askTurns: 3 }), true);
+  assert.equal(shouldConfirmEnd({ phase: 'form', token: null, askTurns: 0 }), false);
   assert.equal(END_CHAT_QUESTION, 'Would you like to end this chat?');
 });
 

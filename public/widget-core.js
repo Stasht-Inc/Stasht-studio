@@ -761,7 +761,10 @@ export function endChatUrl(api, widgetId) {
 }
 
 /** ✕ asks "Would you like to end this chat?" only once there is a conversation; before that it just closes. */
-export function shouldConfirmEnd({ phase, token, provisional = false } = {}) {
+export function shouldConfirmEnd({ phase, token, provisional = false, askTurns = 0 } = {}) {
+  // An Ask us… conversation (Chris, 16 Dec 2026): the visitor is talking with the AI before any form, so there is no
+  // token yet, but closing it is still ending a chat.
+  if (phase !== 'chat' && !token && askTurns > 0) return true;
   return phase === 'chat' && typeof token === 'string' && token !== '' && !provisional;
 }
 

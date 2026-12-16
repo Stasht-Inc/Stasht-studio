@@ -549,7 +549,7 @@ function closePanel() {
 // The header's ✕ (and Escape): with a conversation, ask first; otherwise just close.
 function askToClose() {
   const confirmable = core.shouldConfirmEnd
-    ? core.shouldConfirmEnd(state)
+    ? core.shouldConfirmEnd({ ...state, askTurns: askNow()?.turns?.length || 0 })
     : state.phase === 'chat' && !!state.token && !state.provisional;
   if (!confirmable) {
     closePanel();
