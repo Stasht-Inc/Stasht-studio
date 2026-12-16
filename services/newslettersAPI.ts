@@ -64,7 +64,8 @@ export interface YoutubeBlockData { url: string }
 /** The HTML section (Chris, 16 Nov 2026): the person's own HTML. The API saves it cleaned for email (NewsletterCustomHtml). */
 export interface HtmlBlockData { html: string }
 /** full_width / new_window (Chris, 6 Nov; API NewsletterContent::buttonOptions): only present when on. */
-export interface ButtonBlockData { label: string; url: string; color: string; full_width?: boolean; new_window?: boolean; padding?: SectionPadding }
+/** background_color (Chris, 16 Dec 2026): a band behind the button, edge to edge; only present when picked. */
+export interface ButtonBlockData { label: string; url: string; color: string; full_width?: boolean; new_window?: boolean; padding?: SectionPadding; background_color?: string }
 export interface DividerBlockData { style: DividerStyle; padding?: SectionPadding }
 /** What a Campaigns section can show (shared brief 2026-10-29): the owner's campaigns, Website Catalogue products
  *  and dealer vehicles. Products and vehicles link to their own page on the business's website. */

@@ -127,6 +127,15 @@ export interface SectionLook {
   link: string;
 }
 
+/**
+ * A Button section's background behind the button (Chris, 16 Dec 2026; the email's body.blade.php row_bg): drawn by
+ * BlockFrame like a Title / Text band, with the button's own room above and below. null: no background.
+ */
+export function buttonRowLook(data: Record<string, unknown>, padY: number): SectionLook | null {
+  const bg = hex(data.background_color);
+  return bg ? { styled: true, align: 'left', bg, image: null, fallback: null, ink: TEXT_INK, padY, link: LINK } : null;
+}
+
 /** WCAG contrast ratio of two #RRGGBB colours, 1 to 21 (NewsletterRenderer::contrastRatio). */
 export function contrastRatio(a: string, b: string): number {
   const lum = (hexColor: string) => {
@@ -165,7 +174,8 @@ export function sectionLook(data: Record<string, unknown>, allowImage: boolean, 
   const auto = image ? '#FFFFFF' : bg ? readableInk(bg, defaultInk) : defaultInk;
   const ink = style.color ?? auto;
   return {
-    link: !image && bg && auto !== defaultInk ? ink : LINK,
+    // Chris (16 Dec 2026): a Text colour picked for the whole section colours its links too.
+    link: style.color ?? (!image && bg && auto !== defaultInk ? ink : LINK),
     styled: Object.keys(style).length > 0 || Object.keys(spacing).length > 0,
     align: style.align ?? 'left',
     bg: image ? null : bg,

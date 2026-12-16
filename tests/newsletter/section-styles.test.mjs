@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALIGN_OPTIONS, BACKGROUND_SWATCHES, IMAGE_FALLBACK, IMAGE_SHADE, IMAGE_SHADOW, TEXT_INK, TEXT_SIZES, TITLE_INK, TITLE_SIZE_OPTIONS,
-  sectionLook, sectionStyleOf, textLinkColor, textSizeOf, withSectionStyle, withTitleBackgroundMode, titleBackgroundModeOf,
+  buttonRowLook, sectionLook, sectionStyleOf, textLinkColor, textSizeOf, withSectionStyle, withTitleBackgroundMode, titleBackgroundModeOf,
 } from '../../components/newsletters/lib/sectionStyle.ts';
 import { normaliseBlocks } from '../../components/newsletters/lib/blocks.ts';
 import { sanitizeTextHtml, parseTextHtml, pastedTextNodes } from '../../components/newsletters/lib/textHtml.ts';
@@ -78,6 +78,23 @@ test('links are purple, except on a dark band where they take the words colour',
   assert.equal(textLinkColor(sectionLook({ background_color: '#FEF3C7' }, false, TEXT_INK)), '#6C60FF');
   assert.equal(textLinkColor(sectionLook({ background_color: '#111827' }, false, TEXT_INK)), '#FFFFFF');
   assert.equal(textLinkColor(sectionLook({ background_color: '#111827', color: '#F59E0B' }, false, TEXT_INK)), '#F59E0B');
+});
+
+test('Chris 16 Dec 2026: a Text colour picked for the whole section colours its links too', () => {
+  assert.equal(textLinkColor(sectionLook({ html: '', color: '#142B40' }, false, TEXT_INK)), '#142B40');
+  assert.equal(textLinkColor(sectionLook({ background_color: '#F2EDE3', color: '#88734F' }, false, TEXT_INK)), '#88734F');
+});
+
+test('Chris 16 Dec 2026: a Button section can have a background, kept on load, none by default', () => {
+  assert.equal(buttonRowLook({ label: 'Go', url: 'https://x.test', color: '#142B40' }, 12), null);
+  assert.deepEqual(buttonRowLook({ background_color: '#F2EDE3' }, 24), { styled: true, align: 'left', bg: '#F2EDE3', image: null, fallback: null, ink: TEXT_INK, padY: 24, link: '#6C60FF' });
+  assert.equal(buttonRowLook({ background_color: 'beige' }, 12), null);
+  const [withBand, without] = normaliseBlocks([
+    { id: 'b1', type: 'button', data: { label: 'Go', url: 'https://x.test', color: '#142B40', background_color: '#F2EDE3' } },
+    { id: 'b2', type: 'button', data: { label: 'Go', url: 'https://x.test', color: '#142B40', background_color: 'nope' } },
+  ]);
+  assert.equal(withBand.data.background_color, '#F2EDE3');
+  assert.equal('background_color' in without.data, false);
 });
 
 test('normaliseBlocks keeps the style keys the API returns, and old blocks are unchanged', () => {

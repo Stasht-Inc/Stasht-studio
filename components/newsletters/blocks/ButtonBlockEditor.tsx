@@ -3,7 +3,8 @@ import ColorSwatches from '../ColorSwatches';
 import { contrastInk, safeHexColor } from '../lib/colors';
 import { LIMITS } from '../lib/rules';
 import { toHttpsUrl } from '../lib/urls';
-import { LABEL, PURPLE, inputClass } from '../lib/ui';
+import { LABEL, LINK_BUTTON, PURPLE, inputClass } from '../lib/ui';
+import { BACKGROUND_SWATCHES } from '../lib/sectionStyle';
 import type { BlockEditorProps } from './types';
 import { PaddingSwitch } from './SpacingMenu';
 import { spacingOf, spacingPatch } from '../lib/sectionSpacing';
@@ -13,6 +14,7 @@ import { buttonOptionPatch, buttonOptionsOf, type ButtonOption } from '../lib/bu
 export default function ButtonBlockEditor({ blockId, data, selected, readOnly, onChange }: BlockEditorProps<ButtonBlockData>) {
   const url = useUrlField(data.url ?? '', (next) => onChange({ url: next }), toHttpsUrl);
   const color = safeHexColor(data.color, PURPLE);
+  const band = safeHexColor(data.background_color, '');
   const options = buttonOptionsOf(data as unknown as Record<string, unknown>);
   const option = (key: ButtonOption, label: string) => (
     <label className="inline-flex cursor-pointer select-none items-center gap-2">
@@ -51,6 +53,11 @@ export default function ButtonBlockEditor({ blockId, data, selected, readOnly, o
           </div>
           <div className="sm:col-span-2">
             <ColorSwatches label="Button colour" idPrefix={`${blockId}-color`} value={color} onChange={(c) => onChange({ color: c })} />
+          </div>
+          {/* Chris (16 Dec 2026): a background behind the button, edge to edge, like a Title or Text section's. */}
+          <div className="sm:col-span-2">
+            <ColorSwatches label="Background" idPrefix={`${blockId}-bg`} swatches={BACKGROUND_SWATCHES} value={band} onChange={(c) => onChange({ background_color: c })} />
+            {band ? <button type="button" onClick={() => onChange({ background_color: undefined })} className={`${LINK_BUTTON} mt-2`}>No background</button> : null}
           </div>
           <PaddingSwitch className="sm:col-span-2" value={spacingOf(data as unknown as Record<string, unknown>, false).padding ?? 'normal'} onChange={(padding) => onChange(spacingPatch({ padding }))} />
         </div>

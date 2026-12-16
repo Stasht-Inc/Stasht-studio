@@ -67,7 +67,12 @@ export function normaliseBlocks(raw: unknown): NewsletterBlock[] {
       case 'text': out.push({ id, type: 'text', data: { html: str(d.html), ...sectionStyleOf(d, false), ...spacingOf(d, true) } }); break;
       case 'youtube': out.push({ id, type: 'youtube', data: { url: str(d.url) } }); break;
       case 'html': out.push({ id, type: 'html', data: { html: str(d.html) } }); break;
-      case 'button': out.push({ id, type: 'button', data: { label: str(d.label), url: str(d.url), color: safeHexColor(d.color, DEFAULT_BUTTON_COLOR), ...buttonOptionsOf(d), ...spacingOf(d, false) } }); break;
+      case 'button': {
+        // background_color (Chris, 16 Dec 2026): only when the API has one, so older buttons are unchanged.
+        const band = safeHexColor(d.background_color, '');
+        out.push({ id, type: 'button', data: { label: str(d.label), url: str(d.url), color: safeHexColor(d.color, DEFAULT_BUTTON_COLOR), ...buttonOptionsOf(d), ...spacingOf(d, false), ...(band ? { background_color: band } : {}) } });
+        break;
+      }
       // The API's snapshot (items) comes back on every save; Studio never sends it (blocksToInput). A block saved
       // before products and vehicles has campaign_ids only: those are campaign selections. columns is left out
       // when the API has none (an older section: 1 column, and it stays so until the person changes it).
