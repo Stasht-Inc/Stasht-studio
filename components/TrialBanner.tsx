@@ -4,7 +4,7 @@ import { Alert, AlertTitle, AlertDescription } from './ui/alert';
 import { dashboardAPI } from '../utils/authUtils';
 import { useAuth } from '../contexts/AuthContext';
 import { useProperty } from '../contexts/PropertyContext';
-import { ADD_CARD_NOTICE, cardOnFileFrom, pickTrial, showAddCardNotice, trialBannerFrom, trialBannerText, trialEndDate } from '../utils/trialBanner';
+import { ADD_CARD_NOTICE, cardOnFileFrom, openInvoiceFrom, pickTrial, showAddCardNotice, trialBannerFrom, trialBannerText, trialEndDate } from '../utils/trialBanner';
 import { cachedPaymentMethods } from '../utils/paymentMethodsCache';
 import { cachedTrialStatus, clearTrialStatusCache } from '../utils/trialStatusCache';
 import { ACCOUNT_STATE_CLEARED_EVENT } from '../utils/accountState';
@@ -75,18 +75,28 @@ export default function TrialBanner({ className = '' }: { className?: string }) 
   }, [isAuthenticated, authLoading, user?.id, view, reload]);
 
   const trialBanner = !isAuthenticated || !status || status.covered ? null : trialBannerFrom(status.data);
+  // The custom-plan invoice to pay (Chris 16 Dec 2026): on the trial note, or its own note once the trial is over.
+  const invoice = !isAuthenticated || !status || status.covered ? null : openInvoiceFrom(status.data);
   const addCardNotice = showAddCardNotice(trialBanner, cardOnFile);
-  if (!trialBanner) return null;
+  if (!trialBanner && !invoice) return null;
 
   return (
     <div className={`w-full ${className}`} data-trial-banner>
       <Alert role="status" className="border-amber-200 bg-amber-50 text-amber-800 !justify-start !text-left w-full">
         <AlertTriangle className="h-4 w-4 text-amber-600" />
         <AlertTitle className="text-amber-900 font-semibold !text-left">
-          {trialBanner.ended ? 'Trial ended' : 'Free trial'}
+          {!trialBanner ? 'Invoice due' : trialBanner.ended ? 'Trial ended' : 'Free trial'}
         </AlertTitle>
         <AlertDescription className="text-amber-700 !text-left">
-          {trialBannerText(trialBanner)}
+          {trialBanner && trialBannerText(trialBanner)}
+          {invoice && (
+            <span data-trial-invoice="">
+              {trialBanner ? ' ' : ''}{invoice.text}{' '}
+              <a href={invoice.url} target="_blank" rel="noopener noreferrer" className="font-medium text-amber-800 hover:text-amber-900 underline">
+                Pay invoice
+              </a>
+            </span>
+          )}
           {addCardNotice && (
             <span>
               {ADD_CARD_NOTICE}

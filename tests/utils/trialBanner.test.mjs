@@ -172,3 +172,20 @@ test('a plain plan trial keeps its Starter wording', () => {
   assert.equal(trialBannerText(b), 'Your trial ends on Jan 28, 2027 (88 days left). After that your account moves to the Starter plan.');
   assert.equal(trialBannerText({ ...b, ended: true }), 'Your trial ended on Jan 28, 2027. Your account has moved to the Starter plan.');
 });
+
+// Chris 16 Dec 2026: "link the invoice so they can pay it".
+test('the open custom-plan invoice is linked, with its number, amount and due date', async () => {
+  const { openInvoiceFrom } = await import('../../utils/trialBanner.ts');
+  const inv = openInvoiceFrom({ open_invoice: { url: 'https://invoice.stripe.com/i/abc', number: 'RWS-0002', amount_cents: 412032, currency: 'CAD', due_on: '2027-01-16' } }, 'en-CA');
+  assert.equal(inv.url, 'https://invoice.stripe.com/i/abc');
+  assert.equal(inv.text, 'Invoice RWS-0002 for $4,120.32 is due Jan 16, 2027.');
+  assert.equal(openInvoiceFrom({ open_invoice: { url: 'https://invoice.stripe.com/i/abc' } }, 'en-CA').text, 'Invoice is ready to pay.');
+});
+
+test('no invoice, or a link that is not https, shows nothing', async () => {
+  const { openInvoiceFrom } = await import('../../utils/trialBanner.ts');
+  assert.equal(openInvoiceFrom({}), null);
+  assert.equal(openInvoiceFrom({ open_invoice: null }), null);
+  assert.equal(openInvoiceFrom({ open_invoice: { url: 'javascript:alert(1)' } }), null);
+  assert.equal(openInvoiceFrom({ open_invoice: { url: 'http://invoice.stripe.com/i/abc' } }), null);
+});

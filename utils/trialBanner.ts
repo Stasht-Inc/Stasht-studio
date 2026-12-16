@@ -127,3 +127,29 @@ export function showAddCardNotice(banner: TrialBanner | null | undefined, cardOn
   if (banner?.customPlan && banner.customPlan.collection_method !== 'charge_automatically') return false;
   return Boolean(banner && !banner.ended && cardOnFile === false);
 }
+
+
+// ---- The custom-plan invoice to pay (Chris 16 Dec 2026: "link the invoice so they can pay it") ----------------------
+// GET /properties data.open_invoice: the newest open Enterprise invoice with Stripe's pay page (web API AccountPlanTrial).
+
+export interface OpenInvoice {
+  url: string;
+  /** "Invoice RWS-0002 for CA$4,120.32 is due 16 Jan 2027." */
+  text: string;
+}
+
+/** The open invoice to link, or null (none, or a link that isn't https). */
+export function openInvoiceFrom(propertiesData: any, locale?: string): OpenInvoice | null {
+  const inv = propertiesData?.open_invoice;
+  if (!inv || typeof inv.url !== 'string' || !/^https:\/\/[^\s"<>]+$/i.test(inv.url)) return null;
+  const cents = Number(inv.amount_cents);
+  const currency = typeof inv.currency === 'string' && /^[A-Z]{3}$/i.test(inv.currency) ? inv.currency.toUpperCase() : 'CAD';
+  const amount = Number.isFinite(cents) && cents > 0
+    ? new Intl.NumberFormat(locale, { style: 'currency', currency }).format(cents / 100)
+    : null;
+  const due = typeof inv.due_on === 'string' ? trialEndDate({ trial_ends_on: inv.due_on }) : null;
+  const dueText = due ? due.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+  const number = typeof inv.number === 'string' && inv.number.trim() ? ` ${inv.number.trim()}` : '';
+  const text = `Invoice${number}${amount ? ` for ${amount}` : ''} is ${dueText ? `due ${dueText}` : 'ready to pay'}.`;
+  return { url: inv.url, text };
+}
