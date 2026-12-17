@@ -189,3 +189,30 @@ test('no invoice, or a link that is not https, shows nothing', async () => {
   assert.equal(openInvoiceFrom({ open_invoice: { url: 'javascript:alert(1)' } }), null);
   assert.equal(openInvoiceFrom({ open_invoice: { url: 'http://invoice.stripe.com/i/abc' } }), null);
 });
+
+// ---- Pay now (Chris 17 Dec 2026) ----------------------------------------------------------------------------------
+test('Pay now shows on a running custom-plan trial with an offer, never next to an open invoice or after the trial', async () => {
+  const { showPayNow, trialBannerFrom: from } = await import('../../utils/trialBanner.ts');
+  const data = {
+    account_trial: { trial_ends_on: '2026-12-31', trial_ends_at: '2026-12-31T23:59:59+00:00', trial_ended: false, custom_plan: { name: 'TheRoyalWoodShop', collection_method: 'send_invoice' } },
+    pay_now: { amount_cents: 364800, currency: 'CAD', interval: 'year' },
+  };
+  const now = new Date(2026, 11, 17, 10);
+  assert.equal(showPayNow(data, from(data, now, 'en-CA')), true);
+  assert.equal(showPayNow({ ...data, pay_now: null }, from(data, now, 'en-CA')), false, 'not offered (billing runs / not the owner)');
+  assert.equal(showPayNow({ ...data, open_invoice: { url: 'https://invoice.stripe.com/i/x' } }, from(data, now, 'en-CA')), false, 'the open invoice is paid instead');
+  assert.equal(showPayNow(data, from(data, new Date(2027, 0, 2), 'en-CA')), false, 'trial over');
+  const plain = { account_trial: { trial_ends_on: '2026-12-31' }, pay_now: data.pay_now };
+  assert.equal(showPayNow(plain, from(plain, now, 'en-CA')), false, 'a plain plan trial has nothing to pay');
+});
+
+test('only Stripe Checkout addresses are followed, and the return is read from the query', async () => {
+  const { checkoutUrlFrom, payReturnFrom } = await import('../../utils/trialBanner.ts');
+  assert.equal(checkoutUrlFrom({ success: true, url: 'https://checkout.stripe.com/c/pay/cs_test_1' }), 'https://checkout.stripe.com/c/pay/cs_test_1');
+  assert.equal(checkoutUrlFrom({ success: true, url: 'https://evil.test/checkout.stripe.com/' }), null);
+  assert.equal(checkoutUrlFrom({ success: false, message: 'x' }), null);
+  assert.equal(payReturnFrom('?pay_now=done'), 'done');
+  assert.equal(payReturnFrom('?a=1&pay_now=cancel'), 'cancel');
+  assert.equal(payReturnFrom('?pay_now=other'), null);
+  assert.equal(payReturnFrom(''), null);
+});
