@@ -836,6 +836,15 @@ export function chatOpenHeaderValue(open) {
 }
 
 /**
+ * Is the open panel actually in front of the visitor? Only then does a GET count as them seeing the team's replies
+ * (Chris 17 Dec 2026: a chat left open in a background tab marked a reply seen, so its email copy never went). A tab
+ * the browser reports as hidden (another tab in front, window minimised) doesn't count; an unknown state does, as before.
+ */
+export function panelInView(open, visibilityState) {
+  return !!open && visibilityState !== 'hidden';
+}
+
+/**
  * A message from the API in a safe, render-ready shape, or null when it can't be shown.
  * Only https attachment links survive; senders only on team messages.
  */
