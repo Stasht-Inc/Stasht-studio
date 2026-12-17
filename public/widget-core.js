@@ -1723,6 +1723,41 @@ export function greetingShownOn(path, config) {
   return isHomePath(path);
 }
 
+/**
+ * The greeting card pops up by itself only in the visitor's first browser session on the site (Chris, 17 Dec 2026: "It
+ * should show up on first browser session. Thats it. then they will know that chat is there"). Both stores are the
+ * widget frame's own (Studio's origin, partitioned per top-level site): `local` remembers that a first session happened,
+ * `session` (this tab's session) marks the session that was the first, so its reloads and other pages still qualify.
+ * A visitor with a saved conversation already knows the chat is there: not a first session. Storage that is missing or
+ * throws never stops the widget: it then behaves as a first visit, as before this change. Page flows' pop-ups are not
+ * affected (they are the owner's per-page prompts).
+ */
+export function greetingSeenKey(widgetId) {
+  return `stasht-widget-greeting-seen:${widgetId}`;
+}
+
+export function greetingSessionKey(widgetId) {
+  return `stasht-widget-greeting-session:${widgetId}`;
+}
+
+export function greetingFirstSession(widgetId, local, session, now = Date.now()) {
+  const read = (store, key) => {
+    try { return store ? store.getItem(key) : null; } catch { return null; }
+  };
+  const write = (store, key, value) => {
+    try { store?.setItem(key, value); } catch { /* storage blocked: nothing remembered */ }
+  };
+  if (read(session, greetingSessionKey(widgetId)) === '1') return true;
+  if (read(local, greetingSeenKey(widgetId)) !== null) return false;
+  if (read(local, chatStorageKey(widgetId)) !== null) {
+    write(local, greetingSeenKey(widgetId), String(now));
+    return false;
+  }
+  write(session, greetingSessionKey(widgetId), '1');
+  write(local, greetingSeenKey(widgetId), String(now));
+  return true;
+}
+
 export function widgetShownOn(path, config) {
   if (!pathShown(path, config?.shown_paths)) return false;
   return !pathMatchesAny(path, config?.hide_paths);
