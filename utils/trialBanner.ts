@@ -153,3 +153,33 @@ export function openInvoiceFrom(propertiesData: any, locale?: string): OpenInvoi
   const text = `Invoice${number}${amount ? ` for ${amount}` : ''} is ${dueText ? `due ${dueText}` : 'ready to pay'}.`;
   return { url: inv.url, text };
 }
+
+// ---- Pay now (Chris 17 Dec 2026: "we need the client to be able to pay it on their trial banner") --------------------
+// GET /properties data.pay_now: { amount_cents, currency, interval } while the account's custom plan isn't billed yet and the
+// person may pay (owner / full Admin; web API CustomPlanPayNow), else null. "Pay now" opens Stripe's Checkout page (POST
+// /billing/custom-plan/pay-now → { url }); paying starts billing at once and ends the trial. Stripe sends the person back
+// to Studio with ?pay_now=done or ?pay_now=cancel.
+
+/** Whether the running custom-plan trial note offers "Pay now" (never next to an open invoice: that one is paid instead). */
+export function showPayNow(propertiesData: any, banner: TrialBanner | null | undefined): boolean {
+  const offer = propertiesData?.pay_now;
+  return Boolean(banner?.customPlan && !banner.ended && offer && Number(offer.amount_cents) > 0 && !openInvoiceFrom(propertiesData));
+}
+
+/** The Stripe Checkout address from the pay-now answer, or null (anything that isn't Stripe's Checkout is never followed). */
+export function checkoutUrlFrom(response: any): string | null {
+  const url = response?.url ?? response?.data?.url;
+  return typeof url === 'string' && /^https:\/\/checkout\.stripe\.com\/[^\s"<>]+$/i.test(url) ? url : null;
+}
+
+export type PayReturn = 'done' | 'cancel';
+
+/** Back from Stripe's Checkout: ?pay_now=done | cancel in a location.search, else null. */
+export function payReturnFrom(search: string): PayReturn | null {
+  const v = new URLSearchParams(search || '').get('pay_now');
+  return v === 'done' || v === 'cancel' ? v : null;
+}
+
+export const PAY_NOW_DONE = 'Payment received. Your plan is active.';
+export const PAY_NOW_CANCEL = 'Payment cancelled. Nothing was charged.';
+export const PAY_NOW_FAILED = 'Payment is not available right now. Please try again later.';
