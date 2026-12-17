@@ -68,3 +68,10 @@ export function VehiclesPickButton({ onClick, compact = false }: { onClick(): vo
 /** The words of the "+ Campaign" picker in Leads (the newsletter's "Choose campaigns" list, campaigns only). */
 export const EXISTING_CAMPAIGNS_TITLE = 'Choose campaigns';
 export const EXISTING_CAMPAIGNS_DESCRIPTION = 'Each one goes in your message as its title and link.';
+
+/** The Leads picker's words when it offers products or vehicles too (Chris 17 Dec 2026: one Campaigns | Products |
+ *  Vehicles picker for "+ Products" and "+ Campaign"). */
+export const LEAD_PICKER_DESCRIPTION = 'Products or vehicles become one new campaign when you send. Campaigns go in as their title and link.';
+
+/** A vehicle campaign left unnamed (ShareCarsDialog's default; the server's own fallback is car-worded). */
+export const VEHICLE_CAMPAIGN_NAME = 'Your Campaign';

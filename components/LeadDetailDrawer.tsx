@@ -10,11 +10,12 @@ import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
 import { useDialogBehavior } from '../hooks/useDialogBehavior';
 import { toast } from 'sonner';
 import { smsSegmentInfo, SMS_MAX_BODY } from '../utils/smsSegments';
-import ShareCarsDialog, { samePickTab, type PickKind } from './ShareCarsDialog';
-import { campaignPill, EXISTING_CAMPAIGNS_DESCRIPTION, EXISTING_CAMPAIGNS_TITLE, ProductsPickButton, useCampaignSources, VehiclesPickButton } from './leads/CampaignPickButtons';
+import { productCampaignDefault, type PickKind } from './ShareCarsDialog';
+import { campaignPill, EXISTING_CAMPAIGNS_DESCRIPTION, LEAD_PICKER_DESCRIPTION, ProductsPickButton, useCampaignSources, VEHICLE_CAMPAIGN_NAME, VehiclesPickButton } from './leads/CampaignPickButtons';
 import { existingCampaignsText, fallbackDraft, insertDraft, itemCount, removeDraft, replaceDraft, trackedCampaignId, type ExistingCampaignPick, type PickedCampaign } from '../utils/composerCampaign';
 import CampaignPickerDialog from './newsletters/CampaignPickerDialog';
-import type { CampaignItem } from '../services/newslettersAPI';
+import type { CampaignItem, CampaignKind, CampaignSelection } from '../services/newslettersAPI';
+import { LEAD_ITEM_MAX, splitLeadPicks, type ItemKind } from './newsletters/lib/leadPicks';
 import AssigneeControl from './leads/AssigneeControl';
 import LinkifiedText from './leads/LinkifiedText';
 import LeadDetailsSidebar, { StatusChip } from './LeadDetailsSidebar';
@@ -252,6 +253,9 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   const [markingUnread, setMarkingUnread] = useState(false);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [message, setMessage] = useState('');
+  // The box's latest text, for picker wording added after an await (and twice in one Done).
+  const messageRef = useRef(message);
+  messageRef.current = message;
   const [subject, setSubject] = useState('');
   const [via, setVia] = useState<Via>('email');
   const viaRef = useRef<Via>('email');
@@ -277,15 +281,15 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   const [isSending, setIsSending] = useState(false);
   const [showViaDropdown, setShowViaDropdown] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [showShareCars, setShowShareCars] = useState(false);
-  // "+ Products" opens the picker on its Products tab (Chris, 16 Nov); "+ Campaign" as before (undefined).
-  const [pickerKind, setPickerKind] = useState<PickKind | undefined>(undefined);
+  // Chris 17 Dec 2026 (point 3): "+ Products", "+ Vehicles" and "+ Campaign" all open the one Campaigns | Products |
+  // Vehicles picker (CampaignPickerDialog), on that tab; null = closed.
+  const [pickerTab, setPickerTab] = useState<CampaignKind | null>(null);
   const pickSources = useCampaignSources(open);
   const hasProducts = pickSources.products;
   // "+ Products" picked into the message box (Chris 14 Nov 2026): created and sent only with Send.
-  const [pickedCampaign, setPickedCampaign] = useState<PickedCampaign | null>(null);
+  // cards: the picked items as the picker showed them, so reopening it shows them as chosen.
+  const [pickedCampaign, setPickedCampaign] = useState<(PickedCampaign & { cards?: CampaignItem[] }) | null>(null);
   // "+ Campaign" (Chris 23 Nov 2026, G): the account's existing campaigns, their title + link put in the box.
-  const [showExistingPicker, setShowExistingPicker] = useState(false);
   const [existingPicks, setExistingPicks] = useState<ExistingCampaignPick[]>([]);
   const [attachments, setAttachments] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -777,7 +781,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   // "+ Campaign" → Add: the items' wording goes into the box at the cursor (or replaces the previous pick's), with
   // [campaign link] where the link goes. Nothing is created or sent here (Chris 14 Nov 2026).
-  const handleCampaignPick = async (ids: number[], campaignName: string, kind: PickKind, defaultName?: string) => {
+  // Returns where the cursor goes after the wording (null when nothing was added), for campaigns picked with them.
+  const handleCampaignPick = async (ids: number[], campaignName: string, kind: PickKind, defaultName?: string, cards?: CampaignItem[]): Promise<number | null> => {
     let draft = fallbackDraft(ids.length, kind);
     try {
       const res = await leadsAPI.campaignDraft(kind, ids);
@@ -785,31 +790,39 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       if (res.success && typeof body === 'string' && body.trim()) draft = body;
       else if (!res.success) {
         toast.error((res as any)?.message || res.error || 'Could not add those items.');
-        return;
+        return null;
       }
     } catch {
       // keep the fallback wording; Send still makes the campaign
     }
     const el = composeInputRef.current;
-    const start = el?.selectionStart ?? message.length;
-    const end = el?.selectionEnd ?? message.length;
-    const next = replaceDraft(message, pickedCampaign?.draft, draft, start, end);
+    const text = messageRef.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const next = replaceDraft(text, pickedCampaign?.draft, draft, start, end);
+    messageRef.current = next.text;
     setMessage(next.text);
-    setPickedCampaign({ ids, name: campaignName, kind, defaultName, draft });
+    setPickedCampaign({ ids, name: campaignName, kind, defaultName, draft, cards });
     requestAnimationFrame(() => {
       if (!el) return;
       el.focus();
       el.setSelectionRange(next.cursor, next.cursor);
     });
+    return next.cursor;
   };
 
-  // "+ Campaign" → Done (G): each picked campaign's "Title: link" goes into the box at the cursor.
-  const handleExistingCampaigns = (_selections: unknown, items: CampaignItem[]) => {
+  // "+ Campaign" → Done (G): each picked campaign's "Title: link" goes into the box at the cursor (or at `at`, after
+  // products' wording added in the same Done).
+  const handleExistingCampaigns = (items: CampaignItem[], at?: number | null) => {
     const picks = items.filter((i) => i.kind === 'campaign' && i.url).map((i) => ({ id: i.id, title: i.title, url: i.url }));
     const text = existingCampaignsText(picks);
     if (!text) return;
     const el = composeInputRef.current;
-    const next = insertDraft(message, el?.selectionStart ?? message.length, el?.selectionEnd ?? message.length, text);
+    const box = messageRef.current;
+    const start = at ?? el?.selectionStart ?? box.length;
+    const end = at ?? el?.selectionEnd ?? box.length;
+    const next = insertDraft(box, start, end, text);
+    messageRef.current = next.text;
     setMessage(next.text);
     setExistingPicks((prev) => [...prev, ...picks.filter((p) => !prev.some((q) => q.id === p.id))]);
     requestAnimationFrame(() => {
@@ -819,10 +832,33 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     });
   };
 
+  // The picker's Done: products / vehicles (one kind) → a new campaign made on Send, as "+ Products" always did (left
+  // as they were when unchanged; all taken out → the chip goes); campaigns → their title and link, as "+ Campaign" did.
+  const handlePickerDone = async (selections: CampaignSelection[], items: CampaignItem[], name: string) => {
+    const { itemKind, itemIds } = splitLeadPicks(selections);
+    let at: number | null = null;
+    if (itemKind && itemIds.length) {
+      const cards = items.filter((i) => i.kind === itemKind);
+      const typed = name.trim();
+      // Vehicles always send a name (the server's own fallback is car-worded); unnamed products are named by the server.
+      const campaignName = typed || (itemKind === 'vehicle' ? VEHICLE_CAMPAIGN_NAME : '');
+      const unchanged = pickedCampaign && pickedCampaign.kind === itemKind && pickedCampaign.name === campaignName
+        && pickedCampaign.ids.length === itemIds.length && pickedCampaign.ids.every((id, i) => id === itemIds[i]);
+      if (!unchanged) {
+        const defaultName = itemKind === 'product' ? productCampaignDefault(cards.map((c) => c.title), leadName) : undefined;
+        at = await handleCampaignPick(itemIds, campaignName, itemKind, defaultName, cards);
+      }
+    } else if (pickedCampaign) {
+      removePickedCampaign();
+    }
+    handleExistingCampaigns(items.filter((i) => i.kind === 'campaign'), at);
+  };
+
   // × on the chip: a plain message again — its wording comes out and no [campaign link] is left.
   const removePickedCampaign = () => {
     if (!pickedCampaign) return;
-    setMessage((m) => removeDraft(m, pickedCampaign.draft));
+    messageRef.current = removeDraft(messageRef.current, pickedCampaign.draft);
+    setMessage(messageRef.current);
     setPickedCampaign(null);
   };
 
@@ -1737,7 +1773,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
               <div className="flex items-center gap-1 mb-2 max-w-full">
                 <button
                   type="button"
-                  onClick={() => { setPickerKind(undefined); setShowShareCars(true); }}
+                  onClick={() => setPickerTab(pickedCampaign.kind === 'vehicle' ? 'vehicle' : 'product')}
                   title="Change items"
                   className="inline-flex items-center gap-1.5 min-w-0 h-8 pl-2.5 pr-2 rounded-lg bg-[#F3F4F6] hover:bg-[#E5E7EB] text-sm text-[#202224] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400"
                 >
@@ -1812,11 +1848,11 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                   (Chris's design, light purple) — each opens the picker directly, no intermediate menu. Same action the
                   mobile app's "+" reaches on SMS threads. Their own row (review, 16 Nov): with both pills the controls
                   row no longer fits, so attach / emoji / via / Send keep the row they always had, below. */}
-              {hasProducts && <ProductsPickButton onClick={() => { setPickerKind('product'); setShowShareCars(true); }} />}
+              {hasProducts && <ProductsPickButton onClick={() => setPickerTab('product')} />}
               {/* "+ Vehicles" only without products: with both, "+ Products" opens the picker's Vehicles / Products switch */}
-              {pickSources.vehicles && !hasProducts && <VehiclesPickButton onClick={() => { setPickerKind('vehicle'); setShowShareCars(true); }} />}
+              {pickSources.vehicles && !hasProducts && <VehiclesPickButton onClick={() => setPickerTab('vehicle')} />}
               <button
-                onClick={() => setShowExistingPicker(true)}
+                onClick={() => setPickerTab('campaign')}
                 title="Add a campaign to your message"
                 aria-label="Add a campaign to your message"
                 className={campaignPill()}
@@ -1973,27 +2009,23 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
           onNameSaved={handleNameSaved}
         />
 
-        <ShareCarsDialog
-          open={showShareCars}
-          onClose={() => setShowShareCars(false)}
-          leadName={leadName}
-          // "+ Products" over a vehicle pick starts a fresh product pick (the vehicles stay until Add replaces them).
-          initialSelection={pickerKind && pickedCampaign && !samePickTab(pickedCampaign.kind, pickerKind) ? undefined : pickedCampaign?.ids}
-          initialCampaignName={pickerKind && pickedCampaign && !samePickTab(pickedCampaign.kind, pickerKind) ? undefined : pickedCampaign?.name}
-          initialKind={pickerKind && pickedCampaign && samePickTab(pickedCampaign.kind, pickerKind) ? pickedCampaign.kind : (pickerKind ?? pickedCampaign?.kind)}
-          onPick={handleCampaignPick}
-        />
-
-        {/* "+ Campaign" (Chris 23 Nov 2026, G): the account's existing campaigns, as the newsletter's "Choose campaigns". */}
+        {/* "+ Products" / "+ Vehicles" / "+ Campaign" (Chris 17 Dec 2026, point 3): the newsletter's Campaigns | Products |
+            Vehicles picker, on the button's tab. Products or vehicles (one kind, up to 50) become a new campaign on Send,
+            named as typed (blank: the server's name); campaigns go in as their title and link (up to 6). The picked
+            products / vehicles show as chosen when it opens again. */}
         <CampaignPickerDialog
-          open={showExistingPicker}
-          onOpenChange={setShowExistingPicker}
-          only="campaign"
-          title={EXISTING_CAMPAIGNS_TITLE}
-          description={EXISTING_CAMPAIGNS_DESCRIPTION}
-          initialSelections={[]}
-          knownItems={[]}
-          onDone={handleExistingCampaigns}
+          open={pickerTab !== null}
+          onOpenChange={(next) => { if (!next) setPickerTab(null); }}
+          startKind={pickerTab ?? undefined}
+          itemMax={LEAD_ITEM_MAX}
+          description={hasProducts || pickSources.vehicles ? LEAD_PICKER_DESCRIPTION : EXISTING_CAMPAIGNS_DESCRIPTION}
+          initialSelections={pickedCampaign && pickedCampaign.kind !== 'shopify' ? pickedCampaign.ids.map((id) => ({ kind: pickedCampaign.kind as ItemKind, id })) : []}
+          knownItems={pickedCampaign?.cards ?? []}
+          nameField={{
+            initial: pickedCampaign?.name ?? '',
+            placeholder: (cards, kind) => (kind === 'vehicle' ? VEHICLE_CAMPAIGN_NAME : productCampaignDefault(cards.map((c) => c.title), leadName)),
+          }}
+          onDone={(selections, items, name) => { void handlePickerDone(selections, items, name); }}
           onCloseAutoFocus={(e) => { e.preventDefault(); composeInputRef.current?.focus(); }}
         />
     </div>
