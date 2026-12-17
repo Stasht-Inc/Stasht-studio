@@ -166,8 +166,21 @@ const fields = () => {
 // The fields the visitor fills in: with the Mobile phone / Email choice, only the chosen one of the two.
 const activeFields = () => fieldsForMethod(fields(), state.contactMethod);
 
+// The greeting card is off once dismissed (×) or once the chat was opened this session, and in every browser session
+// after the visitor's first (core.greetingFirstSession, Chris 17 Dec 2026). A cached older widget-core.js: as before.
 function readDismissed() {
-  try { return sessionStorage.getItem(DISMISS_KEY) === '1'; } catch { return false; }
+  try {
+    if (sessionStorage.getItem(DISMISS_KEY) === '1') return true;
+  } catch { /* storage blocked: as a first visit */ }
+  if (typeof core.greetingFirstSession !== 'function') return false;
+  let session = null;
+  try { session = window.sessionStorage; } catch { /* blocked */ }
+  return !core.greetingFirstSession(widgetId, chatStore, session);
+}
+
+function rememberCalloutDismissed() {
+  state.calloutDismissed = true;
+  try { sessionStorage.setItem(DISMISS_KEY, '1'); } catch { /* private mode: dismiss for this page only */ }
 }
 
 function tell(type, extra = {}) {
@@ -519,6 +532,8 @@ setInterval(() => {
 
 function openPanel() {
   state.open = true;
+  // Opened once, the visitor knows the chat is there: the greeting card doesn't pop up again (Chris, 17 Dec 2026).
+  rememberCalloutDismissed();
   refreshConfig();
   // Quiet past the widget's timeout (Chris 11 Nov 2026): the server has ended it (or will on the next check), so
   // the visitor gets a fresh start instead of the old thread. An ended chat left showing also starts fresh.
@@ -549,7 +564,7 @@ function closePanel() {
 // The header's ✕ (and Escape): with a conversation, ask first; otherwise just close.
 function askToClose() {
   const confirmable = core.shouldConfirmEnd
-    ? core.shouldConfirmEnd(state)
+    ? core.shouldConfirmEnd({ ...state, askTurns: askNow()?.turns?.length || 0 })
     : state.phase === 'chat' && !!state.token && !state.provisional;
   if (!confirmable) {
     closePanel();
@@ -620,8 +635,7 @@ window.addEventListener('storage', (ev) => {
 
 function dismissCallout(ev) {
   ev.stopPropagation();
-  state.calloutDismissed = true;
-  try { sessionStorage.setItem(DISMISS_KEY, '1'); } catch { /* private mode: dismiss for this page only */ }
+  rememberCalloutDismissed();
   render();
   if (usingKeyboard) focusId('w-launcher');
 }
@@ -1096,6 +1110,13 @@ function logRows() {
     if (m.event === 'left' && m.sender) rows.push(leftRow(m.sender.name));
     // A "Take over" is only its joined line; a hand back shows nothing (wdy2xh2upu).
     if (m.event) continue;
+    // A page flow sent with no message typed: the server's "Started from /" placeholder is a note, not the visitor's
+    // words. A cached older widget-core.js lacks the helper: the bubble shows as before.
+    const started = m.from === 'visitor' && m.attachments.length === 0 && typeof core.flowStartedNote === 'function' ? core.flowStartedNote(m.body) : null;
+    if (started) {
+      rows.push(h('div', { class: 'sys joined', role: 'note' }, started));
+      continue;
+    }
     rows.push(messageRow(m));
     if (m.id === anchor) rows.push(botRow(autoReplyText(state.visitorName), m.sentAt ? clock(m.sentAt) : null));
   }
@@ -1120,7 +1141,10 @@ function messageRow(m, choices = flowChoices) {
   // Team: the rep's first name under the bubble; the AI's replies carry the "AI" tag instead and, when the AI shared
   // vehicles, a campaign card under the text (which then drops the raw link); products it found are rows under "From
   // the stock list", and the text drops their pages too (wdy2xh2kp0). A message with cards spans the thread's width.
-  const who = m.sender ? m.sender.name : (m.isAi ? '' : (state.config.agent_name || ''));
+  // A team message with no named sender (a page flow's question): the agent's name while the AI answers this widget,
+  // else the business's (Deepak 16 Dec 2026: with the AI off, "Chip" must not sign anything).
+  const unsigned = state.config.assistant_online === false ? businessName() : (state.config.agent_name || '');
+  const who = m.sender ? m.sender.name : (m.isAi ? '' : unsigned);
   // An older cached widget-core.js gives no `products`: the pages then stay in the text as links.
   const products = Array.isArray(m.products) && typeof core.bodyWithoutProducts === 'function' ? m.products : [];
   let text = m.campaign ? bodyWithoutLink(m.body, m.campaign.linkText) : m.body;
@@ -1247,6 +1271,8 @@ function productThumb(image) {
 
 // The visitor's message on its way: shown at once (the AI answers inside the request).
 function pendingRow(p) {
+  const started = p.files.length === 0 && typeof core.flowStartedNote === 'function' ? core.flowStartedNote(p.text) : null;
+  if (started) return h('div', { class: 'sys joined', role: 'note' }, started);
   const files = p.files.map((item) => (item.previewUrl
     ? h('span', { class: 'att-img' }, h('img', { src: item.previewUrl, alt: item.file.name }))
     : h('span', { class: 'att-file' }, h('span', { class: 'ficon' }, fileIcon()), h('span', { class: 'fname' }, item.file.name))));
@@ -1258,7 +1284,7 @@ function pendingRow(p) {
 
 // "typing…" while the reply is written.
 function typingRow() {
-  const who = state.config.agent_name || 'The team';
+  const who = state.config.assistant_online === false ? businessName() : (state.config.agent_name || 'The team');
   return h('div', { class: 'msg bot' },
     h('div', { class: 'bubble typing', role: 'status', 'aria-label': `${who} is typing` },
       h('span', { class: 'tdot' }), h('span', { class: 'tdot' }), h('span', { class: 'tdot' })));
@@ -1609,7 +1635,10 @@ function onPageFlowPath() {
 
 // `open` defaults to the panel's actual state (for GETs); a POST always passes `true` — the
 // visitor is typing in the panel by definition, whether or not `state.open` has been set yet.
-const chatHeaders = (open = state.open) => ({
+// A GET counts as "panel open" only while the tab is in front (core.panelInView, Chris 17 Dec 2026); a cached older
+// widget-core.js lacks it and keeps the old rule.
+const panelOpenNow = () => (typeof core.panelInView === 'function' ? core.panelInView(state.open, document.visibilityState) : state.open);
+const chatHeaders = (open = panelOpenNow()) => ({
   Accept: 'application/json', 'X-Widget-Chat-Token': state.token, 'X-Widget-Chat-Open': chatOpenHeaderValue(open),
 });
 
@@ -2293,9 +2322,12 @@ function askLater(c, ms, fn) {
 
 // A turn as a chat message for messageRow (it keeps the turn for its pills and cards).
 function askMessage(t) {
-  const ai = t.from === 'ai';
+  // With the AI off (Chris 17 Dec 2026: "Even with Chip off. He is still active on Ask Us?") the scripted turns are the
+  // business's: no AI notice, no agent picture, no AI tag; signed with the business name (messageRow's unsigned).
+  const team = t.from === 'ai';
+  const ai = team && state.config?.assistant_online !== false;
   return {
-    id: t.id, from: ai ? 'team' : 'visitor', body: t.body, sentAt: t.sentAt, attachments: [], sender: null, isAi: ai,
+    id: t.id, from: team ? 'team' : 'visitor', body: t.body, sentAt: t.sentAt, attachments: [], sender: null, isAi: ai,
     autoReply: false, campaign: null, products: [], event: null, askTurn: t,
   };
 }
@@ -2664,7 +2696,11 @@ function applyFreshConfig(next) {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') refreshConfig();
+  if (document.visibilityState === 'visible') {
+    refreshConfig();
+    // Back in front with the chat open: the replies on screen are now seen (they weren't while the tab was hidden).
+    if (state.open && state.token) schedulePoll(true);
+  }
 });
 
 // Everything after the config and the page check: runs once, on the first page the widget shows on.

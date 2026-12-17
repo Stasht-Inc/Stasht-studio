@@ -761,7 +761,10 @@ export function endChatUrl(api, widgetId) {
 }
 
 /** ✕ asks "Would you like to end this chat?" only once there is a conversation; before that it just closes. */
-export function shouldConfirmEnd({ phase, token, provisional = false } = {}) {
+export function shouldConfirmEnd({ phase, token, provisional = false, askTurns = 0 } = {}) {
+  // An Ask us… conversation (Chris, 16 Dec 2026): the visitor is talking with the AI before any form, so there is no
+  // token yet, but closing it is still ending a chat.
+  if (phase !== 'chat' && !token && askTurns > 0) return true;
   return phase === 'chat' && typeof token === 'string' && token !== '' && !provisional;
 }
 
@@ -830,6 +833,15 @@ export const END_CHAT_DETAIL = 'This conversation will be cleared from this brow
  */
 export function chatOpenHeaderValue(open) {
   return open ? '1' : '0';
+}
+
+/**
+ * Is the open panel actually in front of the visitor? Only then does a GET count as them seeing the team's replies
+ * (Chris 17 Dec 2026: a chat left open in a background tab marked a reply seen, so its email copy never went). A tab
+ * the browser reports as hidden (another tab in front, window minimised) doesn't count; an unknown state does, as before.
+ */
+export function panelInView(open, visibilityState) {
+  return !!open && visibilityState !== 'hidden';
 }
 
 /**
@@ -1720,6 +1732,41 @@ export function greetingShownOn(path, config) {
   return isHomePath(path);
 }
 
+/**
+ * The greeting card pops up by itself only in the visitor's first browser session on the site (Chris, 17 Dec 2026: "It
+ * should show up on first browser session. Thats it. then they will know that chat is there"). Both stores are the
+ * widget frame's own (Studio's origin, partitioned per top-level site): `local` remembers that a first session happened,
+ * `session` (this tab's session) marks the session that was the first, so its reloads and other pages still qualify.
+ * A visitor with a saved conversation already knows the chat is there: not a first session. Storage that is missing or
+ * throws never stops the widget: it then behaves as a first visit, as before this change. Page flows' pop-ups are not
+ * affected (they are the owner's per-page prompts).
+ */
+export function greetingSeenKey(widgetId) {
+  return `stasht-widget-greeting-seen:${widgetId}`;
+}
+
+export function greetingSessionKey(widgetId) {
+  return `stasht-widget-greeting-session:${widgetId}`;
+}
+
+export function greetingFirstSession(widgetId, local, session, now = Date.now()) {
+  const read = (store, key) => {
+    try { return store ? store.getItem(key) : null; } catch { return null; }
+  };
+  const write = (store, key, value) => {
+    try { store?.setItem(key, value); } catch { /* storage blocked: nothing remembered */ }
+  };
+  if (read(session, greetingSessionKey(widgetId)) === '1') return true;
+  if (read(local, greetingSeenKey(widgetId)) !== null) return false;
+  if (read(local, chatStorageKey(widgetId)) !== null) {
+    write(local, greetingSeenKey(widgetId), String(now));
+    return false;
+  }
+  write(session, greetingSessionKey(widgetId), '1');
+  write(local, greetingSeenKey(widgetId), String(now));
+  return true;
+}
+
 export function widgetShownOn(path, config) {
   if (!pathShown(path, config?.shown_paths)) return false;
   return !pathMatchesAny(path, config?.hide_paths);
@@ -2093,6 +2140,27 @@ export function pageFlowCallout(flow, { fallback = '', session = null } = {}) {
 /** The visitor's side of a page-flow form sent with no message, as the server writes it ("Started from /financing"). */
 export function pageFlowStartedText(path) {
   return typeof path === 'string' && path.startsWith('/') ? `Started from ${path.slice(0, SHOWN_PATH_LENGTH_MAX)}` : 'Started from your website';
+}
+
+/**
+ * The page a page-flow chat started on, when a visitor message is only the server's placeholder for "no message typed"
+ * ("Started from /", "Started from your website"): '/' or the path, '' for "your website", else null (a real message).
+ * Shown as a small note, never as words the visitor wrote (Deepak 16 Dec 2026, staging test).
+ */
+export function flowStartedPage(body) {
+  if (typeof body !== 'string') return null;
+  const text = body.trim();
+  if (text === 'Started from your website') return '';
+  const m = /^Started from (\/\S{0,200})$/.exec(text);
+  return m ? m[1] : null;
+}
+
+/** The note for a placeholder (flowStartedPage): "Chat started on the home page" / "…on /financing" / "…on your website". */
+export function flowStartedNote(body) {
+  const page = flowStartedPage(body);
+  if (page === null) return null;
+  if (page === '') return 'Chat started on your website';
+  return page === '/' ? 'Chat started on the home page' : `Chat started on ${page}`;
 }
 
 /** /submit's extra keys for a page flow: flow_id, flow_answers (max 25) and page_path (max 200 characters). */
