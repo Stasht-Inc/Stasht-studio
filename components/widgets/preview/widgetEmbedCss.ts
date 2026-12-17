@@ -13,7 +13,7 @@ export const WIDGET_EMBED_CSS = `
         --tint-24: color-mix(in srgb, var(--brand) 24%, #fff); --ring: color-mix(in srgb, var(--brand-text) 14%, transparent);
         --head-sub: color-mix(in srgb, var(--brand-ink) 88%, var(--brand));
         --ink: #14110E; --quiet: #5C554D; --quiet-2: #6B635B; --faint: #8A8178; --thread: #F8FAF9; --field: #DCE4E0;
-        --hair: #E2EAE6; --hair-2: #E7EDEA; --presence: #3F9A6B; --error: #B3261E; --stasht: #6C60FF;
+        --hair: #E2EAE6; --hair-2: #E7EDEA; --presence: #3F9A6B; --presence-off: #DC2626; --error: #B3261E; --stasht: #6C60FF;
         --display: Archivo, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         --panel-w: 396px; --panel-max-h: 766px; --thread-tall: 616px;
       }
@@ -112,6 +112,7 @@ export const WIDGET_EMBED_CSS = `
       .disc.mark + .disc { margin-inline-start: 6px; }
       .disc .dot { position: absolute; inset-inline-end: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: var(--presence);
         box-shadow: 0 0 0 2px var(--ring-bg, #fff); }
+      .disc .dot.off { background: var(--presence-off); } /* the AI can't answer right now (Chris 17 Dec 2026): red, not green */
       .head { --ring-bg: var(--brand); }
       .callout { --ring-bg: #fff; }
       .callout .disc { width: 33px; height: 33px; }

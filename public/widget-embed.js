@@ -135,6 +135,8 @@ const state = {
   // For this page view only: nothing is stored before the inline form's /submit, so a reload starts fresh.
   // { product: {id, name}, surface, cards, turns, nextId, form, replying, typing, error, gen } or null.
   askConvo: null,
+  // The AI can't answer this conversation (its daily limit, Chris 17 Dec 2026): its dot shows red. From chat responses.
+  chatAiOffline: false,
 };
 
 // The Ask us… conversation while it is still anonymous (no chat yet), else null.
@@ -611,7 +613,7 @@ function forgetChat() {
     unread: false, pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, lastActivity: 0, ended: false,
     sending: false, errors: {}, visitorName: '', values: { name: '', mobile: '', email: '', company: '', message: '' },
     flowSending: null, flowTicks: {}, flowDone: new Set(), intakeFiles: [], intakeError: '', ask: null, askOpener: '',
-    askConvo: null,
+    askConvo: null, chatAiOffline: false,
   });
   // Chris, 11 Dec 2026: after a chat the card fell back to "Hi there!": this page's flow question pops up again.
   if (started) schedulePageCallout();
@@ -647,12 +649,30 @@ function dismissCallout(ev) {
 
 // Who the stacks show (wdy2xh2upu): the rep handling the chat in front, the online team, the assistant last. With a
 // widget-core.js older than these helpers (cached separately): the online team, no assistant.
+// The AI's face may be offline (Chris 17 Dec 2026): shown with a red dot, but `assistant` (what the counts and "Online
+// now" read) is the online one only. A widget-core.js older than assistantFace: assistantFrom (offline = hidden).
 function stackFor(maxPeople) {
   const team = teamOnlineFrom(state.config);
   if (typeof core.teamStack !== 'function') return { team, assistant: null, faces: team.map((person) => ({ person })) };
-  const assistant = core.assistantFrom(state.config);
-  const faces = core.teamStack({ team, handler: core.handlingRep(state.messages), assistant, max: maxPeople });
-  return { team, assistant, faces };
+  const face = typeof core.assistantFace === 'function'
+    ? core.assistantFace(state.config, state.chatAiOffline)
+    : core.assistantFrom(state.config);
+  const faces = core.teamStack({ team, handler: core.handlingRep(state.messages), assistant: face, max: maxPeople });
+  return { team, assistant: face && !face.offline ? face : null, faces };
+}
+
+// The AI is off for this widget (not merely offline): nothing is signed by the agent then (Deepak 16 Dec 2026).
+function aiOff() {
+  return state.config.assistant_online === false && state.config.assistant_offline !== true;
+}
+
+// A chat response's word on whether the AI can answer this conversation (assistant_offline); redraws when it changed.
+// Through `core`: an older cached widget-core.js lacks the helper and the dot then follows the config only.
+function applyChatPresence(data) {
+  const offline = typeof core.chatAssistantOffline === 'function' ? core.chatAssistantOffline(data) : null;
+  if (offline === null || offline === state.chatAiOffline) return false;
+  state.chatAiOffline = offline;
+  return true;
 }
 
 // The header's title: the business's name, else the agent's, else "Chat with us".
@@ -689,7 +709,8 @@ function stackRow(stack) {
   const aiName = state.config.agent_name || 'AI assistant';
   const discs = [markDisc(), ...faces.map((f) => (f.person
     ? h('span', { class: 'disc', role: 'img', 'aria-label': `${f.person.name}, online` }, personInner(person(f.person)), h('span', { class: 'dot' }))
-    : h('span', { class: agent ? 'disc ai has-img' : 'disc ai', role: 'img', 'aria-label': `${aiName}, always on` }, agent ? h('img', { src: agent, alt: '' }) : chatIcon(), h('span', { class: 'dot' }))))];
+    : h('span', { class: agent ? 'disc ai has-img' : 'disc ai', role: 'img', 'aria-label': f.assistant.offline ? `${aiName} is offline` : `${aiName}, always on` },
+      agent ? h('img', { src: agent, alt: '' }) : chatIcon(), h('span', { class: f.assistant.offline ? 'dot off' : 'dot' }))))];
   // The front disc sits on top: each is drawn over the next one, which keeps every presence dot in view.
   discs.forEach((el, i) => { el.style.zIndex = String(discs.length - i); });
   return h('span', { class: 'stack' }, discs);
@@ -1143,7 +1164,7 @@ function messageRow(m, choices = flowChoices) {
   // the stock list", and the text drops their pages too (wdy2xh2kp0). A message with cards spans the thread's width.
   // A team message with no named sender (a page flow's question): the agent's name while the AI answers this widget,
   // else the business's (Deepak 16 Dec 2026: with the AI off, "Chip" must not sign anything).
-  const unsigned = state.config.assistant_online === false ? businessName() : (state.config.agent_name || '');
+  const unsigned = aiOff() ? businessName() : (state.config.agent_name || '');
   const who = m.sender ? m.sender.name : (m.isAi ? '' : unsigned);
   // An older cached widget-core.js gives no `products`: the pages then stay in the text as links.
   const products = Array.isArray(m.products) && typeof core.bodyWithoutProducts === 'function' ? m.products : [];
@@ -1284,7 +1305,7 @@ function pendingRow(p) {
 
 // "typing…" while the reply is written.
 function typingRow() {
-  const who = state.config.assistant_online === false ? businessName() : (state.config.agent_name || 'The team');
+  const who = aiOff() ? businessName() : (state.config.agent_name || 'The team');
   return h('div', { class: 'msg bot' },
     h('div', { class: 'bubble typing', role: 'status', 'aria-label': `${who} is typing` },
       h('span', { class: 'tdot' }), h('span', { class: 'tdot' }), h('span', { class: 'tdot' })));
@@ -1667,6 +1688,7 @@ function startChat(data, sentText = '') {
   const replies = (Array.isArray(data.replies) ? data.replies : []).map(chatMessageFrom).filter(Boolean);
   state.token = data.conversation_token;
   state.phase = 'chat';
+  applyChatPresence(data);
   state.messages = mergeMessages([], [ownMessage, ...replies]);
   state.submittedId = ownMessage.id;
   // The server answered at once (the AI, or its fallback notice): no static auto-reply.
@@ -1703,7 +1725,7 @@ function conversationGone() {
   Object.assign(state, {
     token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false, unread: false,
     pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, ended: false,
-    flowSending: null, flowTicks: {}, flowDone: new Set(),
+    flowSending: null, flowTicks: {}, flowDone: new Set(), chatAiOffline: false,
   });
   render();
 }
@@ -1755,6 +1777,7 @@ async function sendChat(options) {
     } else if (!res.ok || !json?.data?.message) {
       state.chatError = 'Something went wrong. Please try again.';
     } else {
+      applyChatPresence(json.data);
       incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
       state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
       state.pending.files.forEach(releaseFile);
@@ -1817,6 +1840,7 @@ async function sendFlowAnswer(step, optionIds) {
     } else if (!res.ok || !json?.data?.message) {
       state.chatError = 'Something went wrong. Please try again.';
     } else {
+      applyChatPresence(json.data);
       incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
       state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
       delete state.flowTicks[key];
@@ -1929,7 +1953,9 @@ async function poll() {
       }
       const json = await res.json();
       pollFailures = 0;
+      const presence = applyChatPresence(json?.data);
       const added = applyIncoming(json?.data?.messages);
+      if (presence && !added) render(); // only the AI's dot changed (a new day, a hand-back)
       if (!added || json?.data?.has_more !== true) return;
     }
   } catch {
@@ -1985,6 +2011,7 @@ async function resumeChat() {
       }
       if (!res.ok) break; // keep the chat: polling fills it in
       const json = await res.json();
+      applyChatPresence(json?.data);
       const page = (Array.isArray(json?.data?.messages) ? json.data.messages : []).map(chatMessageFrom).filter(Boolean);
       state.messages = mergeMessages(state.messages, page);
       if (!page.length || json?.data?.has_more !== true) break;
@@ -2325,7 +2352,7 @@ function askMessage(t) {
   // With the AI off (Chris 17 Dec 2026: "Even with Chip off. He is still active on Ask Us?") the scripted turns are the
   // business's: no AI notice, no agent picture, no AI tag; signed with the business name (messageRow's unsigned).
   const team = t.from === 'ai';
-  const ai = team && state.config?.assistant_online !== false;
+  const ai = team && !(state.config && aiOff());
   return {
     id: t.id, from: team ? 'team' : 'visitor', body: t.body, sentAt: t.sentAt, attachments: [], sender: null, isAi: ai,
     autoReply: false, campaign: null, products: [], event: null, askTurn: t,
@@ -2764,7 +2791,7 @@ function scheduleTeamRefresh() {
         const body = res.ok ? await res.json() : null;
         const next = core.withTeamOnline(state.config, body?.data);
         const changed = next !== state.config && (JSON.stringify(next.team_online) !== JSON.stringify(state.config.team_online)
-          || next.assistant_online !== state.config.assistant_online);
+          || next.assistant_online !== state.config.assistant_online || next.assistant_offline !== state.config.assistant_offline);
         if (changed) {
           state.config = next;
           render();
