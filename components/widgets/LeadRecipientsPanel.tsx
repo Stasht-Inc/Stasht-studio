@@ -14,6 +14,8 @@ const ROLE_LABELS: Record<LeadRecipientRole, string> = {
   owner: 'Owner',
   admin: 'Admin',
   partial_admin: 'Partial Admin',
+  // The business's External accounts (salespeople), named as on the Users tab (Chris 17 Dec 2026).
+  external: 'External',
   property_owner: 'Property owner',
   property_admin: 'Property admin',
   rep: 'Rep',

@@ -54,7 +54,7 @@ export interface WidgetInstall {
 
 // "Who gets this widget's leads" (spec 2026-09-30). Order from the API: owner, then Admins, then
 // Partial Admins, then the property team (owner/admins/reps mixed), each group by name.
-export type LeadRecipientRole = 'owner' | 'admin' | 'partial_admin' | 'property_owner' | 'property_admin' | 'rep';
+export type LeadRecipientRole = 'owner' | 'admin' | 'partial_admin' | 'external' | 'property_owner' | 'property_admin' | 'rep';
 
 export type LeadRecipientStatus = 'active' | 'pending';
 
