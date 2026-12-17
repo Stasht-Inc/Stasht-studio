@@ -170,7 +170,10 @@ export const TEAM_REFRESH_MS = 20000;
 /** The config with a fresh who's-online answer applied (anything malformed leaves it unchanged). */
 export function withTeamOnline(config, data) {
   if (!config || !data || !Array.isArray(data.team_online)) return config;
-  return { ...config, team_online: data.team_online, assistant_online: data.assistant_online === true, team_back_at: data.team_back_at ?? null };
+  return {
+    ...config, team_online: data.team_online, assistant_online: data.assistant_online === true,
+    assistant_offline: data.assistant_offline === true, team_back_at: data.team_back_at ?? null,
+  };
 }
 
 /** Same rule as the server's PhoneCanonicalizer::toE164 — early feedback only, the server is authoritative. */
@@ -1320,6 +1323,32 @@ export function assistantFrom(config) {
     name: String(config.agent_name || '').trim() || 'AI assistant',
     avatarUrl: safeHttpsUrl(config.theme?.logo_url),
   };
+}
+
+/**
+ * The AI's face for the stacks (Chris 17 Dec 2026: "make sure that the marker is red not green"): assistantFrom()'s, plus
+ * `offline` — true when the AI is on but can't answer (config.assistant_offline: the widget-wide daily cap or no credits;
+ * or `chatOffline`, this conversation's daily limit from a chat response). Offline it is still shown, with a red dot,
+ * and never counted as online. Null when the AI is off (the face is hidden, as before).
+ */
+export function assistantFace(config, chatOffline = false) {
+  if (!config) return null;
+  const offline = config.assistant_online === true ? chatOffline === true : config.assistant_offline === true;
+  if (config.assistant_online !== true && !offline) return null;
+  return {
+    name: String(config.agent_name || '').trim() || 'AI assistant',
+    avatarUrl: safeHttpsUrl(config.theme?.logo_url),
+    offline,
+  };
+}
+
+/**
+ * This conversation's own answer from a chat response (GET/POST messages, /submit, /flow-answer): true while the AI
+ * can't answer this chat (data.assistant_offline), false when it can, null when the response doesn't say (older API).
+ */
+export function chatAssistantOffline(data) {
+  if (!data || typeof data.assistant_offline !== 'boolean') return null;
+  return data.assistant_offline;
 }
 
 /**
