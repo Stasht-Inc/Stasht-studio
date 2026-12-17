@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import {
-  ArchiveRestore, Check, CheckCheck, Copy, ExternalLink, Eye, EyeOff, MessageSquare, MoreHorizontal, Trash2, UserPlus,
+  ArchiveRestore, Check, CheckCheck, Copy, ExternalLink, Eye, EyeOff, MailOpen, MessageSquare, MoreHorizontal, Trash2, UserPlus,
 } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -44,6 +44,8 @@ interface Props {
   onArchive: (lead: Lead) => void;
   onDelete: (lead: Lead) => void;
   onMarkRead: (lead: Lead) => void;
+  /** The row's ••• "Mark unread" (Chris 17 Dec 2026), the conversation header's unread, for a lead that's read. */
+  onMarkUnread?: (lead: Lead) => void;
   onLeadPatched: (leadId: number, patch: Partial<Lead>) => void;
   // "Remove" on a lead someone else claimed: off this person's list only (Chris 13 Nov 2026).
   onRemove?: (lead: Lead) => void;
@@ -146,10 +148,10 @@ export function phoneCardClass(selected: boolean, unread: boolean): string {
   return `${tone} ${unread ? 'border-l-[3px] border-l-amber-400 pl-[calc(0.875rem-2px)]' : ''}`;
 }
 
-type ActionProps = Pick<Props, 'isClosedTab' | 'onSelect' | 'onArchive' | 'onDelete' | 'onMarkRead' | 'onLeadPatched' | 'onRemove' | 'onJoin'> & { lead: Lead };
+type ActionProps = Pick<Props, 'isClosedTab' | 'onSelect' | 'onArchive' | 'onDelete' | 'onMarkRead' | 'onMarkUnread' | 'onLeadPatched' | 'onRemove' | 'onJoin'> & { lead: Lead };
 
 // "(…)": a little more about the lead, plus the less-used actions.
-function MoreMenu({ lead, onSelect, onDelete, onMarkRead }: ActionProps) {
+function MoreMenu({ lead, onSelect, onDelete, onMarkRead, onMarkUnread }: ActionProps) {
   const rawPhone = lead.user?.phone_number?.trim() ?? '';
   const email = leadEmail(lead);
   const heading = lead.user?.name?.trim() || leadPhone(lead) || email || 'Lead';
@@ -200,9 +202,13 @@ function MoreMenu({ lead, onSelect, onDelete, onMarkRead }: ActionProps) {
             <Copy className="w-3.5 h-3.5" />Copy email
           </DropdownMenuItem>
         )}
-        {isUnread(lead) && (
+        {isUnread(lead) ? (
           <DropdownMenuItem onSelect={() => onMarkRead(lead)} className={item}>
             <CheckCheck className="w-3.5 h-3.5" />Mark read
+          </DropdownMenuItem>
+        ) : onMarkUnread && (
+          <DropdownMenuItem onSelect={() => onMarkUnread(lead)} className={item}>
+            <MailOpen className="w-3.5 h-3.5" />Mark unread
           </DropdownMenuItem>
         )}
         {lead.can_delete && (
