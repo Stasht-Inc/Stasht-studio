@@ -166,8 +166,21 @@ const fields = () => {
 // The fields the visitor fills in: with the Mobile phone / Email choice, only the chosen one of the two.
 const activeFields = () => fieldsForMethod(fields(), state.contactMethod);
 
+// The greeting card is off once dismissed (×) or once the chat was opened this session, and in every browser session
+// after the visitor's first (core.greetingFirstSession, Chris 17 Dec 2026). A cached older widget-core.js: as before.
 function readDismissed() {
-  try { return sessionStorage.getItem(DISMISS_KEY) === '1'; } catch { return false; }
+  try {
+    if (sessionStorage.getItem(DISMISS_KEY) === '1') return true;
+  } catch { /* storage blocked: as a first visit */ }
+  if (typeof core.greetingFirstSession !== 'function') return false;
+  let session = null;
+  try { session = window.sessionStorage; } catch { /* blocked */ }
+  return !core.greetingFirstSession(widgetId, chatStore, session);
+}
+
+function rememberCalloutDismissed() {
+  state.calloutDismissed = true;
+  try { sessionStorage.setItem(DISMISS_KEY, '1'); } catch { /* private mode: dismiss for this page only */ }
 }
 
 function tell(type, extra = {}) {
@@ -519,6 +532,8 @@ setInterval(() => {
 
 function openPanel() {
   state.open = true;
+  // Opened once, the visitor knows the chat is there: the greeting card doesn't pop up again (Chris, 17 Dec 2026).
+  rememberCalloutDismissed();
   refreshConfig();
   // Quiet past the widget's timeout (Chris 11 Nov 2026): the server has ended it (or will on the next check), so
   // the visitor gets a fresh start instead of the old thread. An ended chat left showing also starts fresh.
@@ -620,8 +635,7 @@ window.addEventListener('storage', (ev) => {
 
 function dismissCallout(ev) {
   ev.stopPropagation();
-  state.calloutDismissed = true;
-  try { sessionStorage.setItem(DISMISS_KEY, '1'); } catch { /* private mode: dismiss for this page only */ }
+  rememberCalloutDismissed();
   render();
   if (usingKeyboard) focusId('w-launcher');
 }
