@@ -1635,7 +1635,10 @@ function onPageFlowPath() {
 
 // `open` defaults to the panel's actual state (for GETs); a POST always passes `true` — the
 // visitor is typing in the panel by definition, whether or not `state.open` has been set yet.
-const chatHeaders = (open = state.open) => ({
+// A GET counts as "panel open" only while the tab is in front (core.panelInView, Chris 17 Dec 2026); a cached older
+// widget-core.js lacks it and keeps the old rule.
+const panelOpenNow = () => (typeof core.panelInView === 'function' ? core.panelInView(state.open, document.visibilityState) : state.open);
+const chatHeaders = (open = panelOpenNow()) => ({
   Accept: 'application/json', 'X-Widget-Chat-Token': state.token, 'X-Widget-Chat-Open': chatOpenHeaderValue(open),
 });
 
@@ -2693,7 +2696,11 @@ function applyFreshConfig(next) {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') refreshConfig();
+  if (document.visibilityState === 'visible') {
+    refreshConfig();
+    // Back in front with the chat open: the replies on screen are now seen (they weren't while the tab was hidden).
+    if (state.open && state.token) schedulePoll(true);
+  }
 });
 
 // Everything after the config and the page check: runs once, on the first page the widget shows on.
