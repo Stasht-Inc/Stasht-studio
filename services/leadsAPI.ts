@@ -721,6 +721,15 @@ export const leadsAPI = {
     });
   },
 
+  // Join a website chat a teammate is handling (Chris 17 Dec 2026): you become the one handling it (the visitor's
+  // widget shows "{name} has joined the conversation"); the lead's assignee stays. Works with the AI on or off.
+  joinChat: async (leadId: number) => {
+    return apiRequest<{ widget_ai: WidgetAiState }>(`/leads/${leadId}/widget-ai/join`, {
+      method: 'POST',
+      body: JSON.stringify({ ...partialAdminBody() }),
+    });
+  },
+
   // "Share new cars" — puts cars from the dealer's own inventory (GET /cars) into
   // a NEW campaign (named `title`; the server defaults it to "Vehicles Just for
   // You") and sends the lead that campaign's own link. Never appends to the

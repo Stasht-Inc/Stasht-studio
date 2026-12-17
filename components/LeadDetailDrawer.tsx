@@ -27,6 +27,7 @@ import FlowAnswersCard, { FlowTag } from './leads/FlowAnswersCard';
 import { leadAvatarStyle } from '../utils/leadAvatar';
 import AskAlvinLink from './alvin/AskAlvinLink';
 import { flowStartedNote } from '../utils/flowStarted';
+import { widgetAiBarAction, widgetAiBarVisible } from '../utils/widgetAiBar';
 import { ASK_ALVIN_SUGGESTIONS } from './alvin/askAlvinSuggestions';
 import { ALVIN_FILL_LEAD_EVENT, clearAlvinContext, clearAlvinPageItem, isAlvinPanelOpen, openAlvin, setAlvinPageItem, takePendingLeadFill, type AlvinLeadFill } from './alvin/useAlvinEnabled';
 
@@ -186,8 +187,9 @@ interface Props {
 }
 
 // The website chat's AI bar (ClickUp wdy2xh2upu): "Chip is answering this chat · Take over", then
-// "You're handling this chat · Hand back to Chip" (or "{Name} is handling this chat" for teammates).
-export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack, offChat = false }: {
+// "You're handling this chat · Hand back to Chip" (or "{Name} is handling this chat · Join" for teammates,
+// Chris 17 Dec 2026: the owner couldn't join a chat a teammate was handling).
+export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack, onJoin, offChat = false }: {
   state: WidgetAiState;
   assistantName: string;
   busy: boolean;
@@ -195,8 +197,11 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
   offChat?: boolean;
   onTakeOver: () => void;
   onHandBack: () => void;
+  /** A teammate handles the chat: join it and become the one handling it (the assignee stays). */
+  onJoin?: () => void;
 }) {
   const handler = state.handled_by;
+  const action = widgetAiBarAction(state, offChat);
   const button = 'shrink-0 h-9 px-3.5 rounded-lg text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 focus-visible:ring-offset-1 disabled:opacity-50 disabled:cursor-default';
   return (
     <div
@@ -221,17 +226,17 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
           <><span className="font-semibold text-gray-900">{handler.name}</span> is handling this chat</>
         )}
       </p>
-      {!handler && offChat ? null : !handler && state.handoff_waiting ? (
+      {action === 'hand-back' ? (
         <button type="button" onClick={onHandBack} disabled={busy} className={`${button} bg-white text-[#202224] border border-gray-300 hover:bg-gray-100`}>
           {busy ? 'Handing back…' : `Hand back to ${assistantName}`}
         </button>
-      ) : !handler ? (
+      ) : action === 'take-over' ? (
         <button type="button" onClick={onTakeOver} disabled={busy} className={`${button} bg-[#202224] text-white hover:bg-[#0A0A0A]`}>
           {busy ? 'Taking over…' : 'Take over'}
         </button>
-      ) : handler.is_me ? (
-        <button type="button" onClick={onHandBack} disabled={busy} className={`${button} bg-white text-[#202224] border border-gray-300 hover:bg-gray-100`}>
-          {busy ? 'Handing back…' : `Hand back to ${assistantName}`}
+      ) : action === 'join' && onJoin ? (
+        <button type="button" onClick={onJoin} disabled={busy} className={`${button} bg-white text-[#202224] border border-gray-300 hover:bg-gray-100`}>
+          {busy ? 'Joining…' : 'Join'}
         </button>
       ) : null}
     </div>
@@ -658,7 +663,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   // "Chip is answering this chat · Take over" (ClickUp wdy2xh2upu): widget leads with the AI on, for
   // people who may message the lead (rollup/archived leads have no composer, so no bar either).
-  const showWidgetAiBar = isWidgetLead && (!!widgetAi?.ai_enabled || widgetAi?.handoff_waiting === true) && !lead?.is_rollup && !isArchived && lead?.can_message !== false;
+  // Also shown with the AI off while a teammate handles the chat, for "Join" (Chris 17 Dec 2026).
+  const showWidgetAiBar = isWidgetLead && widgetAiBarVisible(widgetAi) && !lead?.is_rollup && !isArchived && lead?.can_message !== false;
   const assistantName = widgetAi?.assistant_name || 'Chip';
   // The customer's latest message came by text or email (Deepak 16 Dec 2026): the AI only answers website chat.
   const lastInboundOffChat = useMemo(() => {
@@ -672,16 +678,21 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   // Take over: the AI stops at once, no message is sent (the visitor's widget says you joined).
   // Hand back: the AI answers again from the visitor's next message.
-  const handleWidgetAi = async (action: 'take-over' | 'hand-back') => {
+  // Join: you become the one handling a chat a teammate handles (they stay the assignee; Chris 17 Dec 2026).
+  const handleWidgetAi = async (action: 'take-over' | 'hand-back' | 'join') => {
     if (!lead || widgetAiBusy) return;
     setWidgetAiBusy(true);
     try {
-      const res = action === 'take-over' ? await leadsAPI.takeOverChat(lead.id) : await leadsAPI.handBackChat(lead.id);
+      const res = action === 'take-over' ? await leadsAPI.takeOverChat(lead.id)
+        : action === 'join' ? await leadsAPI.joinChat(lead.id)
+        : await leadsAPI.handBackChat(lead.id);
       const next = res.success ? res.data?.widget_ai : (res as any)?.widget_ai;
       if (next) setWidgetAi(next);
       if (res.success) {
         const mine = next?.handled_by?.is_me;
-        toast.success(action === 'take-over'
+        toast.success(action === 'join'
+          ? 'You joined this chat.'
+          : action === 'take-over'
           ? (mine ? `${assistantName} has stopped. You're handling this chat.` : `${next?.handled_by?.name ?? 'A teammate'} is already handling this chat.`)
           : `${assistantName} will answer their next message.`);
       } else {
@@ -1728,6 +1739,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
               busy={widgetAiBusy}
               onTakeOver={() => handleWidgetAi('take-over')}
               onHandBack={() => handleWidgetAi('hand-back')}
+              onJoin={() => handleWidgetAi('join')}
               offChat={lastInboundOffChat}
             />
           )}
