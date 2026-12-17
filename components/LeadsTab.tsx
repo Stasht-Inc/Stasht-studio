@@ -954,10 +954,28 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
   const handleMarkRead = async (lead: Lead) => {
     try {
       await leadsAPI.markRead(lead.id);
-      patchLead(lead.id, { unread_count: 0 });
+      patchLead(lead.id, { unread_count: 0, comment_unread_count: 0, marked_unread: false });
       window.dispatchEvent(new CustomEvent('leads-unread-count-refresh'));
     } catch {
       toast.error('Could not mark as read');
+    }
+  };
+
+  // The row's ••• "Mark unread" (Chris 17 Dec 2026): the conversation header's unread — unread for the team until each
+  // opens it again. The row shows it unread at once (a marked-unread lead counts 1, as the server sends it).
+  const handleMarkUnread = async (lead: Lead) => {
+    try {
+      const res = await leadsAPI.markUnread(lead.id);
+      if (!res.success) {
+        toast.error("Couldn't mark it unread");
+        return;
+      }
+      patchLead(lead.id, { unread_count: Math.max(1, lead.unread_count ?? 0), marked_unread: true });
+      window.dispatchEvent(new CustomEvent('leads-unread-count-refresh'));
+      window.dispatchEvent(new CustomEvent('notifications-count-refresh'));
+      toast.success('Marked unread');
+    } catch {
+      toast.error("Couldn't mark it unread");
     }
   };
 
@@ -1921,6 +1939,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
           onArchive={(lead) => (showClosed ? handleArchiveLead(lead.id) : setConfirming({ kind: 'close', lead }))}
           onDelete={(lead) => setConfirming({ kind: 'delete', lead })}
           onMarkRead={handleMarkRead}
+          onMarkUnread={handleMarkUnread}
           onLeadPatched={patchLead}
           onRemove={handleRemoveFromList}
           onJoin={handleJoin}
