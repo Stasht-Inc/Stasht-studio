@@ -496,8 +496,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     return () => window.removeEventListener(ALVIN_FILL_LEAD_EVENT, onFill);
   }, [open, lead?.id, lead?.is_rollup]);
 
-  // Open on the newest message/comment (not the middle of the thread), then follow
-  // new messages smoothly. A Search Group jump (highlightTarget) scrolls to its own
+  // Open on the newest message/comment (not the middle of the thread), then jump to
+  // new messages (no smooth scroll: Chris 18 Dec 2026 found the animation annoying). A Search Group jump (highlightTarget) scrolls to its own
   // row instead. Scrolls the thread container directly so the page never moves.
   // Layout effect: runs after the DOM commits but before paint, so the thread never
   // flashes at the top first (and, unlike requestAnimationFrame, it still runs in a
@@ -510,8 +510,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       if (highlightTarget) return;
       el.scrollTop = el.scrollHeight;
     } else if (messages.length > 0 && stickToBottomRef.current) {
-      autoScrollUntilRef.current = Date.now() + 900;
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      autoScrollUntilRef.current = Date.now() + 200;
+      el.scrollTop = el.scrollHeight;
     }
   }, [messages, isLoadingMessages]);
 
@@ -587,8 +587,11 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     return () => clearTimeout(t);
   }, [open, highlightTarget, isLoadingMessages, messages, lead?.id]);
 
-  const fetchMessages = async (leadId: number) => {
-    setIsLoadingMessages(true);
+  // quiet: refresh the thread in place (after Send and other actions). Showing "Loading messages..."
+  // collapsed the thread, so it redrew from the top and scrolled back down: a bounce on every
+  // message sent (Chris 18 Dec 2026). Only the first load and the Refresh button show it.
+  const fetchMessages = async (leadId: number, quiet = false) => {
+    if (!quiet) setIsLoadingMessages(true);
     try {
       const res = await leadsAPI.getMessages(leadId, true);
       if (res.success && res.data?.messages) {
@@ -648,7 +651,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     stickToBottomRef.current = true; // the user just acted — show the result
     try {
       await Promise.all([
-        fetchMessages(lead.id),
+        fetchMessages(lead.id, true),
         onRefreshLead?.(),
       ]);
     } catch {
