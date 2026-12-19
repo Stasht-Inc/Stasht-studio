@@ -286,6 +286,7 @@ const carImageLarge = (url: string): string =>
 
 function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentClick, cardButton }: PublishedPostCardProps) {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
+  const [captionOpen, setCaptionOpen] = useState(false);
 
   // Build array of all images (main + sub-images)
   const allImages: { src: string; id: string }[] = [
@@ -308,6 +309,9 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
   const product = isProductPost(post) ? splitProductCaption(post.description, post.title) : null;
   const description: string = product ? product.caption : (post.description || '');
   const hasDescription = !!description.trim();
+  const CAPTION_LIMIT = 160;
+  const captionIsLong = description.length > CAPTION_LIMIT;
+  const shownCaption = captionIsLong && !captionOpen ? description.slice(0, CAPTION_LIMIT).trimEnd() + "…" : description;
   // P7: a moment with no picture (a product without a photo) shows the campaign's brand — the owner's avatar on their
   // profile colour, initials without one — as a campaign with no cover does.
   const brand = { name: memoryData?.user?.name, avatar: memoryData?.user?.profile_image || undefined, profile_color: memoryData?.user?.profile_color || undefined };
@@ -482,6 +486,7 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
 
         {/* Description */}
         {hasDescription && (
+          <>
           <p
             className="whitespace-pre-line"
             style={{
@@ -493,8 +498,18 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
               letterSpacing: '-0.15px'
             }}
           >
-            {description}
+            {shownCaption}
+            {captionIsLong && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setCaptionOpen((v) => !v); }}
+                className="ml-1 font-semibold text-[#6C60FF]"
+              >
+                {captionOpen ? "Show less" : "Show more"}
+              </button>
+            )}
           </p>
+          </>
         )}
         {cardButton}
       </div>
@@ -810,7 +825,7 @@ export default function PublishedMemoryPage() {
   useEffect(() => {
     const applyMuted = () => {
       if (coverVideoMobileRef.current) {
-        coverVideoMobileRef.current.muted = true;
+        coverVideoMobileRef.current.muted = false;
         coverVideoMobileRef.current.load();
       }
       if (coverVideoDesktopRef.current) {
@@ -2168,7 +2183,7 @@ export default function PublishedMemoryPage() {
         {/* The photo stays at the top; the title and buttons scroll up over it. */}
         <div className="relative">
           <div className="sticky top-0 h-0 z-0">
-            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden" style={{ height: '78vh' }}>
+            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden z-30" style={{ height: '78vh' }}>
           {(() => {
             const coverSrc = publishedCover.src;
             return isYoutubeUrl(coverSrc) ? (
@@ -2180,7 +2195,9 @@ export default function PublishedMemoryPage() {
                   src={coverSrc}
                   className="w-full h-full object-cover"
                   playsInline
-                  muted
+                  controls
+                  onPlay={() => setIsCoverVideoPlaying(true)}
+                  onPause={() => setIsCoverVideoPlaying(false)}
                   preload="metadata"
                   onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
                 />
@@ -2206,23 +2223,7 @@ export default function PublishedMemoryPage() {
           })()}
 
           {/* Black Overlay */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none" />
-
-          {/* Cover Video Play/Pause */}
-          {isVideoUrl(publishedCover.src) && (
-            <button
-              type="button"
-              className="absolute inset-0 w-full h-full flex items-center justify-center bg-transparent border-0 p-0 z-20"
-              onClick={handleToggleCoverVideo}
-            >
-              <div className="w-14 h-14 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
-                {isCoverVideoPlaying
-                  ? <Pause className="w-6 h-6 text-white" />
-                  : <Play className="w-6 h-6 text-white ml-0.5" />
-                }
-              </div>
-            </button>
-          )}
+          <div className={`absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none transition-opacity `} />
 
           {/* Logo - Top Right */}
           <div className="fixed top-4 right-4 opacity-45 z-[5]">
@@ -2244,9 +2245,9 @@ export default function PublishedMemoryPage() {
 
             </div>
           </div>
-          <div className="relative" style={{ height: '78vh' }}>
+          <div className="relative pointer-events-none" style={{ height: '78vh' }}>
           {/* Content Overlay at Bottom */}
-          <div className="absolute bottom-20 left-0 right-0 p-4 z-40">
+          <div className="absolute bottom-20 left-0 right-0 p-4 z-40 pointer-events-none">
             {/* Tags and Stats Row */}
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
@@ -2348,7 +2349,7 @@ export default function PublishedMemoryPage() {
               </Avatar>
               <span className="text-white text-base">Author: {' '}
                 <span
-                  className="font-semibold cursor-pointer underline"
+                  className="font-semibold cursor-pointer underline pointer-events-auto"
                   onClick={() => setShowAuthorModal(true)}
                 >
                   {memoryData.user?.name}
@@ -2455,7 +2456,7 @@ export default function PublishedMemoryPage() {
               <span className="text-white/80" data-pub-mobile-count>{totalMomentsCount}</span>
             </div>
             <button
-              className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg"
+              className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg pointer-events-auto"
               onClick={(e) => {
                 e.stopPropagation();
                 if (mobileFirstContentRef.current) {
