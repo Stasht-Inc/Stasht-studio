@@ -502,16 +502,16 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
             }}
           >
             {shownCaption}
+            {captionIsLong && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setCaptionOpen((v) => !v); }}
+                className="ml-1 font-semibold text-[#6C60FF]"
+              >
+                {captionOpen ? "Show less" : "Show more"}
+              </button>
+            )}
           </p>
-          {captionIsLong && (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); setCaptionOpen((v) => !v); }}
-              className="mt-1 text-sm font-semibold text-[#6C60FF]"
-            >
-              {captionOpen ? "Show less" : "Show more"}
-            </button>
-          )}
           </>
         )}
         {cardButton}
