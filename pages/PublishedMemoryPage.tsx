@@ -2213,6 +2213,7 @@ export default function PublishedMemoryPage() {
                   src={coverSrc}
                   className="w-full h-full object-cover"
                   playsInline
+                  controls
                   muted
                   preload="metadata"
                   onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
