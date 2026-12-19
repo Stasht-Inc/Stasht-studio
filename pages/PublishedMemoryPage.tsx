@@ -3323,7 +3323,7 @@ export default function PublishedMemoryPage() {
             </div>
 
             {/* Mobile Image / PDF Container */}
-            <div className="flex-1 flex items-start justify-center">
+            <div className="flex-1 min-h-0 flex items-center justify-center">
               {imageViewer.isPdf ? (
                 pdfBlobUrl
                   ? <iframe src={pdfBlobUrl} className="w-4/5 h-full border-0 rounded-lg" title={imageViewer.title || 'PDF'} style={{ minHeight: '60vh' }} />
@@ -3335,7 +3335,7 @@ export default function PublishedMemoryPage() {
                 <ImageWithFallback
                   src={currentDisplayImage.src}
                   alt={currentDisplayImage.alt}
-                  className="w-full h-full object-contain object-top"
+                  className="w-full h-full object-contain"
                 />
               )}
             </div>
