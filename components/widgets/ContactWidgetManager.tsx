@@ -7,7 +7,7 @@ import { toUploadableImage } from '../../utils/uploadFiles';
 import { widgetsAPI } from '../../services/widgetsAPI';
 import type {
   ContactWidget, ContactWidgetInput, FormFieldKey, FormFieldSetting, FormFieldSettings, LeadRecipient, WidgetBubblePosition, WidgetStatus,
-  WidgetTeamOption,
+  WidgetGreetingPages, WidgetLauncherIcon, WidgetLauncherStyle, WidgetTeamOption,
 } from '../../services/widgetsAPI';
 import { useAuth } from '../../contexts/AuthContext';
 import { FRONT_DESK_AVATAR } from '../../constants/brandIcons';
@@ -15,12 +15,15 @@ import { openBillingUpgrade } from '../connectors/websiteCatalogue';
 import { liveToast, teamsRowActions, statusFromShowSwitch } from '../connectors/contactWidget';
 import { Switch } from '../ui/switch';
 import { WidgetPreview } from './WidgetPreview';
+import { LauncherSettings } from './LauncherSettings';
+import { launcherIconFrom, launcherStyleFrom } from './preview/frontDeskLook';
 import type { WidgetPreviewValues } from './WidgetPreview';
 import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
 import AllowedDomainRow from './preview/AllowedDomainRow';
 import AskUsSettings from './AskUsSettings';
 import { ASK_LABEL_DEFAULT, askLabelProblem, askVariantOf, type AskVariant } from './askUs';
+import { defaultWidgetName } from './widgetNameDefault';
 import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
 import { AfterHoursSettings } from './AfterHoursSettings';
@@ -54,6 +57,10 @@ const CHAT_TIMEOUT_OPTIONS: { minutes: number; label: string }[] = [
   { minutes: 1440, label: '24 hours' },
 ];
 const DEFAULT_CHAT_TIMEOUT = 30;
+// "Kiosk mode" (12 Dec 2026, off by default; Chris: keep it for a kiosk one day): on a shared screen the chat ends and
+// the widget clears itself after this long untouched. Saved as the chat timeout: 2 or 5 minutes = kiosk mode.
+const KIOSK_TIMEOUT = 2;
+const KIOSK_TIMEOUTS = [2, 5];
 
 const STATUS_META: Record<WidgetStatus, { label: string; dot: string; text: string }> = {
   live: { label: 'Live', dot: 'bg-green-500', text: 'text-green-700' },
@@ -73,6 +80,10 @@ interface FormState extends AfterHoursValue {
   primaryColor: string; // '' = embed default
   logoUrl: string;
   position: WidgetBubblePosition;
+  // "Front-end launcher" and "Launcher icon" (Chris 11 Dec 2026): how Front Desk shows before it is opened.
+  launcherStyle: WidgetLauncherStyle;
+  launcherIcon: WidgetLauncherIcon;
+  greetingPages: WidgetGreetingPages; // "Initiate chat response" (Chris 12 Dec 2026)
   domains: string[];
   // "Also show on these pages" (owner decision 2026-10-15): page addresses ("/contact",
   // "/inventory/*") besides the home page, where the widget always shows.
@@ -88,6 +99,7 @@ interface FormState extends AfterHoursValue {
   excludedRecipients: string[];
   // Ask us… on product cards (Chris, 9 Dec 2026): off by default.
   askEnabled: boolean;
+  askPagesEnabled: boolean;
   askLabel: string;
   askVariant: AskVariant;
 }
@@ -100,6 +112,9 @@ const emptyForm: FormState = {
   primaryColor: DEFAULT_BRAND,
   logoUrl: '',
   position: 'bottom-right',
+  launcherStyle: 'circle',
+  launcherIcon: 'support',
+  greetingPages: 'home', // Chris 12 Dec 2026: the greeting on the home page only, unless the owner picks otherwise
   domains: [],
   shownPaths: [],
   hidePaths: [],
@@ -109,6 +124,7 @@ const emptyForm: FormState = {
   chatTimeout: DEFAULT_CHAT_TIMEOUT,
   excludedRecipients: [],
   askEnabled: false,
+  askPagesEnabled: false,
   askLabel: ASK_LABEL_DEFAULT,
   askVariant: 'button',
   hoursOn: false,
@@ -137,15 +153,21 @@ function formFromWidget(w: ContactWidget): FormState {
     primaryColor: w.theme?.primary_color || '',
     logoUrl: w.theme?.logo_url || '',
     position: w.theme?.bubble_position === 'bottom-left' ? 'bottom-left' : 'bottom-right',
+    launcherStyle: launcherStyleFrom(w.theme?.launcher_style),
+    launcherIcon: launcherIconFrom(w.theme?.launcher_icon),
+    // Unset = home page only (Chris 12 Dec 2026); a saved 'all' stays 'all'.
+    greetingPages: w.theme?.greeting_pages === 'all' || w.theme?.greeting_pages === 'off' ? w.theme.greeting_pages : 'home',
     domains: [...(w.allowed_domains || [])],
     shownPaths: [...(w.shown_paths || [])],
     hidePaths: [...(w.hide_paths || [])],
     status: w.status || 'draft',
     formFields: resolveFormFields(w.form_fields),
     propertyId: w.property_id ?? null,
-    chatTimeout: CHAT_TIMEOUT_OPTIONS.some((o) => o.minutes === w.chat_timeout_minutes) ? (w.chat_timeout_minutes as number) : DEFAULT_CHAT_TIMEOUT,
+    chatTimeout: [...KIOSK_TIMEOUTS, ...CHAT_TIMEOUT_OPTIONS.map((o) => o.minutes)].includes(w.chat_timeout_minutes as number) ? (w.chat_timeout_minutes as number) : DEFAULT_CHAT_TIMEOUT,
     excludedRecipients: excludedKeysFrom(w.lead_recipients),
     askEnabled: w.ask_us?.enabled === true,
+    // An older API without the split: newsletters and Storeels followed the website switch.
+    askPagesEnabled: typeof w.ask_us?.pages_enabled === 'boolean' ? w.ask_us.pages_enabled : w.ask_us?.enabled === true,
     askLabel: (w.ask_us?.label ?? '').trim() || ASK_LABEL_DEFAULT,
     askVariant: askVariantOf(w.ask_us?.variant),
     hoursOn: week !== null,
@@ -164,7 +186,7 @@ function formFromWidget(w: ContactWidget): FormState {
 // withAsk: only when the API reports ask_us (an older API has no Ask us…; a new widget gets it after its first save).
 function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hidePaths: string[], withTeam: boolean, withRecipients: boolean, withAsk = false): ContactWidgetInput {
   return {
-    ...(withAsk ? { ask_enabled: f.askEnabled, ask_label: f.askLabel.trim() || ASK_LABEL_DEFAULT, ask_variant: f.askVariant } : {}),
+    ...(withAsk ? { ask_enabled: f.askEnabled, ask_pages_enabled: f.askPagesEnabled, ask_label: f.askLabel.trim() || ASK_LABEL_DEFAULT, ask_variant: f.askVariant } : {}),
     ...(withTeam ? { property_id: f.propertyId } : {}),
     ...(withRecipients ? { excluded_recipients: f.excludedRecipients } : {}),
     name: f.name.trim(),
@@ -177,6 +199,9 @@ function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hi
       logo_url: f.logoUrl.trim() || null,
       bubble_position: f.position,
       hours_only: hoursOnlyToSave(f.hoursOn, f.hoursOnly),
+      launcher_style: f.launcherStyle,
+      launcher_icon: f.launcherIcon,
+      greeting_pages: f.greetingPages,
     },
     allowed_domains: domains,
     shown_paths: shownPaths,
@@ -276,6 +301,7 @@ function WidgetBuilder({
   teamOptions,
   propertyId,
   propertyName,
+  propertyLogo,
 }: {
   teamOptions: WidgetTeamOption[];
   widget: ContactWidget | null; // null = creating
@@ -292,15 +318,19 @@ function WidgetBuilder({
   onPreviewChange?: (open: boolean) => void;
   propertyId?: number;
   propertyName?: string;
+  propertyLogo?: string | null;
 }) {
   const uid = useId();
   const [saved, setSaved] = useState<ContactWidget | null>(widget);
-  // A new widget starts on the owner's only dealership (the server does the same).
-  const baseline = useMemo(
-    () => (saved ? formFromWidget(saved) : { ...emptyForm, propertyId: propertyId ?? (teamOptions.length === 1 ? teamOptions[0].id : null) }),
-    [saved, teamOptions, propertyId],
-  );
   const { user } = useAuth();
+  // A new widget starts on the owner's only dealership (the server does the same), named after its business
+  // ("Front Desk - KHB Electric", Chris 11 Dec 2026) so nobody has to type a name.
+  const baseline = useMemo(() => {
+    if (saved) return formFromWidget(saved);
+    const startProperty = propertyId ?? (teamOptions.length === 1 ? teamOptions[0].id : null);
+    const business = teamOptions.find((t) => t.id === startProperty)?.name ?? propertyName ?? user?.name;
+    return { ...emptyForm, propertyId: startProperty, name: defaultWidgetName(business) };
+  }, [saved, teamOptions, propertyId, propertyName, user?.name]);
   const [form, setForm] = useState<FormState>(baseline);
   const [domainInput, setDomainInput] = useState('');
   // Homepage preview (D16): the domain being previewed replaces the editor; the editor stays mounted (hidden) so
@@ -394,15 +424,15 @@ function WidgetBuilder({
       setUploadingAvatar(false);
     }
   };
-  // The preview shows you as the online team member; visitors see whoever is really online.
-  // As the widget's owner your face is the agent photo once one is uploaded (the API does the same).
+  // The preview shows you as the online team member only with your own photo (Chris, 12 Dec 2026: an initials disc
+  // like "KI" read as a stranger); visitors see whoever is really online.
   const previewOnline = useMemo(() => {
-    const full = (user?.name || 'You').trim();
-    const words = full.split(/\s+/).filter(Boolean);
+    const photo = safeHttpsUrl(user?.avatar || '');
+    if (!photo) return [];
+    const words = (user?.name || 'You').trim().split(/\s+/).filter(Boolean);
     const initials = ((words[0]?.[0] || 'Y') + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
-    const avatarUrl = safeHttpsUrl(form.logoUrl) || user?.avatar || null;
-    return [{ name: words[0] || 'You', initials, color: user?.profile_color || '#6C60FF', avatarUrl }];
-  }, [user, form.logoUrl]);
+    return [{ name: words[0] || 'You', initials, color: user?.profile_color || '#6C60FF', avatarUrl: photo }];
+  }, [user]);
 
   const dirty = useMemo(
     () => JSON.stringify(form) !== JSON.stringify(baseline) || domainInput.trim() !== '' || pageInput.trim() !== '' || hideInput.trim() !== '',
@@ -417,9 +447,10 @@ function WidgetBuilder({
       const map: Record<string, string> = {
         name: 'name', agentName: 'agent_name', calloutText: 'callout_text', welcomeSubtext: 'welcome_subtext',
         primaryColor: 'theme.primary_color', logoUrl: 'theme.logo_url', position: 'theme.bubble_position',
+        launcherStyle: 'theme.launcher_style', launcherIcon: 'theme.launcher_icon', greetingPages: 'theme.greeting_pages',
         domains: 'allowed_domains', shownPaths: 'shown_paths', hidePaths: 'hide_paths', status: 'status', formFields: 'form_fields', propertyId: 'property_id',
         excludedRecipients: 'excluded_recipients', chatTimeout: 'chat_timeout_minutes',
-        askEnabled: 'ask_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
+        askEnabled: 'ask_enabled', askPagesEnabled: 'ask_pages_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
         hoursOn: 'business_hours', hoursOnly: 'theme.hours_only', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
       };
       if (!e[map[key]]) return e;
@@ -736,11 +767,17 @@ function WidgetBuilder({
     primaryColor: form.primaryColor,
     logoUrl: form.logoUrl,
     position: form.position,
+    launcherStyle: form.launcherStyle,
+    launcherIcon: form.launcherIcon,
+    greetingPages: form.greetingPages,
     formFields: form.formFields,
     online: previewOnline,
     assistant: form.aiEnabled, // the AI answers: its disc ends the stack, as on the live widget
     // Same as the server: the widget's dealership, else the owner's name.
     businessName: teamOptions.find((t) => t.id === form.propertyId)?.name ?? propertyName ?? user?.name,
+    // The square tile (Chris 15 Dec 2026): the account's own avatar, as the server sends it (Widget::businessLogo):
+    // the property's image, else the owner's photo. Never the agent photo, which is the AI's round face.
+    businessLogo: safeHttpsUrl(propertyLogo || '') || safeHttpsUrl(user?.avatar || '') || '',
   };
 
   return (
@@ -1072,6 +1109,22 @@ function WidgetBuilder({
               </fieldset>
             </div>
 
+            <div>
+              <LauncherSettings
+                idPrefix={id('launcher')}
+                style={form.launcherStyle}
+                icon={form.launcherIcon}
+                position={form.position}
+                brand={form.primaryColor}
+                onStyle={(v) => set('launcherStyle', v)}
+                onIcon={(v) => set('launcherIcon', v)}
+                greeting={form.greetingPages}
+                onGreeting={(v) => set('greetingPages', v)}
+                askOn={!!saved?.ask_us?.ready && form.askEnabled}
+              />
+              <FieldError id={id('launcher-err')} message={errors['theme.launcher_style'] || errors['theme.launcher_icon'] || errors['theme.greeting_pages']} />
+            </div>
+
             <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} />
 
             <div>
@@ -1084,11 +1137,11 @@ function WidgetBuilder({
                   onChange={(e) => { setDomainInput(e.target.value); if (domainError) setDomainError(''); }}
                   onKeyDown={onDomainKey}
                   onBlur={() => { if (domainInput.trim()) commitDomain(); }}
-                  placeholder="example.com"
+                  placeholder={form.domains.length ? 'Add another domain' : 'example.com'}
                   autoCapitalize="none"
                   spellCheck={false}
                   aria-invalid={!!(domainError || errors.allowed_domains)}
-                  aria-describedby={id('domain-help') + ((domainError || errors.allowed_domains) ? ' ' + id('domain-err') : '')}
+                  aria-describedby={[form.domains.length === 0 ? id('domain-help') : '', (domainError || errors.allowed_domains) ? id('domain-err') : ''].filter(Boolean).join(' ') || undefined}
                   className={inputClass + ((domainError || errors.allowed_domains) ? errorInputClass : '')}
                 />
                 {/* Turns purple once something is typed, so it's clear the domain still needs adding. */}
@@ -1117,9 +1170,12 @@ function WidgetBuilder({
                   ))}
                 </ul>
               )}
-              <p id={id('domain-help')} className="text-xs text-gray-400 mt-1">
-                The domain(s) of the site where the widget will be installed, e.g. example.com. Press Enter to add each one.
-              </p>
+              {/* The example only until a domain is added (Chris 11 Dec 2026). */}
+              {form.domains.length === 0 && (
+                <p id={id('domain-help')} className="text-xs text-gray-400 mt-1">
+                  The domain(s) of the site where the widget will be installed, e.g. example.com. Press Enter to add each one.
+                </p>
+              )}
               <FieldError id={id('domain-err')} message={domainError || errors.allowed_domains} />
             </div>
 
@@ -1233,7 +1289,7 @@ function WidgetBuilder({
             <AskUsSettings
               info={saved?.ask_us}
               unsaved={!saved}
-              value={{ askEnabled: form.askEnabled, askLabel: form.askLabel, askVariant: form.askVariant }}
+              value={{ askEnabled: form.askEnabled, askPagesEnabled: form.askPagesEnabled, askLabel: form.askLabel, askVariant: form.askVariant }}
               onChange={(patch) => (Object.keys(patch) as (keyof typeof patch)[]).forEach((key) => set(key, patch[key] as never))}
               error={errors.ask_label}
               idPrefix={uid}
@@ -1242,12 +1298,13 @@ function WidgetBuilder({
 
             {propertyId != null ? (
               <div>
-                <p className="block text-sm font-medium text-gray-800 mb-1.5">Who handles this widget's leads</p>
-                <p className="text-sm text-gray-600">Leads go to the {propertyName || 'property'} team.</p>
+                <p className="block text-sm font-medium text-gray-800 mb-1.5">New leads go to</p>
+                <p className="text-sm text-gray-600">The {propertyName || 'property'} team.</p>
               </div>
             ) : teamOptions.length > 0 && (
               <div>
-                <label htmlFor={id('team')} className="block text-sm font-medium text-gray-800 mb-1.5">Who handles this widget's leads</label>
+                {/* Deepak 16 Dec 2026: "Who handles this widget's leads" read as who replies; it is who gets new leads. */}
+                <label htmlFor={id('team')} className="block text-sm font-medium text-gray-800 mb-1.5">New leads go to</label>
                 <SelectField
                   id={id('team')}
                   value={form.propertyId ?? ''}
@@ -1256,12 +1313,12 @@ function WidgetBuilder({
                   wrapperClassName="sm:max-w-xs"
                 >
                   {teamOptions.map((t) => <option key={t.id} value={t.id}>{t.name} team</option>)}
-                  <option value="">Only me</option>
+                  <option value="">Me only</option>
                 </SelectField>
                 <p id={id('team-help')} className="text-xs text-gray-400 mt-1">
                   {form.propertyId
-                    ? 'Everyone on the team is alerted to new leads, the first to accept takes the lead, and the widget shows who is online.'
-                    : 'New leads go to you only.'}
+                    ? 'Everyone on the team gets an alert. The first to accept takes the lead. The chat shows who is online.'
+                    : 'Only you get an alert. Your team is not told about new leads from this chat.'}
                 </p>
                 <FieldError id={id('team-err')} message={errors.property_id} />
               </div>
@@ -1288,20 +1345,37 @@ function WidgetBuilder({
             </div>
 
             <div>
-              <label htmlFor={id('chat-timeout')} className="block text-sm font-medium text-gray-800 mb-1.5">End the chat after</label>
-              <SelectField
-                id={id('chat-timeout')}
-                value={form.chatTimeout}
-                onChange={(e) => set('chatTimeout', Number(e.target.value))}
-                aria-describedby={id('chat-timeout-help')}
-                wrapperClassName="sm:max-w-xs"
-              >
-                {CHAT_TIMEOUT_OPTIONS.map((o) => <option key={o.minutes} value={o.minutes}>{o.label} with no messages</option>)}
-              </SelectField>
-              <p id={id('chat-timeout-help')} className="text-xs text-gray-400 mt-1">
-                The visitor starts a new chat next time and won't see the old one. You keep the whole conversation in Leads.
-              </p>
+              {!KIOSK_TIMEOUTS.includes(form.chatTimeout) && (
+                <>
+                  <label htmlFor={id('chat-timeout')} className="block text-sm font-medium text-gray-800 mb-1.5">End the chat after</label>
+                  <SelectField
+                    id={id('chat-timeout')}
+                    value={form.chatTimeout}
+                    onChange={(e) => set('chatTimeout', Number(e.target.value))}
+                    aria-describedby={id('chat-timeout-help')}
+                    wrapperClassName="sm:max-w-xs"
+                  >
+                    {CHAT_TIMEOUT_OPTIONS.map((o) => <option key={o.minutes} value={o.minutes}>{o.label} with no messages</option>)}
+                  </SelectField>
+                  <p id={id('chat-timeout-help')} className="text-xs text-gray-400 mt-1">
+                    The visitor starts a new chat next time and won't see the old one. You keep the whole conversation in Leads.
+                  </p>
+                </>
+              )}
               <FieldError id={id('chat-timeout-err')} message={errors.chat_timeout_minutes} />
+              <div className={`flex items-center justify-between gap-4 ${KIOSK_TIMEOUTS.includes(form.chatTimeout) ? '' : 'mt-4'}`}>
+                <label htmlFor={id('kiosk')} className="text-sm font-medium text-gray-800">Kiosk mode</label>
+                <Switch
+                  id={id('kiosk')}
+                  checked={KIOSK_TIMEOUTS.includes(form.chatTimeout)}
+                  onCheckedChange={(on) => set('chatTimeout', on ? KIOSK_TIMEOUT : DEFAULT_CHAT_TIMEOUT)}
+                  aria-describedby={id('kiosk-help')}
+                  className="h-6 w-11 [&>span]:size-5"
+                />
+              </div>
+              <p id={id('kiosk-help')} className="text-xs text-gray-400 mt-1">
+                For a shared screen in your store: after {KIOSK_TIMEOUTS.includes(form.chatTimeout) ? form.chatTimeout : KIOSK_TIMEOUT} minutes untouched the chat ends and the screen clears for the next customer.
+              </p>
             </div>
 
             <AfterHoursSettings
@@ -1351,8 +1425,10 @@ function WidgetBuilder({
                 </div>
               </div>
               <div
-                className="rounded-2xl border border-gray-200 bg-gradient-to-b from-gray-100 to-gray-50 p-4 overflow-hidden"
-                style={{ minHeight: previewMode === 'open' ? 620 : 200 }}
+                className="relative rounded-2xl border border-gray-200 bg-gradient-to-b from-gray-100 to-gray-50 p-4 overflow-hidden"
+                // The Tab and the Side bookmark sit on this page's edges: a taller page so the bookmark sits halfway down.
+                style={{ minHeight: previewMode === 'open' ? 620 : form.launcherStyle === 'circle' ? 200 : 320 }}
+                data-testid="widget-live-preview"
               >
                 <div className="space-y-2 mb-4 opacity-60" aria-hidden="true">
                   <div className="h-3 w-1/3 rounded bg-gray-300" />
@@ -1436,6 +1512,7 @@ export function ContactWidgetManager({
   onWidgetsChange,
   propertyId,
   propertyName,
+  propertyLogo,
 }: {
   onClose: () => void;
   // Called with the current list after it loads and after every create/save/delete.
@@ -1443,6 +1520,8 @@ export function ContactWidgetManager({
   // Property view: list and create that property's widgets (its owner and admins manage them).
   propertyId?: number;
   propertyName?: string;
+  /** The property's own image (properties.image): the header's square tile in the preview. */
+  propertyLogo?: string | null;
 }) {
   const [widgets, setWidgets] = useState<ContactWidget[] | null>(null);
   const [teamOptions, setTeamOptions] = useState<WidgetTeamOption[]>([]);
@@ -1705,6 +1784,7 @@ export function ContactWidgetManager({
             teamOptions={teamOptions}
             propertyId={propertyId}
             propertyName={propertyName}
+            propertyLogo={propertyLogo}
           />
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-6">

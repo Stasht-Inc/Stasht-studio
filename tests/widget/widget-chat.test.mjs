@@ -197,3 +197,11 @@ test('chatOpenHeaderValue: 1 while the panel is open, 0 while closed', () => {
   assert.equal(chatOpenHeaderValue(false), '0');
   assert.equal(chatOpenHeaderValue(undefined), '0');
 });
+
+test('panelInView: an open panel counts only while the tab is in front (Chris 17 Dec 2026)', async () => {
+  const { panelInView } = await import('../../public/widget-core.js');
+  assert.equal(panelInView(true, 'visible'), true);
+  assert.equal(panelInView(true, 'hidden'), false);
+  assert.equal(panelInView(false, 'visible'), false);
+  assert.equal(panelInView(true, undefined), true); // unknown: as before
+});

@@ -988,6 +988,7 @@ export default function MarketplacePage() {
           onWidgetsChange={setContactWidgets}
           propertyId={propertyId ?? undefined}
           propertyName={currentProperty?.name}
+          propertyLogo={currentProperty?.image}
         />
       )}
 

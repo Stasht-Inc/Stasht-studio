@@ -4,6 +4,7 @@
 import {
   answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
+import { askSplitAtRepeatedQuestion, type AskCard, type AskIntentId } from './askConversation.ts';
 
 // sku / spec / price (a display string such as "$148") when the reply carries them, as on the live widget's cards.
 export interface Product { title: string; url: string; image: string | null; sku?: string | null; spec?: string | null; price?: string | null }
@@ -15,6 +16,9 @@ export type ChatItem =
     id: number; kind: 'agent'; body: string; products?: Product[];
     // A scripted choice question: its chips. `answered` disables them; `chosen` shows the picked ones pressed.
     step?: { stepId: string; type: StepType; options: FlowOption[]; answered: boolean; chosen: string[] };
+    // Ask us… (Chris, 12 Dec 2026): the intent pills inside this message, and the chosen product's card(s) as a picker.
+    choice?: { chosen: AskIntentId | null; locked: boolean };
+    askCards?: AskCard[];
   }
   | { id: number; kind: 'system'; body: string }; // a gray line (handoff note, errors); never sent to the AI
 
@@ -101,9 +105,22 @@ function advance(state: ChatState, index: number | null): ChatState {
     }
     s = push(s, { kind: 'agent', body: step.prompt });
     if (step.type === 'text') return { ...s, running: true, stepIndex: i };
+    // The Contact details node right after this message step (widget-core pageFlowWalk): the form now.
+    if (s.askAfter && markedForDetails(step)) return askForDetails(s, routeTarget(steps, i, step.next));
   }
   if (s.askAfter) return askForDetails(s, null);
   return { ...s, running: false, stepIndex: null };
+}
+
+// The Contact details node sits right after this main-path step (Chris, 11 Dec 2026; flowModel withContactSlot).
+function markedForDetails(step: { details_after?: boolean; segment_id?: string }): boolean {
+  return step.details_after === true && !step.segment_id;
+}
+
+// After a local answer to `step`: on to `next`, unless the Contact details node comes right after it (the form first,
+// then the flow carries on from `next`, as the server's replay does).
+function advanceAfter(state: ChatState, step: { details_after?: boolean; segment_id?: string }, next: number | null): ChatState {
+  return state.askAfter && markedForDetails(step) ? askForDetails(state, next) : advance(state, next);
 }
 
 // Ask after answers: "Almost done. How can we reach you?" and the form. With nothing answered yet (the flow opens with
@@ -229,6 +246,32 @@ export function startPageFlow(form: Record<string, string>, flow: ContextFlow, p
   return advance(s, chosen.length ? routeTarget(flow.steps, 0, answerRoute(first, chosen.map((o) => o.id))) : 0);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Ask us… as a conversation (Chris, 12 Dec 2026; askConversation.ts runs it until the form is sent).
+
+/** The Ask us… turns as thread items: the visitor's bubbles, the assistant's (pills and cards kept), gray lines. */
+export function askChatItems(turns: ReadonlyArray<{ id: number; from: 'visitor' | 'ai' | 'system'; body: string; choice?: { chosen: AskIntentId | null; locked: boolean }; cards?: AskCard[] }>): ChatItem[] {
+  return turns.map((t): ChatItem => {
+    if (t.from === 'visitor') return { id: t.id, kind: 'visitor', body: t.body };
+    if (t.from === 'system') return { id: t.id, kind: 'system', body: t.body };
+    return { id: t.id, kind: 'agent', body: t.body, ...(t.choice ? { choice: t.choice } : {}), ...(t.cards?.length ? { askCards: t.cards } : {}) };
+  });
+}
+
+/**
+ * The Ask us… form was sent. The preview sends nothing (the live widget's /submit would make the lead): the conversation
+ * so far, the form's message and the confirmation the live server writes, then the normal test chat carries on.
+ */
+export function startFromAsk(turns: Parameters<typeof askChatItems>[0], message: string, confirmation: string): ChatState {
+  // A hand-over's question shows once, as the form's message, in its place (as live, and as the server saves it).
+  const { before, after } = askSplitAtRepeatedQuestion([...turns], message);
+  const lock = (it: ChatItem) => (it.kind === 'agent' && it.choice ? { ...it, choice: { ...it.choice, locked: true } } : it);
+  let s: ChatState = { items: askChatItems(before).map(lock), flow: null, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: turns.reduce((m, t) => Math.max(m, t.id), 0) + 1 };
+  if (message.trim()) s = push(s, { kind: 'visitor', body: clip(message.trim()) });
+  for (const it of askChatItems(after).map(lock)) s = push(s, it.kind === 'visitor' ? { kind: 'visitor', body: it.body } : { kind: 'agent', body: it.body });
+  return push(s, { kind: 'agent', body: confirmation });
+}
+
 /** The visitor tapped chips (optionIds) or typed (text). Ignored while an AI reply is pending. */
 export function answer(state: ChatState, input: { optionIds?: string[]; text?: string; productId?: number }): ChatState {
   if (state.pending || state.details) return state;
@@ -242,13 +285,13 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
     const label = chosen.map((o) => o.label).join(', ');
     let s = push(closeChips(state, step.id, chosen.map((o) => o.id)), { kind: 'visitor', body: label });
     s = { ...s, answers: [...s.answers, { prompt: step.prompt, answer: label }] };
-    return advance(s, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step, chosen.map((o) => o.id))));
+    return advanceAfter(s, step, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step, chosen.map((o) => o.id))));
   }
   if (!text) return state;
 
   if (step && step.type === 'text') {
     const s = push(state, { kind: 'visitor', body: text });
-    return advance({ ...s, answers: [...s.answers, { prompt: step.prompt, answer: text }] }, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step)));
+    return advanceAfter({ ...s, answers: [...s.answers, { prompt: step.prompt, answer: text }] }, step, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step)));
   }
 
   // D5: after a handoff the visitor's messages are shown, and the AI stays quiet.

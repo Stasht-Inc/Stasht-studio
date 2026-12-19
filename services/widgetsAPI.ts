@@ -25,7 +25,16 @@ export interface WidgetTheme {
   bubble_position: WidgetBubblePosition;
   // "Business hours only" (Chris 10 Dec 2026): outside business hours everyone shows as offline. Absent = false.
   hours_only?: boolean;
+  // "Front-end launcher" and "Launcher icon" (Chris 11 Dec 2026). Absent (an older API) = circle / support.
+  launcher_style?: WidgetLauncherStyle;
+  launcher_icon?: WidgetLauncherIcon;
+  greeting_pages?: WidgetGreetingPages; // absent = home (Chris 12 Dec 2026)
 }
+
+export type WidgetLauncherStyle = 'circle' | 'tab' | 'bookmark' | 'genie';
+/** "Initiate chat response" (Chris 12 Dec 2026): where the greeting card pops up on its own. */
+export type WidgetGreetingPages = 'all' | 'home' | 'off';
+export type WidgetLauncherIcon = 'support' | 'chat' | 'message';
 
 // Built-in form fields (see WidgetFormFields.php). Mobile or Email must be shown + required.
 export type FormFieldKey = 'name' | 'mobile' | 'email' | 'company' | 'message';
@@ -45,7 +54,7 @@ export interface WidgetInstall {
 
 // "Who gets this widget's leads" (spec 2026-09-30). Order from the API: owner, then Admins, then
 // Partial Admins, then the property team (owner/admins/reps mixed), each group by name.
-export type LeadRecipientRole = 'owner' | 'admin' | 'partial_admin' | 'property_owner' | 'property_admin' | 'rep';
+export type LeadRecipientRole = 'owner' | 'admin' | 'partial_admin' | 'external' | 'property_owner' | 'property_admin' | 'rep';
 
 export type LeadRecipientStatus = 'active' | 'pending';
 
@@ -180,6 +189,7 @@ export interface ContactWidgetInput {
   excluded_recipients?: string[];
   // Ask us… (sent only when the API reports ask_us).
   ask_enabled?: boolean;
+  ask_pages_enabled?: boolean;
   ask_label?: string;
   ask_variant?: AskVariant;
 }
@@ -510,4 +520,31 @@ export const widgetsAPI = {
     productId?: number, // an Ask us… opener's turn: the reply answers about this catalogue item, its card first
   ) =>
     runTestChat<{ reply: string; products: Product[]; ai: boolean }>(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, { transcript, flow, ...(productId ? { product_id: productId } : {}) }),
+
+  // Ask us… as a conversation (Chris, 12 Dec 2026). The product a tap names and its family's variants, from the widget's
+  // public lookup (GET …/ask/products/{id}): the raw body for askCardsFrom, or null when it can't be asked about.
+  askProductBody: async (publicId: string, itemId: number): Promise<unknown> => {
+    try {
+      const r = await apiRequest(`/widgets/${encodeURIComponent(publicId)}/ask/products/${encodeURIComponent(String(itemId))}`, { method: 'GET', skipCache: true } as RequestInit);
+      return r.success ? r.data : null;
+    } catch {
+      return null;
+    }
+  },
+
+  // The preview's general-question answers: test-chat/reply's ask mode ({ask_product_id, ask_turns} → {handover, reply,
+  // team_closed}), free, within the day's test cap. The HTTP status and raw body for askReplyOutcome; `error` is the
+  // cap's own sentence on a 429 (else the friendly throttle copy).
+  testChatAskReply: async (publicId: string, productId: number, turns: { from: 'visitor' | 'ai'; body: string }[]): Promise<{ status: number; body: unknown; error?: string }> => {
+    try {
+      const r = await apiRequest(`/widgets/${encodeURIComponent(publicId)}/test-chat/reply`, {
+        method: 'POST', body: JSON.stringify({ ask_product_id: productId, ask_turns: turns }), noRateLimitRetry: true,
+      } as RequestInit);
+      if (r.success) return { status: 200, body: r.data };
+      const status = (r as { statusCode?: number }).statusCode ?? 0;
+      return { status, body: null, ...(status === 429 ? { error: testChatServerMessage(r.message) || TOO_MANY_REQUESTS } : {}) };
+    } catch {
+      return { status: 0, body: null };
+    }
+  },
 };

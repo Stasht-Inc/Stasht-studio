@@ -1,9 +1,10 @@
 import { useLayoutEffect, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import {
-  CALLOUT_SUBTEXT, FRONT_DESK_PREVIEW_CSS, LAUNCHER_LABEL, WIDGET_FONTS_URL, WIDGET_SCOPE, calloutCountText, headerStatusText,
+  CALLOUT_SUBTEXT, FRONT_DESK_PREVIEW_CSS, LAUNCHER_ICON_PATHS, LAUNCHER_LABEL, LAUNCHER_NAME, WIDGET_FONTS_URL, WIDGET_SCOPE, calloutCountText, headerStatusText,
   headerTitle, initialsInk, safeBrand, widgetVars,
 } from './frontDeskLook';
+import { launcherIconFrom, type LauncherIcon, type LauncherStyle } from './frontDeskLook';
 import { POWERED_BY_URL, STASHT_MARK_PATH, STASHT_MARK_VIEWBOX, safeHttpsUrl } from '../widgetHelpers';
 
 // The live widget's parts (public/widget-embed.js closed(), calloutCard(), stackRow(), head(), poweredBy(), promptRow())
@@ -66,6 +67,8 @@ export const ClipIcon = () => <Icon paths={['M21.4 11.1l-8.8 8.8a5.5 5.5 0 0 1-7
 export const SendIcon = () => <Icon paths={['M4 12h15M13 6l6 6-6 6']} width="2.2" />;
 export const PhoneIcon = () => <Icon paths={['M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z']} width="1.9" />;
 export const MailIcon = () => <Icon paths={['M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', 'M3.3 6.2L12 12.6l8.7-6.4']} width="1.9" />;
+/** The saved "Launcher icon" (Chris, 11 Dec 2026): the support headset, a chat bubble or a message box. */
+export const LauncherGlyph = ({ icon }: { icon?: LauncherIcon }) => <Icon paths={LAUNCHER_ICON_PATHS[launcherIconFrom(icon)]} />;
 export const BagIcon = () => <Icon paths={['M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z', 'M3 6h18', 'M16 10a4 4 0 0 1-8 0']} />;
 
 // --- The avatar stack: business mark, online people, the AI last (stackRow) --------------------------------------------
@@ -73,7 +76,8 @@ export const BagIcon = () => <Icon paths={['M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0
 export interface StackPerson { name: string; initials: string; color: string; avatarUrl?: string | null }
 
 export interface StackLook {
-  logoUrl: string;
+  logoUrl: string; // the agent photo: the AI's round face
+  businessLogo?: string; // the account's avatar: the square tile
   businessName?: string | null;
   agentName: string;
   people: StackPerson[]; // online, front first (at most STACK_PEOPLE_MAX)
@@ -88,23 +92,31 @@ function PersonFace({ person }: { person: StackPerson }) {
   return <span className="ini" style={{ background: color, color: initialsInk(color) }}>{person.initials}</span>;
 }
 
+// Chris, 15 Dec 2026 (as stackRow()): the square tile is the Stasht account's avatar (else the chat glyph), then the
+// people online, then the AI's round face: the agent photo (else the chat glyph). A person whose photo is the account's
+// avatar is the business itself (the owner) and is left out, and one whose photo is the agent photo shows initials:
+// never the same picture twice.
 export function StackRow({ look }: { look: StackLook }) {
-  const logo = safeHttpsUrl(look.logoUrl);
-  const total = 1 + look.people.length + (look.assistant ? 1 : 0);
+  const mark = safeHttpsUrl(look.businessLogo ?? '');
+  const agent = safeHttpsUrl(look.logoUrl);
+  const people = look.people.filter((p) => !mark || safeHttpsUrl(p.avatarUrl ?? '') !== mark);
+  const total = 1 + people.length + (look.assistant ? 1 : 0);
   // The front disc sits on top: each is drawn over the next one, which keeps every presence dot in view.
   const z = (i: number): CSSProperties => ({ zIndex: total - i });
   return (
     <span className="stack">
       <span className="disc mark" role="img" aria-label={headerTitle(look.businessName, look.agentName)} style={z(0)}>
-        {logo ? <img src={logo} alt="" /> : <ChatIcon />}
+        {mark ? <img src={mark} alt="" /> : <ChatIcon />}
       </span>
-      {look.people.map((p, i) => (
+      {people.map((p, i) => (
         <span key={`${i}-${p.name}`} className="disc" role="img" aria-label={`${p.name}, online`} style={z(i + 1)}>
-          <PersonFace person={p} /><span className="dot" />
+          <PersonFace person={look.assistant && agent && safeHttpsUrl(p.avatarUrl ?? '') === agent ? { ...p, avatarUrl: null } : p} /><span className="dot" />
         </span>
       ))}
       {look.assistant && (
-        <span className="disc ai" role="img" aria-label="AI assistant, always on" style={z(total - 1)}><ChatIcon /><span className="dot" /></span>
+        <span className={agent ? "disc ai has-img" : "disc ai"} role="img" aria-label={`${look.agentName || 'AI assistant'}, always on`} style={z(total - 1)}>
+          {agent ? <img src={agent} alt="" /> : <ChatIcon />}<span className="dot" />
+        </span>
       )}
     </span>
   );
@@ -113,11 +125,27 @@ export function StackRow({ look }: { look: StackLook }) {
 // --- Closed: the callout card above the square launcher -----------------------------------------------------------------
 
 /** The square launcher that grows into "Ask Front Desk" on hover / keyboard focus (launcher()). */
-export function Launcher({ ariaLabel, onClick, tabIndex }: { ariaLabel: string; onClick?: () => void; tabIndex?: number }) {
+export function Launcher({ ariaLabel, onClick, tabIndex, icon }: { ariaLabel: string; onClick?: () => void; tabIndex?: number; icon?: LauncherIcon }) {
   return (
     <button className="launcher" type="button" aria-label={ariaLabel} onClick={onClick} tabIndex={tabIndex}>
-      <ChatIcon />
+      <LauncherGlyph icon={icon} />
       <span className="launch-label" aria-hidden="true">{LAUNCHER_LABEL}</span>
+    </button>
+  );
+}
+
+/**
+ * The Tab (on the page's bottom edge) and the Side bookmark (on its side edge) of Chris's "Front-end launcher"
+ * (11 Dec 2026; edgeLauncher()): the icon and "Front Desk", always shown. Wrap in `.closed.tab` / `.closed.bookmark`
+ * (plus `.left`) as the live widget does.
+ */
+export function EdgeLauncher({ style, icon, ariaLabel, onClick, tabIndex }: {
+  style: Exclude<LauncherStyle, 'circle' | 'genie'>; icon?: LauncherIcon; ariaLabel: string; onClick?: () => void; tabIndex?: number;
+}) {
+  return (
+    <button className={style === 'tab' ? 'tab-launcher' : 'mark-launcher'} type="button" aria-label={ariaLabel} onClick={onClick} tabIndex={tabIndex}>
+      {style === 'bookmark' ? <span className="mark-icon"><LauncherGlyph icon={icon} /></span> : <LauncherGlyph icon={icon} />}
+      <span className="edge-label" aria-hidden="true">{LAUNCHER_NAME}</span>
     </button>
   );
 }
@@ -187,11 +215,15 @@ export function PoweredBy({ tabIndex }: { tabIndex?: number }) {
   );
 }
 
-/** The form's opening line (promptRow()): the chat glyph on the brand tint beside a warm grey bubble. */
-export function PromptRow({ text }: { text: string }) {
+/**
+ * The form's opening line (promptRow()): the agent's picture (Chris, 11 Dec 2026: "this is the ai icon that you choose"),
+ * else the chat glyph on the brand tint, beside a warm grey bubble.
+ */
+export function PromptRow({ text, avatarUrl }: { text: string; avatarUrl?: string | null }) {
+  const avatar = safeHttpsUrl(avatarUrl ?? '');
   return (
     <div className="prompt">
-      <span className="pdisc" aria-hidden="true"><ChatIcon /></span>
+      <span className={avatar ? 'pdisc has-img' : 'pdisc'} aria-hidden="true">{avatar ? <img src={avatar} alt="" /> : <ChatIcon />}</span>
       <p>{text}</p>
     </div>
   );

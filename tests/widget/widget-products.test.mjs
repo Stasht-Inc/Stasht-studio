@@ -51,7 +51,7 @@ test('productsFrom: at most 3 cards with a title and an http(s) page; photos htt
   }
 });
 
-test('chatMessageFrom: product cards on AI replies only', () => {
+test('chatMessageFrom: product cards on team messages only (the AI\'s, and a rep\'s since FD-44)', () => {
   const body = `${TEXT} ${SHIPLAP} ${VGROOVE}`;
   const products = [{ title: 'Shiplap', url: SHIPLAP, image: PHOTO }, { title: 'V-Groove', url: VGROOVE, image: null }];
 
@@ -60,7 +60,7 @@ test('chatMessageFrom: product cards on AI replies only', () => {
   assert.equal(m.campaign, null);
   assert.equal(m.body, body, 'the text keeps the pages: the embed hides them where it draws the cards');
 
-  assert.deepEqual(chatMessageFrom({ id: 41, from: 'team', body, is_ai: false, products }).products, [], 'a rep');
+  assert.deepEqual(chatMessageFrom({ id: 41, from: 'team', body, is_ai: false, products }).products.map((p) => p.url), [SHIPLAP, VGROOVE], 'a rep (FD-44)');
   assert.deepEqual(chatMessageFrom({ id: 42, from: 'visitor', body, is_ai: true, products }).products, [], 'a visitor');
   assert.deepEqual(chatMessageFrom({ id: 43, from: 'team', body: 'Hi', is_ai: true }).products, [], 'an older API sends none');
 });

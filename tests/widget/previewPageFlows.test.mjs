@@ -102,3 +102,29 @@ test('Ask after with the pop-up chip, a handoff, and a flow that opens with an A
   assert.equal(end.details, true, 'the end needs the details too');
   assert.equal(withDetails(end, '/financing').running, false);
 });
+
+// ---- Contact details node (Chris, 11 Dec 2026) ----
+
+test('ask after with the Contact details node after step 1: the form right after its answer, then the flow goes on', () => {
+  const r = newStep('radio');
+  r.prompt = 'What type of service are you looking for?';
+  r.options = [{ id: 'c', label: 'Commercial', next: 'next' }, { id: 'r', label: 'Residential', next: 'next' }];
+  r.details_after = true;
+  const t = newStep('text');
+  t.prompt = 'Give us some details about your project.';
+  const h = { ...newStep('handoff'), next: 'end' };
+  let s = openAskAfter(flowOf('after', r, t, h));
+  s = answer(s, { optionIds: ['r'] });
+  assert.equal(s.details, true);
+  assert.equal(last(s).body, PAGE_FLOW_DETAILS_PROMPT);
+  assert.equal(s.stepIndex, 1);
+  s = withDetails(s, '/services');
+  assert.equal(last(s).body, 'Give us some details about your project.');
+  // Without the marker the text question is asked first.
+  let plain = openAskAfter(flowOf('after', { ...r, details_after: undefined }, t, h));
+  plain = answer(plain, { optionIds: ['c'] });
+  assert.equal(!!plain.details, false);
+  assert.equal(last(plain).body, 'Give us some details about your project.');
+  plain = answer(plain, { text: 'A new deck' });
+  assert.equal(plain.details, true);
+});

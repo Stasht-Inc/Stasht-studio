@@ -1,12 +1,12 @@
 // "Step settings" tab of the Context flow builder: the trigger's settings, or the selected step's
 // (name, message / AI instructions, answer options with routing, "After this step").
-import { ArrowDown, ArrowUp, GitBranch, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, GitBranch, IdCard, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  ASK_DETAILS_HELP, ASK_DETAILS_OPTIONS, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, askDetailsOf, branchFor, flowStart,
-  isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem,
-  type AskDetails, type ContextFlow, type FlowStep, type FlowTeam, type Route,
+  CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, branchFor, canMoveMainItem, contactSummary,
+  hasContactNode, isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem,
+  type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
 
@@ -38,7 +38,7 @@ interface Props {
   /** Pages the widget's other flows already use (one flow per page). */
   otherPages?: string[];
   onTriggerChange(value: string): void;
-  /** Trigger settings: Page URL, Contact details. */
+  /** Trigger settings: Page URL. */
   onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
   onPatchStep(patch: Partial<FlowStep>): void;
   onMove(delta: -1 | 1): void;
@@ -57,6 +57,28 @@ export default function StepSettingsPanel({
   if (selectedId === TRIGGER_ID) {
     return <TriggerSettings flow={flow} domains={domains} otherPages={otherPages} checkFields={checkFields} onTriggerChange={onTriggerChange} onPatchFlow={onPatchFlow} />;
   }
+  if (selectedId === CONTACT_ID && hasContactNode(flow)) {
+    // The Contact details node (Chris, 11 Dec 2026): it can be moved, never deleted.
+    return (
+      <>
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold uppercase tracking-wider text-[#C4BEFF]">Contact form</span>
+          <div className="flex">
+            <DarkGhostButton aria-label="Move contact details up" disabled={!canMoveMainItem(flow, CONTACT_ID, -1)} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
+            <DarkGhostButton aria-label="Move contact details down" disabled={!canMoveMainItem(flow, CONTACT_ID, 1)} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-900/50 text-emerald-300"><IdCard className={ICON} /></span>
+          <span className="min-w-0">
+            <span className="block text-base font-semibold text-white">{CONTACT_TITLE}</span>
+            <span className="block text-sm text-slate-300">{contactSummary(flow)}</span>
+          </span>
+        </div>
+        <p data-contact-help className="rounded-xl border border-[#3A354F] bg-[#272333] p-4 text-sm leading-6 text-slate-300">{CONTACT_HELP}</p>
+      </>
+    );
+  }
 
   const index = flow.steps.findIndex((s) => s.id === selectedId);
   const step = flow.steps[index];
@@ -74,6 +96,9 @@ export default function StepSettingsPanel({
   const later = (current?: Route) => laterInSegment(flow, step.id, current);
   const segmentSteps = flow.steps.filter((s) => s.segment_id === step.segment_id);
   const segmentPos = segmentSteps.findIndex((s) => s.id === step.id);
+  // Main-path steps move like their canvas cards (flowModel moveMainItem: the Contact details node keeps its place).
+  const canUp = step.segment_id ? segmentPos > 0 : canMoveMainItem(flow, step.id, -1);
+  const canDown = step.segment_id ? segmentPos < segmentSteps.length - 1 : canMoveMainItem(flow, step.id, 1);
   const choice = isChoiceType(step.type);
   const isHandoff = step.type === 'handoff';
   const hint = HINTS[step.type];
@@ -89,8 +114,8 @@ export default function StepSettingsPanel({
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold uppercase tracking-wider text-[#C4BEFF]">{STEP_TYPES.find((t) => t.type === step.type)?.label}</span>
         <div className="flex">
-          <DarkGhostButton aria-label="Move step up" disabled={segmentPos <= 0} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
-          <DarkGhostButton aria-label="Move step down" disabled={segmentPos === segmentSteps.length - 1} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
+          <DarkGhostButton aria-label="Move step up" disabled={!canUp} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
+          <DarkGhostButton aria-label="Move step down" disabled={!canDown} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
           <DarkGhostButton aria-label="Delete step" onClick={onDelete} className="w-11 p-0 text-rose-300"><Trash2 className={ICON} /></DarkGhostButton>
         </div>
       </div>
@@ -209,13 +234,12 @@ export default function StepSettingsPanel({
 
 // The Trigger card's settings, as Chris's prototype (7 Dec 2026): "When should this flow start?", one Page URL ("Only one
 // context flow can be assigned to each page.") and the trigger instruction. A filled Page URL makes it a page flow: it pops
-// up on that page, and Contact details (Deepak, 7 Dec) chooses when the visitor's details are asked. The Page URL starts
-// as the website's address and is required (Chris, 7 Dec).
+// up on that page; when the visitor's details are asked is the Contact details card's place on the canvas (11 Dec). The
+// Page URL starts as the website's address and is required (Chris, 7 Dec).
 function TriggerSettings({ flow, domains, otherPages, checkFields, onTriggerChange, onPatchFlow }: {
   flow: ContextFlow; domains: string[]; otherPages: string[]; checkFields: boolean;
   onTriggerChange(value: string): void; onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
 }) {
-  const pageMode = flowStart(flow) === 'pages';
   const pageError = triggerPagesProblem(flow, { domains, otherPages });
   // Shown once the owner tried to save (Chris: the prefilled website address may already be used; Save says so).
   const shownError = checkFields ? pageError : null;
@@ -242,20 +266,6 @@ function TriggerSettings({ flow, domains, otherPages, checkFields, onTriggerChan
         {shownError && <span id="cfb-page-error" role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{shownError}</span>}
         <span id="cfb-page-help" className="mt-2 block text-xs leading-5 text-slate-300">{PAGE_URL_HELP}</span>
       </div>
-      {pageMode && (
-        <label className="block">
-          <FieldLabel>Contact details</FieldLabel>
-          <DarkSelect
-            aria-label="Contact details"
-            aria-describedby="cfb-ask-help"
-            value={askDetailsOf(flow)}
-            onChange={(e) => { const v = e.target.value as AskDetails; onPatchFlow((f) => ({ ...f, ask_details: v })); }}
-          >
-            {ASK_DETAILS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </DarkSelect>
-          <span id="cfb-ask-help" className="mt-2 block text-xs leading-5 text-slate-300">{ASK_DETAILS_HELP}</span>
-        </label>
-      )}
       <label className="block">
         <FieldLabel>Trigger instruction</FieldLabel>
         <Textarea

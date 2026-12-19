@@ -8,11 +8,12 @@ import SegmentedSwitch from './SegmentedSwitch';
 import { GENERIC_ERROR } from './lib/apiResult';
 import { httpsUrl } from './lib/urls';
 import {
-  CAMPAIGNS_MAX, campaignOptionDisabled, categoryLabel, itemFromOption, optionLine, pickerDefaultKind, pickerKinds, pickerSummary,
-  pickerTitle, selectionKey, toggleSelection, type KindCounts,
+  campaignOptionDisabled, categoryLabel, itemFromOption, optionLine, pickerDefaultKind, pickerKinds, pickerSummary,
+  pickerTitle, selectionKey, type KindCounts,
 } from './lib/campaignsBlock';
 import { chosenEntries, chosenHeading, mergeOptionRows, nextPageToLoad, pageRequest, type PickerList } from './lib/pickerPaging';
 import { BUTTON_OUTLINE, BUTTON_PRIMARY, BUTTON_SMALL, inputClass } from './lib/ui';
+import { isItemKind, itemKindOf, leadChosenHeading, leadPickSummary, OTHER_KIND_NOTE, pickBlock, togglePick, type ItemKind } from './lib/leadPicks';
 
 const SEARCH_DELAY_MS = 300;
 
@@ -44,7 +45,8 @@ export interface CampaignPickerDialogProps {
   initialSelections: CampaignSelection[];
   /** Cards already known for those picks (kept for ones not on the loaded pages). */
   knownItems: CampaignItem[];
-  onDone(selections: CampaignSelection[], items: CampaignItem[]): void;
+  /** name: the "Campaign name" field's text (nameField only; '' otherwise). */
+  onDone(selections: CampaignSelection[], items: CampaignItem[], name: string): void;
   /** Where focus goes once the picker has closed. */
   onCloseAutoFocus?(event: Event): void;
   /** Only this kind, no tabs (the Leads composer's "+ Campaign" lists the account's campaigns; Chris 23 Nov 2026, G). */
@@ -52,6 +54,15 @@ export interface CampaignPickerDialogProps {
   /** The dialog's words when not the newsletter's own (the Leads composer's). */
   title?: string;
   description?: string;
+  /** The tab it opens on (the Leads composer: "+ Products" on Products, "+ Campaign" on Campaigns; Chris 17 Dec 2026),
+   *  when the owner has that kind. */
+  startKind?: CampaignKind;
+  /** The Leads composer (lib/leadPicks): products or vehicles up to this many, one kind only (they become one new
+   *  campaign on Send); campaigns up to 6. Undefined: a newsletter section's 6 in all. */
+  itemMax?: number;
+  /** The Leads composer: an optional "Campaign name" for the products / vehicles picked. placeholder: what a blank
+   *  name will be called, from the picked items' cards. */
+  nameField?: { initial: string; placeholder(cards: CampaignItem[], kind: ItemKind | null): string };
 }
 
 /**
@@ -62,9 +73,12 @@ export interface CampaignPickerDialogProps {
  * Chris, 29 Oct (round 2): what is chosen shows at the top ("Chosen (3 of 6)", ✕ removes one, whatever tab or page
  * it is on), and the next page loads as the end of the list scrolls into view (no "Show more").
  */
-export default function CampaignPickerDialog({ open, onOpenChange, initialSelections, knownItems, onDone, onCloseAutoFocus, only, title, description }: CampaignPickerDialogProps) {
-  const firstKind = (c: KindCounts | undefined): CampaignKind => only ?? pickerDefaultKind(c);
+export default function CampaignPickerDialog({ open, onOpenChange, initialSelections, knownItems, onDone, onCloseAutoFocus, only, title, description, startKind, itemMax, nameField }: CampaignPickerDialogProps) {
+  // startKind when the owner has some of it (or before the counts are known), else the first tab with something.
+  const firstKind = (c: KindCounts | undefined): CampaignKind => only
+    ?? (startKind && (startKind === 'campaign' || !c || (c[startKind] ?? 0) > 0) ? startKind : pickerDefaultKind(c));
   const [picked, setPicked] = useState<CampaignSelection[]>(initialSelections);
+  const [name, setName] = useState('');
   // How many of each kind the owner has (meta.counts), kept between openings so the tabs show straight away.
   const [counts, setCounts] = useState<KindCounts | undefined>(undefined);
   const [kind, setKind] = useState<CampaignKind>('campaign');
@@ -101,6 +115,7 @@ export default function CampaignPickerDialog({ open, onOpenChange, initialSelect
   useEffect(() => {
     if (!open) return;
     setPicked(initialSelections);
+    setName(nameField?.initial ?? '');
     setSearch('');
     setQuery('');
     setCategory('');
@@ -227,14 +242,18 @@ export default function CampaignPickerDialog({ open, onOpenChange, initialSelect
     setCategories([]);
   };
 
-  const done = () => {
+  // The picks' cards: seen while open, else the ones known when it opened.
+  const pickedItems = (): CampaignItem[] => {
     const known = new Map(knownItems.map((i) => [selectionKey(i), i]));
-    const items = picked.flatMap((s) => {
+    return picked.flatMap((s) => {
       const key = selectionKey(s);
       const item = seenRef.current.get(key) ?? known.get(key);
       return item ? [item] : [];
     });
-    onDone(picked, items);
+  };
+
+  const done = () => {
+    onDone(picked, pickedItems(), nameField ? name : '');
     onOpenChange(false);
   };
 
@@ -242,7 +261,10 @@ export default function CampaignPickerDialog({ open, onOpenChange, initialSelect
   const multi = kinds.length > 1;
   const words = KIND_WORDS[kind];
   const pickedKeys = new Set(picked.map(selectionKey));
-  const full = picked.length >= CAMPAIGNS_MAX;
+  const blockOf = (k: CampaignKind) => pickBlock(picked, k, itemMax);
+  // Leads: this tab's rows are locked because the other kind (products / vehicles) is picked.
+  const heldKind = itemMax !== undefined ? itemKindOf(picked) : null;
+  const otherKindNote = isItemKind(kind) && heldKind && heldKind !== kind ? OTHER_KIND_NOTE[kind] : null;
   const filtered = Boolean(query || (kind !== 'campaign' && category));
   let emptyText: string;
   if (query) emptyText = `No ${words.plural} match “${query}”.`;
@@ -268,7 +290,7 @@ export default function CampaignPickerDialog({ open, onOpenChange, initialSelect
         <ul aria-label={`Your ${words.plural}`} className="divide-y divide-gray-100">
           {rows.map((o) => {
             const checked = pickedKeys.has(selectionKey(o));
-            const disabled = campaignOptionDisabled(o, checked, full);
+            const disabled = campaignOptionDisabled(o, checked, blockOf(o.kind) !== null);
             const cover = httpsUrl(o.cover_url);
             const { price, detail } = optionLine(o);
             const inputId = `nl-campaign-${o.kind}-${o.id}`;
@@ -277,7 +299,7 @@ export default function CampaignPickerDialog({ open, onOpenChange, initialSelect
                 <label htmlFor={inputId} className={`flex items-center gap-3 py-3 ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
                   <input id={inputId} type="checkbox" checked={checked} disabled={disabled}
                     aria-describedby={!o.shareable && o.reason ? `${inputId}-reason` : undefined}
-                    onChange={() => setPicked((list) => toggleSelection(list, { kind: o.kind, id: o.id }))}
+                    onChange={() => setPicked((list) => togglePick(list, { kind: o.kind, id: o.id }, itemMax))}
                     className="h-4 w-4 flex-shrink-0 rounded border-gray-300 accent-[#6C60FF]" />
                   <span aria-hidden="true" className={`flex h-12 w-16 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gradient-to-br from-[#6C60FF]/20 to-[#6C60FF]/5 ${o.shareable ? '' : 'opacity-50'}`}>
                     {cover ? <img src={cover} alt="" className="h-full w-full object-cover" /> : <ImageIcon className="h-5 w-5 text-[#6C60FF]/60" />}
@@ -326,7 +348,7 @@ export default function CampaignPickerDialog({ open, onOpenChange, initialSelect
       onCloseAutoFocus={onCloseAutoFocus}
       footer={(
         <>
-          <p aria-live="polite" className="mr-auto self-center text-sm text-gray-600">{pickerSummary(picked.length, multi)}</p>
+          <p aria-live="polite" className="mr-auto self-center text-sm text-gray-600">{itemMax !== undefined ? leadPickSummary(picked, itemMax) : pickerSummary(picked.length, multi)}</p>
           <button type="button" onClick={() => onOpenChange(false)} className={BUTTON_OUTLINE}>Cancel</button>
           <button type="button" onClick={done} className={BUTTON_PRIMARY}>Done</button>
         </>
@@ -334,7 +356,7 @@ export default function CampaignPickerDialog({ open, onOpenChange, initialSelect
     >
       {chosen.length ? (
         <section aria-labelledby="nl-chosen-heading" className="mb-3 rounded-lg bg-[#6C60FF]/5 px-3 py-2.5">
-          <h3 id="nl-chosen-heading" className="text-xs font-semibold text-gray-700">{chosenHeading(chosen.length)}</h3>
+          <h3 id="nl-chosen-heading" className="text-xs font-semibold text-gray-700">{itemMax !== undefined ? leadChosenHeading(chosen.length) : chosenHeading(chosen.length)}</h3>
           {/* Phones: compact chips, several to a row, and the strip scrolls on its own after about two rows so the tabs
               and the list stay in view. From sm up: as before. */}
           <ul ref={chosenRef} aria-labelledby="nl-chosen-heading"
@@ -378,6 +400,18 @@ export default function CampaignPickerDialog({ open, onOpenChange, initialSelect
           </div>
         ) : null}
       </div>
+      {nameField && (isItemKind(kind) || heldKind) ? (() => {
+        const itemKind = heldKind ?? (isItemKind(kind) ? kind : null);
+        const cards = pickedItems().filter((i) => i.kind === itemKind);
+        return (
+          <div className="mb-2">
+            <label htmlFor="nl-campaign-name" className="mb-1 block text-xs font-medium text-gray-700">Campaign name</label>
+            <input id="nl-campaign-name" type="text" value={name} maxLength={120} autoComplete="off"
+              placeholder={nameField.placeholder(cards, itemKind)} onChange={(e) => setName(e.target.value)} className={inputClass()} />
+          </div>
+        );
+      })() : null}
+      {otherKindNote ? <p role="status" className="mb-2 text-xs text-gray-600">{otherKindNote}</p> : null}
       {body}
     </ComposerDialog>
   );

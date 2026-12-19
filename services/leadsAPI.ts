@@ -97,6 +97,8 @@ export interface LeadMessage {
   is_ai?: boolean;
   // Who on the team wrote an outbound reply (several people answer one lead), null for the AI / inbound.
   sender_name?: string | null;
+  // The business's own texting number an outbound SMS left from (e.g. Royal Wood's main line); null = the shared number.
+  sent_from?: string | null;
   // Set on a scripted Front Desk flow bubble (Task 12); null/absent on every other message.
   flow_step_id?: string | null;
 }
@@ -183,6 +185,9 @@ export interface Lead {
   wants_more?: boolean;
   // Ask us… (Chris, 9 Dec 2026): the product whose "Ask us…" button started this lead; null / absent otherwise.
   ask_product?: { id: number; title: string; url: string | null } | null;
+  // Ask us… as a conversation (Chris, 12 Dec 2026): came in as a quote request or a question handed to a rep; null /
+  // absent otherwise (or before the API's SQL). The "Quote" / "Rep" badge beside the product.
+  ask_intent?: 'quote' | 'handover' | null;
   // Opted out (texted STOP, said NO to a Storeel, or unsubscribed from Leads email): the API refuses texts and emails.
   opted_out?: boolean;
   opted_out_at?: string | null;
@@ -202,6 +207,8 @@ export interface WidgetAiState {
   handled_by: { user_id: number; name: string; is_me: boolean } | null;
   // A flow's Team handoff step is waiting for a person and nobody holds the chat (key only present when true).
   handoff_waiting?: boolean;
+  // Chip has used this chat's replies for today, so he stays quiet (Deepak 16 Dec 2026; key only present when true).
+  limit_reached?: boolean;
 }
 
 export interface LeadAssignee {
@@ -714,6 +721,15 @@ export const leadsAPI = {
     });
   },
 
+  // Join a website chat a teammate is handling (Chris 17 Dec 2026): you become the one handling it (the visitor's
+  // widget shows "{name} has joined the conversation"); the lead's assignee stays. Works with the AI on or off.
+  joinChat: async (leadId: number) => {
+    return apiRequest<{ widget_ai: WidgetAiState }>(`/leads/${leadId}/widget-ai/join`, {
+      method: 'POST',
+      body: JSON.stringify({ ...partialAdminBody() }),
+    });
+  },
+
   // "Share new cars" — puts cars from the dealer's own inventory (GET /cars) into
   // a NEW campaign (named `title`; the server defaults it to "Vehicles Just for
   // You") and sends the lead that campaign's own link. Never appends to the
@@ -764,6 +780,15 @@ export const leadsAPI = {
     return apiRequest<{ marked_lead_ids: number[]; marked: number }>(`/leads/bulk/mark-read`, {
       method: 'POST',
       body: JSON.stringify({ lead_ids: leadIds, ...partialAdminBody() }),
+    });
+  },
+
+  // Chris 16 Dec 2026: close (closed true) or reopen the chosen leads; each goes by its own Close button's rules, the
+  // rest are skipped (a teammate accepts a lead first).
+  closeBulk: async (leadIds: number[], closed: boolean) => {
+    return apiRequest<{ lead_ids: number[]; count: number; skipped: number; closed: boolean }>(`/leads/bulk/close`, {
+      method: 'POST',
+      body: JSON.stringify({ lead_ids: leadIds, closed, ...partialAdminBody() }),
     });
   },
 

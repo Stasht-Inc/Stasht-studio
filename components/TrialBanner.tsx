@@ -1,10 +1,14 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertTitle, AlertDescription } from './ui/alert';
-import { dashboardAPI } from '../utils/authUtils';
+import { toast } from 'sonner';
+import { apiRequest, dashboardAPI } from '../utils/authUtils';
 import { useAuth } from '../contexts/AuthContext';
 import { useProperty } from '../contexts/PropertyContext';
-import { ADD_CARD_NOTICE, cardOnFileFrom, pickTrial, showAddCardNotice, trialBannerFrom, trialBannerText, trialEndDate } from '../utils/trialBanner';
+import {
+  ADD_CARD_NOTICE, PAY_NOW_CANCEL, PAY_NOW_DONE, PAY_NOW_FAILED, cardOnFileFrom, checkoutUrlFrom, openInvoiceFrom, payReturnFrom, pickTrial,
+  showAddCardNotice, showPayNow, trialBannerFrom, trialBannerText, trialEndDate,
+} from '../utils/trialBanner';
 import { cachedPaymentMethods } from '../utils/paymentMethodsCache';
 import { cachedTrialStatus, clearTrialStatusCache } from '../utils/trialStatusCache';
 import { ACCOUNT_STATE_CLEARED_EVENT } from '../utils/accountState';
@@ -19,6 +23,18 @@ const AddPaymentMethodModal = lazy(() => import('./AddPaymentMethodModal'));
 // Studio's amber notice; days left while the trial runs, "Trial ended" after; the Add Payment Method line only while a
 // trial runs without a card valid at its end. Data asked once per login and view (utils/trialStatusCache).
 
+// Back from Stripe's Checkout (Pay now, Chris 17 Dec 2026): read once when Studio loads, before any routing can drop the
+// query, then taken off the address bar. "done" hides Pay now for this visit while Stripe's webhook starts the billing.
+let payReturn = typeof window !== 'undefined' ? payReturnFrom(window.location.search) : null;
+if (payReturn && typeof window !== 'undefined') {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('pay_now');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  } catch { /* leave the address as it is */ }
+}
+const paidThisVisit = payReturn === 'done';
+
 interface TrialStatus {
   data: any;
   covered: boolean;
@@ -32,6 +48,35 @@ export default function TrialBanner({ className = '' }: { className?: string }) 
   const [cardOnFile, setCardOnFile] = useState<boolean | null>(null);
   const [showAddCard, setShowAddCard] = useState(false);
   const [reload, setReload] = useState(0);
+  const [paying, setPaying] = useState(false);
+
+  // The toast for a return from Stripe (once), and a fresh look a little later: the webhook ends the trial, so the banner goes.
+  useEffect(() => {
+    if (!isAuthenticated || authLoading || !payReturn) return undefined;
+    const back = payReturn;
+    payReturn = null;
+    window.setTimeout(() => (back === 'done' ? toast.success(PAY_NOW_DONE, { duration: 8000 }) : toast.info(PAY_NOW_CANCEL, { duration: 6000 })), 500);
+    if (back !== 'done') return undefined;
+    const t = window.setTimeout(() => { clearTrialStatusCache(); setReload((n) => n + 1); }, 6000);
+    return () => window.clearTimeout(t);
+  }, [isAuthenticated, authLoading]);
+
+  const payNow = async () => {
+    if (paying) return;
+    setPaying(true);
+    try {
+      const res: any = await apiRequest('/billing/custom-plan/pay-now', { method: 'POST' });
+      const url = checkoutUrlFrom(res);
+      if (url) {
+        window.location.assign(url);
+        return; // leaving for Stripe
+      }
+      toast.error(res?.message || PAY_NOW_FAILED);
+    } catch {
+      toast.error(PAY_NOW_FAILED);
+    }
+    setPaying(false);
+  };
 
   // Sign-out / sign-in: forget the previous account's answer.
   useEffect(() => {
@@ -75,18 +120,41 @@ export default function TrialBanner({ className = '' }: { className?: string }) 
   }, [isAuthenticated, authLoading, user?.id, view, reload]);
 
   const trialBanner = !isAuthenticated || !status || status.covered ? null : trialBannerFrom(status.data);
+  // The custom-plan invoice to pay (Chris 16 Dec 2026): on the trial note, or its own note once the trial is over.
+  const invoice = !isAuthenticated || !status || status.covered ? null : openInvoiceFrom(status.data);
   const addCardNotice = showAddCardNotice(trialBanner, cardOnFile);
-  if (!trialBanner) return null;
+  // Pay now (Chris 17 Dec 2026): the owner / a full Admin pays the custom plan now on Stripe's page; billing starts then.
+  const offerPayNow = !paidThisVisit && !!status && !status.covered && showPayNow(status.data, trialBanner);
+  if (!trialBanner && !invoice) return null;
 
   return (
     <div className={`w-full ${className}`} data-trial-banner>
       <Alert role="status" className="border-amber-200 bg-amber-50 text-amber-800 !justify-start !text-left w-full">
         <AlertTriangle className="h-4 w-4 text-amber-600" />
         <AlertTitle className="text-amber-900 font-semibold !text-left">
-          {trialBanner.ended ? 'Trial ended' : 'Free trial'}
+          {!trialBanner ? 'Invoice due' : trialBanner.ended ? 'Trial ended' : 'Free trial'}
         </AlertTitle>
         <AlertDescription className="text-amber-700 !text-left">
-          {trialBannerText(trialBanner)}
+          {trialBanner && trialBannerText(trialBanner)}
+          {offerPayNow && (
+            <button
+              type="button"
+              onClick={payNow}
+              disabled={paying}
+              data-trial-pay-now=""
+              className="font-medium text-amber-800 hover:text-amber-900 underline ml-1 cursor-pointer bg-transparent border-none p-0 disabled:opacity-60 disabled:cursor-wait"
+            >
+              Pay now
+            </button>
+          )}
+          {invoice && (
+            <span data-trial-invoice="">
+              {trialBanner ? ' ' : ''}{invoice.text}{' '}
+              <a href={invoice.url} target="_blank" rel="noopener noreferrer" className="font-medium text-amber-800 hover:text-amber-900 underline">
+                Pay invoice
+              </a>
+            </span>
+          )}
           {addCardNotice && (
             <span>
               {ADD_CARD_NOTICE}

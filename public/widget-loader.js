@@ -23,6 +23,11 @@
   // </admin-skip>
   if (isAdminPath(window.location.pathname)) return;
 
+  // Studio's Front Desk preview frames the customer's own site and draws its own widget over it (Chris, 12 Dec 2026):
+  // the site's live widget stays out of that frame, or the two cards show at once. The frame keeps its name across
+  // the site's links. Same string as PREVIEW_FRAME_NAME in components/widgets/preview/FrontDeskHomepagePreview.tsx.
+  try { if (window.name === 'stasht-front-desk-preview') return; } catch (e) { /* no window name: carry on */ }
+
   // currentScript is null for some async/injected loads; fall back to finding our own tag.
   var script = document.currentScript
     || document.querySelector('script[data-widget-id][src*="widget-loader.js"]');
@@ -195,9 +200,9 @@
   // click (pointer-events: none) and only ever draws the fixed shadows below, picked by kind.
   // <host-shade> Copied verbatim from widget-core.js (tests/widget/widget-hit.test.mjs checks they match).
   var SHADE_SHADOWS = {
-    panel: '0 20px 46px -12px rgba(20, 17, 14, .34), 0 3px 10px -4px rgba(20, 17, 14, .14)',
-    callout: '0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12)',
-    launcher: '0 12px 26px -8px rgba(20, 17, 14, .45)',
+    panel: '0 22px 51px -12px rgba(20, 17, 14, .34), 0 3px 11px -4px rgba(20, 17, 14, .14)',
+    callout: '0 20px 48px -14px rgba(20, 17, 14, .36), 0 2px 9px -4px rgba(20, 17, 14, .12)',
+    launcher: '0 13px 29px -8px rgba(20, 17, 14, .45)',
   };
 
   function sanitizeShadeRects(raw, frameW, frameH) {
@@ -224,6 +229,18 @@
     return out;
   }
   // </host-shade>
+
+  // The Side bookmark (Chris's "Front-end launcher", 11 Dec 2026) sits halfway down the page: the embed sends the
+  // distance from the frame's bottom to its centre (anchor.mid). Anything else: the frame stays on the bottom edge.
+  // <frame-anchor> Copied verbatim from widget-core.js (tests/widget/widget-launcher.test.mjs checks they match).
+  function frameBottom(anchor, frameH) {
+    if (!anchor || typeof anchor !== 'object') return '0';
+    var mid = anchor.mid, h = frameH;
+    if (typeof mid !== 'number' || !isFinite(mid) || typeof h !== 'number' || !isFinite(h) || h <= 0 || mid < 0 || mid > h) return '0';
+    var px = function (n) { return String(Math.round(n)) + 'px'; };
+    return 'max(0px, min(calc(50% - ' + px(mid) + '), calc(100% - ' + px(h) + ')))';
+  }
+  // </frame-anchor>
 
   var shadeLayer = document.createElement('div');
   shadeLayer.id = frameId + '-shade';
@@ -399,9 +416,9 @@
 
     if (msg.type === 'resize') {
       // FRAME_MAX_W / FRAME_MAX_H in widget-core.js: a phone-wide panel, and the tall thread with room for its shadow.
-      var width = Math.max(0, Math.min(Number(msg.width) || 0, 640));
-      var height = Math.max(0, Math.min(Number(msg.height) || 0, 800));
-      var next = { 'width': width + 'px', 'height': height + 'px', 'visibility': 'visible' };
+      var width = Math.max(0, Math.min(Number(msg.width) || 0, 704));
+      var height = Math.max(0, Math.min(Number(msg.height) || 0, 880));
+      var next = { 'width': width + 'px', 'height': height + 'px', 'visibility': 'visible', 'bottom': frameBottom(msg.anchor, height) };
       if (msg.position === 'bottom-left') {
         next.left = '0';
         next.right = 'auto';
@@ -414,7 +431,7 @@
       else frame.style.removeProperty('clip-path');
       setStyles(next);
       // The shadow layer sits exactly where the frame is. Shadows only with a clip (an unclipped frame draws its own).
-      setLayerStyles({ 'width': next.width, 'height': next.height, 'visibility': 'visible', 'left': next.left, 'right': next.right });
+      setLayerStyles({ 'width': next.width, 'height': next.height, 'visibility': 'visible', 'left': next.left, 'right': next.right, 'bottom': next.bottom });
       drawShade(rects ? sanitizeShadeRects(msg.shade, width, height) : []);
     }
   });

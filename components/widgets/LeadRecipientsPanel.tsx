@@ -14,6 +14,8 @@ const ROLE_LABELS: Record<LeadRecipientRole, string> = {
   owner: 'Owner',
   admin: 'Admin',
   partial_admin: 'Partial Admin',
+  // The business's External accounts (salespeople), named as on the Users tab (Chris 17 Dec 2026).
+  external: 'External',
   property_owner: 'Property owner',
   property_admin: 'Property admin',
   rep: 'Rep',
@@ -145,7 +147,7 @@ export function LeadRecipientsPanel({
     <div className="rounded-xl border border-gray-200 p-4">
       <h3 className="text-sm font-medium text-gray-800">Who gets this widget's leads</h3>
       <p className="text-xs text-gray-400 mt-1">
-        Ticked people get an email for every new lead and reply. Partial Admins can see these leads, and team members can accept them. Pending people get leads once they accept the invite.
+        Ticked people get an email for every new lead and reply, and see these leads in their own Leads to accept and answer. Pending people get leads once they accept the invite.
       </p>
 
       {!hasWidget ? (

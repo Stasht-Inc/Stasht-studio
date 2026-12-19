@@ -27,6 +27,7 @@ import { useIsStarterPlan } from '../hooks/usePlan';
 import { showsAccountTools } from '../utils/planGate';
 import { DOCUSIGN_ENABLED } from '../constants/features.ts';
 import { createLivePoller } from '../utils/livePoll';
+import { requestLeadsList } from '../utils/leadsNav';
 
 // Navigation item component
 function NavItem({
@@ -459,6 +460,8 @@ export default function Sidebar({
   };
 
   const handleNavigation = (itemId: string) => {
+    // Leads while a lead is open: back to the list, like "‹ Leads" (Chris 17 Dec 2026).
+    if (itemId === 'leads') requestLeadsList();
     if (onNavigate) {
       onNavigate(itemId);
     } else {

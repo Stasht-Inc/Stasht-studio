@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { CSSProperties, FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import type { FormFieldKey } from '../../../services/widgetsAPI';
 import { askDetailsOf, type ContextFlow, type FlowTeam } from '../flows/flowModel';
@@ -9,17 +10,24 @@ import {
 } from '../widgetHelpers';
 import type { HomepageChatSlot } from './FrontDeskHomepagePreview';
 import {
-  answer, canSendForm, canSendPageForm, formMessage, needsAi, openAskAfter, PAGE_FLOW_DETAILS_PROMPT, PAGE_FLOW_POPUP_DELAY_MS,
-  pageFlowFields, pageFlowPopup, pageFlowTitle, start, startPageFlow, withAiError, withAiReply, withDetails, type ChatState,
+  answer, askChatItems, canSendForm, canSendPageForm, formMessage, needsAi, openAskAfter, PAGE_FLOW_DETAILS_PROMPT, PAGE_FLOW_POPUP_DELAY_MS,
+  pageFlowFields, pageFlowPopup, pageFlowTitle, start, startFromAsk, startPageFlow, withAiError, withAiReply, withDetails, type ChatState,
 } from './previewChat';
+import {
+  ASK_OPEN_DELAY_MS, ASK_STEP_DELAY_MS, askBranch, askCardsFrom, askChooseCard, askChooseIntent, askChosenReply, askConfirmationText,
+  askFormFields, askIntentQuestion, askReplyOutcome, askReplyTurns, askStart, askVisitorSend, askWithOutcome,
+  type AskCard, type AskConvo, type AskIntentId,
+} from './askConversation';
 import PreviewChatThread, { ThreadRows } from './PreviewChatThread';
 import {
-  CalloutCard, CalloutText, ClipIcon, Launcher, MailIcon, PanelHead, PhoneIcon, PoweredBy, PromptRow, WidgetRoot,
+  CalloutCard, CalloutText, ClipIcon, EdgeLauncher, Launcher, MailIcon, PanelHead, PhoneIcon, PoweredBy, PromptRow, WidgetRoot,
 } from './FrontDeskParts';
 import {
-  CONTACT_CHOICE_LEGEND, DEFAULT_DIAL_CODE, END_CHAT_DETAIL, END_CHAT_QUESTION, MESSAGE_PLACEHOLDER, PHONE_COUNTRIES,
+  CONTACT_CHOICE_LEGEND, DEFAULT_DIAL_CODE, END_CHAT_DETAIL, END_CHAT_QUESTION, MESSAGE_PLACEHOLDER, PHONE_COUNTRIES, TAB_INSET,
+  launcherStyleFrom,
 } from './frontDeskLook';
 import { stackLookOf } from '../WidgetPreview';
+import { greetingShownOn } from './frontDeskLook';
 import { askOpenerText } from '../askUs';
 
 // The chat bubble + panel over the homepage preview, drawn exactly as the live widget (Chris's Front Desk design,
@@ -32,7 +40,7 @@ const FAILED = 'Something went wrong. Please try again.';
 type Method = 'mobile' | 'email';
 interface Field { key: FormFieldKey; label: string; required: boolean }
 
-export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null, ask = null }: HomepageChatSlot & {
+export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null, ask = null, edgeLayer = null }: HomepageChatSlot & {
   // This page's context flow (Chris, 9 Dec 2026): it pops up 5 s after the page opens, and runs as on the live widget.
   pageFlow?: ContextFlow | null;
   // Ask us… tapped on a product (Studio's Products page; surface 'preview'): opens as the live widget does (plan
@@ -57,10 +65,23 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   const session = useRef(0); // bumped when the conversation is thrown away: late answers are ignored
   const replying = useRef(false);
   const focusContact = useRef(false); // a Phone / Email switch moves the focus into the new box (live contactChoice)
+  // Ask us… as a conversation (Chris, 12 Dec 2026): the anonymous exchange after a tap with no test chat running, as on
+  // the live widget (askConversation.ts). `askGen` bumps on a new tap or a discard: pending steps stand down.
+  const [askConvo, setAskConvo] = useState<AskConvo | null>(null);
+  const askGen = useRef(0);
+  const askCards = useRef<Promise<AskCard[]>>(Promise.resolve([]));
+  const focusName = useRef(false);
+  const [composerFocus, setComposerFocus] = useState(0);
   const detailsRef = useRef<HTMLDivElement>(null);
   const uid = useId();
 
   const left = look.position === 'bottom-left';
+  // "Front-end launcher" (Chris, 11 Dec 2026): the circle keeps the greeting card; the Tab sits on the page's bottom edge
+  // TAB_INSET px in, the Side bookmark on its side edge halfway down. Every style opens the same panel.
+  const launcherStyle = launcherStyleFrom(look.launcherStyle);
+  const edgeAt: CSSProperties = launcherStyle === 'tab'
+    ? { position: 'absolute', bottom: 0, [left ? 'left' : 'right']: TAB_INSET }
+    : { position: 'absolute', top: '50%', transform: 'translateY(-50%)', [left ? 'left' : 'right']: 0 };
   const stack = stackLookOf(look);
   const settings = resolveFormFields(look.formFields);
   const choice = isContactChoice(settings); // visitors fill one of the two; neither is required on its own
@@ -70,8 +91,9 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     required: settings[key].required && !(choice && (key === 'mobile' || key === 'email')),
   }));
   const flow = active ? pageFlow : null;
-  const formFields = flow ? pageFlowFields(fields, flow) : fields;
-  const canSend = flow ? canSendPageForm(formFields, values, choice) : canSendForm(fields, values, choice);
+  const askForm = askConvo?.form ?? null;
+  const formFields = askForm ? askFormFields(fields) as Field[] : flow ? pageFlowFields(fields, flow) : fields;
+  const canSend = flow && !askForm ? canSendPageForm(formFields, values, choice) : canSendForm(formFields, values, choice);
   const title = look.calloutText.trim() || DEFAULT_CALLOUT;
 
   // The page flow pops up PAGE_FLOW_POPUP_DELAY_MS after the page opens, like the live widget.
@@ -144,6 +166,11 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     if (phase === 'chat') return; // a reply is still being picked: leave it
     setActive(null);
     setPhase('form');
+    // No test chat running and a known product (Chris, 12 Dec 2026): the conversation opens, not the form.
+    if (ask.productId) {
+      startAsk(ask.productId, ask.name);
+      return;
+    }
     setValues((v) => ({ ...v, message: opener }));
     askProduct.current = ask.productId ?? null; // goes with the form's first reply only
     focusFirst.current = true;
@@ -151,8 +178,84 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask?.nonce]);
 
+  // A tap: the visitor's opener now, "What are you inquiring about?" with the pills ASK_OPEN_DELAY_MS later; the product's
+  // card and its variants are fetched meanwhile (the widget's public lookup), for General question.
+  const startAsk = (productId: number, name: string) => {
+    askGen.current += 1;
+    const gen = askGen.current;
+    askCards.current = publicId ? widgetsAPI.askProductBody(publicId, productId).then(askCardsFrom).catch(() => []) : Promise.resolve([]);
+    setAskConvo((prev) => askStart(prev, { id: productId, name }, prev?.cards ?? []));
+    window.setTimeout(() => {
+      if (askGen.current === gen) setAskConvo((c) => (c ? askIntentQuestion(c) : c));
+    }, ASK_OPEN_DELAY_MS);
+  };
+
+  // A pill chosen: locked and echoed now; General question (the cards, the composer focused) or Quotation (the form)
+  // ASK_STEP_DELAY_MS later.
+  const askChoose = (itemId: number, intent: AskIntentId) => {
+    const turn = askConvo?.turns.find((t) => t.id === itemId);
+    if (!turn?.choice || turn.choice.chosen || turn.choice.locked) return;
+    setAskConvo((c) => (c ? askChooseIntent(c, itemId, intent) : c));
+    const gen = askGen.current;
+    window.setTimeout(async () => {
+      const cards = intent === 'general' ? await askCards.current : null;
+      if (askGen.current !== gen) return;
+      setAskConvo((c) => (c ? askBranch(cards ? { ...c, cards } : c, intent) : c));
+      if (intent === 'general') setComposerFocus((n) => n + 1);
+    }, ASK_STEP_DELAY_MS);
+  };
+
+  // A card tapped: that product from now on. In the test chat it became: its opener goes in with that product.
+  const askPickCard = (card: AskCard) => {
+    if (phase === 'chat') {
+      const opener = askOpenerText(card.title);
+      if (opener && chat && !chat.details) setChat((c) => (c ? answer(c, { text: opener, productId: card.id }) : c));
+      return;
+    }
+    if (!askConvo) return;
+    setAskConvo((c) => (c ? askChooseCard(c, card) : c));
+    const gen = askGen.current;
+    window.setTimeout(() => {
+      if (askGen.current !== gen) return;
+      setAskConvo((c) => (c ? askChosenReply(c, card.title) : c));
+      setComposerFocus((n) => n + 1);
+    }, ASK_STEP_DELAY_MS);
+  };
+
+  // A typed question: test-chat/reply's ask mode answers about the chosen product, or hands over (the rep form).
+  const askSend = async (text: string) => {
+    const next = askConvo && publicId ? askVisitorSend(askConvo, text) : null;
+    if (!next || !publicId) return;
+    setAskConvo(next);
+    const gen = askGen.current;
+    const mine = session.current;
+    const res = await widgetsAPI.testChatAskReply(publicId, next.product.id, askReplyTurns(next));
+    if (mine !== session.current) return;
+    const outcome = askReplyOutcome(res.status, res.body);
+    setAskConvo((c) => {
+      if (!c) return c;
+      // A newer tap's question is up now: no form for this one (as live).
+      if (outcome.kind === 'handover' && askGen.current !== gen) return { ...c, replying: false };
+      return askWithOutcome(c, outcome, res.error);
+    });
+  };
+
+  // The form opens inside the thread: its message pre-filled, the focus on Name.
+  useEffect(() => {
+    if (!askForm) return;
+    setValues((v) => ({ ...v, message: askForm.prefill }));
+    focusName.current = true;
+  }, [askForm]);
+  useEffect(() => {
+    if (!focusName.current || !askForm || !open) return;
+    focusName.current = false;
+    document.getElementById(`${uid}-${formFields.some((f) => f.key === 'name') ? 'name' : formFields[0]?.key}`)?.focus();
+  });
+
   const discard = () => {
     session.current += 1;
+    askGen.current += 1;
+    setAskConvo(null);
     askProduct.current = null;
     queuedAsks.current = [];
     replying.current = false;
@@ -169,6 +272,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   // The header's ×: with a conversation, ask first (live askToClose); otherwise close.
   const askToClose = () => {
     if (phase === 'chat') setConfirmEnd(true);
+    else if (askConvo) setOpen(false); // as live: the Ask us… conversation stays for this visit; the launcher reopens it
     else close();
   };
 
@@ -195,6 +299,20 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   const send = async (e: FormEvent) => {
     e.preventDefault();
     if (!canSend) return;
+    if (askConvo?.form) {
+      // The Ask us… form: as everywhere in the preview nothing is sent (live: /submit with ask_intent + ask_turns). The
+      // form folds away and this becomes the test chat: the conversation so far, the form's message and the
+      // confirmation the live server writes.
+      const kind = askConvo.form.kind;
+      setChat(startFromAsk(askConvo.turns, formMessage({ message: values.message ?? '' }), askConfirmationText(kind, {
+        name: values.name, product: askConvo.product.name, business: look.businessName, teamClosed: askConvo.teamClosed,
+      })));
+      askGen.current += 1;
+      setAskConvo(null);
+      setPhase('chat');
+      setComposerFocus((n) => n + 1);
+      return;
+    }
     if (!publicId) { setPhase('ended'); return; } // not saved yet: the prototype's end screen
     const form = { ...values };
     if (flow) {
@@ -231,7 +349,8 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   const composer = !chat?.details && !(chat?.askAfter && waiting?.type !== 'text');
   const chipLabels = flow && active?.chipIds.length
     ? (flow.steps[0]?.options ?? []).filter((o) => active.chipIds.includes(o.id)).map((o) => o.label).join(', ') : '';
-  const pop = pageFlow && !dismissed && popped && !open ? pageFlowPopup(pageFlow, title) : null;
+  // Genie (Chris, 12 Dec 2026): no pop-ups of any kind; the chat opens from Ask us… only.
+  const pop = pageFlow && !dismissed && popped && !open && launcherStyle !== 'genie' ? pageFlowPopup(pageFlow, title) : null;
 
   // The intake form's controls (live form()): builder order, the chosen contact field only when both are shown.
   const shown = formFields.filter((f) => !(choice && (f.key === 'mobile' || f.key === 'email') && f.key !== method));
@@ -240,7 +359,8 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     const required = f.required || (choice && f.key === method);
     const labelText = required ? f.label : `${f.label} (optional)`;
     const optionalMessage = f.key === 'message' && !required && f.label === DEFAULT_FORM_FIELD_SETTINGS.message.label;
-    const placeholder = optionalMessage ? `${MESSAGE_PLACEHOLDER} (optional)` : fieldPlaceholder(f.key, { show: true, required, label: f.label });
+    const placeholder = f.key === 'message' && askForm ? askForm.placeholder
+      : optionalMessage ? `${MESSAGE_PLACEHOLDER} (optional)` : fieldPlaceholder(f.key, { show: true, required, label: f.label });
     const common = {
       id, name: f.key, placeholder, required,
       value: values[f.key] || '',
@@ -261,7 +381,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
       );
     }
     if (f.key === 'message') return <>{label}<textarea {...common} className="field" rows={4} /></>;
-    return <>{label}<input {...common} className="field" type={inputType(f.key)} /></>;
+    return <>{label}<input {...common} className={f.key === 'name' ? 'field cue' : 'field'} type={inputType(f.key)} /></>;
   };
   const controls = shown.map((f) => (choice && f.key === method ? (
     <fieldset key={f.key} className="contact">
@@ -283,7 +403,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
       <div className="actions">
         {/* Files never leave the preview: the paperclip is drawn as on the live widget, and does nothing. */}
         <button className="attach" type="button" aria-label="Attach a photo or PDF (not in the preview)" aria-disabled="true"><ClipIcon /></button>
-        <button className="send" type="submit" disabled={!canSend}>Send message</button>
+        <button className="send" type="submit" disabled={!canSend}>{askForm?.button || 'Send message'}</button>
       </div>
     </>
   );
@@ -305,7 +425,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
         <form className="intake" noValidate aria-label="Your details" onSubmit={send}>
           <div className="intro">
             {rows.length > 0 && <div className="thread-rows"><ThreadRows items={rows} assistantSpeaks={false} locked timeOf={() => ''} /></div>}
-            <PromptRow text={rows.length > 0 ? PAGE_FLOW_DETAILS_PROMPT : 'How can we reach you?'} />
+            <PromptRow text={rows.length > 0 ? PAGE_FLOW_DETAILS_PROMPT : 'How can we reach you?'} avatarUrl={stack.logoUrl} />
           </div>
           {controls}
           {actions}
@@ -320,7 +440,10 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
         typing={picking || !!chat?.pending}
         composer={composer}
         agentName={look.agentName}
+        avatarUrl={stack.logoUrl}
         onAnswer={(input) => setChat((c) => (c ? answer(c, input) : c))}
+        onPickCard={askPickCard}
+        focusComposer={composerFocus}
       />
     );
   } else if (phase === 'ended') {
@@ -336,13 +459,45 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
         </div>
       </div>
     );
+  } else if (askConvo) {
+    // Ask us… (live askBody()): the conversation, then the form inside the thread (no welcome bubble: the AI's lead-in
+    // says it) or the typing box without a paperclip.
+    const askChat: ChatState = {
+      items: askChatItems(askConvo.turns), flow: null, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: askConvo.nextId,
+    };
+    body = (
+      <>
+        <PreviewChatThread
+          pendingMessage={null}
+          chat={askChat}
+          typing={askConvo.replying}
+          composer={!askForm}
+          clip={false}
+          withForm={!!askForm}
+          agentName={look.agentName}
+          avatarUrl={stack.logoUrl}
+          onAnswer={(input) => { if (input.text) void askSend(input.text); }}
+          onChoose={askChoose}
+          onPickCard={askPickCard}
+          focusComposer={composerFocus}
+        />
+        {askForm && (
+          <div className="scroll askform">
+            <form className="intake" noValidate aria-label="Your details" onSubmit={send}>
+              {controls}
+              {actions}
+            </form>
+          </div>
+        )}
+      </>
+    );
   } else {
     body = (
       <div className="scroll">
         <form className="intake" noValidate onSubmit={send}>
           {/* Ask first on a page flow: its opening line, and the pop-up chip tapped (live formIntro()). */}
           <div className="intro">
-            <PromptRow text={(flow && pageFlowTitle(flow)) || look.welcomeSubtext.trim() || DEFAULT_WELCOME} />
+            <PromptRow text={(flow && pageFlowTitle(flow)) || look.welcomeSubtext.trim() || DEFAULT_WELCOME} avatarUrl={stack.logoUrl} />
             {chipLabels && <div className="thread-rows"><div className="msg me"><div className="bubble">{chipLabels}</div></div></div>}
           </div>
           {controls}
@@ -355,7 +510,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   return (
     <WidgetRoot brand={look.primaryColor} className="fdw-slot">
       {open ? (
-        <section aria-label="Front Desk test chat" className={['panel', phase === 'chat' && 'chat', left && 'left'].filter(Boolean).join(' ')}>
+        <section aria-label="Front Desk test chat" className={['panel', (phase === 'chat' || (phase === 'form' && askConvo)) && 'chat', left && 'left'].filter(Boolean).join(' ')}>
           <PanelHead look={stack} onClose={askToClose} closeLabel="Close test chat" titleId={`${uid}-title`} />
           {body}
           <PoweredBy />
@@ -372,7 +527,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
           )}
         </section>
       ) : (
-        <div className={left ? 'closed left' : 'closed'}>
+        <div className={left ? 'closed left' : 'closed'} style={launcherStyle === 'tab' && edgeLayer ? tabCardRoom(left) : undefined}>
           {pop ? (
             // The page flow's pop-up (live pageCallout()): the callout card, its first question as the headline, up to 4
             // answers as chips; × hides it for this visit.
@@ -398,16 +553,49 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
             >
               <CalloutText title={pop.title} clamp sub={pop.greeting} />
             </CalloutCard>
-          ) : !pageFlow && !dismissed ? (
+          ) : launcherStyle === 'circle' && !pageFlow && !dismissed && greetingShownOn(path, look.greetingPages) ? (
             <CalloutCard key="greeting" look={stack} label={title} pop={!shownCards.greeting} onPopped={() => setShownCards((p) => ({ ...p, greeting: true }))} onOpen={() => setOpen(true)} onDismiss={() => setDismissed(true)}>
               <CalloutText title={title} />
             </CalloutCard>
           ) : null}
-          <Launcher ariaLabel="Open Front Desk chat" onClick={toggle} />
+          {launcherStyle === 'genie' ? (
+            // Genie: no launcher on the site. The preview gives the owner a way in (on the site: tapping Ask us…).
+            <button type="button" className="rounded-lg border border-dashed border-gray-400 bg-white/90 px-3 py-2 text-xs font-medium text-gray-700 shadow-sm" onClick={toggle} data-genie-open="">
+              No launcher (Genie). Open as if Ask us… was tapped
+            </button>
+          ) : launcherStyle === 'circle' ? (
+            <Launcher ariaLabel="Open Front Desk chat" onClick={toggle} icon={look.launcherIcon} />
+          ) : edgeLayer ? (
+            // The Tab / the Side bookmark on the page's edges (live edgeLauncher()), drawn in the page's own box.
+            createPortal(
+              <div style={edgeAt} className="pointer-events-auto" data-launcher-preview={launcherStyle}>
+                <WidgetRoot brand={look.primaryColor}>
+                  <div className={`closed ${left ? 'left ' : ''}${launcherStyle}`}>
+                    <EdgeLauncher style={launcherStyle} icon={look.launcherIcon} ariaLabel="Open Front Desk chat" onClick={toggle} />
+                  </div>
+                </WidgetRoot>
+              </div>,
+              edgeLayer,
+            )
+          ) : (
+            <EdgeLauncher style={launcherStyle} icon={look.launcherIcon} ariaLabel="Open Front Desk chat" onClick={toggle} />
+          )}
         </div>
       )}
     </WidgetRoot>
   );
+}
+
+/**
+ * With the Tab (drawn on the page's bottom edge), the pop-up card sits above it as on the live widget (Chris, 12 Dec
+ * 2026): the card's bottom TAB_HEIGHT + the closed stack's 15 px gap off the page's edge and TAB_INSET px in, where the
+ * homepage preview's corner box is PREVIEW_CORNER px from both edges.
+ */
+const TAB_HEIGHT = 56; // .tab-launcher
+const CLOSED_GAP = 15; // .closed gap
+const PREVIEW_CORNER = 28; // FrontDeskHomepagePreview: bottom-7 / right-7
+function tabCardRoom(left: boolean): CSSProperties {
+  return { paddingBottom: TAB_HEIGHT + CLOSED_GAP - PREVIEW_CORNER, [left ? 'marginLeft' : 'marginRight']: TAB_INSET - PREVIEW_CORNER };
 }
 
 function inputType(key: FormFieldKey): string {

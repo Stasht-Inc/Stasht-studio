@@ -1,6 +1,7 @@
 ﻿import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { clearNewsletterBackups } from './utils/newsletterBackups';
-import { installLaunchConsumer } from './utils/appLaunch';
+import { installLaunchConsumer, launchTarget } from './utils/appLaunch';
+import { onWebPushClick } from './utils/webPush';
 import AppUpdatePrompt from './components/AppUpdatePrompt';
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { useProperty } from "./contexts/PropertyContext";
@@ -77,6 +78,7 @@ import { allPropertyRows, externalOnlyPropertyRow, propertyViewHasLeads, resolve
 import { featurePlanKey, skipsPlanPicker, storageOverviewOf } from './utils/effectivePlan';
 import { usersTabForReport } from './utils/propertyRows';
 import { cameraRollSession } from './utils/cameraRoll';
+import { requestLeadsList } from './utils/leadsNav';
 
 // CAPTURE EMAIL PARAMETER IMMEDIATELY (before React even starts)
 // This runs as soon as the file is loaded, before any component mounts
@@ -1320,13 +1322,19 @@ function MainApp() {
   const handleOpenLeadRef = useRef(handleOpenLead);
   handleOpenLeadRef.current = handleOpenLead;
   useEffect(() => {
+    const openLead = (leadId: number) => {
+      if (!localStorage.getItem('stasht_token')) sessionStorage.setItem('pending_lead_link', String(leadId));
+      handleOpenLeadRef.current(leadId);
+      window.history.replaceState({}, '', '/leads');
+    };
     installLaunchConsumer({
-      onLead: (leadId) => {
-        if (!localStorage.getItem('stasht_token')) sessionStorage.setItem('pending_lead_link', String(leadId));
-        handleOpenLeadRef.current(leadId);
-        window.history.replaceState({}, '', '/leads');
-      },
+      onLead: openLead,
       onUrl: (url) => window.location.assign(url),
+    });
+    // A push notification tapped while Studio is open (the phone's installed app has no launchQueue): open its lead here.
+    onWebPushClick((url) => {
+      const target = launchTarget(url, window.location.origin);
+      if (target?.kind === 'lead') openLead(target.leadId);
     });
   }, []);
 
@@ -4847,6 +4855,7 @@ function MainApp() {
               {/* Leads tab - visible for all roles (was reachable through Users on mobile) */}
               <button
                 onClick={() => {
+                  requestLeadsList(); // back to the list when a lead is open (Chris 17 Dec 2026)
                   handleNavigation("leads");
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}

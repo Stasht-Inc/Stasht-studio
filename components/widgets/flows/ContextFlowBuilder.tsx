@@ -12,7 +12,7 @@ import {
 } from '../../ui/alert-dialog';
 import {
   BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
-  addBranch, addStepTo, deleteStepById, mainSteps, moveInSegment, normalizeBranches, normalizeFlow, removeOption, renameOption,
+  CONTACT_ID, addBranch, addStepTo, arrangeMain, deleteStepById, mainSteps, moveInSegment, moveMainItem, normalizeBranches, normalizeFlow, removeOption, renameOption,
   flowStart, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
@@ -306,7 +306,15 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
           </div>
         </aside>
 
-        <FlowCanvas flow={flow} teams={teams} selectedId={selectedId} onSelect={select} onAdd={addStep} />
+        <FlowCanvas
+          flow={flow}
+          teams={teams}
+          selectedId={selectedId}
+          onSelect={select}
+          onAdd={addStep}
+          onArrange={(order) => setFlow((f) => arrangeMain(f, order))}
+          onMoveItem={(id, d) => setFlow((f) => moveMainItem(f, id, d))}
+        />
 
         <aside className="flex min-h-[440px] min-w-0 shrink-0 flex-col border-t border-[#303039] bg-[#1C1C22] lg:w-[320px] lg:border-l lg:border-t-0 xl:w-[360px]">
           <div className="flex shrink-0 border-b border-[#303039] px-4 pt-2" role="tablist" aria-label="Flow panel">
@@ -333,13 +341,14 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
                 checkFields={checkFields}
                 propertyError={checkProperty && selectedIndex >= 0 && flow.steps[selectedIndex].type === 'handoff'
                   && !!teams?.length && handoffPropertyName(flow.steps[selectedIndex], teams) === null}
-                selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID ? selectedId : ''}
+                selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID || selectedId === CONTACT_ID ? selectedId : ''}
                 domains={domains}
                 otherPages={otherPages}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}
                 onPatchFlow={(update) => setFlow(update)}
                 onPatchStep={patchStep}
-                onMove={(d) => setFlow((f) => moveInSegment(f, selectedId, d))}
+                onMove={(d) => setFlow((f) => (selectedId === CONTACT_ID || !f.steps.find((s) => s.id === selectedId)?.segment_id
+                  ? moveMainItem(f, selectedId, d) : moveInSegment(f, selectedId, d)))}
                 onDelete={deleteStep}
                 onBranch={branch}
                 onRenameOption={(optionId, label) => setFlow((f) => renameOption(f, selectedId, optionId, label))}

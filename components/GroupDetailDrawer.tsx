@@ -1,3 +1,4 @@
+import { AttachmentChip } from './AttachmentChip';
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Users, AlertCircle, Send, Paperclip, Smile, Sparkles, Lightbulb, RefreshCw, MessageSquare, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, FileText } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
@@ -480,22 +481,7 @@ export default function GroupDetailDrawer({ groupId, open, onClose }: Props) {
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-2 mt-2">
               {attachments.map((f, i) => (
-                <div
-                  key={`${f.name}-${i}`}
-                  className="flex items-center gap-1.5 max-w-[200px] bg-gray-100 rounded-lg px-2 py-1 text-xs text-gray-600"
-                >
-                  <Paperclip className="w-3 h-3 shrink-0 text-gray-400" />
-                  <span className="truncate">{f.name}</span>
-                  <span className="text-gray-600 shrink-0">{Math.ceil(f.size / 1024)} KB</span>
-                  <button
-                    onClick={() => removeAttachment(i)}
-                    className="text-gray-400 hover:text-gray-600 shrink-0"
-                    title="Remove attachment"
-                    aria-label="Remove attachment"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
+                <AttachmentChip key={`${f.name}-${i}`} file={f} onRemove={() => removeAttachment(i)} compact />
               ))}
             </div>
           )}

@@ -170,7 +170,10 @@ export const TEAM_REFRESH_MS = 20000;
 /** The config with a fresh who's-online answer applied (anything malformed leaves it unchanged). */
 export function withTeamOnline(config, data) {
   if (!config || !data || !Array.isArray(data.team_online)) return config;
-  return { ...config, team_online: data.team_online, assistant_online: data.assistant_online === true, team_back_at: data.team_back_at ?? null };
+  return {
+    ...config, team_online: data.team_online, assistant_online: data.assistant_online === true,
+    assistant_offline: data.assistant_offline === true, team_back_at: data.team_back_at ?? null,
+  };
 }
 
 /** Same rule as the server's PhoneCanonicalizer::toE164 — early feedback only, the server is authoritative. */
@@ -190,9 +193,9 @@ export function clampPosition(value) {
  * Transparent space around the launcher/panel inside the iframe, so their shadows fade out before
  * the iframe edge instead of being cut into a hard grey box. Bottom is largest: shadows fall down.
  */
-export const ROOT_PAD = { top: 12, x: 16, bottom: 24 };
+export const ROOT_PAD = { top: 13, x: 18, bottom: 26 };
 
-const PANEL_MAX_W = 360; // Chris's Front Desk design, 9 Dec 2026 (was 420 since 2026-09-28)
+const PANEL_MAX_W = 396; // Chris's Front Desk design, 9 Dec 2026 (was 420 since 2026-09-28)
 
 /** Panel width that fits the host page's viewport (passed in by the loader as ?vw=). */
 export function panelWidth(viewportWidth) {
@@ -205,8 +208,8 @@ export function panelWidth(viewportWidth) {
 /** Max panel height so the panel scrolls inside the iframe instead of being clipped on short host viewports. */
 export function panelMaxHeight(viewportHeight) {
   const vh = Number(viewportHeight);
-  const cap = !Number.isFinite(vh) || vh <= 0 ? 720 : Math.min(720, Math.floor(vh) - 32);
-  // The loader caps the iframe at min(720, vh - 32); #root adds the top and bottom padding.
+  const cap = !Number.isFinite(vh) || vh <= 0 ? 792 : Math.min(792, Math.floor(vh) - 32);
+  // The loader caps the iframe at min(792, vh - 32); #root adds the top and bottom padding.
   return Math.max(200, cap - ROOT_PAD.top - ROOT_PAD.bottom);
 }
 
@@ -217,17 +220,17 @@ export function panelMaxHeight(viewportHeight) {
 // FRAME_MAX_W / FRAME_MAX_H are the new loader's caps (copied there; tests/widget/widget-layout.test.mjs checks).
 
 export const NARROW_VW = 620;
-export const WIDGET_INSET = 28;
-export const NARROW_LAUNCHER_INSET = 16;
-export const NARROW_PANEL_INSET = 12;
-export const FRAME_MAX_W = 640;
-export const FRAME_MAX_H = 800;
+export const WIDGET_INSET = 31;
+export const NARROW_LAUNCHER_INSET = 18;
+export const NARROW_PANEL_INSET = 13;
+export const FRAME_MAX_W = 704;
+export const FRAME_MAX_H = 880;
 // Shadow room above the widget (its shadows fall down).
-const EDGE_TOP_PAD = 12;
+const EDGE_TOP_PAD = 13;
 // The thread (Chris): 318 px while it is text only; once a reply carries product cards, min(560, viewport - 215).
-export const THREAD_H = 318;
-const THREAD_TALL_MAX = 560;
-const THREAD_TALL_ROOM = 215;
+export const THREAD_H = 350;
+const THREAD_TALL_MAX = 616;
+const THREAD_TALL_ROOM = 237;
 
 /** A phone-width host page (below 620 px). Unknown width: desktop. */
 export function isNarrow(viewportWidth) {
@@ -239,8 +242,10 @@ export function isNarrow(viewportWidth) {
  * The embed's geometry for the host viewport (?vw, ?vh from the loader): `pad` around the visible parts (#root's
  * padding, which is also the gap to the viewport's edges with an edge loader), the panel's width and max height, and
  * the thread's tall height. `edge`: the loader put the frame at the corner (?edge=1); `open`: the panel is showing.
+ * `launcher` (Chris, 11 Dec 2026): closed, the Tab sits on the bottom edge TAB_INSET px in from the corner and the Side
+ * bookmark on the side edge (the loader puts it halfway down: frameBottom); open, every style gets the panel as before.
  */
-export function widgetLayout({ vw, vh, edge = false, open = false } = {}) {
+export function widgetLayout({ vw, vh, edge = false, open = false, launcher = 'circle' } = {}) {
   const narrow = isNarrow(vw);
   const height = Number(vh);
   const knownH = Number.isFinite(height) && height > 0 ? Math.floor(height) : 0;
@@ -250,7 +255,10 @@ export function widgetLayout({ vw, vh, edge = false, open = false } = {}) {
     return { narrow, edge: false, pad: { ...ROOT_PAD }, panelW: panelWidth(vw), panelMaxH: panelMaxHeight(vh), threadTall };
   }
   const inset = narrow ? (open ? NARROW_PANEL_INSET : NARROW_LAUNCHER_INSET) : WIDGET_INSET;
-  const pad = { top: EDGE_TOP_PAD, x: inset, bottom: inset };
+  const style = open ? 'circle' : launcherStyleFrom(launcher);
+  const pad = style === 'tab' ? { top: EDGE_TOP_PAD, x: TAB_INSET, bottom: 0 }
+    : style === 'bookmark' ? { top: EDGE_TOP_PAD, x: 0, bottom: EDGE_TOP_PAD }
+      : { top: EDGE_TOP_PAD, x: inset, bottom: inset };
   const width = Number(vw);
   const panelW = narrow ? Math.max(240, Math.floor(width) - NARROW_PANEL_INSET * 2) : PANEL_MAX_W;
   const capH = Math.min(FRAME_MAX_H, knownH || FRAME_MAX_H);
@@ -338,9 +346,9 @@ export function hasContactChoice(fields) {
   return CONTACT_METHODS.every((key) => fields.some((f) => f.key === key));
 }
 
-/** The radio's text: "Mobile phone" / "Email", or the owner's own label when they renamed the field. */
+/** The radio's text: "Phone" / "Email" (Chris 12 Dec 2026), or the owner's own label when they renamed the field. */
 export function contactMethodLabel(field) {
-  if (field.key === 'mobile' && field.label === DEFAULT_LABELS.mobile) return 'Mobile phone';
+  if (field.key === 'mobile' && field.label === DEFAULT_LABELS.mobile) return 'Phone';
   return field.label;
 }
 
@@ -561,6 +569,60 @@ export const CALLOUT_DELAY_MS = 5000;
 export const PAGE_FLOW_POPUP_DELAY_MS = CALLOUT_DELAY_MS;
 // The launcher's label when it grows into a pill on hover or keyboard focus (Chris's Front Desk design).
 export const LAUNCHER_LABEL = 'Ask Front Desk';
+
+// --- Front-end launcher (Chris, 11 Dec 2026) ---------------------------------------------------------------------
+// How Front Desk shows before a visitor opens it (theme.launcher_style): the callout card above the round button
+// (circle, the default and the look before this), a compact tab on the page's bottom edge, or a bookmark on the page's
+// side edge, about halfway down. Every style opens the same panel. theme.launcher_icon picks the icon on all three.
+
+// 'genie' (Chris, 12 Dec 2026): no launcher at all; the panel only opens when a visitor taps Ask us… (a dealer who keeps
+// their own chat service). Closed, nothing of the widget shows.
+export const LAUNCHER_STYLES = ['circle', 'tab', 'bookmark', 'genie'];
+export const LAUNCHER_ICONS = ['support', 'chat', 'message'];
+// The words on the Tab and the Side bookmark.
+export const LAUNCHER_NAME = 'Front Desk';
+// The Tab sits this far in from the page's corner (Chris's prototype: 14 px at its 0.875 scale).
+export const TAB_INSET = 16;
+
+/** The saved launcher style; anything else (absent, an older API) is the circle. */
+export function launcherStyleFrom(value) {
+  return LAUNCHER_STYLES.indexOf(value) !== -1 ? value : 'circle';
+}
+
+/** The saved launcher icon; anything else is the support headset. */
+export function launcherIconFrom(value) {
+  // Unset: today's chat glyph, so live widgets don't change on deploy (new widgets are saved with 'support').
+  return LAUNCHER_ICONS.indexOf(value) !== -1 ? value : 'chat';
+}
+
+/** The icons' strokes (24 x 24, lucide's Headphones, MessageCircle and MessageSquareText). */
+export const LAUNCHER_ICON_PATHS = {
+  support: ['M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3'],
+  chat: ['M7.9 20A9 9 0 1 0 4 16.1L2 22Z'],
+  message: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'M13 8H7', 'M17 12H7'],
+};
+
+/** The strokes of the saved icon. */
+export function launcherIconPaths(value) {
+  return LAUNCHER_ICON_PATHS[launcherIconFrom(value)];
+}
+
+/**
+ * Where the loader puts the frame's bottom edge (a CSS length for `bottom`). The Side bookmark asks to sit at the
+ * viewport's middle: `anchor.mid` is the distance from the frame's bottom to the bookmark's centre, so the bookmark's
+ * centre lands halfway down whatever else (a page flow's card) the frame holds above it; the frame never rises past
+ * the viewport's top. Anything else (no anchor, an older embed): the viewport's bottom, as before.
+ */
+// <frame-anchor> Copied verbatim into widget-loader.js (tests/widget/widget-launcher.test.mjs checks they match).
+export function frameBottom(anchor, frameH) {
+  if (!anchor || typeof anchor !== 'object') return '0';
+  var mid = anchor.mid, h = frameH;
+  if (typeof mid !== 'number' || !isFinite(mid) || typeof h !== 'number' || !isFinite(h) || h <= 0 || mid < 0 || mid > h) return '0';
+  var px = function (n) { return String(Math.round(n)) + 'px'; };
+  return 'max(0px, min(calc(50% - ' + px(mid) + '), calc(100% - ' + px(h) + ')))';
+}
+// </frame-anchor>
+
 export const DEFAULT_WELCOME = 'Enter your question below and a representative will get right back to you.';
 const MESSAGE_PLACEHOLDER = 'I want to know more...';
 
@@ -702,7 +764,10 @@ export function endChatUrl(api, widgetId) {
 }
 
 /** ✕ asks "Would you like to end this chat?" only once there is a conversation; before that it just closes. */
-export function shouldConfirmEnd({ phase, token, provisional = false } = {}) {
+export function shouldConfirmEnd({ phase, token, provisional = false, askTurns = 0 } = {}) {
+  // An Ask us… conversation (Chris, 16 Dec 2026): the visitor is talking with the AI before any form, so there is no
+  // token yet, but closing it is still ending a chat.
+  if (phase !== 'chat' && !token && askTurns > 0) return true;
   return phase === 'chat' && typeof token === 'string' && token !== '' && !provisional;
 }
 
@@ -720,7 +785,10 @@ export function chatForgottenElsewhere(ev, widgetId) {
 // and an open one says "This chat has ended." with a button to start a new one.
 
 export const CHAT_TIMEOUT_DEFAULT_MINUTES = 30;
-export const CHAT_TIMEOUT_OPTIONS = [15, 30, 60, 240, 1440];
+// 2 and 5 minutes (12 Dec 2026, staging test K-04): shared screens such as the Royal Wood store kiosks.
+export const CHAT_TIMEOUT_OPTIONS = [2, 5, 15, 30, 60, 240, 1440];
+/** A timeout this short means a shared screen: the widget also clears itself once nobody has touched it. */
+export const SHARED_SCREEN_MAX_MINUTES = 5;
 export const CHAT_ENDED_TEXT = 'This chat has ended.';
 export const START_NEW_CHAT = 'Start a new one';
 
@@ -728,6 +796,18 @@ export const START_NEW_CHAT = 'Start a new one';
 export function chatTimeoutMs(config) {
   const minutes = Number(config?.chat_timeout_minutes);
   return (CHAT_TIMEOUT_OPTIONS.includes(minutes) ? minutes : CHAT_TIMEOUT_DEFAULT_MINUTES) * 60 * 1000;
+}
+
+/**
+ * Kiosk reset (12 Dec 2026, staging test K-04): with "End the chat after" 2 or 5 minutes, true once nobody has touched
+ * the widget and no message has come or gone for that long, chat open or closed, half-filled form included. The next
+ * person at the screen then never sees the last one's chat. Longer timeouts: never (a home visitor keeps their chat).
+ */
+export function sharedScreenIdle({ config, lastTouchAt = 0, lastActivityAt = 0, now = Date.now() } = {}) {
+  const minutes = Number(config?.chat_timeout_minutes);
+  if (!CHAT_TIMEOUT_OPTIONS.includes(minutes) || minutes > SHARED_SCREEN_MAX_MINUTES) return false;
+  const last = Math.max(Number(lastTouchAt) || 0, Number(lastActivityAt) || 0);
+  return last > 0 && now - last > minutes * 60 * 1000;
 }
 
 /** True once the conversation has been quiet for longer than the timeout (no activity known: not expired). */
@@ -756,6 +836,15 @@ export const END_CHAT_DETAIL = 'This conversation will be cleared from this brow
  */
 export function chatOpenHeaderValue(open) {
   return open ? '1' : '0';
+}
+
+/**
+ * Is the open panel actually in front of the visitor? Only then does a GET count as them seeing the team's replies
+ * (Chris 17 Dec 2026: a chat left open in a background tab marked a reply seen, so its email copy never went). A tab
+ * the browser reports as hidden (another tab in front, window minimised) doesn't count; an unknown state does, as before.
+ */
+export function panelInView(open, visibilityState) {
+  return !!open && visibilityState !== 'hidden';
 }
 
 /**
@@ -793,8 +882,9 @@ export function chatMessageFrom(raw) {
     isAi,
     autoReply: isAi && raw.auto_reply === true,
     campaign: fromTeam ? campaignFrom(raw.campaign) : null,
-    // One card per product, each opening its page on the business's website (wdy2xh2kp0).
-    products: isAi ? productsFrom(raw.products) : [],
+    // One card per product, each opening its page on the business's website (wdy2xh2kp0). FD-44: a rep's message has
+    // them too when the rep sent products from Studio ("+ Campaign"); repBodyWithoutCards() then tidies its text.
+    products: fromTeam ? productsFrom(raw.products) : [],
     // 'takeover' | 'handback' | null (wdy2xh2upu): drawn as a line (or nothing), never as a bubble.
     event,
     ...(flowStep ? { flowStep } : {}),
@@ -1048,6 +1138,96 @@ export function bodyWithoutProducts(body, products) {
   return words.join('').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
 }
 
+// --- A rep's products and vehicles (FD-44) ----------------------------------------------------------
+// Products or vehicles a rep sends into the chat from Studio ("+ Campaign") get the AI's cards too. The rep's message
+// keeps its links (an older cached widget, and the text/email copy of an unseen message, still need them), written by
+// Studio's composer as: one product → "Here is a product picked for you: {page}"; several → one "{Name}: {page}" line
+// each, then "+N more: {campaign link}"; vehicles → "… your criteria: {campaign link}". Where the cards are drawn,
+// those links go from the bubble; whatever the rep typed stays.
+
+const REP_LIST_LINE = /^(.+?):[ \t]*(https?:\/\/\S+)$/i;
+const REP_MORE_LINE = /^\+\d+ more:[ \t]*(https?:\/\/\S+)$/i;
+// The one-product wording ("Here is a product picked for you: {page}"): never a list line, only its page goes.
+const REP_INTRO = /picked for you$/i;
+const repListLine = (line) => {
+  const m = REP_LIST_LINE.exec(line);
+  return m && !REP_INTRO.test(m[1].trim()) ? m : null;
+};
+
+/**
+ * A rep's message text without the links its cards carry (FD-44): a carded product's own "{Name}: {page}" line in a
+ * list of two or more, a line that is only a carded page or the campaign link, and the "+N more: {campaign link}" line
+ * when the campaign card stands for the whole set. A carded page at the end of any other line (one product: "Here is
+ * a product picked for you: {page}") and the campaign link anywhere (as the AI's) are cut from it. A link no card
+ * carries stays, as an ordinary link. '' when nothing else is left: the bubble is then just the cards.
+ */
+/**
+ * A rep's 4+ products (coordinator review of FD-44, 14 Dec 2026): the first products' cards AND the campaign card for
+ * the whole set ("View all 6"). Then every line of the product list goes from the bubble, carded or not.
+ */
+export function repShowsWholeSet(products, campaign) {
+  return Array.isArray(products) && products.length > 0 && !!campaign && campaign.kind === 'products';
+}
+
+/** "View all 6" under a rep's first product cards ("View all" with no count). */
+export function repWholeSetText(count) {
+  return Number.isInteger(count) && count > 0 ? `View all ${count}` : 'View all';
+}
+
+/**
+ * The line indexes of every product list ("{Name}: {link}" lines and "+N more: {link}", one after another) that has at
+ * least one link `isCarded` accepts: the list the cards stand for.
+ */
+function repListRuns(lines, isCarded) {
+  const drop = new Set();
+  let run = [];
+  let hit = false;
+  const close = () => {
+    if (hit) run.forEach((i) => drop.add(i));
+    run = [];
+    hit = false;
+  };
+  lines.forEach((raw, i) => {
+    const line = raw.trim();
+    const m = repListLine(line) || REP_MORE_LINE.exec(line);
+    if (!m) return close();
+    run.push(i);
+    const url = m.length > 2 ? m[2] : m[1];
+    if (isCarded(url)) hit = true;
+  });
+  close();
+  return drop;
+}
+
+export function repBodyWithoutCards(body, products, campaign) {
+  const text = String(body || '');
+  const pages = new Set((Array.isArray(products) ? products : []).map((p) => p && p.linkText).filter(Boolean));
+  const camp = campaign && typeof campaign.linkText === 'string' && campaign.linkText ? campaign.linkText : null;
+  if (!pages.size && !camp) return text;
+
+  const lines = text.split(/\r?\n/);
+  const isList = lines.filter((l) => repListLine(l.trim())).length >= 2;
+  const whole = repShowsWholeSet(products, campaign);
+  const dropped = whole ? repListRuns(lines, (url) => pages.has(url) || url === camp) : new Set();
+  const kept = [];
+  for (const [i, raw] of lines.entries()) {
+    if (dropped.has(i)) continue;
+    const line = raw.trim();
+    if (pages.has(line) || (camp && line === camp)) continue;
+    const more = REP_MORE_LINE.exec(line);
+    if (more && camp && more[1] === camp) continue;
+    const item = repListLine(line);
+    if (item && isList && pages.has(item[2])) continue;
+    let rest = raw;
+    const words = rest.trimEnd().split(/(\s+)/);
+    const last = words[words.length - 1];
+    if (words.length > 1 && pages.has(last)) rest = words.slice(0, -2).join('');
+    if (camp) rest = rest.split(camp).join('');
+    kept.push(rest.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+$/, ''));
+  }
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /**
  * Where the AI notice goes (spec part 2 §3): before the first AI reply of each run, i.e. an AI reply
  * whose previous team message wasn't an AI reply from the last 12 h. The fallback notice isn't an
@@ -1143,6 +1323,32 @@ export function assistantFrom(config) {
     name: String(config.agent_name || '').trim() || 'AI assistant',
     avatarUrl: safeHttpsUrl(config.theme?.logo_url),
   };
+}
+
+/**
+ * The AI's face for the stacks (Chris 17 Dec 2026: "make sure that the marker is red not green"): assistantFrom()'s, plus
+ * `offline` — true when the AI is on but can't answer (config.assistant_offline: the widget-wide daily cap or no credits;
+ * or `chatOffline`, this conversation's daily limit from a chat response). Offline it is still shown, with a red dot,
+ * and never counted as online. Null when the AI is off (the face is hidden, as before).
+ */
+export function assistantFace(config, chatOffline = false) {
+  if (!config) return null;
+  const offline = config.assistant_online === true ? chatOffline === true : config.assistant_offline === true;
+  if (config.assistant_online !== true && !offline) return null;
+  return {
+    name: String(config.agent_name || '').trim() || 'AI assistant',
+    avatarUrl: safeHttpsUrl(config.theme?.logo_url),
+    offline,
+  };
+}
+
+/**
+ * This conversation's own answer from a chat response (GET/POST messages, /submit, /flow-answer): true while the AI
+ * can't answer this chat (data.assistant_offline), false when it can, null when the response doesn't say (older API).
+ */
+export function chatAssistantOffline(data) {
+  if (!data || typeof data.assistant_offline !== 'boolean') return null;
+  return data.assistant_offline;
 }
 
 /**
@@ -1392,9 +1598,9 @@ export function shadeRectFor(box, radius, kind) {
  * kind: the iframe never sends CSS text to the customer's page.
  */
 export var SHADE_SHADOWS = {
-  panel: '0 20px 46px -12px rgba(20, 17, 14, .34), 0 3px 10px -4px rgba(20, 17, 14, .14)',
-  callout: '0 18px 44px -14px rgba(20, 17, 14, .36), 0 2px 8px -4px rgba(20, 17, 14, .12)',
-  launcher: '0 12px 26px -8px rgba(20, 17, 14, .45)',
+  panel: '0 22px 51px -12px rgba(20, 17, 14, .34), 0 3px 11px -4px rgba(20, 17, 14, .14)',
+  callout: '0 20px 48px -14px rgba(20, 17, 14, .36), 0 2px 9px -4px rgba(20, 17, 14, .12)',
+  launcher: '0 13px 29px -8px rgba(20, 17, 14, .45)',
 };
 
 /**
@@ -1543,6 +1749,53 @@ export function pathShown(path, patterns) {
  * shown_paths say where it may show (pathShown); hide_paths then removes pages. No usable path: as
  * pathShown (shown). The loader reports SPA navigation, so the embed calls this again on each new path.
  */
+/**
+ * "Initiate chat response" (Chris, 12 Dec 2026: on the home page, not on interior pages): may the greeting card pop up
+ * on its own on this page? config.theme.greeting_pages: 'all', 'home', or 'off'. Unset means 'home' (Chris, 12 Dec 2026:
+ * "a reasonable default is the callout on the home page only"); a saved 'all' stays 'all'. The launcher always shows.
+ */
+export function greetingShownOn(path, config) {
+  const setting = config?.theme?.greeting_pages;
+  if (setting === 'off') return false;
+  if (setting === 'all') return true;
+  return isHomePath(path);
+}
+
+/**
+ * The greeting card pops up by itself only in the visitor's first browser session on the site (Chris, 17 Dec 2026: "It
+ * should show up on first browser session. Thats it. then they will know that chat is there"). Both stores are the
+ * widget frame's own (Studio's origin, partitioned per top-level site): `local` remembers that a first session happened,
+ * `session` (this tab's session) marks the session that was the first, so its reloads and other pages still qualify.
+ * A visitor with a saved conversation already knows the chat is there: not a first session. Storage that is missing or
+ * throws never stops the widget: it then behaves as a first visit, as before this change. Page flows' pop-ups are not
+ * affected (they are the owner's per-page prompts).
+ */
+export function greetingSeenKey(widgetId) {
+  return `stasht-widget-greeting-seen:${widgetId}`;
+}
+
+export function greetingSessionKey(widgetId) {
+  return `stasht-widget-greeting-session:${widgetId}`;
+}
+
+export function greetingFirstSession(widgetId, local, session, now = Date.now()) {
+  const read = (store, key) => {
+    try { return store ? store.getItem(key) : null; } catch { return null; }
+  };
+  const write = (store, key, value) => {
+    try { store?.setItem(key, value); } catch { /* storage blocked: nothing remembered */ }
+  };
+  if (read(session, greetingSessionKey(widgetId)) === '1') return true;
+  if (read(local, greetingSeenKey(widgetId)) !== null) return false;
+  if (read(local, chatStorageKey(widgetId)) !== null) {
+    write(local, greetingSeenKey(widgetId), String(now));
+    return false;
+  }
+  write(session, greetingSessionKey(widgetId), '1');
+  write(local, greetingSeenKey(widgetId), String(now));
+  return true;
+}
+
 export function widgetShownOn(path, config) {
   if (!pathShown(path, config?.shown_paths)) return false;
   return !pathMatchesAny(path, config?.hide_paths);
@@ -1741,6 +1994,8 @@ function pageFlowStepFrom(raw) {
     options,
   };
   if (typeof raw.segment_id === 'string' && raw.segment_id !== '') step.segment_id = raw.segment_id;
+  // The Contact details node sits after this main-path step (Chris, 11 Dec 2026): the form comes once it's answered.
+  else if (raw.details_after === true) step.details_after = true;
   return step;
 }
 
@@ -1754,7 +2009,10 @@ export function pageFlowsFrom(config) {
     const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(pageFlowStepFrom).filter(Boolean);
     // A choice question without answers can't be shown: such a flow is left out rather than half-asked.
     if (!pages.length || !steps.length || steps.some((s) => FLOW_CHOICE_TYPES.includes(s.type) && !s.options.length)) continue;
-    flows.push({ id: raw.id, pages, askDetails: raw.ask_details === 'after' ? 'after' : 'first', steps });
+    const askDetails = raw.ask_details === 'after' ? 'after' : 'first';
+    // Ask first has no Contact details marker: an older or crafted config's is dropped.
+    if (askDetails === 'first') for (const s of steps) delete s.details_after;
+    flows.push({ id: raw.id, pages, askDetails, steps });
     if (flows.length >= PAGE_FLOWS_MAX) break;
   }
   return flows;
@@ -1806,7 +2064,8 @@ export function pageFlowNeedsDetails(step) {
 
 /**
  * "Ask after answers", from step `startId` on: the steps shown (message steps show and move on; a question shows and
- * waits), the question waiting for the visitor (or null), and whether the contact form comes next (`details`).
+ * waits), the question waiting for the visitor (or null), and whether the contact form comes next (`details`). A message
+ * step carrying the Contact details marker (details_after) shows, then the form comes.
  */
 export function pageFlowWalk(steps, startId) {
   const list = Array.isArray(steps) ? steps : [];
@@ -1817,9 +2076,19 @@ export function pageFlowWalk(steps, startId) {
     if (pageFlowNeedsDetails(step)) return { shown, waiting: null, details: true };
     shown.push(step);
     if (FLOW_STEP_TYPES.includes(step.type)) return { shown, waiting: step, details: false };
+    if (step.details_after === true) return { shown, waiting: null, details: true };
     id = flowNextStepId(list, step.id, flowRouteFor(step));
   }
   return { shown, waiting: null, details: true };
+}
+
+/**
+ * After the visitor answered `step` locally: the walk from where the answer leads, or, when the Contact details node
+ * sits right after that step (details_after), straight to the form (the server replays the answers, then goes on).
+ */
+export function pageFlowAfterAnswer(steps, step, optionIds = []) {
+  if (step?.details_after === true) return { shown: [], waiting: null, details: true };
+  return pageFlowWalk(steps, flowNextStepId(steps, step?.id, flowRouteFor(step, optionIds)));
 }
 
 /** The visitor's answer as the server writes it: the chosen labels (in the step's order, joined ", ") or the text. */
@@ -1900,6 +2169,27 @@ export function pageFlowCallout(flow, { fallback = '', session = null } = {}) {
 /** The visitor's side of a page-flow form sent with no message, as the server writes it ("Started from /financing"). */
 export function pageFlowStartedText(path) {
   return typeof path === 'string' && path.startsWith('/') ? `Started from ${path.slice(0, SHOWN_PATH_LENGTH_MAX)}` : 'Started from your website';
+}
+
+/**
+ * The page a page-flow chat started on, when a visitor message is only the server's placeholder for "no message typed"
+ * ("Started from /", "Started from your website"): '/' or the path, '' for "your website", else null (a real message).
+ * Shown as a small note, never as words the visitor wrote (Deepak 16 Dec 2026, staging test).
+ */
+export function flowStartedPage(body) {
+  if (typeof body !== 'string') return null;
+  const text = body.trim();
+  if (text === 'Started from your website') return '';
+  const m = /^Started from (\/\S{0,200})$/.exec(text);
+  return m ? m[1] : null;
+}
+
+/** The note for a placeholder (flowStartedPage): "Chat started on the home page" / "…on /financing" / "…on your website". */
+export function flowStartedNote(body) {
+  const page = flowStartedPage(body);
+  if (page === null) return null;
+  if (page === '') return 'Chat started on your website';
+  return page === '/' ? 'Chat started on the home page' : `Chat started on ${page}`;
 }
 
 /** /submit's extra keys for a page flow: flow_id, flow_answers (max 25) and page_path (max 200 characters). */
@@ -2069,4 +2359,210 @@ export function askSubmitFields(ask, { hasMessage, message = '' } = {}) {
   if (!ask || !ask.opener) return {};
   if (hasMessage && !String(message).includes(ask.opener)) return {};
   return askSendFields(ask);
+}
+
+// ---- Ask us… as a conversation (Chris, 12 Dec 2026: "Front Desk — conversation flow update") ---------------------------
+// Tapping Ask us… with no conversation running opens the chat, not the form: the product title as the visitor's first
+// message, then "What are you inquiring about?" with two radio pills inside that AI message (General question,
+// Quotation). General question: the chosen product's card (its family's variants too, chosen first) and free chat, each
+// message answered about that product by POST …/ask/reply or handed to a representative. Quotation, or a hand-over: the
+// existing intake form inside the thread with the kind's wording, and /submit carries ask_intent + ask_turns. Nothing is
+// stored before that /submit. The launcher path and a running chat are unchanged.
+//
+// All pure and DOM-free (inThreadChoice takes the embed's h()), so the Studio preview can mirror them; the embed reaches
+// them through `import * as core` with typeof guards (a cached older widget-core.js: the intake form as before).
+
+export const ASK_INTENT_QUESTION = 'Happy to help. What are you inquiring about?';
+/** The intent control's visually hidden <legend>: the pills mean nothing to a screen reader without it. */
+export const ASK_INTENT_LEGEND = 'What are you inquiring about?';
+export const ASK_INTENTS = [{ id: 'general', label: 'General question' }, { id: 'quote', label: 'Quotation' }];
+/** The AI's question this long after the visitor's opener; a choice's branch this long after its echo. */
+export const ASK_OPEN_DELAY_MS = 600;
+export const ASK_STEP_DELAY_MS = 550;
+export const ASK_QUOTE_LEAD = 'I can get a quote over to you. I just need a few details and the team will price it up.';
+/** At most this many cards for a chosen product: itself and its family's variants (the API sends ≤ 6). */
+export const ASK_CARDS_MAX = 6;
+/** /submit's ask_turns: at most 20 turns of at most 1,000 characters each. …/ask/reply's turns: at most 16. */
+export const ASK_TURNS_MAX = 20;
+export const ASK_REPLY_TURNS_MAX = 16;
+export const ASK_TURN_BODY_MAX = 1000;
+/** The View link beside a card that has a page (the card itself chooses the product). */
+export const ASK_CARD_VIEW = 'View';
+
+/** A product name for a sentence: one line, no trailing full stop ("Rift White Oak 4″"). */
+function askSentenceName(name) {
+  return typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '') : '';
+}
+
+/**
+ * General question's reply with the chosen product's card(s): "What would you like to know about the ‹p›?", plus "We keep
+ * it in N forms — tap another if it suits better." when `forms` (the cards shown) is more than one.
+ */
+export function askGeneralText(name, forms = 1) {
+  const q = `What would you like to know about the ${askSentenceName(name)}?`;
+  return forms > 1 ? `${q} We keep it in ${forms} forms — tap another if it suits better.` : q;
+}
+
+/** A card tapped in the thread: the visitor's words, then the assistant's. */
+export function askChoiceEcho(name) {
+  return `Tell me about the ${askSentenceName(name)}.`;
+}
+export function askChoiceReply(name) {
+  return `What would you like to know about the ${askSentenceName(name)} — stock, sizes, lead time or price?`;
+}
+
+/** The hand-over's lead-in: "— first thing if we are closed" only when the API says the team is closed. */
+export function askHandoverText(teamClosed = false) {
+  const base = 'That one is better answered by someone on our team. Leave your details and a representative will come back to you';
+  return teamClosed ? `${base} — first thing if we are closed.` : `${base}.`;
+}
+
+/**
+ * The intake form inside the thread, by kind: 'quote' (Quotation) or 'rep' (a hand-over). Same form; only the
+ * pre-filled message (cut to the form's 320), its placeholder and the button change. `intent` is /submit's ask_intent.
+ */
+export function askFormFor(kind, { name = '', question = '' } = {}) {
+  if (kind === 'quote') {
+    return {
+      kind: 'quote', intent: 'quote', prefill: `Quote request — ${askSentenceName(name)}.`,
+      placeholder: 'How many, and when do you need it?', button: 'Send request',
+    };
+  }
+  return {
+    kind: 'rep', intent: 'handover', prefill: [...String(question || '').trim()].slice(0, MESSAGE_MAX).join(''),
+    placeholder: 'Anything else that would help?', button: 'Send to a rep',
+  };
+}
+
+/**
+ * The form's fields for an inline Ask us… form: the widget's own, with the message box carrying the kind's placeholder.
+ * A form the owner set up without a message box gets an optional one, since the pre-filled message has to show.
+ */
+export function askFormFields(fields, form) {
+  const list = Array.isArray(fields) ? fields : [];
+  const placeholder = form && typeof form.placeholder === 'string' ? form.placeholder : '';
+  const withMessage = list.some((f) => f && f.key === 'message')
+    ? list : [...list, { key: 'message', label: DEFAULT_LABELS.message, required: false }];
+  return withMessage.map((f) => (f.key === 'message' && placeholder ? { ...f, placeholder } : f));
+}
+
+/** One card from …/ask/products/{id} (WidgetAskUs::card), or null: { id, title, url|null, image|null, sku, spec, price }. */
+function askCardFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = askProductId(raw.id);
+  const title = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, ASK_NAME_MAX) : '';
+  if (id === null || !title) return null;
+  return {
+    id, title, url: safeWebUrl(raw.url), image: safeHttpsUrl(raw.image),
+    sku: shortText(raw.sku, PRODUCT_SKU_MAX), spec: shortText(raw.spec, PRODUCT_SPEC_MAX), price: shortText(raw.price, PRODUCT_PRICE_MAX),
+  };
+}
+
+/**
+ * The cards for the product a visitor chose, from …/ask/products/{id}'s body: the product itself first, then its family's
+ * variants (`variants`, from the catalogue's family key, never name similarity), one per id, at most 6. [] when the body
+ * names no usable product; just the one card when it has no variants (or an older API sends none).
+ */
+export function askCardsFrom(body) {
+  const data = body && typeof body === 'object' ? body.data : null;
+  const chosen = askCardFrom(data);
+  if (!chosen) return [];
+  const cards = [chosen];
+  for (const raw of Array.isArray(data.variants) ? data.variants : []) {
+    if (cards.length === ASK_CARDS_MAX) break;
+    const card = askCardFrom(raw);
+    if (card && !cards.some((c) => c.id === card.id)) cards.push(card);
+  }
+  return cards;
+}
+
+/**
+ * The anonymous conversation as the API takes it: [{ from: 'visitor' | 'ai', body }], empty turns dropped, each body cut to
+ * 1,000 characters; over `max`, the opener (it names the product) and the most recent max - 1.
+ */
+export function askTurnsFrom(turns, max = ASK_TURNS_MAX) {
+  const list = [];
+  for (const t of Array.isArray(turns) ? turns : []) {
+    if (!t || (t.from !== 'visitor' && t.from !== 'ai')) continue;
+    const body = [...String(t.body || '').trim()].slice(0, ASK_TURN_BODY_MAX).join('').trim();
+    if (body) list.push({ from: t.from, body });
+  }
+  if (list.length <= max) return list;
+  return max > 1 ? [list[0], ...list.slice(list.length - (max - 1))] : list.slice(-max);
+}
+
+/** POST /widgets/{publicId}/ask/reply (B): the assistant's answer about the chosen product, or a hand-over. */
+export function askReplyUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/ask/reply`;
+}
+
+/** …/ask/reply's body: { product_id, turns (≤ 16, the last the visitor's), host_origin? }; null when it can't be asked. */
+export function askReplyBody({ productId, turns, hostOrigin = null } = {}) {
+  const id = askProductId(productId);
+  const list = askTurnsFrom(turns, ASK_REPLY_TURNS_MAX);
+  if (id === null || !list.length || list[list.length - 1].from !== 'visitor') return null;
+  return { product_id: id, turns: list, ...(typeof hostOrigin === 'string' && hostOrigin ? { host_origin: hostOrigin } : {}) };
+}
+
+/**
+ * What …/ask/reply's response means: { kind: 'answer', reply } (an AI bubble, no form), { kind: 'busy' } (429: too many
+ * messages, try again), else { kind: 'handover', teamClosed }: the API said so, or anything it could not answer cleanly
+ * (404, 422, a server error, offline: status 0). The default is a person, never a dead end.
+ */
+export function askReplyOutcome(status, body) {
+  if (status === 429) return { kind: 'busy' };
+  const data = status >= 200 && status < 300 && body && body.success !== false && body.data && typeof body.data === 'object' ? body.data : null;
+  const teamClosed = !!data && data.team_closed === true;
+  const reply = data && data.handover !== true && typeof data.reply === 'string' ? data.reply.trim() : '';
+  return reply ? { kind: 'answer', reply } : { kind: 'handover', teamClosed };
+}
+
+/**
+ * /submit's keys for an inline Ask us… form (C): product_id, ask_surface, ask_intent ('quote' | 'handover') and ask_turns
+ * (askTurnsFrom, ≤ 20). {} without a usable product or intent.
+ */
+export function askIntentSubmitFields({ productId, surface, intent, turns } = {}) {
+  const base = askSendFields({ productId, surface });
+  if (!base.product_id || (intent !== 'quote' && intent !== 'handover')) return {};
+  return { ...base, ask_intent: intent, ask_turns: askTurnsFrom(turns, ASK_TURNS_MAX) };
+}
+
+/**
+ * The reusable in-thread choice (Chris: "any in-thread choice the assistant offers later … should use the same
+ * control"): a <fieldset> with a visually hidden <legend> and real radio inputs drawn as pills (widget-embed.html
+ * .ichoice). `h` is the embed's DOM builder. Once `chosen` is set both radios are disabled, the chosen pill is filled
+ * with the brand colour and the other dims (a record, not a live control). onChange(optionId) fires on change.
+ */
+export function inThreadChoice(h, { name, legend, options = [], chosen = null, disabled = false, onChange = () => {} } = {}) {
+  const done = chosen !== null && chosen !== undefined;
+  return h('fieldset', { class: done ? 'ichoice done' : 'ichoice' },
+    h('legend', { class: 'sr' }, legend),
+    options.map((o) => h('label', {},
+      h('input', {
+        type: 'radio', id: `${name}-${o.id}`, name, value: o.id, checked: done && o.id === chosen, disabled: done || disabled,
+        onchange: (ev) => { if (ev.target.checked) onChange(o.id); },
+      }),
+      h('span', {}, o.label))));
+}
+
+/**
+ * A hand-over form went out: the turns split at the visitor's last turn when the form's message repeats it (trimmed,
+ * whitespace collapsed; WidgetAskReply::splitAtRepeatedQuestion), since the form is pre-filled with that question. The
+ * server saves the form message in that turn's place, so the question shows once and before the AI's hand-over reply:
+ * `before` shows above the form's message, `after` below it (live, the server sends `after` back in `replies`). No repeat
+ * (an edited message, a quote): every turn is `before`. Turn objects are kept as they are.
+ */
+export function askSplitAtRepeatedQuestion(turns, message) {
+  const list = Array.isArray(turns) ? turns : [];
+  const same = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const sent = same(message);
+  if (sent) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i] && list[i].from === 'visitor') {
+        if (same(list[i].body) === sent) return { before: list.slice(0, i), after: list.slice(i + 1) };
+        break;
+      }
+    }
+  }
+  return { before: list, after: [] };
 }

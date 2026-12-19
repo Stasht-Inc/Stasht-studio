@@ -1597,8 +1597,19 @@ function MemoriesPageContent({
     if (ids.length === 0) return;
     setEditActionLoading(true);
     try {
-      await mapLimit(ids, (id) => dashboardAPI.deleteMemory(id));
-      setToast({ message: `${ids.length} ${ids.length === 1 ? 'campaign' : 'campaigns'} deleted`, type: 'success' });
+      const results = await mapLimit(ids, (id) => dashboardAPI.deleteMemory(id));
+      // Say what really happened (Chris 16 Dec 2026: the toast said "deleted" while the API refused and the card stayed).
+      const deleted = results.filter((r: any) => r?.success).length;
+      const failed = ids.length - deleted;
+      const refusal = (results.find((r: any) => !r?.success) as any);
+      const reason = refusal?.message || refusal?.error || '';
+      if (failed === 0) {
+        setToast({ message: `${deleted} ${deleted === 1 ? 'campaign' : 'campaigns'} deleted`, type: 'success' });
+      } else if (deleted === 0) {
+        setToast({ message: reason || `Couldn't delete ${failed === 1 ? 'this campaign' : 'these campaigns'}`, type: 'error' });
+      } else {
+        setToast({ message: `${deleted} deleted, ${failed} couldn't be deleted${reason ? `: ${reason}` : ''}`, type: 'error' });
+      }
       setSelectedCardIds(new Set());
       setIsEditMode(false);
       await recheckMemoryLimit();

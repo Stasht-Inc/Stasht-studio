@@ -1,6 +1,6 @@
 ﻿import React, { useState, useEffect, useRef } from 'react';
 import { groupMemberName, initialsOf } from '../utils/leadNames';
-import { Ban, Search, X, MoreHorizontal, MessageSquare, Clock, RefreshCw, Trash2, Archive, Check, CheckCheck, Loader2, Send, Users, ChevronLeft, Sparkles, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, Lightbulb, UserRound, MapPin, CheckCircle2, SlidersHorizontal } from 'lucide-react';
+import { ArchiveRestore, Ban, Search, X, MoreHorizontal, MessageSquare, Clock, RefreshCw, Trash2, Archive, Check, CheckCheck, Loader2, Send, Users, ChevronLeft, Sparkles, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, Lightbulb, UserRound, MapPin, CheckCircle2, SlidersHorizontal } from 'lucide-react';
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
 import { useDialogBehavior } from '../hooks/useDialogBehavior';
 import { toast } from 'sonner';
@@ -313,6 +313,8 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
   // Bulk "Mark read" (Chris 16 Nov 2026): leads chosen with the row checkboxes, on the page in view.
   const [chosen, setChosen] = useState<Set<number>>(() => new Set());
   const [bulkReading, setBulkReading] = useState(false);
+  // Bulk Close / Reopen (Chris 16 Dec 2026: "there is no way to move leads to closed").
+  const [bulkClosing, setBulkClosing] = useState(false);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   // Summary-card data for the Leads sub-tab (Task M4) — backend-computed
@@ -952,10 +954,28 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
   const handleMarkRead = async (lead: Lead) => {
     try {
       await leadsAPI.markRead(lead.id);
-      patchLead(lead.id, { unread_count: 0 });
+      patchLead(lead.id, { unread_count: 0, comment_unread_count: 0, marked_unread: false });
       window.dispatchEvent(new CustomEvent('leads-unread-count-refresh'));
     } catch {
       toast.error('Could not mark as read');
+    }
+  };
+
+  // The row's ••• "Mark unread" (Chris 17 Dec 2026): the conversation header's unread — unread for the team until each
+  // opens it again. The row shows it unread at once (a marked-unread lead counts 1, as the server sends it).
+  const handleMarkUnread = async (lead: Lead) => {
+    try {
+      const res = await leadsAPI.markUnread(lead.id);
+      if (!res.success) {
+        toast.error("Couldn't mark it unread");
+        return;
+      }
+      patchLead(lead.id, { unread_count: Math.max(1, lead.unread_count ?? 0), marked_unread: true });
+      window.dispatchEvent(new CustomEvent('leads-unread-count-refresh'));
+      window.dispatchEvent(new CustomEvent('notifications-count-refresh'));
+      toast.success('Marked unread');
+    } catch {
+      toast.error("Couldn't mark it unread");
     }
   };
 
@@ -982,6 +1002,39 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
       toast.error("Couldn't mark them read");
     } finally {
       setBulkReading(false);
+    }
+  };
+
+  // Close the chosen leads (Open tab) or reopen them (Closed tab). The ones this person may not close (a teammate
+  // accepts a lead first) stay where they are and the toast says how many.
+  const handleBulkClose = async () => {
+    const ids = [...chosen];
+    if (!ids.length || bulkClosing) return;
+    const closing = !showClosed;
+    setBulkClosing(true);
+    try {
+      const res = await leadsAPI.closeBulk(ids, closing);
+      if (!res.success) {
+        toast.error(res.message || res.error || (closing ? "Couldn't close them" : "Couldn't reopen them"));
+        return;
+      }
+      const moved = new Set(res.data?.lead_ids ?? []);
+      const n = moved.size;
+      const skipped = res.data?.skipped ?? ids.length - n;
+      if (n > 0) {
+        setLeads((prev) => prev.filter((l) => !moved.has(l.id)));
+        setTotal((t) => Math.max(0, t - n));
+        setTabCounts((c) => (closing ? { open: Math.max(0, c.open - n), closed: c.closed + n } : { open: c.open + n, closed: Math.max(0, c.closed - n) }));
+      }
+      setChosen(new Set());
+      const done = closing ? (n === 1 ? 'Closed 1 lead' : `Closed ${n} leads`) : (n === 1 ? 'Reopened 1 lead' : `Reopened ${n} leads`);
+      const left = skipped > 0 ? ` · ${skipped} not yours to ${closing ? 'close' : 'reopen'} (accept first)` : '';
+      if (n === 0) toast.error(`${skipped === 1 ? 'That lead is' : 'Those leads are'} not yours to ${closing ? 'close' : 'reopen'}. Accept first.`);
+      else toast.success(done + left);
+    } catch {
+      toast.error(closing ? "Couldn't close them" : "Couldn't reopen them");
+    } finally {
+      setBulkClosing(false);
     }
   };
 
@@ -1846,6 +1899,17 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
               {bulkReading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCheck className="h-4 w-4" aria-hidden="true" />}
               Mark read
             </button>
+            {/* Close on the Open tab, Reopen on the Closed tab (Chris 16 Dec 2026), as each row's own button. */}
+            <button
+              type="button"
+              onClick={handleBulkClose}
+              disabled={bulkClosing}
+              data-testid="leads-bulk-close"
+              className="inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
+            >
+              {bulkClosing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : showClosed ? <ArchiveRestore className="h-4 w-4" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
+              {showClosed ? 'Reopen' : 'Close'}
+            </button>
             <button
               type="button"
               onClick={() => setChosen(new Set())}
@@ -1875,6 +1939,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
           onArchive={(lead) => (showClosed ? handleArchiveLead(lead.id) : setConfirming({ kind: 'close', lead }))}
           onDelete={(lead) => setConfirming({ kind: 'delete', lead })}
           onMarkRead={handleMarkRead}
+          onMarkUnread={handleMarkUnread}
           onLeadPatched={patchLead}
           onRemove={handleRemoveFromList}
           onJoin={handleJoin}

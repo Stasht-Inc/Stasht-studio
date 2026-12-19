@@ -157,7 +157,8 @@ test('the loader asks for host shadows only where it can clip, and draws them in
 test('the embed draws its own shadows unless the loader says it does (?shade=1) and widget-core.js has the helpers', () => {
   assert.match(embedJs, /const HOST_SHADE = params\.get\('shade'\) === '1' && typeof core\.shadeRectFor === 'function'/);
   assert.match(embedJs, /if \(HOST_SHADE\) document\.documentElement\.classList\.add\('host-shade'\);/);
-  assert.match(embedJs, /tell\('resize', shade \? \{ width, height, position, hit, shade \} : \{ width, height, position, hit \}\)/);
+  // The Side bookmark's anchor rides along since 11 Dec 2026 (widget-launcher.test.mjs).
+  assert.match(embedJs, /const size = shade \? \{ width, height, position, hit, shade \} : \{ width, height, position, hit \};/);
   const named = /import\s*\{([^}]*)\}\s*from\s*'\.\/widget-core\.js'/.exec(embedJs)[1];
   for (const name of ['shadeRectFor', 'SHADE_HIT_PAD', 'SHADE_CALLOUT_HIT_PAD', 'SHADE_SHADOWS']) assert.doesNotMatch(named, new RegExp(`\\b${name}\\b`), name);
 });

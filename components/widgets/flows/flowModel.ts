@@ -17,6 +17,9 @@ export interface FlowStep {
   branch_option_id?: string; // the answer
   inherited_from_id?: string; // a main-path step copied into this branch once every answer had a branch
   branch_placeholder?: boolean; // the "{answer} branch" message Add branch starts with
+  // The Contact details node sits right after this main-path step (page flows asking 'after'; Chris, 11 Dec 2026). At
+  // most one step carries it; contactSlot() / withContactSlot() read and write it.
+  details_after?: boolean;
 }
 // GET /widgets/{publicId}/flow-targets: the widget owner's properties a handoff can go to.
 export interface FlowTeam { property_id: number; name: string }
@@ -75,11 +78,18 @@ export const PAGE_TRIGGER = 'When a visitor opens this page';
 export const PAGE_URL_HELP = 'Only one context flow can be assigned to each page.';
 export const PAGE_TAKEN_MESSAGE = 'Another flow already uses this page.'; // = FlowDefinition::PAGE_TAKEN
 export const PAGE_URL_REQUIRED_MESSAGE = 'Add a page URL.';
-export const ASK_DETAILS_OPTIONS: { value: AskDetails; label: string }[] = [
-  { value: 'first', label: 'Ask first' },
-  { value: 'after', label: 'Ask after answers' },
-];
-export const ASK_DETAILS_HELP = 'Ask first: the contact form opens when the visitor taps the pop-up. Ask after answers: visitors answer your questions first, then leave their details before the AI or team step.';
+
+// ---- Contact details node (Chris, 11 Dec 2026: "the form is in the context flow and we can move it") -------------------
+// On a page flow the contact form is a card on the canvas. It can't be deleted, only moved; where it sits is the data:
+// at the top = ask_details 'first'; after main-path step k = 'after' + details_after on step k; at the bottom (or right
+// before the first AI / Team handoff step) = 'after' with no marker. It never goes below the first AI or handoff step.
+export const CONTACT_ID = 'contact-details';
+export const CONTACT_TITLE = 'Contact details';
+/** The node's line under its title: ask first also takes the visitor's message; asked after, the form has none. */
+export function contactSummary(flow: ContextFlow): string {
+  return askDetailsOf(flow) === 'first' ? 'Name, mobile and message' : 'Name and mobile';
+}
+export const CONTACT_HELP = "Visitors leave their name and number here. Drag it to choose when it's asked. It can't be removed.";
 
 /** Page flow when its Page URL (as typed, else its saved pages) is filled. */
 export function flowStart(flow: ContextFlow): FlowStart {
@@ -215,7 +225,8 @@ export function newFlow(name: string = DEFAULT_FLOW_NAME): ContextFlow {
     steps: [newStep('radio'), newStep('ai')],
     is_enabled: true,
     trigger_pages: [],
-    ask_details: 'first',
+    // New flows ask for details after the questions (the Contact details node at the bottom; Chris, 11 Dec 2026).
+    ask_details: 'after',
     // page_url: the builder fills it with the website's address (withPageFields).
   };
 }
@@ -240,6 +251,134 @@ export function moveStep(flow: ContextFlow, index: number, delta: -1 | 1): Conte
   };
 }
 
+// ---- Contact details node: its slot, and drag-to-reorder of the main path (Chris, 11 Dec 2026, points 3 and 4) -------
+
+const withoutMarker = (s: FlowStep): FlowStep => {
+  if (!('details_after' in s)) return s;
+  const { details_after: _gone, ...rest } = s;
+  return rest;
+};
+
+/** True when the canvas shows the Contact details node: page flows only (a message flow always asks first). */
+export function hasContactNode(flow: ContextFlow): boolean {
+  return flowStart(flow) === 'pages';
+}
+
+/**
+ * The lowest slot the node may take: right before the first main-path AI or Team handoff step (they need the visitor's
+ * details), else the bottom (the number of main-path steps).
+ */
+export function maxContactSlot(flow: ContextFlow): number {
+  const main = mainSteps(flow);
+  const at = main.findIndex((s) => s.type === 'ai' || s.type === 'handoff');
+  return at >= 0 ? at : main.length;
+}
+
+/** Where the node sits: 0 = before step 01 ('first'); k = after the k-th main-path step; clamped to maxContactSlot. */
+export function contactSlot(flow: ContextFlow): number {
+  if (askDetailsOf(flow) === 'first') return 0;
+  const main = mainSteps(flow);
+  const max = maxContactSlot(flow);
+  const marked = main.findIndex((s) => s.details_after === true);
+  return marked >= 0 && marked + 1 < max ? marked + 1 : max;
+}
+
+/**
+ * The flow with the node at `slot` (clamped): 0 → 'first' and no marker; the lowest slot → 'after' and no marker; in
+ * between → 'after' and details_after on the main-path step just above it. Segment steps never carry it.
+ */
+export function withContactSlot(flow: ContextFlow, slot: number): ContextFlow {
+  const max = maxContactSlot(flow);
+  const at = Math.max(0, Math.min(Math.round(slot), max));
+  // A flow whose first step is an AI or handoff step can only ask first... but 'after' then shows the form at once too:
+  // keep what it has when there's no room (max 0).
+  if (at === 0 && max === 0) return { ...flow, steps: flow.steps.map(withoutMarker) };
+  const mark = at > 0 && at < max ? mainSteps(flow)[at - 1]?.id : undefined;
+  return {
+    ...flow,
+    ask_details: at === 0 ? 'first' : 'after',
+    steps: flow.steps.map((s) => (s.id === mark ? { ...s, details_after: true } : withoutMarker(s))),
+  };
+}
+
+/** The main path as the canvas lists it: main-path step ids, with CONTACT_ID at its slot on a page flow. */
+export function mainOrder(flow: ContextFlow): string[] {
+  const ids = mainSteps(flow).map((s) => s.id);
+  if (hasContactNode(flow)) ids.splice(contactSlot(flow), 0, CONTACT_ID);
+  return ids;
+}
+
+/**
+ * Test flow (12 Dec 2026, staging test FD-17): whether the contact form comes before this step, as on the website. A
+ * main-path step below the Contact details node: yes. A branch step: no (the form waits for the main path). The end of
+ * the flow (`null`): yes, so a branch that ends the flow still asks for details, like the widget does.
+ */
+export function contactBefore(flow: ContextFlow, stepId: string | null): boolean {
+  if (!hasContactNode(flow)) return false;
+  if (stepId === null) return true;
+  const order = mainOrder(flow);
+  const at = order.indexOf(stepId);
+  return at >= 0 && at > order.indexOf(CONTACT_ID);
+}
+
+/**
+ * True when a main-path step can't be dragged and nothing can go below it: the last step once every answer of it has a
+ * branch (the steps after it would be copied into the branches).
+ */
+export function isPinnedStep(flow: ContextFlow, stepId: string): boolean {
+  const main = mainSteps(flow);
+  return mainEndsInBranches(flow) && main[main.length - 1]?.id === stepId;
+}
+
+/**
+ * Reorder the main path to `order` (main-path ids plus CONTACT_ID, as mainOrder gives). Branch segments stay tied to
+ * their step (orderSteps places them); a link that no longer points forward becomes 'next' (moveStep's rule). The node
+ * lands where it was dropped, clamped above the first AI / Team handoff step. Unknown or missing ids: unchanged flow.
+ */
+export function arrangeMain(flow: ContextFlow, order: string[]): ContextFlow {
+  const main = mainSteps(flow);
+  const stepIds = order.filter((id) => id !== CONTACT_ID);
+  if (stepIds.length !== main.length || new Set(stepIds).size !== main.length || stepIds.some((id) => !main.some((s) => s.id === id))) return flow;
+  // A pinned last step stays last.
+  const pinned = main.find((s) => isPinnedStep(flow, s.id));
+  if (pinned && stepIds[stepIds.length - 1] !== pinned.id) return flow;
+  const byId = new Map(main.map((s) => [s.id, s]));
+  const steps = [...stepIds.map((id) => byId.get(id) as FlowStep), ...flow.steps.filter((s) => s.segment_id)];
+  const moved = moveFix({ ...flow, steps });
+  if (!hasContactNode(flow)) return moved;
+  const slot = order.indexOf(CONTACT_ID);
+  return withContactSlot(moved, slot >= 0 ? slot : contactSlot(flow));
+}
+
+/**
+ * Move one item of the main path up or down by one place (the keyboard's way to reorder): a step swaps with its
+ * neighbouring step (the Contact details node keeps its place), the node swaps with its neighbouring step.
+ */
+export function moveMainItem(flow: ContextFlow, id: string, delta: -1 | 1): ContextFlow {
+  const order = mainOrder(flow);
+  if (id === CONTACT_ID) {
+    const at = order.indexOf(id);
+    const to = at + delta;
+    if (at < 0 || to < 0 || to >= order.length) return flow;
+    [order[at], order[to]] = [order[to], order[at]];
+    return arrangeMain(flow, order);
+  }
+  const steps = order.filter((x) => x !== CONTACT_ID);
+  const at = steps.indexOf(id);
+  const to = at + delta;
+  if (at < 0 || to < 0 || to >= steps.length) return flow;
+  [steps[at], steps[to]] = [steps[to], steps[at]];
+  const slot = order.indexOf(CONTACT_ID);
+  if (slot >= 0) steps.splice(slot, 0, CONTACT_ID);
+  return arrangeMain(flow, steps);
+}
+
+/** Whether the keyboard's Move up / Move down can move this main-path item (a step or CONTACT_ID). */
+export function canMoveMainItem(flow: ContextFlow, id: string, delta: -1 | 1): boolean {
+  const next = moveMainItem(flow, id, delta);
+  return next !== flow && mainOrder(next).join() !== mainOrder(flow).join();
+}
+
 // Trim what the visitor will read (name, trigger, option labels) before saving.
 // The Page URL is sent as trigger_pages (its page address; [] = message mode); ask_details is always 'first' or 'after'.
 // A message flow never keeps the page default as its instruction (the AI would match messages against it).
@@ -250,15 +389,17 @@ export function normalizeFlow(flow: ContextFlow, domains: string[] = []): Contex
     const result = pagePath(flow, domains);
     pages = result.error === undefined ? [result.path] : [(flow.page_url ?? flow.trigger_pages?.[0] ?? '').trim()];
   }
-  const { page_url: _typed, ...rest } = flow;
+  // The Contact details marker as the canvas shows it (a stale one dropped); a message flow never keeps one.
+  const placed = pageMode ? withContactSlot(flow, contactSlot(flow)) : { ...flow, steps: flow.steps.map(withoutMarker) };
+  const { page_url: _typed, ...rest } = placed;
   const trigger = flow.trigger_instruction.trim();
   return {
     ...rest,
     name: flow.name.trim(),
     trigger_instruction: !pageMode && trigger === PAGE_TRIGGER ? DEFAULT_TRIGGER : trigger,
     trigger_pages: pages,
-    ask_details: askDetailsOf(flow),
-    steps: orderSteps(flow.steps).map((s) => ({
+    ask_details: askDetailsOf(placed),
+    steps: orderSteps(placed.steps).map((s) => ({
       ...withPropertyShape(s),
       options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
     })),

@@ -172,3 +172,47 @@ test('a plain plan trial keeps its Starter wording', () => {
   assert.equal(trialBannerText(b), 'Your trial ends on Jan 28, 2027 (88 days left). After that your account moves to the Starter plan.');
   assert.equal(trialBannerText({ ...b, ended: true }), 'Your trial ended on Jan 28, 2027. Your account has moved to the Starter plan.');
 });
+
+// Chris 16 Dec 2026: "link the invoice so they can pay it".
+test('the open custom-plan invoice is linked, with its number, amount and due date', async () => {
+  const { openInvoiceFrom } = await import('../../utils/trialBanner.ts');
+  const inv = openInvoiceFrom({ open_invoice: { url: 'https://invoice.stripe.com/i/abc', number: 'RWS-0002', amount_cents: 412032, currency: 'CAD', due_on: '2027-01-16' } }, 'en-CA');
+  assert.equal(inv.url, 'https://invoice.stripe.com/i/abc');
+  assert.equal(inv.text, 'Invoice RWS-0002 for $4,120.32 is due Jan 16, 2027.');
+  assert.equal(openInvoiceFrom({ open_invoice: { url: 'https://invoice.stripe.com/i/abc' } }, 'en-CA').text, 'Invoice is ready to pay.');
+});
+
+test('no invoice, or a link that is not https, shows nothing', async () => {
+  const { openInvoiceFrom } = await import('../../utils/trialBanner.ts');
+  assert.equal(openInvoiceFrom({}), null);
+  assert.equal(openInvoiceFrom({ open_invoice: null }), null);
+  assert.equal(openInvoiceFrom({ open_invoice: { url: 'javascript:alert(1)' } }), null);
+  assert.equal(openInvoiceFrom({ open_invoice: { url: 'http://invoice.stripe.com/i/abc' } }), null);
+});
+
+// ---- Pay now (Chris 17 Dec 2026) ----------------------------------------------------------------------------------
+test('Pay now shows on a running custom-plan trial with an offer, never next to an open invoice or after the trial', async () => {
+  const { showPayNow, trialBannerFrom: from } = await import('../../utils/trialBanner.ts');
+  const data = {
+    account_trial: { trial_ends_on: '2026-12-31', trial_ends_at: '2026-12-31T23:59:59+00:00', trial_ended: false, custom_plan: { name: 'TheRoyalWoodShop', collection_method: 'send_invoice' } },
+    pay_now: { amount_cents: 364800, currency: 'CAD', interval: 'year' },
+  };
+  const now = new Date(2026, 11, 17, 10);
+  assert.equal(showPayNow(data, from(data, now, 'en-CA')), true);
+  assert.equal(showPayNow({ ...data, pay_now: null }, from(data, now, 'en-CA')), false, 'not offered (billing runs / not the owner)');
+  assert.equal(showPayNow({ ...data, open_invoice: { url: 'https://invoice.stripe.com/i/x' } }, from(data, now, 'en-CA')), false, 'the open invoice is paid instead');
+  assert.equal(showPayNow(data, from(data, new Date(2027, 0, 2), 'en-CA')), false, 'trial over');
+  const plain = { account_trial: { trial_ends_on: '2026-12-31' }, pay_now: data.pay_now };
+  assert.equal(showPayNow(plain, from(plain, now, 'en-CA')), false, 'a plain plan trial has nothing to pay');
+});
+
+test('only Stripe Checkout addresses are followed, and the return is read from the query', async () => {
+  const { checkoutUrlFrom, payReturnFrom } = await import('../../utils/trialBanner.ts');
+  assert.equal(checkoutUrlFrom({ success: true, url: 'https://checkout.stripe.com/c/pay/cs_test_1' }), 'https://checkout.stripe.com/c/pay/cs_test_1');
+  assert.equal(checkoutUrlFrom({ success: true, url: 'https://evil.test/checkout.stripe.com/' }), null);
+  assert.equal(checkoutUrlFrom({ success: false, message: 'x' }), null);
+  assert.equal(payReturnFrom('?pay_now=done'), 'done');
+  assert.equal(payReturnFrom('?a=1&pay_now=cancel'), 'cancel');
+  assert.equal(payReturnFrom('?pay_now=other'), null);
+  assert.equal(payReturnFrom(''), null);
+});

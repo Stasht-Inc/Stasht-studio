@@ -4,6 +4,8 @@
 /** The management API's widget field (contract A). Absent from an older API: treated as "not connected". */
 export interface AskUsInfo {
   enabled: boolean;
+  /** Newsletters and Storeels' own switch (Deepak 16 Dec 2026); older APIs omit it (it then followed `enabled`). */
+  pages_enabled?: boolean;
   label?: string | null;
   variant?: AskVariant | null;
   ready: boolean;

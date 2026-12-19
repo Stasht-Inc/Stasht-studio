@@ -5,6 +5,7 @@ import { Checkbox } from "../components/ui/checkbox";
 import { toast } from 'sonner';
 import { IMAGE_ACCEPT, toUploadableImage } from '../utils/uploadFiles';
 import { dashboardAPI, authAPI } from "../utils/authUtils";
+import { ACCOUNT_IDENTITY_CHANGED_EVENT } from "../utils/accountIdentity";
 import GooglePlacesInput from "../components/ui/google-places-input";
 import CountrySelect from "../components/CountrySelect";
 import { parsePhonePrefill } from "../utils/phoneUtils";
@@ -422,6 +423,8 @@ function PersonalInformation({ user, profileData, isLoadingProfile, sectionRef, 
 
         // Update user context (this updates both state and localStorage)
         updateUser(updatedUserData);
+        // A salesperson account's name and photo are its property's too: the header's open property refreshes.
+        window.dispatchEvent(new CustomEvent(ACCOUNT_IDENTITY_CHANGED_EVENT));
 
         // Double-check localStorage was updated correctly
         const expectedLocation = apiUser.location || formData.location;

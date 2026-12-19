@@ -2,8 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { ChatItem, ChatState, Product } from './previewChat';
 import { TEXT_MAX } from './previewChat';
+import { flowStartedNote } from '../../../utils/flowStarted';
 import { AI_NOTICE, COMPOSER_PLACEHOLDER, FLOW_CONTINUE, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_MAX, productSpecLine } from './frontDeskLook';
 import { BagIcon, ClipIcon, SendIcon } from './FrontDeskParts';
+import { ASK_CARD_VIEW, ASK_INTENT_LEGEND, ASK_INTENTS, type AskCard, type AskIntentId } from './askConversation';
 
 // The live test chat's thread and composer, drawn with the live widget's own markup (public/widget-embed.js chatLog(),
 // messageRow(), flowChoices() / widget-core flowStepView(), productCards(), composer()) inside the preview's .fdw
@@ -32,8 +34,13 @@ function useItemTimes(items: ChatItem[]): (id: number) => string {
  * The thread's rows. `assistantSpeaks` false while an "Ask after answers" flow runs before its form: those questions
  * are the widget's own, not yet the assistant's (live: no AI tag, no disclosure). `locked` disables every answer.
  */
-export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {}, onTick, onAnswer, timeOf }: {
+export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {}, onTick, onAnswer, timeOf, avatarUrl = null, onChoose, onPickCard }: {
   items: ChatItem[];
+  /** Ask us… (Chris, 12 Dec 2026): a pill chosen inside the AI's question; a product card tapped. None: shown, inert. */
+  onChoose?: (itemId: number, intent: AskIntentId) => void;
+  onPickCard?: (card: AskCard) => void;
+  /** The agent's picture beside each AI reply, as on the live widget (12 Dec 2026); none: as before. */
+  avatarUrl?: string | null;
   assistantSpeaks: boolean;
   locked?: boolean;
   ticks?: Record<string, string[]>;
@@ -41,12 +48,16 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
   onAnswer?: (input: { optionIds?: string[]; text?: string }) => void;
   timeOf: (id: number) => string;
 }) {
+  const avatar = avatarUrl && /^https:\/\//i.test(avatarUrl) ? avatarUrl : null;
   const firstAgent = assistantSpeaks ? items.find((it) => it.kind === 'agent')?.id : undefined;
   return (
     <>
       {items.map((it) => {
         if (it.kind === 'system') return <div key={it.id} className="sys joined" role="note">{it.body}</div>;
         if (it.kind === 'visitor') {
+          // A page flow sent with no message: the "Started from /page" placeholder is a note (as the live widget).
+          const started = flowStartedNote(it.body);
+          if (started) return <div key={it.id} className="sys joined" role="note">{started}</div>;
           return (
             <div key={it.id} className="msg me">
               {it.body.trim() !== '' && <div className="bubble">{it.body}</div>}
@@ -55,18 +66,27 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
           );
         }
         const products = (it.products ?? []).filter((p) => /^https?:\/\//i.test(p.url)).slice(0, PRODUCT_CARDS_MAX);
+        const askCards = it.askCards ?? [];
         return [
           it.id === firstAgent && <p key={`n${it.id}`} className="sys" role="note">{AI_NOTICE}</p>,
-          <div key={it.id} className={products.length > 0 ? 'msg bot wide' : 'msg bot'}>
+          <div key={it.id} className={`${products.length > 0 || askCards.length > 0 ? 'msg bot wide' : 'msg bot'}${assistantSpeaks && avatar ? ' has-av' : ''}`}>
+            {assistantSpeaks && avatar && <span className="mav" aria-hidden="true"><img src={avatar} alt="" /></span>}
             {it.body.trim() !== '' && <div className="bubble">{it.body}</div>}
             {it.step && (
               <Choices item={it} locked={locked} ticks={ticks[it.step.stepId] ?? []}
                 onTick={(ids) => onTick?.(it.step!.stepId, ids)} onPick={(ids) => onAnswer?.({ optionIds: ids })} />
             )}
+            {it.choice && <AskChoice choice={it.choice} onChoose={onChoose ? (intent) => onChoose(it.id, intent) : undefined} />}
             {products.length > 0 && (
               <div className="cards">
                 <span className="cards-label">{PRODUCT_CARDS_LABEL}</span>
                 {products.map((p, i) => <ProductCard key={`${p.url}-${i}`} product={p} />)}
+              </div>
+            )}
+            {askCards.length > 0 && (
+              <div className="cards">
+                <span className="cards-label">{PRODUCT_CARDS_LABEL}</span>
+                {askCards.map((p) => <AskCardRow key={p.id} card={p} onPick={onPickCard} />)}
               </div>
             )}
             {(assistantSpeaks || timeOf(it.id)) && (
@@ -84,8 +104,17 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
 }
 
 export default function PreviewChatThread({
-  pendingMessage, chat, typing, onAnswer, composer = true, agentName = '',
+  pendingMessage, chat, typing, onAnswer, composer = true, agentName = '', avatarUrl = null, onChoose, onPickCard, clip = true, withForm = false,
+  focusComposer = 0,
 }: {
+  avatarUrl?: string | null;
+  // Ask us… (Chris, 12 Dec 2026): the pills and the product cards (ThreadRows); no paperclip in its typing box (`clip`);
+  // the form inside the thread below (`withForm`: the thread keeps room above it); a new `focusComposer` focuses the box.
+  onChoose?: (itemId: number, intent: AskIntentId) => void;
+  onPickCard?: (card: AskCard) => void;
+  clip?: boolean;
+  withForm?: boolean;
+  focusComposer?: number;
   pendingMessage: string | null; // the form message while pick-flow runs (before the chat state exists)
   chat: ChatState | null;
   typing: boolean;
@@ -104,13 +133,17 @@ export default function PreviewChatThread({
   const timeOf = useItemTimes(items);
   const busy = typing || !chat;
   // The thread grows once a reply carries product cards, and stays tall for the session (live threadTall()).
-  if (!tallRef.current && items.some((it) => it.kind === 'agent' && (it.products ?? []).length > 0)) tallRef.current = true;
+  if (!tallRef.current && items.some((it) => it.kind === 'agent' && ((it.products ?? []).length > 0 || (it.askCards ?? []).length > 0))) tallRef.current = true;
   const assistantSpeaks = !(chat?.askAfter || chat?.details);
 
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [items.length, typing]);
+  }, [items.length, typing, withForm]);
+
+  useEffect(() => {
+    if (focusComposer) inputRef.current?.focus();
+  }, [focusComposer]);
 
   const grow = () => {
     const el = inputRef.current;
@@ -131,10 +164,10 @@ export default function PreviewChatThread({
 
   return (
     <>
-      <div ref={listRef} className={tallRef.current ? 'thread log tall' : 'thread log'} aria-live="polite">
+      <div ref={listRef} className={withForm ? 'thread log withform' : tallRef.current ? 'thread log tall' : 'thread log'} aria-live="polite">
         {/* An Ask after flow's own questions carry no time (live: they aren't sent yet); the server's thread does. */}
-        <ThreadRows items={items} assistantSpeaks={assistantSpeaks} locked={busy} ticks={ticks} timeOf={assistantSpeaks ? timeOf : () => ''}
-          onTick={(stepId, ids) => setTicks((t) => ({ ...t, [stepId]: ids }))} onAnswer={onAnswer} />
+        <ThreadRows items={items} assistantSpeaks={assistantSpeaks} avatarUrl={avatarUrl} locked={busy} ticks={ticks} timeOf={assistantSpeaks ? timeOf : () => ''}
+          onTick={(stepId, ids) => setTicks((t) => ({ ...t, [stepId]: ids }))} onAnswer={onAnswer} onChoose={onChoose} onPickCard={onPickCard} />
         {typing && (
           <div className="msg bot">
             <div className="bubble typing" role="status" aria-label={`${agentName.trim() || 'The team'} is typing`}>
@@ -147,7 +180,7 @@ export default function PreviewChatThread({
         <div className="composer">
           <div className="bar">
             {/* Files never leave the preview: the paperclip is drawn as on the live widget, and does nothing. */}
-            <button className="clip" type="button" aria-label="Attach a photo or PDF (not in the preview)" aria-disabled="true"><ClipIcon /></button>
+            {clip && <button className="clip" type="button" aria-label="Attach a photo or PDF (not in the preview)" aria-disabled="true"><ClipIcon /></button>}
             <label className="sr" htmlFor={inputId}>Type a message</label>
             <textarea
               ref={inputRef}
@@ -209,6 +242,49 @@ function Choices({ item, locked: busy, ticks, onTick, onPick }: {
           <span>{o.label}</span>
         </button>
       ))}
+    </div>
+  );
+}
+
+// Ask us…'s intent pills (widget-core inThreadChoice): a fieldset with a hidden legend and real radios drawn as pills; once
+// chosen both lock, the chosen one filled, the other dimmed (widget-embed.html .ichoice).
+function AskChoice({ choice, onChoose }: { choice: { chosen: AskIntentId | null; locked: boolean }; onChoose?: (intent: AskIntentId) => void }) {
+  const name = useId();
+  const done = choice.chosen !== null;
+  return (
+    <fieldset className={done ? 'ichoice done' : 'ichoice'}>
+      <legend className="sr">{ASK_INTENT_LEGEND}</legend>
+      {ASK_INTENTS.map((o) => (
+        <label key={o.id}>
+          <input type="radio" id={`${name}-${o.id}`} name={name} value={o.id} checked={choice.chosen === o.id} disabled={done || choice.locked || !onChoose}
+            onChange={(e) => { if (e.target.checked) onChoose?.(o.id); }} />
+          <span>{o.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+// A card in the Ask us… conversation (widget-embed.js askCard()): a button choosing that product, with a small View link
+// to its page when it has one (a new tab in the preview).
+function AskCardRow({ card, onPick }: { card: AskCard; onPick?: (card: AskCard) => void }) {
+  const [failed, setFailed] = useState(false);
+  const spec = productSpecLine(card);
+  return (
+    <div className="pc pick">
+      <button className="pc-choose" type="button" disabled={!onPick} onClick={() => onPick?.(card)}>
+        <span className="thumb" aria-hidden="true">
+          {card.image && !failed
+            ? <img src={card.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+            : <BagIcon />}
+        </span>
+        <span className="pc-main">
+          <span className="pc-name">{card.title}</span>
+          {spec && <span className="pc-spec">{spec}</span>}
+        </span>
+        {card.price && <span className="pc-price">{card.price}</span>}
+      </button>
+      {card.url && <a className="pc-view" href={card.url} target="_blank" rel="noopener noreferrer" aria-label={`${ASK_CARD_VIEW} ${card.title}`}>{ASK_CARD_VIEW}</a>}
     </div>
   );
 }

@@ -1,28 +1,34 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { AttachmentChip } from './AttachmentChip';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Mail, Phone, MessageSquare, X, Paperclip, Send, ChevronDown, Smile, RefreshCw, Eye, Sparkles, Search, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, Lightbulb, FileText, UserRound, Plus, ChevronLeft, Check, UserPlus } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { Lead, LeadMessage, LeadMessageAttachment, LeadThreadEvent, leadsAPI, CommentaryTarget, messageChannelLabel, WidgetAiState, FlowRun } from '../services/leadsAPI';
 import { listAddedAt } from '../utils/leadVia';
+import { formatPhone } from '../utils/leadInbox';
 import { useAuth } from '../contexts/AuthContext';
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
 import { useDialogBehavior } from '../hooks/useDialogBehavior';
 import { toast } from 'sonner';
 import { smsSegmentInfo, SMS_MAX_BODY } from '../utils/smsSegments';
-import ShareCarsDialog, { samePickTab, type PickKind } from './ShareCarsDialog';
-import { campaignPill, EXISTING_CAMPAIGNS_DESCRIPTION, EXISTING_CAMPAIGNS_TITLE, ProductsPickButton, useCampaignSources, VehiclesPickButton } from './leads/CampaignPickButtons';
+import { productCampaignDefault, type PickKind } from './ShareCarsDialog';
+import { campaignPill, EXISTING_CAMPAIGNS_DESCRIPTION, LEAD_PICKER_DESCRIPTION, ProductsPickButton, useCampaignSources, VEHICLE_CAMPAIGN_NAME, VehiclesPickButton } from './leads/CampaignPickButtons';
 import { existingCampaignsText, fallbackDraft, insertDraft, itemCount, removeDraft, replaceDraft, trackedCampaignId, type ExistingCampaignPick, type PickedCampaign } from '../utils/composerCampaign';
 import CampaignPickerDialog from './newsletters/CampaignPickerDialog';
-import type { CampaignItem } from '../services/newslettersAPI';
+import type { CampaignItem, CampaignKind, CampaignSelection } from '../services/newslettersAPI';
+import { LEAD_ITEM_MAX, splitLeadPicks, type ItemKind } from './newsletters/lib/leadPicks';
 import AssigneeControl from './leads/AssigneeControl';
 import LinkifiedText from './leads/LinkifiedText';
 import LeadDetailsSidebar, { StatusChip } from './LeadDetailsSidebar';
 import CampaignDeletedTag from './leads/CampaignDeletedTag';
 import LeadBusinessTag from './leads/LeadBusinessTag';
 import TextsOffTag from './leads/TextsOffTag';
+import AskIntentTag from './leads/AskIntentTag';
 import LeadDetailsSheet from './leads/LeadDetailsSheet';
 import FlowAnswersCard, { FlowTag } from './leads/FlowAnswersCard';
 import { leadAvatarStyle } from '../utils/leadAvatar';
 import AskAlvinLink from './alvin/AskAlvinLink';
+import { flowStartedNote } from '../utils/flowStarted';
+import { widgetAiBarAction, widgetAiBarVisible } from '../utils/widgetAiBar';
 import { ASK_ALVIN_SUGGESTIONS } from './alvin/askAlvinSuggestions';
 import { ALVIN_FILL_LEAD_EVENT, clearAlvinContext, clearAlvinPageItem, isAlvinPanelOpen, openAlvin, setAlvinPageItem, takePendingLeadFill, type AlvinLeadFill } from './alvin/useAlvinEnabled';
 
@@ -182,15 +188,21 @@ interface Props {
 }
 
 // The website chat's AI bar (ClickUp wdy2xh2upu): "Chip is answering this chat · Take over", then
-// "You're handling this chat · Hand back to Chip" (or "{Name} is handling this chat" for teammates).
-export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack }: {
+// "You're handling this chat · Hand back to Chip" (or "{Name} is handling this chat · Join" for teammates,
+// Chris 17 Dec 2026: the owner couldn't join a chat a teammate was handling).
+export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack, onJoin, offChat = false }: {
   state: WidgetAiState;
   assistantName: string;
   busy: boolean;
+  /** The customer last wrote by text or email: the AI never answers those (Deepak 16 Dec 2026), a person must. */
+  offChat?: boolean;
   onTakeOver: () => void;
   onHandBack: () => void;
+  /** A teammate handles the chat: join it and become the one handling it (the assignee stays). */
+  onJoin?: () => void;
 }) {
   const handler = state.handled_by;
+  const action = widgetAiBarAction(state, offChat);
   const button = 'shrink-0 h-9 px-3.5 rounded-lg text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 focus-visible:ring-offset-1 disabled:opacity-50 disabled:cursor-default';
   return (
     <div
@@ -201,8 +213,12 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
         {handler ? <UserRound className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
       </span>
       <p className="flex-1 min-w-0 text-sm text-gray-700" role="status">
-        {!handler && state.handoff_waiting ? (
+        {!handler && offChat ? (
+          <><span className="font-semibold text-gray-900">Reply needed</span> · {assistantName} only answers website chat</>
+        ) : !handler && state.handoff_waiting ? (
           <>This chat is <span className="font-semibold text-gray-900">waiting for your team</span></>
+        ) : !handler && state.limit_reached ? (
+          <><span className="font-semibold text-gray-900">{assistantName}</span> reached today's limit for this chat</>
         ) : !handler ? (
           <><span className="font-semibold text-gray-900">{assistantName}</span> is answering this chat</>
         ) : handler.is_me ? (
@@ -211,17 +227,17 @@ export function WidgetAiBar({ state, assistantName, busy, onTakeOver, onHandBack
           <><span className="font-semibold text-gray-900">{handler.name}</span> is handling this chat</>
         )}
       </p>
-      {!handler && state.handoff_waiting ? (
+      {action === 'hand-back' ? (
         <button type="button" onClick={onHandBack} disabled={busy} className={`${button} bg-white text-[#202224] border border-gray-300 hover:bg-gray-100`}>
           {busy ? 'Handing back…' : `Hand back to ${assistantName}`}
         </button>
-      ) : !handler ? (
+      ) : action === 'take-over' ? (
         <button type="button" onClick={onTakeOver} disabled={busy} className={`${button} bg-[#202224] text-white hover:bg-[#0A0A0A]`}>
           {busy ? 'Taking over…' : 'Take over'}
         </button>
-      ) : handler.is_me ? (
-        <button type="button" onClick={onHandBack} disabled={busy} className={`${button} bg-white text-[#202224] border border-gray-300 hover:bg-gray-100`}>
-          {busy ? 'Handing back…' : `Hand back to ${assistantName}`}
+      ) : action === 'join' && onJoin ? (
+        <button type="button" onClick={onJoin} disabled={busy} className={`${button} bg-white text-[#202224] border border-gray-300 hover:bg-gray-100`}>
+          {busy ? 'Joining…' : 'Join'}
         </button>
       ) : null}
     </div>
@@ -242,6 +258,9 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   const [markingUnread, setMarkingUnread] = useState(false);
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [message, setMessage] = useState('');
+  // The box's latest text, for picker wording added after an await (and twice in one Done).
+  const messageRef = useRef(message);
+  messageRef.current = message;
   const [subject, setSubject] = useState('');
   const [via, setVia] = useState<Via>('email');
   const viaRef = useRef<Via>('email');
@@ -267,15 +286,15 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   const [isSending, setIsSending] = useState(false);
   const [showViaDropdown, setShowViaDropdown] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
-  const [showShareCars, setShowShareCars] = useState(false);
-  // "+ Products" opens the picker on its Products tab (Chris, 16 Nov); "+ Campaign" as before (undefined).
-  const [pickerKind, setPickerKind] = useState<PickKind | undefined>(undefined);
+  // Chris 17 Dec 2026 (point 3): "+ Products", "+ Vehicles" and "+ Campaign" all open the one Campaigns | Products |
+  // Vehicles picker (CampaignPickerDialog), on that tab; null = closed.
+  const [pickerTab, setPickerTab] = useState<CampaignKind | null>(null);
   const pickSources = useCampaignSources(open);
   const hasProducts = pickSources.products;
   // "+ Products" picked into the message box (Chris 14 Nov 2026): created and sent only with Send.
-  const [pickedCampaign, setPickedCampaign] = useState<PickedCampaign | null>(null);
+  // cards: the picked items as the picker showed them, so reopening it shows them as chosen.
+  const [pickedCampaign, setPickedCampaign] = useState<(PickedCampaign & { cards?: CampaignItem[] }) | null>(null);
   // "+ Campaign" (Chris 23 Nov 2026, G): the account's existing campaigns, their title + link put in the box.
-  const [showExistingPicker, setShowExistingPicker] = useState(false);
   const [existingPicks, setExistingPicks] = useState<ExistingCampaignPick[]>([]);
   const [attachments, setAttachments] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -427,7 +446,12 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       fetchMessages(lead.id);
       const hasEmail = !!lead.user?.email;
       const hasPhone = !!(lead.user?.phone_number || lead.user?.phone);
-      const startVia: Via = hasEmail ? 'email' : hasPhone ? 'sms' : 'email';
+      // Answer on the channel the conversation is on (Chris 16 Dec 2026: a customer who TEXTED the business number got
+      // the reply by email): the latest message's SMS/Email when that channel is available, else email first as before.
+      const lastChannel = lead.latest_message?.channel;
+      const startVia: Via = lastChannel === 'sms' && hasPhone ? 'sms'
+        : lastChannel === 'email' && hasEmail ? 'email'
+        : hasEmail ? 'email' : hasPhone ? 'sms' : 'email';
       setVia(startVia);
       // Opened for Alvin's "Use this reply": that reply goes in the box now.
       const fill = takePendingLeadFill(lead.id);
@@ -472,8 +496,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     return () => window.removeEventListener(ALVIN_FILL_LEAD_EVENT, onFill);
   }, [open, lead?.id, lead?.is_rollup]);
 
-  // Open on the newest message/comment (not the middle of the thread), then follow
-  // new messages smoothly. A Search Group jump (highlightTarget) scrolls to its own
+  // Open on the newest message/comment (not the middle of the thread), then jump to
+  // new messages (no smooth scroll: Chris 18 Dec 2026 found the animation annoying). A Search Group jump (highlightTarget) scrolls to its own
   // row instead. Scrolls the thread container directly so the page never moves.
   // Layout effect: runs after the DOM commits but before paint, so the thread never
   // flashes at the top first (and, unlike requestAnimationFrame, it still runs in a
@@ -486,8 +510,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       if (highlightTarget) return;
       el.scrollTop = el.scrollHeight;
     } else if (messages.length > 0 && stickToBottomRef.current) {
-      autoScrollUntilRef.current = Date.now() + 900;
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      autoScrollUntilRef.current = Date.now() + 200;
+      el.scrollTop = el.scrollHeight;
     }
   }, [messages, isLoadingMessages]);
 
@@ -563,8 +587,11 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     return () => clearTimeout(t);
   }, [open, highlightTarget, isLoadingMessages, messages, lead?.id]);
 
-  const fetchMessages = async (leadId: number) => {
-    setIsLoadingMessages(true);
+  // quiet: refresh the thread in place (after Send and other actions). Showing "Loading messages..."
+  // collapsed the thread, so it redrew from the top and scrolled back down: a bounce on every
+  // message sent (Chris 18 Dec 2026). Only the first load and the Refresh button show it.
+  const fetchMessages = async (leadId: number, quiet = false) => {
+    if (!quiet) setIsLoadingMessages(true);
     try {
       const res = await leadsAPI.getMessages(leadId, true);
       if (res.success && res.data?.messages) {
@@ -624,7 +651,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     stickToBottomRef.current = true; // the user just acted — show the result
     try {
       await Promise.all([
-        fetchMessages(lead.id),
+        fetchMessages(lead.id, true),
         onRefreshLead?.(),
       ]);
     } catch {
@@ -643,21 +670,36 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   // "Chip is answering this chat · Take over" (ClickUp wdy2xh2upu): widget leads with the AI on, for
   // people who may message the lead (rollup/archived leads have no composer, so no bar either).
-  const showWidgetAiBar = isWidgetLead && (!!widgetAi?.ai_enabled || widgetAi?.handoff_waiting === true) && !lead?.is_rollup && !isArchived && lead?.can_message !== false;
+  // Also shown with the AI off while a teammate handles the chat, for "Join" (Chris 17 Dec 2026).
+  const showWidgetAiBar = isWidgetLead && widgetAiBarVisible(widgetAi) && !lead?.is_rollup && !isArchived && lead?.can_message !== false;
   const assistantName = widgetAi?.assistant_name || 'Chip';
+  // The customer's latest message came by text or email (Deepak 16 Dec 2026): the AI only answers website chat.
+  const lastInboundOffChat = useMemo(() => {
+    let latest: LeadMessage | null = null;
+    for (const m of messages) {
+      if (m.direction !== 'inbound') continue;
+      if (!latest || new Date(m.sent_at).getTime() >= new Date(latest.sent_at).getTime()) latest = m;
+    }
+    return !!latest && (latest.channel === 'sms' || latest.channel === 'email');
+  }, [messages]);
 
   // Take over: the AI stops at once, no message is sent (the visitor's widget says you joined).
   // Hand back: the AI answers again from the visitor's next message.
-  const handleWidgetAi = async (action: 'take-over' | 'hand-back') => {
+  // Join: you become the one handling a chat a teammate handles (they stay the assignee; Chris 17 Dec 2026).
+  const handleWidgetAi = async (action: 'take-over' | 'hand-back' | 'join') => {
     if (!lead || widgetAiBusy) return;
     setWidgetAiBusy(true);
     try {
-      const res = action === 'take-over' ? await leadsAPI.takeOverChat(lead.id) : await leadsAPI.handBackChat(lead.id);
+      const res = action === 'take-over' ? await leadsAPI.takeOverChat(lead.id)
+        : action === 'join' ? await leadsAPI.joinChat(lead.id)
+        : await leadsAPI.handBackChat(lead.id);
       const next = res.success ? res.data?.widget_ai : (res as any)?.widget_ai;
       if (next) setWidgetAi(next);
       if (res.success) {
         const mine = next?.handled_by?.is_me;
-        toast.success(action === 'take-over'
+        toast.success(action === 'join'
+          ? 'You joined this chat.'
+          : action === 'take-over'
           ? (mine ? `${assistantName} has stopped. You're handling this chat.` : `${next?.handled_by?.name ?? 'A teammate'} is already handling this chat.`)
           : `${assistantName} will answer their next message.`);
       } else {
@@ -753,7 +795,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
 
   // "+ Campaign" → Add: the items' wording goes into the box at the cursor (or replaces the previous pick's), with
   // [campaign link] where the link goes. Nothing is created or sent here (Chris 14 Nov 2026).
-  const handleCampaignPick = async (ids: number[], campaignName: string, kind: PickKind, defaultName?: string) => {
+  // Returns where the cursor goes after the wording (null when nothing was added), for campaigns picked with them.
+  const handleCampaignPick = async (ids: number[], campaignName: string, kind: PickKind, defaultName?: string, cards?: CampaignItem[]): Promise<number | null> => {
     let draft = fallbackDraft(ids.length, kind);
     try {
       const res = await leadsAPI.campaignDraft(kind, ids);
@@ -761,31 +804,39 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       if (res.success && typeof body === 'string' && body.trim()) draft = body;
       else if (!res.success) {
         toast.error((res as any)?.message || res.error || 'Could not add those items.');
-        return;
+        return null;
       }
     } catch {
       // keep the fallback wording; Send still makes the campaign
     }
     const el = composeInputRef.current;
-    const start = el?.selectionStart ?? message.length;
-    const end = el?.selectionEnd ?? message.length;
-    const next = replaceDraft(message, pickedCampaign?.draft, draft, start, end);
+    const text = messageRef.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const next = replaceDraft(text, pickedCampaign?.draft, draft, start, end);
+    messageRef.current = next.text;
     setMessage(next.text);
-    setPickedCampaign({ ids, name: campaignName, kind, defaultName, draft });
+    setPickedCampaign({ ids, name: campaignName, kind, defaultName, draft, cards });
     requestAnimationFrame(() => {
       if (!el) return;
       el.focus();
       el.setSelectionRange(next.cursor, next.cursor);
     });
+    return next.cursor;
   };
 
-  // "+ Campaign" → Done (G): each picked campaign's "Title: link" goes into the box at the cursor.
-  const handleExistingCampaigns = (_selections: unknown, items: CampaignItem[]) => {
+  // "+ Campaign" → Done (G): each picked campaign's "Title: link" goes into the box at the cursor (or at `at`, after
+  // products' wording added in the same Done).
+  const handleExistingCampaigns = (items: CampaignItem[], at?: number | null) => {
     const picks = items.filter((i) => i.kind === 'campaign' && i.url).map((i) => ({ id: i.id, title: i.title, url: i.url }));
     const text = existingCampaignsText(picks);
     if (!text) return;
     const el = composeInputRef.current;
-    const next = insertDraft(message, el?.selectionStart ?? message.length, el?.selectionEnd ?? message.length, text);
+    const box = messageRef.current;
+    const start = at ?? el?.selectionStart ?? box.length;
+    const end = at ?? el?.selectionEnd ?? box.length;
+    const next = insertDraft(box, start, end, text);
+    messageRef.current = next.text;
     setMessage(next.text);
     setExistingPicks((prev) => [...prev, ...picks.filter((p) => !prev.some((q) => q.id === p.id))]);
     requestAnimationFrame(() => {
@@ -795,10 +846,33 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
     });
   };
 
+  // The picker's Done: products / vehicles (one kind) → a new campaign made on Send, as "+ Products" always did (left
+  // as they were when unchanged; all taken out → the chip goes); campaigns → their title and link, as "+ Campaign" did.
+  const handlePickerDone = async (selections: CampaignSelection[], items: CampaignItem[], name: string) => {
+    const { itemKind, itemIds } = splitLeadPicks(selections);
+    let at: number | null = null;
+    if (itemKind && itemIds.length) {
+      const cards = items.filter((i) => i.kind === itemKind);
+      const typed = name.trim();
+      // Vehicles always send a name (the server's own fallback is car-worded); unnamed products are named by the server.
+      const campaignName = typed || (itemKind === 'vehicle' ? VEHICLE_CAMPAIGN_NAME : '');
+      const unchanged = pickedCampaign && pickedCampaign.kind === itemKind && pickedCampaign.name === campaignName
+        && pickedCampaign.ids.length === itemIds.length && pickedCampaign.ids.every((id, i) => id === itemIds[i]);
+      if (!unchanged) {
+        const defaultName = itemKind === 'product' ? productCampaignDefault(cards.map((c) => c.title), leadName) : undefined;
+        at = await handleCampaignPick(itemIds, campaignName, itemKind, defaultName, cards);
+      }
+    } else if (pickedCampaign) {
+      removePickedCampaign();
+    }
+    handleExistingCampaigns(items.filter((i) => i.kind === 'campaign'), at);
+  };
+
   // × on the chip: a plain message again — its wording comes out and no [campaign link] is left.
   const removePickedCampaign = () => {
     if (!pickedCampaign) return;
-    setMessage((m) => removeDraft(m, pickedCampaign.draft));
+    messageRef.current = removeDraft(messageRef.current, pickedCampaign.draft);
+    setMessage(messageRef.current);
     setPickedCampaign(null);
   };
 
@@ -1051,7 +1125,11 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
           <div className="flex flex-col items-end">
             <div className="flex items-center gap-1.5 mb-1">
               <span className="text-sm text-gray-600">{formatShortDate(msg.sent_at)}</span>
-              <span className="text-sm text-gray-600">· via {channelLabel}</span>
+              <span className="text-sm text-gray-600">
+                · via {channelLabel}
+                {/* The customer got this text from the business's own number, not from the person who typed it (Chris 16 Dec 2026). */}
+                {msg.sent_from ? ` from ${formatPhone(msg.sent_from)}` : ''}
+              </span>
               {msg.is_ai ? (
                 // The website widget's after-hours AI (spec 2026-09-29 part 2 §4.4): its replies and its
                 // after-hours notices carry the badge. A rep's reply takes over from it.
@@ -1087,10 +1165,10 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
               <p className="text-sm font-semibold text-gray-900 mb-1">{msg.subject}</p>
             )}
             {msg.body && (
-              // Chris 14 Nov 2026 (less purple): the AI assistant's replies are light with dark text and links (white on the
-              // gray thread since 27 Nov); a person's replies are dark gray.
-              <div data-outbound-bubble className={`max-w-[560px] rounded-2xl rounded-tr-sm px-5 py-3 ${msg.is_ai ? 'bg-white border border-gray-200 text-[#0A0A0A]' : 'bg-[#202224] text-white'}`}>
-                <p className="text-base leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]"><LinkifiedText text={msg.body} linkClassName={msg.is_ai ? 'text-[#0A0A0A]' : 'text-white'} /></p>
+              // Chris 11 Dec 2026: "Our responses used to be black and now they are white." Everything from our side (a
+              // person, the AI assistant, a flow) is dark gray with white text; the AI / Flow tags above say which.
+              <div data-outbound-bubble className="max-w-[560px] rounded-2xl rounded-tr-sm px-5 py-3 bg-[#202224] text-white">
+                <p className="text-base leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]"><LinkifiedText text={msg.body} linkClassName="text-white" /></p>
               </div>
             )}
             {msg.attachments && msg.attachments.length > 0 && (
@@ -1098,6 +1176,18 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
             )}
           </div>
           {children.map((child) => renderMessage(child, true))}
+        </div>
+      );
+    }
+
+    // A page flow sent with no message typed: the server's "Started from /" placeholder is a note, not the visitor's
+    // words (Deepak 16 Dec 2026).
+    const startedNote = msg.channel === 'widget' && !(msg.attachments && msg.attachments.length) ? flowStartedNote(msg.body) : null;
+    if (startedNote) {
+      return (
+        <div key={`msg-${msg.id}`} ref={(el) => { rowRefs.current[`message-${msg.id}`] = el; }}
+          data-flow-started="" className={`py-2 text-center text-xs text-gray-500 ${rowHl(`message-${msg.id}`)}`} role="note">
+          {startedNote} · {formatShortDate(msg.sent_at)}
         </div>
       );
     }
@@ -1481,6 +1571,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                         ) : (
                           <span className="font-medium text-gray-700">{lead.ask_product.title.trim()}</span>
                         )}
+                        {/* Chris, 12 Dec 2026: "Quote" or "Rep" when it came in through the Ask us… conversation. */}
+                        <AskIntentTag intent={lead.ask_intent} className="ml-2 align-middle" />
                       </span>
                     </div>
                   )}
@@ -1686,6 +1778,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
               busy={widgetAiBusy}
               onTakeOver={() => handleWidgetAi('take-over')}
               onHandBack={() => handleWidgetAi('hand-back')}
+              onJoin={() => handleWidgetAi('join')}
+              offChat={lastInboundOffChat}
             />
           )}
           <div className="border border-gray-200 rounded-2xl bg-white px-5 pt-4 pb-4 shadow-sm">
@@ -1694,7 +1788,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
               <div className="flex items-center gap-1 mb-2 max-w-full">
                 <button
                   type="button"
-                  onClick={() => { setPickerKind(undefined); setShowShareCars(true); }}
+                  onClick={() => setPickerTab(pickedCampaign.kind === 'vehicle' ? 'vehicle' : 'product')}
                   title="Change items"
                   className="inline-flex items-center gap-1.5 min-w-0 h-8 pl-2.5 pr-2 rounded-lg bg-[#F3F4F6] hover:bg-[#E5E7EB] text-sm text-[#202224] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400"
                 >
@@ -1744,22 +1838,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
             {attachments.length > 0 && (
               <div className="flex flex-wrap gap-2 mt-2">
                 {attachments.map((f, i) => (
-                  <div
-                    key={`${f.name}-${i}`}
-                    className="flex items-center gap-1.5 max-w-[240px] bg-gray-100 rounded-lg px-2.5 py-1.5 text-sm text-gray-600"
-                  >
-                    <Paperclip className="w-3 h-3 shrink-0 text-gray-400" />
-                    <span className="truncate">{f.name}</span>
-                    <span className="text-gray-600 shrink-0">{Math.ceil(f.size / 1024)} KB</span>
-                    <button
-                      onClick={() => removeAttachment(i)}
-                      className="text-gray-400 hover:text-gray-600 shrink-0"
-                      title="Remove attachment"
-                      aria-label="Remove attachment"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
+                  <AttachmentChip key={`${f.name}-${i}`} file={f} onRemove={() => removeAttachment(i)} />
                 ))}
               </div>
             )}
@@ -1784,11 +1863,11 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                   (Chris's design, light purple) — each opens the picker directly, no intermediate menu. Same action the
                   mobile app's "+" reaches on SMS threads. Their own row (review, 16 Nov): with both pills the controls
                   row no longer fits, so attach / emoji / via / Send keep the row they always had, below. */}
-              {hasProducts && <ProductsPickButton onClick={() => { setPickerKind('product'); setShowShareCars(true); }} />}
+              {hasProducts && <ProductsPickButton onClick={() => setPickerTab('product')} />}
               {/* "+ Vehicles" only without products: with both, "+ Products" opens the picker's Vehicles / Products switch */}
-              {pickSources.vehicles && !hasProducts && <VehiclesPickButton onClick={() => { setPickerKind('vehicle'); setShowShareCars(true); }} />}
+              {pickSources.vehicles && !hasProducts && <VehiclesPickButton onClick={() => setPickerTab('vehicle')} />}
               <button
-                onClick={() => setShowExistingPicker(true)}
+                onClick={() => setPickerTab('campaign')}
                 title="Add a campaign to your message"
                 aria-label="Add a campaign to your message"
                 className={campaignPill()}
@@ -1945,27 +2024,23 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
           onNameSaved={handleNameSaved}
         />
 
-        <ShareCarsDialog
-          open={showShareCars}
-          onClose={() => setShowShareCars(false)}
-          leadName={leadName}
-          // "+ Products" over a vehicle pick starts a fresh product pick (the vehicles stay until Add replaces them).
-          initialSelection={pickerKind && pickedCampaign && !samePickTab(pickedCampaign.kind, pickerKind) ? undefined : pickedCampaign?.ids}
-          initialCampaignName={pickerKind && pickedCampaign && !samePickTab(pickedCampaign.kind, pickerKind) ? undefined : pickedCampaign?.name}
-          initialKind={pickerKind && pickedCampaign && samePickTab(pickedCampaign.kind, pickerKind) ? pickedCampaign.kind : (pickerKind ?? pickedCampaign?.kind)}
-          onPick={handleCampaignPick}
-        />
-
-        {/* "+ Campaign" (Chris 23 Nov 2026, G): the account's existing campaigns, as the newsletter's "Choose campaigns". */}
+        {/* "+ Products" / "+ Vehicles" / "+ Campaign" (Chris 17 Dec 2026, point 3): the newsletter's Campaigns | Products |
+            Vehicles picker, on the button's tab. Products or vehicles (one kind, up to 50) become a new campaign on Send,
+            named as typed (blank: the server's name); campaigns go in as their title and link (up to 6). The picked
+            products / vehicles show as chosen when it opens again. */}
         <CampaignPickerDialog
-          open={showExistingPicker}
-          onOpenChange={setShowExistingPicker}
-          only="campaign"
-          title={EXISTING_CAMPAIGNS_TITLE}
-          description={EXISTING_CAMPAIGNS_DESCRIPTION}
-          initialSelections={[]}
-          knownItems={[]}
-          onDone={handleExistingCampaigns}
+          open={pickerTab !== null}
+          onOpenChange={(next) => { if (!next) setPickerTab(null); }}
+          startKind={pickerTab ?? undefined}
+          itemMax={LEAD_ITEM_MAX}
+          description={hasProducts || pickSources.vehicles ? LEAD_PICKER_DESCRIPTION : EXISTING_CAMPAIGNS_DESCRIPTION}
+          initialSelections={pickedCampaign && pickedCampaign.kind !== 'shopify' ? pickedCampaign.ids.map((id) => ({ kind: pickedCampaign.kind as ItemKind, id })) : []}
+          knownItems={pickedCampaign?.cards ?? []}
+          nameField={{
+            initial: pickedCampaign?.name ?? '',
+            placeholder: (cards, kind) => (kind === 'vehicle' ? VEHICLE_CAMPAIGN_NAME : productCampaignDefault(cards.map((c) => c.title), leadName)),
+          }}
+          onDone={(selections, items, name) => { void handlePickerDone(selections, items, name); }}
           onCloseAutoFocus={(e) => { e.preventDefault(); composeInputRef.current?.focus(); }}
         />
     </div>

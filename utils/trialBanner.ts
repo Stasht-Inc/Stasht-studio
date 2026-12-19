@@ -127,3 +127,59 @@ export function showAddCardNotice(banner: TrialBanner | null | undefined, cardOn
   if (banner?.customPlan && banner.customPlan.collection_method !== 'charge_automatically') return false;
   return Boolean(banner && !banner.ended && cardOnFile === false);
 }
+
+
+// ---- The custom-plan invoice to pay (Chris 16 Dec 2026: "link the invoice so they can pay it") ----------------------
+// GET /properties data.open_invoice: the newest open Enterprise invoice with Stripe's pay page (web API AccountPlanTrial).
+
+export interface OpenInvoice {
+  url: string;
+  /** "Invoice RWS-0002 for CA$4,120.32 is due 16 Jan 2027." */
+  text: string;
+}
+
+/** The open invoice to link, or null (none, or a link that isn't https). */
+export function openInvoiceFrom(propertiesData: any, locale?: string): OpenInvoice | null {
+  const inv = propertiesData?.open_invoice;
+  if (!inv || typeof inv.url !== 'string' || !/^https:\/\/[^\s"<>]+$/i.test(inv.url)) return null;
+  const cents = Number(inv.amount_cents);
+  const currency = typeof inv.currency === 'string' && /^[A-Z]{3}$/i.test(inv.currency) ? inv.currency.toUpperCase() : 'CAD';
+  const amount = Number.isFinite(cents) && cents > 0
+    ? new Intl.NumberFormat(locale, { style: 'currency', currency }).format(cents / 100)
+    : null;
+  const due = typeof inv.due_on === 'string' ? trialEndDate({ trial_ends_on: inv.due_on }) : null;
+  const dueText = due ? due.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+  const number = typeof inv.number === 'string' && inv.number.trim() ? ` ${inv.number.trim()}` : '';
+  const text = `Invoice${number}${amount ? ` for ${amount}` : ''} is ${dueText ? `due ${dueText}` : 'ready to pay'}.`;
+  return { url: inv.url, text };
+}
+
+// ---- Pay now (Chris 17 Dec 2026: "we need the client to be able to pay it on their trial banner") --------------------
+// GET /properties data.pay_now: { amount_cents, currency, interval } while the account's custom plan isn't billed yet and the
+// person may pay (owner / full Admin; web API CustomPlanPayNow), else null. "Pay now" opens Stripe's Checkout page (POST
+// /billing/custom-plan/pay-now → { url }); paying starts billing at once and ends the trial. Stripe sends the person back
+// to Studio with ?pay_now=done or ?pay_now=cancel.
+
+/** Whether the running custom-plan trial note offers "Pay now" (never next to an open invoice: that one is paid instead). */
+export function showPayNow(propertiesData: any, banner: TrialBanner | null | undefined): boolean {
+  const offer = propertiesData?.pay_now;
+  return Boolean(banner?.customPlan && !banner.ended && offer && Number(offer.amount_cents) > 0 && !openInvoiceFrom(propertiesData));
+}
+
+/** The Stripe Checkout address from the pay-now answer, or null (anything that isn't Stripe's Checkout is never followed). */
+export function checkoutUrlFrom(response: any): string | null {
+  const url = response?.url ?? response?.data?.url;
+  return typeof url === 'string' && /^https:\/\/checkout\.stripe\.com\/[^\s"<>]+$/i.test(url) ? url : null;
+}
+
+export type PayReturn = 'done' | 'cancel';
+
+/** Back from Stripe's Checkout: ?pay_now=done | cancel in a location.search, else null. */
+export function payReturnFrom(search: string): PayReturn | null {
+  const v = new URLSearchParams(search || '').get('pay_now');
+  return v === 'done' || v === 'cancel' ? v : null;
+}
+
+export const PAY_NOW_DONE = 'Payment received. Your plan is active.';
+export const PAY_NOW_CANCEL = 'Payment cancelled. Nothing was charged.';
+export const PAY_NOW_FAILED = 'Payment is not available right now. Please try again later.';

@@ -7,8 +7,13 @@ import DeviceToggle, { type PreviewDevice } from './DeviceToggle';
 
 /**
  * The server's exact email HTML (POST /newsletters/{id}/preview, tracking links off). The ONLY place server HTML
- * is shown, and only inside a fully sandboxed iframe (no scripts, no same-origin access).
+ * is shown, and only inside a sandboxed iframe (no scripts, no same-origin access). Chris (16 Dec 2026): its links
+ * work, each opening in a new tab (a <base target> and allow-popups; the new tab is a normal page, not sandboxed).
  */
+export function withLinksInNewTab(html: string): string {
+  const base = '<base target="_blank">';
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (head) => head + base) : base + html;
+}
 export default function PreviewDialog({ open, onOpenChange, load }: {
   open: boolean;
   onOpenChange(open: boolean): void;
@@ -40,7 +45,7 @@ export default function PreviewDialog({ open, onOpenChange, load }: {
 
   return (
     <ComposerDialog open={open} onOpenChange={onOpenChange} wide title="Exact email preview"
-      description="The email exactly as people will get it. Links are switched off here.">
+      description="The email exactly as people will get it. Links open in a new tab.">
       {/* On a phone the dialog is already phone width. */}
       <div className="mb-3 hidden justify-end sm:flex"><DeviceToggle value={device} onChange={setDevice} /></div>
       {sizeHint && html !== null ? (
@@ -51,7 +56,7 @@ export default function PreviewDialog({ open, onOpenChange, load }: {
       ) : html === null ? (
         <div className="flex h-[40vh] items-center justify-center gap-2 text-sm text-gray-600"><Loader2 className="h-5 w-5 animate-spin text-[#6C60FF]" aria-hidden="true" />Making the preview…</div>
       ) : (
-        <iframe title="Exact email preview" sandbox="" srcDoc={html}
+        <iframe title="Exact email preview" sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={withLinksInNewTab(html)}
           className={`mx-auto block h-[65vh] rounded-lg border border-gray-200 bg-white ${device === 'phone' ? 'w-[375px] max-w-full' : 'w-full'}`} />
       )}
     </ComposerDialog>

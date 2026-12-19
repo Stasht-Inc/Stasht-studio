@@ -36,9 +36,6 @@ import ProductEnquireModal from "../components/ProductEnquireModal";
 import { enquireColorMap, enquirePostMap } from "../utils/productEnquiry";
 import { isProductPost, splitProductCaption, viewerDetails } from "../utils/productMoment";
 import { ProductEnquireButton, ProductPriceBadge } from "../components/ProductMomentParts";
-import AskUsButton from "../components/AskUsButton";
-import { askViewIds, catalogItemIdOf, frontDeskOf } from "../components/widgets/askUs";
-import useFrontDeskAsk from "../hooks/useFrontDeskAsk";
 import { UserFallbackAvatar, VideoThumbnail } from "../components/MemoryCard";
 import { qrFromSearch, withQr } from "../utils/qrAccess";
 import { DOCUSIGN_ENABLED } from "../constants/features.ts";
@@ -596,12 +593,7 @@ export default function PublishedMemoryPage() {
       return true;
     }
   });
-  // Ask us… (Chris, 9 Dec 2026): the owner's Front Desk with Ask us… on and Storefront ready (payload front_desk) loads
-  // here and every product moment gets the button. No front_desk (an older API, or it's off): nothing new on the page.
-  // Not inside an iframe (the embed HTML): the host page has its own.
-  const frontDesk = useMemo(() => (isEmbedded ? null : frontDeskOf(memoryData)), [isEmbedded, memoryData]);
-  const askViewList = useMemo(() => (frontDesk ? askViewIds((memoryData?.posts || []).filter((p: any) => isProductPost(p))).filter((id) => frontDesk.productIds.has(id)) : []), [frontDesk, memoryData]);
-  const askFrontDesk = useFrontDeskAsk(frontDesk?.widgetId ?? null, askViewList);
+  // No Ask us… on a Storeel (Chris, 12 Dec 2026): Storeels get "Enquire"; Ask us… is only on the business's website.
   const [isLoadingSubMemory, setIsLoadingSubMemory] = useState(false);
   const sortedPostsRef = useRef<any[]>([]);
   useEffect(() => {
@@ -1706,31 +1698,11 @@ export default function PublishedMemoryPage() {
   const enquirePosts = enquirePostMap(memoryData?.enquire_products);
   // Both buttons in the product's / brand colour from the payload (Chris 21 Nov 2026, R2-2), not purple.
   const enquireColors = enquireColorMap(memoryData?.enquire_products);
-  const renderProductButton = (postId: any, post?: any) => {
+  const renderProductButton = (postId: any) => {
     const w = publishedProductButtons.get(String(postId));
     const data = w ? productButtonData(w as any) : null;
     const enquireTitle = enquirePosts.get(String(postId));
-    // Ask us… beside the product's button (the demo's row: the buy button grows, Ask us… sized to its words).
-    // Only the products the API will answer for (front_desk.product_ids: browsable website imports).
-    const catalogId = frontDesk && post && isProductPost(post) ? catalogItemIdOf(post) : null;
-    const askId = catalogId !== null && frontDesk?.productIds.has(catalogId) ? catalogId : null;
-    const askName = String(post?.title || enquireTitle || '').trim();
-    const ask = askId !== null && frontDesk ? (
-      <AskUsButton
-        productName={askName}
-        label={frontDesk.label}
-        variant={frontDesk.variant}
-        brandColor={enquireColors.get(String(postId)) ?? data?.buttonColor}
-        onAsk={() => askFrontDesk({ id: askId, name: askName })}
-      />
-    ) : null;
-    const button = w && data ? <ProductCardButton button={data} memoryId={w.memory_id ?? memoryData?.id} onClick={() => trackStoreelCtaClick(w.id)} className={ask ? '' : 'mt-3'} /> : null;
-    const row = ask ? (
-      <div className="mt-3 flex items-center gap-2" data-testid="product-ask-row">
-        {button && <div className="min-w-0 flex-1">{button}</div>}
-        {ask}
-      </div>
-    ) : button;
+    const row = w && data ? <ProductCardButton button={data} memoryId={w.memory_id ?? memoryData?.id} onClick={() => trackStoreelCtaClick(w.id)} className="mt-3" /> : null;
     if (enquireTitle === undefined) return row;
     return (
       <>
@@ -2557,7 +2529,7 @@ export default function PublishedMemoryPage() {
                       memoryData={memoryData}
                       onImageClick={handleImageClick}
                       onCommentClick={handleCommentClick}
-                      cardButton={renderProductButton(post.id, post)}
+                      cardButton={renderProductButton(post.id)}
                     />
                   </div>
                   {docusignDoc && (
@@ -3248,7 +3220,7 @@ export default function PublishedMemoryPage() {
                             memoryData={memoryData}
                             onImageClick={handleImageClick}
                             onCommentClick={handleCommentClick}
-                            cardButton={renderProductButton(post.id, post)}
+                            cardButton={renderProductButton(post.id)}
                           />
                         </div>
                         {docusignDoc && (

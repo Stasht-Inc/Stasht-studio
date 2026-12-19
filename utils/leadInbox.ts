@@ -1,4 +1,5 @@
 import type { Lead } from '../services/leadsAPI';
+import { flowStartedNote } from './flowStarted.ts';
 
 // Formatting for the inbox-style Leads list (spec 2026-09-23 §5), modelled on
 // Chris's reference: "Mon, Sep 21, 2026 4:49 PM", one-line excerpt with a
@@ -36,7 +37,9 @@ export function inboxExcerpt(lead: Lead): { prefix: string | null; text: string 
   const m = lead.latest_message;
   if (!m) return { prefix: null, text: '—' };
   const prefix = m.direction === 'outbound' ? `✓ ${m.sender_name || 'You'}` : null;
-  const text = m.body?.trim() ? m.body.trim() : m.attachment_name ? `File: ${m.attachment_name}` : '—';
+  // A page flow's "Started from /" placeholder reads as the note it is (utils/flowStarted, Deepak 16 Dec 2026).
+  const started = m.direction === 'inbound' && m.channel === 'widget' ? flowStartedNote(m.body) : null;
+  const text = started ?? (m.body?.trim() ? m.body.trim() : m.attachment_name ? `File: ${m.attachment_name}` : '—');
   return { prefix, text };
 }
 

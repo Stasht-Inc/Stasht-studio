@@ -258,17 +258,17 @@ test('isNarrow: below 620 px; unknown widths are desktop', () => {
   assert.equal(isNarrow('x'), false);
 });
 
-test('widgetLayout with an edge loader: 28 px from the corner, a 360 px panel, the thread grows to min(560, vh - 215)', () => {
+test('widgetLayout with an edge loader: 31 px from the corner, a 396 px panel, the thread grows to min(616, vh - 237)', () => {
   const desk = widgetLayout({ vw: 1440, vh: 900, edge: true, open: true });
-  assert.deepEqual(desk.pad, { top: 12, x: 28, bottom: 28 });
-  assert.equal(desk.panelW, 360);
-  assert.equal(desk.panelMaxH, FRAME_MAX_H - 12 - 28);
-  assert.equal(widgetLayout({ vw: 1440, vh: 700, edge: true }).panelMaxH, 700 - 12 - 28);
-  assert.equal(desk.threadTall, 560);
+  assert.deepEqual(desk.pad, { top: 13, x: 31, bottom: 31 });
+  assert.equal(desk.panelW, 396);
+  assert.equal(desk.panelMaxH, FRAME_MAX_H - 13 - 31);
+  assert.equal(widgetLayout({ vw: 1440, vh: 700, edge: true }).panelMaxH, 700 - 13 - 31);
+  assert.equal(desk.threadTall, 616);
   assert.equal(desk.narrow, false);
-  assert.equal(widgetLayout({ vw: 1440, vh: 700, edge: true }).threadTall, 485);
+  assert.equal(widgetLayout({ vw: 1440, vh: 700, edge: true }).threadTall, 463);
   assert.equal(widgetLayout({ vw: 1440, vh: 400, edge: true }).threadTall, THREAD_H, 'never shorter than the text-only thread');
-  assert.equal(widgetLayout({ vw: 1440, vh: 2000, edge: true }).panelMaxH, FRAME_MAX_H - 12 - 28, 'within the loader\'s cap');
+  assert.equal(widgetLayout({ vw: 1440, vh: 2000, edge: true }).panelMaxH, FRAME_MAX_H - 13 - 31, 'within the loader\'s cap');
   for (const vh of [500, 700, 900, 1400]) {
     const l = widgetLayout({ vw: 1440, vh, edge: true, open: true });
     assert.ok(l.panelMaxH + l.pad.top + l.pad.bottom <= Math.min(vh, FRAME_MAX_H), `fits at ${vh}px`);
@@ -276,13 +276,13 @@ test('widgetLayout with an edge loader: 28 px from the corner, a 360 px panel, t
   }
 });
 
-test('widgetLayout below 620 px: the panel spans the viewport inset 12 px; the launcher sits 16 px in', () => {
+test('widgetLayout below 620 px: the panel spans the viewport inset 13 px; the launcher sits 18 px in', () => {
   const open = widgetLayout({ vw: 390, vh: 844, edge: true, open: true });
-  assert.deepEqual(open.pad, { top: 12, x: 12, bottom: 12 });
-  assert.equal(open.panelW, 390 - 24);
+  assert.deepEqual(open.pad, { top: 13, x: 13, bottom: 13 });
+  assert.equal(open.panelW, 390 - 26);
   assert.equal(open.narrow, true);
   const closed = widgetLayout({ vw: 390, vh: 844, edge: true, open: false });
-  assert.deepEqual(closed.pad, { top: 12, x: 16, bottom: 16 });
+  assert.deepEqual(closed.pad, { top: 13, x: 18, bottom: 18 });
   for (const vw of [320, 390, 430, 619]) {
     const l = widgetLayout({ vw, vh: 700, edge: true, open: true });
     assert.equal(l.panelW + l.pad.x * 2, vw, `spans ${vw}px`);
@@ -290,12 +290,12 @@ test('widgetLayout below 620 px: the panel spans the viewport inset 12 px; the l
   }
 });
 
-test('widgetLayout with an older loader (frame 16 px in, 480 x 720) keeps the previous padding', () => {
+test('widgetLayout with an older loader (frame 18 px in, 528 x 792) keeps the previous padding', () => {
   const l = widgetLayout({ vw: 1440, vh: 900, edge: false, open: true });
   assert.deepEqual(l.pad, ROOT_PAD);
-  assert.equal(l.panelW, 360);
-  assert.equal(l.panelMaxH, 684);
-  assert.equal(widgetLayout({ vw: 390, vh: 844 }).panelW, 326);
+  assert.equal(l.panelW, 396);
+  assert.equal(l.panelMaxH, 753);
+  assert.equal(widgetLayout({ vw: 390, vh: 844 }).panelW, 322);
   assert.equal(widgetLayout().edge, false);
 });
 
