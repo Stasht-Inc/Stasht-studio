@@ -2224,7 +2224,8 @@ export default function PublishedMemoryPage() {
                   src={coverSrc}
                   className="w-full h-full object-cover"
                   playsInline
-                  controls
+                  controls={!isCoverVideoPlaying}
+                  onClick={(e) => { if (!e.currentTarget.paused) e.currentTarget.pause(); }}
                   onPlay={() => setIsCoverVideoPlaying(true)}
                   onPause={() => setIsCoverVideoPlaying(false)}
                   preload="metadata"
