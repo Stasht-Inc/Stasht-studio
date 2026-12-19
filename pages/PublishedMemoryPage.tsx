@@ -2245,22 +2245,6 @@ export default function PublishedMemoryPage() {
           {/* Black Overlay */}
           <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none" />
 
-          {/* Cover Video Play/Pause */}
-          {isVideoUrl(publishedCover.src) && (
-            <button
-              type="button"
-              className="absolute inset-0 w-full h-full flex items-center justify-center bg-transparent border-0 p-0 z-20"
-              onClick={handleToggleCoverVideo}
-            >
-              <div className="w-14 h-14 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
-                {isCoverVideoPlaying
-                  ? <Pause className="w-6 h-6 text-white" />
-                  : <Play className="w-6 h-6 text-white ml-0.5" />
-                }
-              </div>
-            </button>
-          )}
-
           {/* Logo - Top Right */}
           <div className="fixed top-4 right-4 opacity-45 z-[5]">
             <svg width="91" height="23" viewBox="0 0 91 23" fill="none" xmlns="http://www.w3.org/2000/svg">
