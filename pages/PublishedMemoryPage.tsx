@@ -2293,7 +2293,7 @@ export default function PublishedMemoryPage() {
           </div>
           <div className="relative" style={{ height: '78vh' }}>
           {/* Content Overlay at Bottom */}
-          <div className="absolute bottom-20 left-0 right-0 p-4 z-40">
+          <div className="absolute bottom-20 left-0 right-0 p-4 z-40 pointer-events-none">
             {/* Tags and Stats Row */}
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
@@ -2395,7 +2395,7 @@ export default function PublishedMemoryPage() {
               </Avatar>
               <span className="text-white text-base">Author: {' '}
                 <span
-                  className="font-semibold cursor-pointer underline"
+                  className="font-semibold cursor-pointer underline pointer-events-auto"
                   onClick={() => setShowAuthorModal(true)}
                 >
                   {memoryData.user?.name}
@@ -2502,7 +2502,7 @@ export default function PublishedMemoryPage() {
               <span className="text-white/80" data-pub-mobile-count>{totalMomentsCount}</span>
             </div>
             <button
-              className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg"
+              className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg pointer-events-auto"
               onClick={(e) => {
                 e.stopPropagation();
                 if (mobileFirstContentRef.current) {
