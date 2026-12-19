@@ -803,20 +803,6 @@ export default function PublishedMemoryPage() {
   const [isCoverVideoPlaying, setIsCoverVideoPlaying] = useState(false);
   const [isCoverVideoHovered, setIsCoverVideoHovered] = useState(false);
   const [isCoverVideoEnded, setIsCoverVideoEnded] = useState(false);
-  const [coverDebug, setCoverDebug] = useState<string[]>([]);
-  const dbg = (msg: string) => setCoverDebug((prev) => [...prev.slice(-11), `${new Date().toLocaleTimeString()} ${msg}`]);
-  const dbgVideo = (name: string, v: HTMLVideoElement) => dbg(`${name} rs=${v.readyState} ns=${v.networkState} err=${v.error?.code ?? "none"} paused=${v.paused} src=...${v.currentSrc.slice(-28)}`);
-  useEffect(() => {
-    const onTouch = (e: TouchEvent) => {
-      const t = e.touches[0];
-      const el = t ? (document.elementFromPoint(t.clientX, t.clientY) as HTMLElement | null) : null;
-      const cls = typeof el?.className === "string" ? el.className.slice(0, 50) : "";
-      dbg(`touch hit=${el?.tagName ?? "none"} class=${cls} x=${Math.round(t?.clientX ?? 0)} y=${Math.round(t?.clientY ?? 0)}`);
-    };
-    document.addEventListener("touchstart", onTouch, { capture: true, passive: true });
-    return () => document.removeEventListener("touchstart", onTouch, { capture: true });
-  }, []);
-  const [coverVideoError, setCoverVideoError] = useState<string | null>(null);
   const coverVideoMobileRef = useRef<HTMLVideoElement>(null);
   const coverVideoDesktopRef = useRef<HTMLVideoElement>(null);
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1024);
@@ -867,11 +853,7 @@ export default function PublishedMemoryPage() {
           setIsCoverVideoEnded(false);
         }
         activeVideo.muted = false;
-        activeVideo.play()
-          .then(() => { setIsCoverVideoPlaying(true); setCoverVideoError(null); })
-          .catch((err: any) => setCoverVideoError(
-            `${err?.name ?? "Error"}: ${err?.message ?? ""} | media code ${activeVideo.error?.code ?? "none"} | src ...${activeVideo.currentSrc?.slice(-30) ?? "none"}`
-          ));
+        activeVideo.play().then(() => setIsCoverVideoPlaying(true)).catch(() => {});
       }
     }
   };
@@ -2230,23 +2212,7 @@ export default function PublishedMemoryPage() {
                   muted
                   preload="metadata"
                   onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
-                  onClick={(e) => dbgVideo("tap", e.currentTarget)}
-                  onPlay={(e) => dbgVideo("play", e.currentTarget)}
-                  onPause={(e) => dbgVideo("pause", e.currentTarget)}
-                  onLoadedMetadata={(e) => dbgVideo("loadedmeta", e.currentTarget)}
-                  onCanPlay={(e) => dbgVideo("canplay", e.currentTarget)}
-                  onWaiting={(e) => dbgVideo("waiting", e.currentTarget)}
-                  onStalled={(e) => dbgVideo("stalled", e.currentTarget)}
-                  onError={(e) => dbgVideo("error", e.currentTarget)}
                 />
-                {coverDebug.length > 0 && (
-                  <div className="absolute bottom-40 left-2 right-2 z-50 rounded bg-black/85 p-2 text-[10px] leading-tight text-white break-all">
-                    {coverDebug.map((l, i) => <div key={i}>{l}</div>)}
-                  </div>
-                )}
-                {coverVideoError && (
-                  <div className="absolute bottom-40 left-4 right-4 z-50 rounded bg-black/80 p-2 text-xs text-white break-all">{coverVideoError}</div>
-                )}
               </div>
             ) : (
               // No cover of its own → the brand (the author's avatar), shown like the campaign page (CampaignCover).
