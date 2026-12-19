@@ -806,6 +806,16 @@ export default function PublishedMemoryPage() {
   const [coverDebug, setCoverDebug] = useState<string[]>([]);
   const dbg = (msg: string) => setCoverDebug((prev) => [...prev.slice(-11), `${new Date().toLocaleTimeString()} ${msg}`]);
   const dbgVideo = (name: string, v: HTMLVideoElement) => dbg(`${name} rs=${v.readyState} ns=${v.networkState} err=${v.error?.code ?? "none"} paused=${v.paused} src=...${v.currentSrc.slice(-28)}`);
+  useEffect(() => {
+    const onTouch = (e: TouchEvent) => {
+      const t = e.touches[0];
+      const el = t ? (document.elementFromPoint(t.clientX, t.clientY) as HTMLElement | null) : null;
+      const cls = typeof el?.className === "string" ? el.className.slice(0, 50) : "";
+      dbg(`touch hit=${el?.tagName ?? "none"} class=${cls} x=${Math.round(t?.clientX ?? 0)} y=${Math.round(t?.clientY ?? 0)}`);
+    };
+    document.addEventListener("touchstart", onTouch, { capture: true, passive: true });
+    return () => document.removeEventListener("touchstart", onTouch, { capture: true });
+  }, []);
   const [coverVideoError, setCoverVideoError] = useState<string | null>(null);
   const coverVideoMobileRef = useRef<HTMLVideoElement>(null);
   const coverVideoDesktopRef = useRef<HTMLVideoElement>(null);
