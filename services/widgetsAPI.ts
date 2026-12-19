@@ -118,7 +118,7 @@ export interface WidgetTeamOption {
 
 // Widget AI knowledge (spec 2026-10-02 §5): files + one website, feeding the after-hours AI
 // alongside "Notes for the AI". Fallback used if the server ever omits limit_chars.
-export const KNOWLEDGE_CHAR_LIMIT = 60000;
+export const KNOWLEDGE_CHAR_LIMIT = 120000; // the API sends limit_chars; this is only the fallback
 export const KNOWLEDGE_MAX_FILES = 5;
 
 export type KnowledgeSourceKind = 'file' | 'website';
