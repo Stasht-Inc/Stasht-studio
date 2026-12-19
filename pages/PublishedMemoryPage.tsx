@@ -756,6 +756,7 @@ export default function PublishedMemoryPage() {
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [showMobileComments, setShowMobileComments] = useState(false);
   const [showAllComments, setShowAllComments] = useState(false);
+  const [sheetCaptionOpen, setSheetCaptionOpen] = useState(false);
   const [mobileCarouselIndex, setMobileCarouselIndex] = useState(0);
   const [showMobileSearch, setShowMobileSearch] = useState(false);
   const [showStickyMenu, setShowStickyMenu] = useState(false);
@@ -2223,7 +2224,7 @@ export default function PublishedMemoryPage() {
           })()}
 
           {/* Black Overlay */}
-          <div className={`absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none transition-opacity `} />
+          <div className={`absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none ${isCoverVideoPlaying ? "opacity-0" : "opacity-100"}`} />
 
           {/* Logo - Top Right */}
           <div className="fixed top-4 right-4 opacity-45 z-[5]">
@@ -3295,7 +3296,7 @@ export default function PublishedMemoryPage() {
             </div>
 
             {/* Mobile Image / PDF Container */}
-            <div className="flex-1 flex items-start justify-center">
+            <div className="flex-1 min-h-0 flex items-center justify-center">
               {imageViewer.isPdf ? (
                 pdfBlobUrl
                   ? <iframe src={pdfBlobUrl} className="w-4/5 h-full border-0 rounded-lg" title={imageViewer.title || 'PDF'} style={{ minHeight: '60vh' }} />
@@ -3307,7 +3308,7 @@ export default function PublishedMemoryPage() {
                 <ImageWithFallback
                   src={currentDisplayImage.src}
                   alt={currentDisplayImage.alt}
-                  className="w-full h-full object-contain object-top"
+                  className="w-full h-full object-contain"
                 />
               )}
             </div>
@@ -3864,7 +3865,10 @@ export default function PublishedMemoryPage() {
           />
 
           {/* Bottom Sheet */}
-          <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white z-[100001] rounded-t-3xl max-h-[75vh] flex flex-col">
+          <div
+            className="md:hidden fixed bottom-0 left-0 right-0 bg-white z-[100001] rounded-t-3xl max-h-[75dvh] flex flex-col"
+            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          >
             {/* Drag Handle */}
             <div className="flex justify-center pt-2 pb-1">
               <div className="w-10 h-1 bg-gray-300 rounded-full"></div>
@@ -3904,7 +3908,18 @@ export default function PublishedMemoryPage() {
                   </div>
                   {imageViewer.description && (
                     <p className="text-sm text-gray-700 mt-2 leading-relaxed">
-                      {imageViewer.description}
+                      {sheetCaptionOpen || imageViewer.description.length <= 160
+                        ? imageViewer.description
+                        : imageViewer.description.slice(0, 160).trimEnd() + "…"}
+                      {imageViewer.description.length > 160 && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetCaptionOpen((v) => !v)}
+                          className="ml-1 font-semibold text-[#6C60FF]"
+                        >
+                          {sheetCaptionOpen ? "Show less" : "Show more"}
+                        </button>
+                      )}
                     </p>
                   )}
                   {imageViewer.price ? (
