@@ -803,6 +803,7 @@ export default function PublishedMemoryPage() {
   const [isCoverVideoPlaying, setIsCoverVideoPlaying] = useState(false);
   const [isCoverVideoHovered, setIsCoverVideoHovered] = useState(false);
   const [isCoverVideoEnded, setIsCoverVideoEnded] = useState(false);
+  const [coverVideoError, setCoverVideoError] = useState<string | null>(null);
   const coverVideoMobileRef = useRef<HTMLVideoElement>(null);
   const coverVideoDesktopRef = useRef<HTMLVideoElement>(null);
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1024);
@@ -853,7 +854,11 @@ export default function PublishedMemoryPage() {
           setIsCoverVideoEnded(false);
         }
         activeVideo.muted = false;
-        activeVideo.play().then(() => setIsCoverVideoPlaying(true)).catch(() => {});
+        activeVideo.play()
+          .then(() => { setIsCoverVideoPlaying(true); setCoverVideoError(null); })
+          .catch((err: any) => setCoverVideoError(
+            `${err?.name ?? "Error"}: ${err?.message ?? ""} | media code ${activeVideo.error?.code ?? "none"} | src ...${activeVideo.currentSrc?.slice(-30) ?? "none"}`
+          ));
       }
     }
   };
@@ -2212,6 +2217,9 @@ export default function PublishedMemoryPage() {
                   preload="metadata"
                   onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
                 />
+                {coverVideoError && (
+                  <div className="absolute bottom-40 left-4 right-4 z-50 rounded bg-black/80 p-2 text-xs text-white break-all">{coverVideoError}</div>
+                )}
               </div>
             ) : (
               // No cover of its own → the brand (the author's avatar), shown like the campaign page (CampaignCover).
