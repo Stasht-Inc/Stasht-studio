@@ -2214,7 +2214,7 @@ export default function PublishedMemoryPage() {
         {/* The photo stays at the top; the title and buttons scroll up over it. */}
         <div className="relative">
           <div className="sticky top-0 h-0 z-0">
-            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden" style={{ height: '78vh' }}>
+            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden z-30" style={{ height: '78vh' }}>
           {(() => {
             const coverSrc = publishedCover.src;
             return isYoutubeUrl(coverSrc) ? (
