@@ -833,7 +833,7 @@ export default function PublishedMemoryPage() {
   useEffect(() => {
     const applyMuted = () => {
       if (coverVideoMobileRef.current) {
-        coverVideoMobileRef.current.muted = true;
+        coverVideoMobileRef.current.muted = false;
         coverVideoMobileRef.current.load();
       }
       if (coverVideoDesktopRef.current) {
@@ -2224,7 +2224,8 @@ export default function PublishedMemoryPage() {
                   className="w-full h-full object-cover"
                   playsInline
                   controls
-                  muted
+                  onPlay={() => setIsCoverVideoPlaying(true)}
+                  onPause={() => setIsCoverVideoPlaying(false)}
                   preload="metadata"
                   onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
                 />
@@ -2250,7 +2251,7 @@ export default function PublishedMemoryPage() {
           })()}
 
           {/* Black Overlay */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none" />
+          <div className={`absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none transition-opacity `} />
 
           {/* Logo - Top Right */}
           <div className="fixed top-4 right-4 opacity-45 z-[5]">
