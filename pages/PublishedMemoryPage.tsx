@@ -2251,7 +2251,7 @@ export default function PublishedMemoryPage() {
           })()}
 
           {/* Black Overlay */}
-          <div className={`absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none transition-opacity `} />
+          <div className={`absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none ${isCoverVideoPlaying ? "opacity-0" : "opacity-100"}`} />
 
           {/* Logo - Top Right */}
           <div className="fixed top-4 right-4 opacity-45 z-[5]">
