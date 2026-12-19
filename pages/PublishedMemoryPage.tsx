@@ -2291,7 +2291,7 @@ export default function PublishedMemoryPage() {
 
             </div>
           </div>
-          <div className="relative" style={{ height: '78vh' }}>
+          <div className="relative pointer-events-none" style={{ height: '78vh' }}>
           {/* Content Overlay at Bottom */}
           <div className="absolute bottom-20 left-0 right-0 p-4 z-40 pointer-events-none">
             {/* Tags and Stats Row */}
