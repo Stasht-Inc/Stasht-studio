@@ -289,6 +289,7 @@ const carImageLarge = (url: string): string =>
 
 function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentClick, cardButton }: PublishedPostCardProps) {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
+  const [captionOpen, setCaptionOpen] = useState(false);
 
   // Build array of all images (main + sub-images)
   const allImages: { src: string; id: string }[] = [
@@ -311,6 +312,9 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
   const product = isProductPost(post) ? splitProductCaption(post.description, post.title) : null;
   const description: string = product ? product.caption : (post.description || '');
   const hasDescription = !!description.trim();
+  const CAPTION_LIMIT = 160;
+  const captionIsLong = description.length > CAPTION_LIMIT;
+  const shownCaption = captionIsLong && !captionOpen ? description.slice(0, CAPTION_LIMIT).trimEnd() + "…" : description;
   // P7: a moment with no picture (a product without a photo) shows the campaign's brand — the owner's avatar on their
   // profile colour, initials without one — as a campaign with no cover does.
   const brand = { name: memoryData?.user?.name, avatar: memoryData?.user?.profile_image || undefined, profile_color: memoryData?.user?.profile_color || undefined };
@@ -485,6 +489,7 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
 
         {/* Description */}
         {hasDescription && (
+          <>
           <p
             className="whitespace-pre-line"
             style={{
@@ -496,8 +501,18 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
               letterSpacing: '-0.15px'
             }}
           >
-            {description}
+            {shownCaption}
           </p>
+          {captionIsLong && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setCaptionOpen((v) => !v); }}
+              className="mt-1 text-sm font-semibold text-[#6C60FF]"
+            >
+              {captionOpen ? "Show less" : "Show more"}
+            </button>
+          )}
+          </>
         )}
         {cardButton}
       </div>
