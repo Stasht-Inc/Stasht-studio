@@ -144,10 +144,12 @@ function useRoom(ref: React.RefObject<HTMLDivElement>) {
   return room;
 }
 
-export default function StoreelLivePreview({ input, avatarUrl, avatarColor, controls, widgets, cardButtons, productButtonColor }: {
+export default function StoreelLivePreview({ input, avatarUrl, avatarColor, primaryColor, controls, widgets, cardButtons, productButtonColor }: {
   input: StoreelPreviewInput;
   avatarUrl?: string | null;
   avatarColor?: string | null;
+  /** The campaign's own primary colour; when set it replaces the avatar's colour on the Continue button. */
+  primaryColor?: string | null;
   controls?: PreviewControls;
   /** A saved campaign's widgets (Chris, 8 Nov 2026): shown after their moment, like the campaign page. */
   widgets?: ReadonlyArray<PreviewWidget>;
@@ -246,7 +248,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
               className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-white text-gray-900 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#6C60FF]/50 [&::-webkit-scrollbar]:hidden"
               style={{ width: screenWidth, height: screenHeight, borderRadius: screenRadius, scrollbarWidth: 'none' }}
             >
-              <Cover m={m} width={screenWidth} height={screenHeight} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} continueOpacity={Math.max(0, 1 - scrolled / 120)} />
+              <Cover m={m} width={screenWidth} height={screenHeight} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} primaryColor={primaryColor ?? null} continueOpacity={Math.max(0, 1 - scrolled / 120)} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
               {/* White from the cover's bottom edge down: the moments scroll over the sticky photo and cover it (as the published page). */}
               <div className="relative z-10 min-h-full" style={{ marginTop: -CARD_OVERLAP }}>
@@ -307,14 +309,15 @@ type Model = ReturnType<typeof storeelPreviewModel>;
  * The full-screen cover (Figma "Story Details - Cover"): the picture fills the phone's first screen; the details sit
  * at its bottom over a dark fade, ending with "Timeline • N" and the divider the first card follows.
  */
-function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue, continueOpacity = 1 }: {
-  m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void; continueOpacity?: number;
+function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue, primaryColor = null, continueOpacity = 1 }: {
+  m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void; primaryColor?: string | null; continueOpacity?: number;
 }) {
   const chip = 'flex items-center justify-center bg-black/25 text-white backdrop-blur-sm';
   // The Continue button takes the avatar's main colour; until it is read (or if it can't be), the brand colour.
   const [accent, setAccent] = useState<string>(BRAND_ACCENT);
   // A light colour turns the button black, so its white text stays readable.
-  const buttonColor = isLightColor(accent) ? '#000000' : accent;
+  const base = primaryColor || accent;
+  const buttonColor = isLightColor(base) ? '#000000' : base;
   useEffect(() => {
     let live = true;
     avatarAccent(avatarUrl).then((c) => { if (live) setAccent(c ?? BRAND_ACCENT); });

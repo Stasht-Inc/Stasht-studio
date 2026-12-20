@@ -425,6 +425,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     date: localDateISO(),
     endDate: '',
     location: '',
+    primaryColor: null as string | null,
     tags: [] as string[],
     collaborators: [] as string[]
   });
@@ -1239,7 +1240,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     setSeededCategory(f.category);
     setFormData(prev => ({
       ...prev, title: f.title, category: f.category, label: f.label, date: f.date, endDate: f.endDate,
-      location: f.location, tags: f.tags, property: [], mediaFiles: [], collaborators: [],
+      location: f.location, primaryColor: f.primaryColor ?? null, tags: f.tags, property: [], mediaFiles: [], collaborators: [],
     }));
     setShowEndDate(Boolean(f.endDate));
     setTitleError('');
@@ -1294,6 +1295,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
         date: localDateISO(),
         endDate: '',
         location: '',
+        primaryColor: null,
         tags: [],
         collaborators: []
       });
@@ -2465,6 +2467,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
         min_uploaded_img_date: formatDateForAPI(formData.date),
         max_uploaded_img_date: formatDateForAPI(formData.endDate || formData.date),
         location: formData.location || '',
+        primary_color: formData.primaryColor || null,
         tags: formData.tags,
         photos_count: photosArray.length,
         photos: photosArray,
@@ -4038,6 +4041,33 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
               {deviceLocationError && <p className="text-xs text-red-600 mt-1" role="alert">{deviceLocationError}</p>}
             </div>
 
+            {/* Primary colour: the Continue button in the storeel preview. Automatic (the avatar's colour) until one is picked. */}
+            <div>
+              <div className="flex items-center justify-between">
+                <label htmlFor="campaign-primary-color" className="text-sm font-medium text-gray-700">
+                  Primary colour <span className="font-normal text-gray-400">(optional)</span>
+                </label>
+                {formData.primaryColor ? (
+                  <button type="button" onClick={() => setFormData(prev => ({ ...prev, primaryColor: null }))} className="text-xs text-[#6C60FF] hover:text-[#5850E5] transition-colors">
+                    Use avatar colour
+                  </button>
+                ) : (
+                  <span className="text-xs text-gray-400">Automatic (from avatar)</span>
+                )}
+              </div>
+              <div className="mt-1 flex items-center gap-2">
+                <input
+                  id="campaign-primary-color"
+                  type="color"
+                  value={formData.primaryColor || '#6c60ff'}
+                  onChange={(e) => setFormData(prev => ({ ...prev, primaryColor: e.target.value }))}
+                  className="h-10 w-12 cursor-pointer rounded border border-gray-200 bg-white p-1"
+                  data-testid="campaign-primary-color"
+                />
+                <span className="text-sm text-gray-600">{formData.primaryColor ?? 'Avatar colour'}</span>
+              </div>
+            </div>
+
             {/* Labels + Tags are tucked behind "Advanced filters" to keep the form short
                 (same as the mobile app). Opens by itself when either is already set. */}
             <div>
@@ -4265,6 +4295,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
               }}
               avatarUrl={user?.avatar ?? null}
               avatarColor={user?.profile_color ?? null}
+              primaryColor={formData.primaryColor}
               controls={flowLoading || flowLoadError ? undefined : previewControls}
               widgets={previewWidgetList}
               cardButtons={savedMomentsList ? previewCardButtons : undefined}
