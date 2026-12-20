@@ -84,12 +84,14 @@ export default defineConfig(({ mode }) => {
             urlPattern: /^https:\/\/stasht-data\.s3\.us-east-2\.amazonaws\.com\/.*/i,
             handler: 'CacheFirst',
             options: {
-              cacheName: 's3-media-cache-v3',
+              // v4: v3 may hold opaque (status 0) copies from plain <img> loads, which fail the CORS colour read.
+              cacheName: 's3-media-cache-v4',
               expiration: {
                 maxEntries: 100,
                 maxAgeSeconds: 60 * 60 * 24 * 7
               },
-              cacheableResponse: { statuses: [0, 200] }
+              // Only real CORS responses (200). Opaque (0) responses can't be read for the avatar colour, so they aren't cached.
+              cacheableResponse: { statuses: [200] }
             }
           }
         ]

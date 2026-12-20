@@ -42,15 +42,6 @@ export function isLightColor(hex: string): boolean {
   return luminance > 0.55;
 }
 
-/**
- * A URL for the colour read that the browser has not cached without CORS. The avatar is first loaded as a plain <img>,
- * which caches it without the CORS header; reusing that copy for the read fails. A query of its own gives a fresh
- * request that asks for CORS.
- */
-export function corsReadUrl(url: string): string {
-  return url + (url.includes('?') ? '&' : '?') + 'cors=1';
-}
-
 /** The avatar's main colour, or null when it can't be read. */
 export function avatarAccent(url: string | null | undefined): Promise<string | null> {
   if (!url || typeof document === 'undefined') return Promise.resolve(null);
@@ -72,6 +63,6 @@ export function avatarAccent(url: string | null | undefined): Promise<string | n
       }
     };
     img.onerror = () => resolve(null);
-    img.src = corsReadUrl(url);
+    img.src = url;
   });
 }
