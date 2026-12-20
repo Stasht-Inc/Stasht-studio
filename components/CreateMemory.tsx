@@ -4045,7 +4045,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="campaign-primary-color" className="text-sm font-medium text-gray-700">
-                  Primary <span className="font-normal text-gray-400">(optional)</span>
+                  Primary Button <span className="font-normal text-gray-400">(optional)</span>
                 </label>
                 {formData.primaryColor ? (
                   <button type="button" onClick={() => setFormData(prev => ({ ...prev, primaryColor: null }))} className="text-xs text-[#6C60FF] hover:text-[#5850E5] transition-colors">
@@ -4064,7 +4064,6 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
                   className="h-10 w-10 cursor-pointer appearance-none rounded-full border border-gray-200 bg-white p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-0 [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-0"
                   data-testid="campaign-primary-color"
                 />
-                <span className="text-sm text-gray-600">Primary Button</span>
               </div>
             </div>
 
