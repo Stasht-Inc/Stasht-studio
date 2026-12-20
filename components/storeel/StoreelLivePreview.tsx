@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { avatarAccent, BRAND_ACCENT, isLightColor } from './lib/avatarAccent';
 
+// The first moment card overlaps the video by the button's height: the button sits on the top edge of the card.
+const CARD_OVERLAP = 52;
+
 // Caption limit on the preview card, the same as the published page: the first 160 characters, then Show more.
 const PREVIEW_CAPTION_LIMIT = 160;
 
@@ -91,8 +94,6 @@ const MENU_ITEM = 'flex cursor-pointer items-center gap-2 px-3 py-2 text-sm text
 const BEZEL = 10;
 /** Screen corner radius per phone (device CSS px). */
 const SCREEN_RADIUS: Record<string, number> = { 'iphone-se': 28, 'iphone-15': 55, 'iphone-15-pro-max': 55, 'pixel-8': 46 };
-/** Figma: the first moment card overlaps the bottom of the cover by this much. */
-const CARD_OVERLAP = 85;
 
 /** Phones / narrow windows (follows rotation and resizing): the chooser opens under its "+" there. */
 function useNarrow(): boolean {
@@ -143,10 +144,12 @@ function useRoom(ref: React.RefObject<HTMLDivElement>) {
   return room;
 }
 
-export default function StoreelLivePreview({ input, avatarUrl, avatarColor, controls, widgets, cardButtons, productButtonColor }: {
+export default function StoreelLivePreview({ input, avatarUrl, avatarColor, primaryColor, controls, widgets, cardButtons, productButtonColor }: {
   input: StoreelPreviewInput;
   avatarUrl?: string | null;
   avatarColor?: string | null;
+  /** The campaign's own primary colour; when set it replaces the avatar's colour on the Continue button. */
+  primaryColor?: string | null;
   controls?: PreviewControls;
   /** A saved campaign's widgets (Chris, 8 Nov 2026): shown after their moment, like the campaign page. */
   widgets?: ReadonlyArray<PreviewWidget>;
@@ -177,7 +180,10 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
   const chooseDevice = (id: string) => { setDevice(previewDevice(id)); savePreviewDevice(id); };
   const roomRef = useRef<HTMLDivElement>(null);
   const room = useRoom(roomRef);
-  const frame = { width: device.width + 2 * BEZEL, height: device.height + 2 * BEZEL };
+  // Every phone lays out at the same width, so the text wraps the same way on each; each phone keeps its own height.
+  const screenWidth = 393;
+  const screenHeight = Math.round((device.height * screenWidth) / device.width);
+  const frame = { width: screenWidth + 2 * BEZEL, height: screenHeight + 2 * BEZEL };
   const scale = fitScale(frame, room);
   const screenRadius = SCREEN_RADIUS[device.id] ?? 48;
   // A new phone starts at the top of the Storeel.
@@ -185,6 +191,8 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
   useEffect(() => { screenRef.current?.scrollTo?.(0, 0); }, [device.id]);
   // Continue: down to the timeline (the first moment), inside the phone.
   const momentsRef = useRef<HTMLUListElement>(null);
+  // Scroll position of the preview: Continue fades out over the first 120px, revealing the card under it.
+  const [scrolled, setScrolled] = useState(0);
   const toTimeline = () => {
     const screen = screenRef.current;
     const list = momentsRef.current;
@@ -236,14 +244,14 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
               tabIndex={0}
               role="region"
               aria-label="Storeel preview, scrolls"
-              data-testid="storeel-preview-screen"
+              data-testid="storeel-preview-screen" onScroll={(e) => setScrolled(e.currentTarget.scrollTop)}
               className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-white text-gray-900 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#6C60FF]/50 [&::-webkit-scrollbar]:hidden"
-              style={{ width: device.width, height: device.height, borderRadius: screenRadius, scrollbarWidth: 'none' }}
+              style={{ width: screenWidth, height: screenHeight, borderRadius: screenRadius, scrollbarWidth: 'none', ['--preview-accent' as string]: primaryColor || '#6C60FF' }}
             >
-              <Cover m={m} width={device.width} height={device.height} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} />
+              <Cover m={m} width={screenWidth} height={screenHeight} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} primaryColor={primaryColor ?? null} continueOpacity={Math.max(0, 1 - scrolled / 120)} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
               {/* White from the cover's bottom edge down: the moments scroll over the sticky photo and cover it (as the published page). */}
-              <div className="relative z-10 min-h-full bg-white">
+              <div className="relative z-10 min-h-full" style={{ marginTop: -CARD_OVERLAP }}>
               <ul ref={momentsRef} data-testid="storeel-preview-moments" aria-label="Moments" className="px-4">
                 {/* The campaign's top widgets (before its first moment), as on the campaign page. */}
                 {widgetGroups.get(WIDGET_TOP)?.length ? <li data-moment-kind="widgets" className="-mt-3 mb-[18px]">{widgetStack(WIDGET_TOP)}</li> : null}
@@ -260,7 +268,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
                     <MomentCard moment={moment} author={m.author} initial={m.initial} avatarUrl={avatarUrl} color={color} menu={controls?.menuFor(moment.key, i) ?? null} busy={controls?.busy}
                       brand={{ name: m.author, avatar: input.brandImage || avatarUrl || undefined, profile_color: avatarColor || undefined }}
                       cardButton={moment.kind === 'photo' && typeof moment.postId === 'number' ? cardButtons?.get(String(moment.postId)) : undefined}
-                      productButtonColor={productButtonColor} />
+                      productButtonColor={productButtonColor} primaryColor={primaryColor} />
                     {widgetStack(moment.key)}
                     {i === m.momentCards.length - 1 ? widgetStack(WIDGET_END) : null}
                     {/* Pinned "Share Request a Moment" buttons: after the last item, as on the campaign page. */}
@@ -301,14 +309,15 @@ type Model = ReturnType<typeof storeelPreviewModel>;
  * The full-screen cover (Figma "Story Details - Cover"): the picture fills the phone's first screen; the details sit
  * at its bottom over a dark fade, ending with "Timeline • N" and the divider the first card follows.
  */
-function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue }: {
-  m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void;
+function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue, primaryColor = null, continueOpacity = 1 }: {
+  m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void; primaryColor?: string | null; continueOpacity?: number;
 }) {
   const chip = 'flex items-center justify-center bg-black/25 text-white backdrop-blur-sm';
   // The Continue button takes the avatar's main colour; until it is read (or if it can't be), the brand colour.
   const [accent, setAccent] = useState<string>(BRAND_ACCENT);
   // A light colour turns the button black, so its white text stays readable.
-  const buttonColor = isLightColor(accent) ? '#000000' : accent;
+  const base = primaryColor || accent;
+  const buttonColor = isLightColor(base) ? '#000000' : base;
   useEffect(() => {
     let live = true;
     avatarAccent(avatarUrl).then((c) => { if (live) setAccent(c ?? BRAND_ACCENT); });
@@ -317,7 +326,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
   return (
     <>
     {/* The photo stays at the top while the title, buttons and moments scroll up over it (as the published page). */}
-    <div className="sticky top-0 z-0 h-0">
+    <div className="sticky top-0 h-0">
     <div className="absolute inset-x-0 top-0 overflow-hidden" style={{ height }}>
       {m.coverKind === 'video' && m.cover ? (
         <>
@@ -341,15 +350,15 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
       <div data-testid="storeel-preview-moment-count" className="absolute right-[27px] top-[18px] flex h-10 items-center gap-2 rounded-full bg-black/25 px-4 text-[14px] font-semibold text-white backdrop-blur-sm">
         <Clock className="h-[18px] w-[18px]" aria-hidden="true" />{m.moments}
       </div>
-      <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: CARD_OVERLAP + 4 }}>
+      <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: 0 }}>
         <div className="flex h-[35px] items-center gap-[5px]">
           {/* The category in its own colour (the same everywhere: MemoryCard / MemoryDetailsPage), then the label in yellow
               as the campaign page shows it (Chris, 26 Nov 2026: not the year). */}
           {m.category ? <span data-testid="storeel-preview-category" className="flex h-full min-w-0 max-w-[60%] items-center rounded-lg px-[9px] text-[12.5px]" style={{ backgroundColor: getCategoryColor(m.category), color: categoryTextColor(getCategoryColor(m.category)) }}><span className="truncate">{categoryDisplayName(m.category)}</span></span> : null}
           {m.label ? <span data-testid="storeel-preview-label" className="flex h-full min-w-0 max-w-[40%] items-center rounded-lg bg-[#FEC53D] px-[10px] text-[12.5px] font-medium text-gray-900"><span className="truncate">{m.label}</span></span> : null}
-          <span aria-hidden="true" className="ml-auto flex flex-shrink-0 items-center gap-3 text-[13px]">
-            <span className="flex items-center gap-1"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
-            <span className="flex items-center gap-1"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
+          <span aria-hidden="true" className="ml-auto flex flex-shrink-0 items-center gap-2 text-[13px]">
+            <span className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
+            <span className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
           </span>
         </div>
         {/* No title yet: no row, so no empty band. */}
@@ -369,15 +378,15 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           <span className="min-w-0 truncate font-bold">{m.author}</span>
         </div>
         {/* The app's Continue: full width, the label on the right, down to the timeline. */}
-        <div className="mt-[17px] flex">
+        <div className="relative z-20 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? "none" : "auto" }}>
           {controls ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue"
               style={{ backgroundColor: buttonColor }}
-              className="flex h-[52px] w-full items-center justify-end rounded-xl px-5 text-[16px] font-semibold text-white shadow-sm hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70">
+              className="flex h-[52px] w-full items-center justify-end rounded-t-xl rounded-b-none px-5 text-[16px] font-semibold text-white shadow-sm hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70">
               Continue
             </button>
           ) : (
-            <span aria-hidden="true" style={{ backgroundColor: buttonColor }} className="flex h-[52px] w-full items-center justify-end rounded-xl px-5 text-[16px] font-semibold text-white shadow-sm">Continue</span>
+            <span aria-hidden="true" style={{ backgroundColor: buttonColor }} className="flex h-[52px] w-full items-center justify-end rounded-t-xl rounded-b-none px-5 text-[16px] font-semibold text-white shadow-sm">Continue</span>
           )}
         </div>
       </div>
@@ -391,21 +400,21 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
  * page's Add Widget chooser when the controls give its options (Chris, 8 Nov 2026), else Add a Moment.
  */
 function Divider({ subtle = false, controls, label = '', anchorKey = null, onAdd }: { subtle?: boolean; controls?: PreviewControls; label?: string; anchorKey?: string | null; onAdd?: () => void }) {
-  const circle = `relative flex h-[33px] w-[33px] items-center justify-center rounded-full border bg-[#F3F4F6] ${subtle ? 'border-gray-200 text-gray-400' : 'border-[#6C60FF] text-[#6C60FF]'}`;
+  const circle = `relative flex h-[33px] w-[33px] items-center justify-center rounded-full border bg-[#F3F4F6] ${subtle ? 'border-gray-200 text-gray-400' : 'border-[var(--preview-accent,#6C60FF)] text-[var(--preview-accent,#6C60FF)]'}`;
   const chooser = controls?.onAddWidget && controls.widgetOptions?.length ? controls : null;
   const narrow = useNarrow();
   const button = controls ? (
     // A 44 px hit area (device px) around the drawn 33 px circle.
     <button type="button" onClick={chooser ? undefined : onAdd} disabled={controls.busy} aria-label={label} data-testid="storeel-preview-add"
       className="group relative -my-[5.5px] flex h-11 w-11 items-center justify-center rounded-full focus:outline-none disabled:cursor-wait">
-      <span className={`${circle} transition-colors group-hover:bg-[#6C60FF] group-hover:text-white group-focus-visible:ring-4 group-focus-visible:ring-[#6C60FF]/50`}>
+      <span className={`${circle} transition-colors group-hover:bg-[var(--preview-accent,#6C60FF)] group-hover:text-white group-focus-visible:ring-4 group-focus-visible:ring-[var(--preview-accent,#6C60FF)]/50`}>
         <Plus className="h-4 w-4" aria-hidden="true" />
       </span>
     </button>
   ) : null;
   return (
     <div aria-hidden={controls ? undefined : true} className="relative flex items-center justify-center">
-      <span aria-hidden="true" className={`absolute inset-x-0 top-1/2 h-px ${subtle ? 'bg-gray-200' : 'bg-[#6C60FF]'}`} />
+      <span aria-hidden="true" className={`absolute inset-x-0 top-1/2 h-px ${subtle ? 'bg-gray-200' : 'bg-[var(--preview-accent,#6C60FF)]'}`} />
       {button && chooser ? (
         <Popover>
           <PopoverTrigger asChild>{button}</PopoverTrigger>
@@ -513,12 +522,13 @@ function PlaceAndDate({ location, date }: { location: string; date: string }) {
 }
 
 /** One moment as the published campaign shows it (PublishedMemoryPage / the campaign page's timeline). */
-function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, busy, cardButton, brand, productButtonColor }: {
+function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, busy, cardButton, brand, productButtonColor, primaryColor }: {
   moment: PreviewMoment; author: string; initial: string; avatarUrl?: string | null; color: string; menu?: MomentMenuActions | null; busy?: boolean;
   /** A saved product moment's in-card button (its own CTA row, marked in_card): its words and colours, drawn inside the card. */
   cardButton?: PreviewCardButton;
   /** The account's product button colour: a picked product's buttons until its own colour is loaded (R2-2). */
   productButtonColor?: string | null;
+  primaryColor?: string | null;
   /** Shown where a moment has no picture (P7). */
   brand?: MomentBrand;
 }) {
@@ -531,7 +541,7 @@ function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, bu
     const price = moment.kind === 'product' ? moment.price : saved?.price || '';
     const buyText = moment.kind === 'product' && moment.cta ? (moment.buyLabel || 'View on website') : '';
     // Its buttons in the product's / brand colour, as the published page shows them (Chris 21 Nov 2026, R2-2).
-    const buyColor = moment.kind === 'product' ? (moment.buttonColor || productButtonColor || null) : null;
+    const buyColor = moment.kind === 'product' ? (primaryColor || moment.buttonColor || productButtonColor || null) : null;
     const buyTextColor = moment.kind === 'product' && moment.buttonColor ? moment.buttonTextColor : undefined;
     return (
       <>
@@ -555,7 +565,7 @@ function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, bu
           {cardButton?.buttonText ? (
             <div className="-mt-[10px] px-[21px] pb-[22px]">
               <div data-testid="storeel-preview-card-button" className="pointer-events-none">
-                <ProductCardButton button={{ id: 'preview', buttonText: cardButton.buttonText, icon: 'ExternalLink', buttonColor: cardButton.buttonColor ?? productButtonColor, textColor: cardButton.buttonColor ? cardButton.textColor : undefined }} />
+                <ProductCardButton button={{ id: 'preview', buttonText: cardButton.buttonText, icon: 'ExternalLink', buttonColor: primaryColor || cardButton.buttonColor || productButtonColor, textColor: cardButton.buttonColor ? cardButton.textColor : undefined }} />
               </div>
             </div>
           ) : null}
