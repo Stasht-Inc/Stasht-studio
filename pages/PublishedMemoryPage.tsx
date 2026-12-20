@@ -2419,7 +2419,7 @@ export default function PublishedMemoryPage() {
         </div>
 
         {/* Memory Cards - Vertical Stack overlapping header */}
-        <div className="relative px-4 pb-4 space-y-8 z-30">
+        <div className="relative px-4 pb-4 -mt-8 space-y-8 z-10">
           <div ref={mobileFirstContentRef} />
           {renderWidgets(topWidgetList, false)}
           {timelineHasContent ? (
