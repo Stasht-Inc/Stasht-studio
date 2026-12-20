@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { avatarAccent, BRAND_ACCENT } from './lib/avatarAccent';
+import { avatarAccent, BRAND_ACCENT, isLightColor } from './lib/avatarAccent';
 
 // Caption limit on the preview card, the same as the published page: the first 160 characters, then Show more.
 const PREVIEW_CAPTION_LIMIT = 160;
@@ -307,6 +307,8 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
   const chip = 'flex items-center justify-center bg-black/25 text-white backdrop-blur-sm';
   // The Continue button takes the avatar's main colour; until it is read (or if it can't be), the brand colour.
   const [accent, setAccent] = useState<string>(BRAND_ACCENT);
+  // A light colour turns the button black, so its white text stays readable.
+  const buttonColor = isLightColor(accent) ? '#000000' : accent;
   useEffect(() => {
     let live = true;
     avatarAccent(avatarUrl).then((c) => { if (live) setAccent(c ?? BRAND_ACCENT); });
@@ -397,12 +399,12 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           {/* The app's Continue: down to the timeline. */}
           {controls ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue"
-              style={{ backgroundColor: accent }}
+              style={{ backgroundColor: buttonColor }}
               className="flex h-[39px] w-[103px] flex-shrink-0 items-center justify-center rounded-lg text-[12.5px] font-medium text-white shadow-sm hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70">
               Continue
             </button>
           ) : (
-            <span aria-hidden="true" style={{ backgroundColor: accent }} className="flex h-[39px] w-[103px] flex-shrink-0 items-center justify-center rounded-lg text-[12.5px] font-medium text-white shadow-sm">Continue</span>
+            <span aria-hidden="true" style={{ backgroundColor: buttonColor }} className="flex h-[39px] w-[103px] flex-shrink-0 items-center justify-center rounded-lg text-[12.5px] font-medium text-white shadow-sm">Continue</span>
           )}
         </div>
         <div className="mt-[25px]"><Divider controls={controls} label="Add a moment at the start" anchorKey={null} onAdd={() => controls?.onAddAfter(null)} /></div>
