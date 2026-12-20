@@ -309,6 +309,37 @@ type Model = ReturnType<typeof storeelPreviewModel>;
  * The full-screen cover (Figma "Story Details - Cover"): the picture fills the phone's first screen; the details sit
  * at its bottom over a dark fade, ending with "Timeline • N" and the divider the first card follows.
  */
+/** A video cover: tap to play or pause, with the play mark centred and hidden while it plays. */
+function PreviewVideo({ src }: { src: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const toggle = () => {
+    const v = ref.current;
+    if (!v) return;
+    if (v.paused) void v.play(); else v.pause();
+  };
+  return (
+    <>
+      <video
+        ref={ref}
+        src={src}
+        playsInline
+        preload="metadata"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onClick={toggle}
+        className="h-full w-full cursor-pointer object-cover"
+      />
+      <span className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity ${playing ? 'opacity-0' : 'opacity-100'}`}>
+        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm">
+          <Play className="ml-1 h-7 w-7 text-white" aria-hidden="true" />
+        </span>
+      </span>
+    </>
+  );
+}
+
 function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue, primaryColor = null, continueOpacity = 1 }: {
   m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void; primaryColor?: string | null; continueOpacity?: number;
 }) {
@@ -329,12 +360,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
       background={<>
       {m.coverKind === 'video' && m.cover ? (
         <>
-          <video src={VIDEO_FRAME(m.cover)} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-          <span className="pointer-events-none absolute inset-x-0 top-[30%] flex justify-center">
-            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm">
-              <Play className="ml-1 h-7 w-7 text-white" aria-hidden="true" />
-            </span>
-          </span>
+          <PreviewVideo src={VIDEO_FRAME(m.cover)} />
         </>
       ) : m.cover ? (
         <CampaignCover src={m.cover} isFallback={m.coverKind === 'brand'} color={color} className="h-full w-full" fallback={initialCover} centerY={0.3}
