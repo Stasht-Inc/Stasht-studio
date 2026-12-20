@@ -353,9 +353,9 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
               as the campaign page shows it (Chris, 26 Nov 2026: not the year). */}
           {m.category ? <span data-testid="storeel-preview-category" className="flex h-full min-w-0 max-w-[60%] items-center rounded-lg px-[9px] text-[12.5px]" style={{ backgroundColor: getCategoryColor(m.category), color: categoryTextColor(getCategoryColor(m.category)) }}><span className="truncate">{categoryDisplayName(m.category)}</span></span> : null}
           {m.label ? <span data-testid="storeel-preview-label" className="flex h-full min-w-0 max-w-[40%] items-center rounded-lg bg-[#FEC53D] px-[10px] text-[12.5px] font-medium text-gray-900"><span className="truncate">{m.label}</span></span> : null}
-          <span aria-hidden="true" className="ml-auto flex flex-shrink-0 items-center gap-3 text-[13px]">
-            <span className="flex items-center gap-1.5"><span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" /></span>0</span>
-            <span className="flex items-center gap-1.5"><span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" /></span>0</span>
+          <span aria-hidden="true" className="ml-auto flex flex-shrink-0 items-center gap-2 text-[13px]">
+            <span className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
+            <span className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
           </span>
         </div>
         {/* No title yet: no row, so no empty band. */}
