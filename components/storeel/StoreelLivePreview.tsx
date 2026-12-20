@@ -336,6 +336,7 @@ function PreviewVideo({ src }: { src: string }) {
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
+        onClick={(e) => { if (!e.currentTarget.paused) e.currentTarget.pause(); }}
         className="h-full w-full object-cover"
       />
       {playing ? null : (
