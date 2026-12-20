@@ -321,7 +321,7 @@ type Model = ReturnType<typeof storeelPreviewModel>;
  */
 /** A video cover: tap to play or pause, with the play mark centred and hidden while it plays. */
 /** A video cover like the published page: the browser's own controls show while paused and hide while it plays. */
-/** A video cover: the browser's own controls (play, volume, fullscreen) plus a centred play mark while paused. */
+/** A video cover: the browser's own controls (volume, fullscreen) while paused, and a centred play or pause mark. */
 function PreviewVideo({ src }: { src: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -339,13 +339,11 @@ function PreviewVideo({ src }: { src: string }) {
         onClick={(e) => { if (!e.currentTarget.paused) e.currentTarget.pause(); }}
         className="h-full w-full object-cover"
       />
-      {playing ? null : (
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm">
-            <Play className="ml-1 h-7 w-7 text-white" aria-hidden="true" />
-          </span>
+      <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm">
+          {playing ? <Pause className="h-7 w-7 text-white" aria-hidden="true" /> : <Play className="ml-1 h-7 w-7 text-white" aria-hidden="true" />}
         </span>
-      )}
+      </span>
     </>
   );
 }
