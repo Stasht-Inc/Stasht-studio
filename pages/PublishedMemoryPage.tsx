@@ -764,6 +764,8 @@ export default function PublishedMemoryPage() {
   const [showAuthorModal, setShowAuthorModal] = useState(false);
   const [showDesktopAuthorModal, setShowDesktopAuthorModal] = useState(false);
   const [isHeaderCollapsed, setIsHeaderCollapsed] = useState(false);
+  // Scroll position for the mobile cover: Continue fades out over the first 120px, as in the preview.
+  const [mobileScrollY, setMobileScrollY] = useState(0);
   const [activeMemoryIndex, setActiveMemoryIndex] = useState(0);
   const [activeWidgetId, setActiveWidgetId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -941,6 +943,7 @@ export default function PublishedMemoryPage() {
   useEffect(() => {
     const handleScroll = () => {
       setIsHeaderCollapsed(window.scrollY > 50);
+      setMobileScrollY(window.scrollY);
     };
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
@@ -2320,6 +2323,7 @@ export default function PublishedMemoryPage() {
             avatarUrl={memoryData.user?.profile_image}
             primaryColor={memoryData.primary_color ?? null}
             interactive
+            continueOpacity={Math.max(0, Math.min(1, 1 - mobileScrollY / 120))}
             onContinue={() => { if (mobileFirstContentRef.current) mobileFirstContentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
           />
             {/* Author Modal */}
