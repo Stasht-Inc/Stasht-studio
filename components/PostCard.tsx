@@ -6,7 +6,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 import GooglePlacesInput from "./ui/google-places-input";
-import { MapPin, Calendar, FileText, Eye, MessageSquare, MoreHorizontal, Edit, Save, X, Trash2, MoreVertical, Linkedin, Facebook, Mail, ChevronLeft, ChevronRight, Heart, Share2, UserCheck, ExternalLink, Play } from "lucide-react";
+import { MapPin, Calendar, FileText, Eye, MessageSquare, MoreHorizontal, Edit, Save, X, Trash2, MoreVertical, Linkedin, Facebook, Mail, ChevronLeft, ChevronRight, Share2, UserCheck, ExternalLink, Play } from "lucide-react";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
 import { MockPost } from "../data/mockPosts";
 import { dashboardAPI, userUtils, userDisplayUtils } from "../utils/authUtils";
@@ -214,6 +214,15 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
   const [selectedTone, setSelectedTone] = useState<string>('personal');
   const [isRetryingAI, setIsRetryingAI] = useState(false);
   const [hasAISuggestion, setHasAISuggestion] = useState(false);
+  // Caption limit (same as the published page): the first 160 characters, then Show more.
+  const [captionOpen, setCaptionOpen] = useState(false);
+  const CAPTION_LIMIT = 160;
+  const captionPreview = (text: string) => (captionOpen || text.length <= CAPTION_LIMIT ? text : text.slice(0, CAPTION_LIMIT).trimEnd() + '…');
+  const captionToggle = (text: string) => (text.length > CAPTION_LIMIT ? (
+    <button type="button" onClick={(e) => { e.stopPropagation(); setCaptionOpen((v) => !v); }} className="ml-1 font-semibold text-[#6C60FF]">
+      {captionOpen ? 'Show less' : 'Show more'}
+    </button>
+  ) : null);
   const [isCaptionHidden, setIsCaptionHidden] = useState(
     (post as any).hide_caption === 1 || (post as any).hide_caption === true
   );
@@ -1461,57 +1470,6 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
           {variant === 'card' ? (
             // Heart, Comment, Share icons + three-dot menu for Timeline View
             <div className="flex items-center gap-3 lg:ml-auto">
-              {/* Heart Icon + Like Count */}
-              <div
-                className="flex items-center gap-1 text-[15px] md:text-sm text-gray-600 cursor-pointer hover:text-red-500 transition-colors"
-                onClick={async (e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-
-                  const newIsLiked = !isLiked;
-                  const newLikesCount = newIsLiked ? likesCount + 1 : likesCount - 1;
-
-                  // Optimistic update
-                  setIsLiked(newIsLiked);
-                  setLikesCount(newLikesCount);
-
-                  try {
-                    // Call API to toggle like
-                    const response = await dashboardAPI.post('/memory-images/toggle-like', {
-                      post_id: post.id,
-                      is_like: newIsLiked ? 1 : 0
-                    });
-
-                    console.log('Like API Response:', response);
-
-                    // The response structure is: { success, message, data: { post_id, likes_count, is_like } }
-                    // dashboardAPI returns the response directly (not response.data)
-                    if (response.success === true) {
-                      // Update with actual count from server
-                      setLikesCount(response.data.likes_count);
-                      toast.success(newIsLiked ? "Liked!" : "Unliked!");
-                    } else {
-                      console.error('API returned success=false');
-                      // Revert on failure
-                      setIsLiked(!newIsLiked);
-                      setLikesCount(likesCount);
-                      toast.error(response.message || "Failed to update like");
-                    }
-                  } catch (error: any) {
-                    console.error('Error toggling like:', error);
-                    // Revert on error
-                    setIsLiked(!newIsLiked);
-                    setLikesCount(likesCount);
-                    toast.error("Failed to update like. Please try again.");
-                  }
-                }}
-              >
-                <Heart
-                  className={`h-5 w-5 md:h-4 md:w-4 flex-shrink-0 ${isLiked ? 'fill-red-500 text-red-500' : ''}`}
-                />
-                <span className={isLiked ? 'text-red-500 font-medium' : ''}>{likesCount}</span>
-              </div>
-
               {/* Comment Icon + Count */}
               <div
                 className="flex items-center gap-1 text-[15px] md:text-sm text-gray-600 cursor-pointer hover:text-[#6C60FF] transition-colors"
@@ -2159,7 +2117,8 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
                   {split.price ? <div className={split.caption && !isCaptionHidden ? 'mb-2' : ''}><ProductPriceBadge price={split.price} /></div> : null}
                   {split.caption && !isCaptionHidden ? (
                     <p className="whitespace-pre-line" data-testid="post-card-product-caption">
-                      {searchHighlight ? highlightText(split.caption, searchHighlight) : renderDescriptionWithMentions(split.caption)}
+                      {searchHighlight ? highlightText(captionPreview(split.caption), searchHighlight) : renderDescriptionWithMentions(captionPreview(split.caption))}
+                      {captionToggle(split.caption)}
                     </p>
                   ) : null}
                 </>
@@ -2168,9 +2127,10 @@ export default function PostCard({ post, variant = 'thumbnail', onContentUpdate,
               !isCaptionHidden && (
                 <p>
                   {searchHighlight
-                    ? highlightText(currentContent, searchHighlight)
-                    : renderDescriptionWithMentions(currentContent)
+                    ? highlightText(captionPreview(currentContent), searchHighlight)
+                    : renderDescriptionWithMentions(captionPreview(currentContent))
                   }
+                  {captionToggle(currentContent)}
                 </p>
               )
             ) : canAddDescription ? (
