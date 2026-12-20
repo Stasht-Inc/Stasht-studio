@@ -183,6 +183,8 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
   useEffect(() => { screenRef.current?.scrollTo?.(0, 0); }, [device.id]);
   // Continue: down to the timeline (the first moment), inside the phone.
   const momentsRef = useRef<HTMLUListElement>(null);
+  // How far the preview has been scrolled: the Continue button fades out over the first 120px.
+  const [scrolled, setScrolled] = useState(0);
   const toTimeline = () => {
     const screen = screenRef.current;
     const list = momentsRef.current;
@@ -234,11 +236,11 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
               tabIndex={0}
               role="region"
               aria-label="Storeel preview, scrolls"
-              data-testid="storeel-preview-screen"
+              data-testid="storeel-preview-screen" onScroll={(e) => setScrolled(e.currentTarget.scrollTop)}
               className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-white text-gray-900 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#6C60FF]/50 [&::-webkit-scrollbar]:hidden"
               style={{ width: device.width, height: device.height, borderRadius: screenRadius, scrollbarWidth: 'none' }}
             >
-              <Cover m={m} width={device.width} height={device.height} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} />
+              <Cover m={m} width={device.width} height={device.height} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} continueOpacity={Math.max(0, 1 - scrolled / 120)} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
               {/* White from the cover's bottom edge down: the moments scroll over the sticky photo and cover it (as the published page). */}
               <div className="relative z-10 min-h-full bg-white">
@@ -299,8 +301,8 @@ type Model = ReturnType<typeof storeelPreviewModel>;
  * The full-screen cover (Figma "Story Details - Cover"): the picture fills the phone's first screen; the details sit
  * at its bottom over a dark fade, ending with "Timeline • N" and the divider the first card follows.
  */
-function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue }: {
-  m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void;
+function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue, continueOpacity = 1 }: {
+  m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void; continueOpacity?: number;
 }) {
   const chip = 'flex items-center justify-center bg-black/25 text-white backdrop-blur-sm';
   // The Continue button takes the avatar's main colour; until it is read (or if it can't be), the brand colour.
@@ -367,7 +369,8 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           <span className="min-w-0 truncate font-bold">{m.author}</span>
         </div>
         {/* The app's Continue: full width, the label on the right, down to the timeline. */}
-        <div className="mt-[17px] flex">
+        {/* Sits over the top of the first card and fades out as the preview scrolls. */}
+        <div className="relative top-[26px] z-10 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? "none" : "auto" }}>
           {controls ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue"
               style={{ backgroundColor: buttonColor }}
