@@ -19,7 +19,7 @@ function PreviewCaption({ text }: { text: string }) {
     </p>
   );
 }
-import { ArrowDown, ArrowUp, Calendar, Clock, ImageIcon, MapPin, MessageSquare, MoreVertical, Pencil, Play, Plus, SquarePen, Trash2, Video, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Calendar, Clock, ImageIcon, MapPin, MessageSquare, MoreVertical, Share2, Pencil, Play, Plus, SquarePen, Trash2, Video, X } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { storeelPreviewModel, type StoreelPreviewInput } from './storeelPreview';
 import CampaignCover from '../ui/CampaignCover';
@@ -349,20 +349,13 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           {m.label ? <span data-testid="storeel-preview-label" className="flex h-full min-w-0 max-w-[40%] items-center rounded-lg bg-[#FEC53D] px-[10px] text-[12.5px] font-medium text-gray-900"><span className="truncate">{m.label}</span></span> : null}
           <span aria-hidden="true" className="ml-auto flex flex-shrink-0 items-center gap-3 text-[13px]">
             <span className="flex items-center gap-1"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
+            <span className="flex items-center gap-1"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
           </span>
         </div>
-        {/* No title yet: no row (as the old preview), so no empty band with a lone ⋮. */}
+        {/* No title yet: no row, so no empty band. */}
         {m.title ? (
           <div className="mt-1 flex min-h-[36px] items-start gap-3">
             <p data-testid="storeel-preview-title" className="line-clamp-2 min-w-0 flex-1 break-words text-[29px] font-bold leading-[36px]">{m.title}</p>
-            {controls ? (
-              <button type="button" onClick={controls.onEditTitle} aria-label="Edit the campaign's title and details" data-testid="storeel-preview-title-menu"
-                className="mt-[5px] flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-black/30 hover:bg-black/50 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70">
-                <MoreVertical className="h-4 w-4" aria-hidden="true" />
-              </button>
-            ) : (
-              <span aria-hidden="true" className="mt-[5px] flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-black/30"><MoreVertical className="h-4 w-4" /></span>
-            )}
           </div>
         ) : null}
         {m.location || m.dateRange ? (
