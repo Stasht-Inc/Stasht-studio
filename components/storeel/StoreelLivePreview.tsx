@@ -350,7 +350,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           <span aria-hidden="true" className={`${chip} h-10 gap-2 rounded-full px-4 text-[12.5px] font-medium`}><SquarePen className="h-[18px] w-[18px]" />Edit Cover</span>
         )}
       </div>
-      <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: CARD_OVERLAP + 18 }}>
+      <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: CARD_OVERLAP + 4 }}>
         <div className="flex h-[35px] items-center gap-[5px]">
           {/* The category in its own colour (the same everywhere: MemoryCard / MemoryDetailsPage), then the label in yellow
               as the campaign page shows it (Chris, 26 Nov 2026: not the year). */}
