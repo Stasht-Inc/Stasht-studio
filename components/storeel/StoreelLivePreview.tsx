@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { StoreelCoverLayout } from './StoreelCoverLayout';
+import { avatarAccent, BRAND_ACCENT, isLightColor } from './lib/avatarAccent';
 
 // The first moment card overlaps the video by the button's height: the button sits on the top edge of the card.
 const CARD_OVERLAP = 52;
@@ -178,6 +179,15 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, prim
   const color = brandCoverColor(avatarColor);
   const [device, setDevice] = useState<PreviewDevice>(() => readPreviewDevice());
   const chooseDevice = (id: string) => { setDevice(previewDevice(id)); savePreviewDevice(id); };
+  // The campaign's colour: its Primary Button if set, else the avatar's main colour (as the Continue button uses).
+  const [avatarAcc, setAvatarAcc] = useState<string>(BRAND_ACCENT);
+  useEffect(() => {
+    let live = true;
+    avatarAccent(avatarUrl ?? null).then((c) => { if (live) setAvatarAcc(c ?? BRAND_ACCENT); });
+    return () => { live = false; };
+  }, [avatarUrl]);
+  const campaignColour = primaryColor || avatarAcc;
+  const cardColour = isLightColor(campaignColour) ? '#000000' : campaignColour;
   const roomRef = useRef<HTMLDivElement>(null);
   const room = useRoom(roomRef);
   // Every phone lays out at the same width, so the text wraps the same way on each; each phone keeps its own height.
@@ -246,7 +256,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, prim
               aria-label="Storeel preview, scrolls"
               data-testid="storeel-preview-screen" onScroll={(e) => setScrolled(e.currentTarget.scrollTop)}
               className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-white text-gray-900 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#6C60FF]/50 [&::-webkit-scrollbar]:hidden"
-              style={{ width: screenWidth, height: screenHeight, borderRadius: screenRadius, scrollbarWidth: 'none', ['--preview-accent' as string]: primaryColor || '#6C60FF' }}
+              style={{ width: screenWidth, height: screenHeight, borderRadius: screenRadius, scrollbarWidth: 'none', ['--preview-accent' as string]: cardColour }}
             >
               <Cover m={m} width={screenWidth} height={screenHeight} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} primaryColor={primaryColor ?? null} continueOpacity={Math.max(0, 1 - scrolled / 120)} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
@@ -268,7 +278,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, prim
                     <MomentCard moment={moment} author={m.author} initial={m.initial} avatarUrl={avatarUrl} color={color} menu={controls?.menuFor(moment.key, i) ?? null} busy={controls?.busy}
                       brand={{ name: m.author, avatar: input.brandImage || avatarUrl || undefined, profile_color: avatarColor || undefined }}
                       cardButton={moment.kind === 'photo' && typeof moment.postId === 'number' ? cardButtons?.get(String(moment.postId)) : undefined}
-                      productButtonColor={productButtonColor} primaryColor={primaryColor} />
+                      productButtonColor={productButtonColor} primaryColor={cardColour} />
                     {widgetStack(moment.key)}
                     {i === m.momentCards.length - 1 ? widgetStack(WIDGET_END) : null}
                     {/* Pinned "Share Request a Moment" buttons: after the last item, as on the campaign page. */}
