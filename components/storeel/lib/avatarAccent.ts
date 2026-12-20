@@ -43,12 +43,12 @@ export function isLightColor(hex: string): boolean {
 }
 
 /**
- * A URL for the colour read that the browser has not cached without CORS. The avatar is first loaded as a plain <img>,
+ * A URL for the colour read that the browser has not cached without CORS. S3 answers a 'cors=' query with 403, so the key is 'colour'. The avatar is first loaded as a plain <img>,
  * which caches it without the CORS header; reusing that copy for the read fails. A query of its own gives a fresh
  * request that asks for CORS.
  */
 export function corsReadUrl(url: string): string {
-  return url + (url.includes('?') ? '&' : '?') + 'cors=1';
+  return url + (url.includes('?') ? '&' : '?') + 'colour=1';
 }
 
 /** The avatar's main colour, or null when it can't be read. */
