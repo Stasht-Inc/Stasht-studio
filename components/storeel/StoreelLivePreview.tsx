@@ -380,7 +380,6 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
             <span aria-hidden="true" style={{ backgroundColor: buttonColor }} className="flex h-[52px] w-full items-center justify-end rounded-xl px-5 text-[16px] font-semibold text-white shadow-sm">Continue</span>
           )}
         </div>
-        <div className="mt-[25px]"><Divider controls={controls} label="Add a moment at the start" anchorKey={null} onAdd={() => controls?.onAddAfter(null)} /></div>
       </div>
     </div>
     </>
