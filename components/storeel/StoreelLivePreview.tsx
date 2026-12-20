@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { avatarAccent, BRAND_ACCENT, isLightColor } from './lib/avatarAccent';
 
+// The first moment card overlaps the bottom of the cover by this much (the design). Continue sits over that overlap.
+const CARD_OVERLAP = 85;
+
 // Caption limit on the preview card, the same as the published page: the first 160 characters, then Show more.
 const PREVIEW_CAPTION_LIMIT = 160;
 
@@ -243,7 +246,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
               <Cover m={m} width={device.width} height={device.height} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} continueOpacity={Math.max(0, 1 - scrolled / 120)} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
               {/* White from the cover's bottom edge down: the moments scroll over the sticky photo and cover it (as the published page). */}
-              <div className="relative z-10 min-h-full bg-white">
+              <div className="relative z-10 min-h-full bg-white" style={{ marginTop: -CARD_OVERLAP }}>
               <ul ref={momentsRef} data-testid="storeel-preview-moments" aria-label="Moments" className="px-4">
                 {/* The campaign's top widgets (before its first moment), as on the campaign page. */}
                 {widgetGroups.get(WIDGET_TOP)?.length ? <li data-moment-kind="widgets" className="-mt-3 mb-[18px]">{widgetStack(WIDGET_TOP)}</li> : null}
@@ -370,7 +373,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
         </div>
         {/* The app's Continue: full width, the label on the right, down to the timeline. */}
         {/* Sits over the top of the first card and fades out as the preview scrolls. */}
-        <div className="relative top-[26px] z-10 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? "none" : "auto" }}>
+        <div className="relative z-20 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? "none" : "auto" }}>
           {controls ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue"
               style={{ backgroundColor: buttonColor }}
