@@ -4064,7 +4064,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
                   className="h-10 w-10 cursor-pointer appearance-none rounded-full border border-gray-200 bg-white p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-0 [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-0"
                   data-testid="campaign-primary-color"
                 />
-                <span className="text-sm text-gray-600">Primary</span>
+                <span className="text-sm text-gray-600">Primary Button</span>
               </div>
             </div>
 
