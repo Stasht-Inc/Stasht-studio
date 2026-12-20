@@ -339,7 +339,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
       <div data-testid="storeel-preview-moment-count" className="absolute right-[27px] top-[18px] flex h-10 items-center gap-2 rounded-full bg-black/25 px-4 text-[14px] font-semibold text-white backdrop-blur-sm">
         <Clock className="h-[18px] w-[18px]" aria-hidden="true" />{m.moments}
       </div>
-      <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: 0 }}>
+      <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: 24 }}>
         <div className="flex h-[35px] items-center gap-[5px]">
           {/* The category in its own colour (the same everywhere: MemoryCard / MemoryDetailsPage), then the label in yellow
               as the campaign page shows it (Chris, 26 Nov 2026: not the year). */}
