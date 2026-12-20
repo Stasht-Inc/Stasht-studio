@@ -2184,13 +2184,13 @@ export default function PublishedMemoryPage() {
         {/* The photo stays at the top; the title and buttons scroll up over it. */}
         <div className="relative">
           <div className="sticky top-0 h-0 z-0">
-            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden z-30" style={{ height: '78vh' }}>
+            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden z-30" style={{ height: isVideoUrl(publishedCover.src) ? '100dvh' : '78vh' }}>
           {(() => {
             const coverSrc = publishedCover.src;
             return isYoutubeUrl(coverSrc) ? (
               <div id="yt-cover-mobile" className="w-full h-full absolute inset-0 rounded-b-3xl overflow-hidden" />
             ) : isVideoUrl(coverSrc) ? (
-              <div className="absolute inset-0 rounded-b-3xl overflow-hidden">
+              <div className="absolute inset-0 rounded-b-3xl overflow-hidden isolate">
                 <video
                   ref={coverVideoMobileRef}
                   src={coverSrc}
@@ -2203,6 +2203,7 @@ export default function PublishedMemoryPage() {
                   preload="metadata"
                   onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
                 />
+                <div className="absolute inset-0 z-10 bg-gradient-to-t from-black/70 via-black/20 to-transparent pointer-events-none" />
               </div>
             ) : (
               // No cover of its own → the brand (the author's avatar), shown like the campaign page (CampaignCover).
@@ -2224,8 +2225,10 @@ export default function PublishedMemoryPage() {
             );
           })()}
 
-          {/* Black Overlay */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none" />
+          {/* Black Overlay (photo covers; video covers have their own above the video) */}
+          {!isVideoUrl(publishedCover.src) && (
+            <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none" />
+          )}
 
           {/* Logo - Top Right */}
           <div className="fixed top-4 right-4 opacity-45 z-[5]">
