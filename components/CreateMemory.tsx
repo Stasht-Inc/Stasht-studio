@@ -80,6 +80,7 @@ import { ACTION_TOAST_MS } from './newsletters/lib/blocks';
 import { DOCUSIGN_ENABLED } from '../constants/features.ts';
 import { isAddablePhoto } from '../utils/cameraRoll';
 import AskAlvinLink from './alvin/AskAlvinLink';
+import { avatarAccent, BRAND_ACCENT } from './storeel/lib/avatarAccent';
 import { ALVIN_LEAVE_LAYERS_EVENT, openAlvin } from './alvin/useAlvinEnabled';
 import { ASK_ALVIN_SUGGESTIONS } from './alvin/askAlvinSuggestions';
 
@@ -429,6 +430,13 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
     tags: [] as string[],
     collaborators: [] as string[]
   });
+  // The colour the avatar resolves to: the swatch shows it while the Primary Button is automatic.
+  const [avatarColour, setAvatarColour] = useState<string>(BRAND_ACCENT);
+  useEffect(() => {
+    let live = true;
+    avatarAccent(user?.avatar ?? null).then((c) => { if (live) setAvatarColour(c ?? BRAND_ACCENT); });
+    return () => { live = false; };
+  }, [user?.avatar]);
 
   const advancedFiltersCount = (formData.label ? 1 : 0) + formData.tags.length;
   const advancedFiltersOpen = advancedFiltersOverride ?? advancedFiltersCount > 0;
@@ -4059,7 +4067,7 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
                 <input
                   id="campaign-primary-color"
                   type="color"
-                  value={formData.primaryColor || '#6c60ff'}
+                  value={formData.primaryColor || avatarColour}
                   onChange={(e) => setFormData(prev => ({ ...prev, primaryColor: e.target.value }))}
                   className="h-10 w-10 cursor-pointer appearance-none rounded-full border border-gray-200 bg-white p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-0 [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-0"
                   data-testid="campaign-primary-color"
