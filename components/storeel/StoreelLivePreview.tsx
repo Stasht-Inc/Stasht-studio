@@ -1,4 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+
+// Caption limit on the preview card, the same as the published page: the first 160 characters, then Show more.
+const PREVIEW_CAPTION_LIMIT = 160;
+
+function PreviewCaption({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > PREVIEW_CAPTION_LIMIT;
+  const shown = long && !open ? text.slice(0, PREVIEW_CAPTION_LIMIT).trimEnd() + '…' : text;
+  return (
+    <p data-testid="storeel-preview-caption" className="mt-[6px] whitespace-pre-line break-words text-[14.5px] leading-[21px] text-[#364153]">
+      {shown}
+      {long ? (
+        <button type="button" onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }} className="ml-1 font-semibold text-[#6C60FF]">
+          {open ? 'Show less' : 'Show more'}
+        </button>
+      ) : null}
+    </p>
+  );
+}
 import { ArrowDown, ArrowUp, Calendar, Heart, ImageIcon, MapPin, MessageSquare, MoreVertical, Pencil, Play, Plus, SquarePen, Trash2, Video, X } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { storeelPreviewModel, type StoreelPreviewInput } from './storeelPreview';
@@ -542,7 +561,7 @@ function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, bu
             <PlaceAndDate location={moment.location} date={moment.date} />
             {moment.title ? <p className="mt-[6px] line-clamp-2 break-words text-[18.5px] font-bold leading-[26px] text-[#1A1A1A]">{moment.title}</p> : null}
             {price ? <div className="mt-2"><ProductPriceBadge price={price} /></div> : null}
-            {caption ? <p data-testid="storeel-preview-caption" className="mt-[6px] line-clamp-3 whitespace-pre-line break-words text-[14.5px] leading-[21px] text-[#364153]">{caption}</p> : null}
+            {caption ? <PreviewCaption text={caption} /> : null}
             {/* Its buy button INSIDE the card, under the details — no second card repeating the title (Chris, 8 Nov 2026):
                 the product's own words ("Add to Cart" …), else "View on website" for a website product. */}
             {buyText ? (
