@@ -371,11 +371,11 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           {controls ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue"
               style={{ backgroundColor: buttonColor }}
-              className="flex h-[52px] w-full items-center justify-end rounded-xl px-5 text-[16px] font-semibold text-white shadow-sm hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70">
+              className="flex h-[52px] w-full items-center justify-end rounded-t-xl rounded-b-none px-5 text-[16px] font-semibold text-white shadow-sm hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70">
               Continue
             </button>
           ) : (
-            <span aria-hidden="true" style={{ backgroundColor: buttonColor }} className="flex h-[52px] w-full items-center justify-end rounded-xl px-5 text-[16px] font-semibold text-white shadow-sm">Continue</span>
+            <span aria-hidden="true" style={{ backgroundColor: buttonColor }} className="flex h-[52px] w-full items-center justify-end rounded-t-xl rounded-b-none px-5 text-[16px] font-semibold text-white shadow-sm">Continue</span>
           )}
         </div>
       </div>
