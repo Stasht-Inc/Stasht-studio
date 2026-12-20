@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { avatarAccent, BRAND_ACCENT, isLightColor } from './lib/avatarAccent';
+import { StoreelCoverLayout } from './StoreelCoverLayout';
 
 // The first moment card overlaps the video by the button's height: the button sits on the top edge of the card.
 const CARD_OVERLAP = 52;
@@ -312,22 +312,21 @@ type Model = ReturnType<typeof storeelPreviewModel>;
 function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue, primaryColor = null, continueOpacity = 1 }: {
   m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void; primaryColor?: string | null; continueOpacity?: number;
 }) {
-  const chip = 'flex items-center justify-center bg-black/25 text-white backdrop-blur-sm';
-  // The Continue button takes the avatar's main colour; until it is read (or if it can't be), the brand colour.
-  const [accent, setAccent] = useState<string>(BRAND_ACCENT);
-  // A light colour turns the button black, so its white text stays readable.
-  const base = primaryColor || accent;
-  const buttonColor = isLightColor(base) ? '#000000' : base;
-  useEffect(() => {
-    let live = true;
-    avatarAccent(avatarUrl).then((c) => { if (live) setAccent(c ?? BRAND_ACCENT); });
-    return () => { live = false; };
-  }, [avatarUrl]);
+  // The layout (sizes, counts, Continue) is shared with the published page; this supplies the preview's photo, pills and author.
   return (
-    <>
-    {/* The photo stays at the top while the title, buttons and moments scroll up over it (as the published page). */}
-    <div className="sticky top-0 h-0">
-    <div className="absolute inset-x-0 top-0 overflow-hidden" style={{ height }}>
+    <StoreelCoverLayout
+      height={height}
+      coverKind={m.coverKind}
+      momentCount={m.moments}
+      title={m.title}
+      location={m.location}
+      dateRange={m.dateRange}
+      avatarUrl={avatarUrl}
+      primaryColor={primaryColor}
+      interactive={Boolean(controls)}
+      onContinue={onContinue}
+      continueOpacity={continueOpacity}
+      background={<>
       {m.coverKind === 'video' && m.cover ? (
         <>
           <video src={VIDEO_FRAME(m.cover)} muted playsInline preload="metadata" className="h-full w-full object-cover" />
@@ -343,55 +342,16 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           judgeBox={{ width, height: width }} />
       ) : initialCover}
       <div className="pointer-events-none absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0) 38%, rgba(0,0,0,0.45) 62%, rgba(0,0,0,0.82) 100%)' }} />
-    </div>
-    </div>
-    <div className="relative" style={{ height }} data-testid="storeel-preview-cover" data-cover-kind={m.coverKind ?? 'none'}>
-      {/* The moment counter (the design's clock chip, top right): the total number of moments. */}
-      <div data-testid="storeel-preview-moment-count" className="absolute right-[27px] top-[18px] flex h-10 items-center gap-2 rounded-full bg-black/25 px-4 text-[14px] font-semibold text-white backdrop-blur-sm">
-        <Clock className="h-[18px] w-[18px]" aria-hidden="true" />{m.moments}
-      </div>
-      <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: 0 }}>
-        <div className="flex h-[35px] items-center gap-[5px]">
-          {/* The category in its own colour (the same everywhere: MemoryCard / MemoryDetailsPage), then the label in yellow
-              as the campaign page shows it (Chris, 26 Nov 2026: not the year). */}
+      </>}
+      topLeft={<>
           {m.category ? <span data-testid="storeel-preview-category" className="flex h-full min-w-0 max-w-[60%] items-center rounded-lg px-[9px] text-[12.5px]" style={{ backgroundColor: getCategoryColor(m.category), color: categoryTextColor(getCategoryColor(m.category)) }}><span className="truncate">{categoryDisplayName(m.category)}</span></span> : null}
           {m.label ? <span data-testid="storeel-preview-label" className="flex h-full min-w-0 max-w-[40%] items-center rounded-lg bg-[#FEC53D] px-[10px] text-[12.5px] font-medium text-gray-900"><span className="truncate">{m.label}</span></span> : null}
-          <span aria-hidden="true" className="ml-auto flex flex-shrink-0 items-center gap-2 text-[13px]">
-            <span className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
-            <span className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" />0</span>
-          </span>
-        </div>
-        {/* No title yet: no row, so no empty band. */}
-        {m.title ? (
-          <div className="mt-1 flex min-h-[36px] items-start gap-3">
-            <p data-testid="storeel-preview-title" className="line-clamp-2 min-w-0 flex-1 break-words text-[29px] font-bold leading-[36px]">{m.title}</p>
-          </div>
-        ) : null}
-        {m.location || m.dateRange ? (
-          <div className="mt-[6px] flex h-5 min-w-0 items-center gap-4 text-[13.5px]">
-            {m.location ? <span className="flex min-w-0 items-center gap-[6px]"><MapPin className="h-[17px] w-[17px] flex-shrink-0" aria-hidden="true" /><span className="truncate">{m.location}</span></span> : null}
-            {m.dateRange ? <span className="flex flex-shrink-0 items-center gap-[6px]"><Calendar className="h-[17px] w-[17px]" aria-hidden="true" />{m.dateRange}</span> : null}
-          </div>
-        ) : null}
-        <div className="mt-[9px] flex h-6 min-w-0 items-center gap-2 text-[16px]">
+      </>}
+      author={<div className="mt-[9px] flex h-6 min-w-0 items-center gap-2 text-[16px]">
           <Avatar url={avatarUrl} initial={m.initial} color={color} size={24} />
           <span className="min-w-0 truncate font-bold">{m.author}</span>
-        </div>
-        {/* The app's Continue: full width, the label on the right, down to the timeline. */}
-        <div className="relative z-20 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? "none" : "auto" }}>
-          {controls ? (
-            <button type="button" onClick={onContinue} data-testid="storeel-preview-continue"
-              style={{ backgroundColor: buttonColor }}
-              className="flex h-[52px] w-full items-center justify-end rounded-t-xl rounded-b-none px-5 text-[16px] font-semibold text-white shadow-sm hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70">
-              Continue
-            </button>
-          ) : (
-            <span aria-hidden="true" style={{ backgroundColor: buttonColor }} className="flex h-[52px] w-full items-center justify-end rounded-t-xl rounded-b-none px-5 text-[16px] font-semibold text-white shadow-sm">Continue</span>
-          )}
-        </div>
-      </div>
-    </div>
-    </>
+        </div>}
+    />
   );
 }
 
