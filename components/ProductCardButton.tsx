@@ -106,7 +106,7 @@ export default function ProductCardButton({ button, memoryId, onClick, onEdit, o
         style={style}
       >
         {Icon && <Icon style={{ width: size, height: size }} className="flex-shrink-0" />}
-        <span className="truncate">{button.buttonText || 'View on website'}</span>
+        <span className="truncate">{button.buttonText || 'View Details'}</span>
       </a>
       {hasMenu && (
         <Popover>
