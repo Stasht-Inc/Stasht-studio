@@ -19,7 +19,7 @@ function PreviewCaption({ text }: { text: string }) {
     </p>
   );
 }
-import { ArrowDown, ArrowUp, Calendar, ImageIcon, MapPin, MessageSquare, MoreVertical, Pencil, Play, Plus, SquarePen, Trash2, Video, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Calendar, Clock, ImageIcon, MapPin, MessageSquare, MoreVertical, Pencil, Play, Plus, SquarePen, Trash2, Video, X } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { storeelPreviewModel, type StoreelPreviewInput } from './storeelPreview';
 import CampaignCover from '../ui/CampaignCover';
@@ -337,28 +337,9 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
     </div>
     </div>
     <div className="relative" style={{ height }} data-testid="storeel-preview-cover" data-cover-kind={m.coverKind ?? 'none'}>
-      {/* Edit Cover: the form's Cover photo / Intro video pickers (Chris, 7 Nov 2026). The design's ✕ closes the app's
-          screen, which means nothing here, so it is not drawn. */}
-      <div className="absolute left-[27px] top-[18px] flex items-center">
-        {controls ? (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <button type="button" disabled={controls.busy} data-testid="storeel-preview-edit-cover"
-                className={`${chip} h-10 gap-2 rounded-full px-4 text-[12.5px] font-medium hover:bg-black/40 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70`}>
-                <SquarePen className="h-[18px] w-[18px]" aria-hidden="true" />Edit Cover
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" style={MENU_Z} className="bg-white">
-              <DropdownMenuItem className={MENU_ITEM} onSelect={() => controls.cover.onPhoto()}><ImageIcon className="h-4 w-4" aria-hidden="true" />Cover photo</DropdownMenuItem>
-              <DropdownMenuItem className={MENU_ITEM} onSelect={() => controls.cover.onVideo()}><Video className="h-4 w-4" aria-hidden="true" />Intro video</DropdownMenuItem>
-              {controls.cover.onRemove ? (
-                <DropdownMenuItem className={`${MENU_ITEM} text-red-600 focus:text-red-600`} onSelect={() => controls.cover.onRemove?.()}><X className="h-4 w-4" aria-hidden="true" />Remove cover</DropdownMenuItem>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          <span aria-hidden="true" className={`${chip} h-10 gap-2 rounded-full px-4 text-[12.5px] font-medium`}><SquarePen className="h-[18px] w-[18px]" />Edit Cover</span>
-        )}
+      {/* The moment counter (the design's clock chip, top right): the total number of moments. */}
+      <div data-testid="storeel-preview-moment-count" className="absolute right-[27px] top-[18px] flex h-10 items-center gap-2 rounded-full bg-black/25 px-4 text-[14px] font-semibold text-white backdrop-blur-sm">
+        <Clock className="h-[18px] w-[18px]" aria-hidden="true" />{m.moments}
       </div>
       <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: CARD_OVERLAP + 4 }}>
         <div className="flex h-[35px] items-center gap-[5px]">
@@ -392,19 +373,18 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
         ) : null}
         <div className="mt-[9px] flex h-6 min-w-0 items-center gap-2 text-[16px]">
           <Avatar url={avatarUrl} initial={m.initial} color={color} size={24} />
-          <span className="min-w-0 truncate">Author: <span className="font-bold">{m.author}</span></span>
+          <span className="min-w-0 truncate font-bold">{m.author}</span>
         </div>
-        <div className="mt-[17px] flex h-[39px] items-center justify-between gap-3 pl-2 pr-0.5">
-          <p className="min-w-0 truncate"><span className="text-[16px] font-bold">Timeline</span><span className="text-[13.5px]"> • {m.moments}</span></p>
-          {/* The app's Continue: down to the timeline. */}
+        {/* The app's Continue: full width, the label on the right, down to the timeline. */}
+        <div className="mt-[17px] flex">
           {controls ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue"
               style={{ backgroundColor: buttonColor }}
-              className="flex h-[39px] w-[103px] flex-shrink-0 items-center justify-center rounded-lg text-[12.5px] font-medium text-white shadow-sm hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70">
+              className="flex h-[52px] w-full items-center justify-end rounded-xl px-5 text-[16px] font-semibold text-white shadow-sm hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70">
               Continue
             </button>
           ) : (
-            <span aria-hidden="true" style={{ backgroundColor: buttonColor }} className="flex h-[39px] w-[103px] flex-shrink-0 items-center justify-center rounded-lg text-[12.5px] font-medium text-white shadow-sm">Continue</span>
+            <span aria-hidden="true" style={{ backgroundColor: buttonColor }} className="flex h-[52px] w-full items-center justify-end rounded-xl px-5 text-[16px] font-semibold text-white shadow-sm">Continue</span>
           )}
         </div>
         <div className="mt-[25px]"><Divider controls={controls} label="Add a moment at the start" anchorKey={null} onAdd={() => controls?.onAddAfter(null)} /></div>
