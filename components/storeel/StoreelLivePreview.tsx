@@ -515,7 +515,7 @@ function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, bu
     const saved = moment.kind === 'photo' && moment.productPost ? splitProductCaption(moment.caption, moment.title) : null;
     const caption = moment.kind === 'photo' ? (saved ? saved.caption : moment.caption) : (moment.description || '');
     const price = moment.kind === 'product' ? moment.price : saved?.price || '';
-    const buyText = moment.kind === 'product' && moment.cta ? (moment.buyLabel || 'View on website') : '';
+    const buyText = moment.kind === 'product' && moment.cta ? (moment.buyLabel || 'View Details') : '';
     // Its buttons in the product's / brand colour, as the published page shows them (Chris 21 Nov 2026, R2-2).
     const buyColor = moment.kind === 'product' ? (primaryColor || moment.buttonColor || productButtonColor || null) : null;
     const buyTextColor = moment.kind === 'product' && moment.buttonColor ? moment.buttonTextColor : undefined;
@@ -530,7 +530,7 @@ function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, bu
             {price ? <div className="mt-2"><ProductPriceBadge price={price} /></div> : null}
             {caption ? <PreviewCaption text={caption} /> : null}
             {/* Its buy button INSIDE the card, under the details — no second card repeating the title (Chris, 8 Nov 2026):
-                the product's own words ("Add to Cart" …), else "View on website" for a website product. */}
+                the product's own words ("Add to Cart" …), else "View Details" for a website product. */}
             {buyText ? (
               <div data-testid="storeel-preview-product-button" className="pointer-events-none">
                 <ProductCardButton button={{ id: 'preview', buttonText: buyText, icon: 'ExternalLink', buttonColor: buyColor, textColor: buyTextColor }} className="mt-3" />
