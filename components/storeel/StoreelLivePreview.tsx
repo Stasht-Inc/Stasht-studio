@@ -246,7 +246,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, prim
               aria-label="Storeel preview, scrolls"
               data-testid="storeel-preview-screen" onScroll={(e) => setScrolled(e.currentTarget.scrollTop)}
               className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-white text-gray-900 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#6C60FF]/50 [&::-webkit-scrollbar]:hidden"
-              style={{ width: screenWidth, height: screenHeight, borderRadius: screenRadius, scrollbarWidth: 'none' }}
+              style={{ width: screenWidth, height: screenHeight, borderRadius: screenRadius, scrollbarWidth: 'none', ['--preview-accent' as string]: primaryColor || '#6C60FF' }}
             >
               <Cover m={m} width={screenWidth} height={screenHeight} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} primaryColor={primaryColor ?? null} continueOpacity={Math.max(0, 1 - scrolled / 120)} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
@@ -268,7 +268,7 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, prim
                     <MomentCard moment={moment} author={m.author} initial={m.initial} avatarUrl={avatarUrl} color={color} menu={controls?.menuFor(moment.key, i) ?? null} busy={controls?.busy}
                       brand={{ name: m.author, avatar: input.brandImage || avatarUrl || undefined, profile_color: avatarColor || undefined }}
                       cardButton={moment.kind === 'photo' && typeof moment.postId === 'number' ? cardButtons?.get(String(moment.postId)) : undefined}
-                      productButtonColor={productButtonColor} />
+                      productButtonColor={productButtonColor} primaryColor={primaryColor} />
                     {widgetStack(moment.key)}
                     {i === m.momentCards.length - 1 ? widgetStack(WIDGET_END) : null}
                     {/* Pinned "Share Request a Moment" buttons: after the last item, as on the campaign page. */}
@@ -400,21 +400,21 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
  * page's Add Widget chooser when the controls give its options (Chris, 8 Nov 2026), else Add a Moment.
  */
 function Divider({ subtle = false, controls, label = '', anchorKey = null, onAdd }: { subtle?: boolean; controls?: PreviewControls; label?: string; anchorKey?: string | null; onAdd?: () => void }) {
-  const circle = `relative flex h-[33px] w-[33px] items-center justify-center rounded-full border bg-[#F3F4F6] ${subtle ? 'border-gray-200 text-gray-400' : 'border-[#6C60FF] text-[#6C60FF]'}`;
+  const circle = `relative flex h-[33px] w-[33px] items-center justify-center rounded-full border bg-[#F3F4F6] ${subtle ? 'border-gray-200 text-gray-400' : 'border-[var(--preview-accent,#6C60FF)] text-[var(--preview-accent,#6C60FF)]'}`;
   const chooser = controls?.onAddWidget && controls.widgetOptions?.length ? controls : null;
   const narrow = useNarrow();
   const button = controls ? (
     // A 44 px hit area (device px) around the drawn 33 px circle.
     <button type="button" onClick={chooser ? undefined : onAdd} disabled={controls.busy} aria-label={label} data-testid="storeel-preview-add"
       className="group relative -my-[5.5px] flex h-11 w-11 items-center justify-center rounded-full focus:outline-none disabled:cursor-wait">
-      <span className={`${circle} transition-colors group-hover:bg-[#6C60FF] group-hover:text-white group-focus-visible:ring-4 group-focus-visible:ring-[#6C60FF]/50`}>
+      <span className={`${circle} transition-colors group-hover:bg-[var(--preview-accent,#6C60FF)] group-hover:text-white group-focus-visible:ring-4 group-focus-visible:ring-[var(--preview-accent,#6C60FF)]/50`}>
         <Plus className="h-4 w-4" aria-hidden="true" />
       </span>
     </button>
   ) : null;
   return (
     <div aria-hidden={controls ? undefined : true} className="relative flex items-center justify-center">
-      <span aria-hidden="true" className={`absolute inset-x-0 top-1/2 h-px ${subtle ? 'bg-gray-200' : 'bg-[#6C60FF]'}`} />
+      <span aria-hidden="true" className={`absolute inset-x-0 top-1/2 h-px ${subtle ? 'bg-gray-200' : 'bg-[var(--preview-accent,#6C60FF)]'}`} />
       {button && chooser ? (
         <Popover>
           <PopoverTrigger asChild>{button}</PopoverTrigger>
@@ -522,12 +522,13 @@ function PlaceAndDate({ location, date }: { location: string; date: string }) {
 }
 
 /** One moment as the published campaign shows it (PublishedMemoryPage / the campaign page's timeline). */
-function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, busy, cardButton, brand, productButtonColor }: {
+function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, busy, cardButton, brand, productButtonColor, primaryColor }: {
   moment: PreviewMoment; author: string; initial: string; avatarUrl?: string | null; color: string; menu?: MomentMenuActions | null; busy?: boolean;
   /** A saved product moment's in-card button (its own CTA row, marked in_card): its words and colours, drawn inside the card. */
   cardButton?: PreviewCardButton;
   /** The account's product button colour: a picked product's buttons until its own colour is loaded (R2-2). */
   productButtonColor?: string | null;
+  primaryColor?: string | null;
   /** Shown where a moment has no picture (P7). */
   brand?: MomentBrand;
 }) {
@@ -540,7 +541,7 @@ function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, bu
     const price = moment.kind === 'product' ? moment.price : saved?.price || '';
     const buyText = moment.kind === 'product' && moment.cta ? (moment.buyLabel || 'View on website') : '';
     // Its buttons in the product's / brand colour, as the published page shows them (Chris 21 Nov 2026, R2-2).
-    const buyColor = moment.kind === 'product' ? (moment.buttonColor || productButtonColor || null) : null;
+    const buyColor = moment.kind === 'product' ? (primaryColor || moment.buttonColor || productButtonColor || null) : null;
     const buyTextColor = moment.kind === 'product' && moment.buttonColor ? moment.buttonTextColor : undefined;
     return (
       <>
@@ -564,7 +565,7 @@ function MomentCard({ moment, author, initial, avatarUrl, color, menu = null, bu
           {cardButton?.buttonText ? (
             <div className="-mt-[10px] px-[21px] pb-[22px]">
               <div data-testid="storeel-preview-card-button" className="pointer-events-none">
-                <ProductCardButton button={{ id: 'preview', buttonText: cardButton.buttonText, icon: 'ExternalLink', buttonColor: cardButton.buttonColor ?? productButtonColor, textColor: cardButton.buttonColor ? cardButton.textColor : undefined }} />
+                <ProductCardButton button={{ id: 'preview', buttonText: cardButton.buttonText, icon: 'ExternalLink', buttonColor: primaryColor || cardButton.buttonColor || productButtonColor, textColor: cardButton.buttonColor ? cardButton.textColor : undefined }} />
               </div>
             </div>
           ) : null}
