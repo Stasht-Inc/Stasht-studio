@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { avatarAccent, BRAND_ACCENT, isLightColor } from './lib/avatarAccent';
 
+// The first moment card overlaps the video by the button's height: the button sits on the top edge of the card.
+const CARD_OVERLAP = 52;
+
 // Caption limit on the preview card, the same as the published page: the first 160 characters, then Show more.
 const PREVIEW_CAPTION_LIMIT = 160;
 
@@ -186,6 +189,8 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
   useEffect(() => { screenRef.current?.scrollTo?.(0, 0); }, [device.id]);
   // Continue: down to the timeline (the first moment), inside the phone.
   const momentsRef = useRef<HTMLUListElement>(null);
+  // Scroll position of the preview: Continue fades out over the first 120px, revealing the card under it.
+  const [scrolled, setScrolled] = useState(0);
   const toTimeline = () => {
     const screen = screenRef.current;
     const list = momentsRef.current;
@@ -237,14 +242,14 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
               tabIndex={0}
               role="region"
               aria-label="Storeel preview, scrolls"
-              data-testid="storeel-preview-screen"
+              data-testid="storeel-preview-screen" onScroll={(e) => setScrolled(e.currentTarget.scrollTop)}
               className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-white text-gray-900 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#6C60FF]/50 [&::-webkit-scrollbar]:hidden"
               style={{ width: screenWidth, height: screenHeight, borderRadius: screenRadius, scrollbarWidth: 'none' }}
             >
-              <Cover m={m} width={screenWidth} height={screenHeight} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} />
+              <Cover m={m} width={screenWidth} height={screenHeight} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} continueOpacity={Math.max(0, 1 - scrolled / 120)} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
               {/* White from the cover's bottom edge down: the moments scroll over the sticky photo and cover it (as the published page). */}
-              <div className="relative z-10 min-h-full bg-white">
+              <div className="relative z-10 min-h-full" style={{ marginTop: -CARD_OVERLAP }}>
               <ul ref={momentsRef} data-testid="storeel-preview-moments" aria-label="Moments" className="px-4">
                 {/* The campaign's top widgets (before its first moment), as on the campaign page. */}
                 {widgetGroups.get(WIDGET_TOP)?.length ? <li data-moment-kind="widgets" className="-mt-3 mb-[18px]">{widgetStack(WIDGET_TOP)}</li> : null}
@@ -302,8 +307,8 @@ type Model = ReturnType<typeof storeelPreviewModel>;
  * The full-screen cover (Figma "Story Details - Cover"): the picture fills the phone's first screen; the details sit
  * at its bottom over a dark fade, ending with "Timeline • N" and the divider the first card follows.
  */
-function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue }: {
-  m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void;
+function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onContinue, continueOpacity = 1 }: {
+  m: Model; width: number; height: number; color: string; avatarUrl?: string | null; initialCover: ReactNode; controls?: PreviewControls; onContinue(): void; continueOpacity?: number;
 }) {
   const chip = 'flex items-center justify-center bg-black/25 text-white backdrop-blur-sm';
   // The Continue button takes the avatar's main colour; until it is read (or if it can't be), the brand colour.
@@ -318,7 +323,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
   return (
     <>
     {/* The photo stays at the top while the title, buttons and moments scroll up over it (as the published page). */}
-    <div className="sticky top-0 z-0 h-0">
+    <div className="sticky top-0 h-0">
     <div className="absolute inset-x-0 top-0 overflow-hidden" style={{ height }}>
       {m.coverKind === 'video' && m.cover ? (
         <>
@@ -370,7 +375,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
           <span className="min-w-0 truncate font-bold">{m.author}</span>
         </div>
         {/* The app's Continue: full width, the label on the right, down to the timeline. */}
-        <div className="mt-[17px] flex">
+        <div className="relative z-20 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? "none" : "auto" }}>
           {controls ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue"
               style={{ backgroundColor: buttonColor }}
