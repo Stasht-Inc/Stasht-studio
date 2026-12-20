@@ -31,6 +31,17 @@ export function dominantColor(pixels: ArrayLike<number>): string | null {
   return '#' + rgb.map((c) => c.toString(16).padStart(2, '0')).join('');
 }
 
+/** Whether a #rrggbb colour is light enough that white text on it would be hard to read (relative luminance > 0.55). */
+export function isLightColor(hex: string): boolean {
+  const n = parseInt(hex.replace('#', ''), 16);
+  const lin = (c: number): number => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const luminance = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return luminance > 0.55;
+}
+
 /** The avatar's main colour, or null when it can't be read. */
 export function avatarAccent(url: string | null | undefined): Promise<string | null> {
   if (!url || typeof document === 'undefined') return Promise.resolve(null);
