@@ -23,7 +23,7 @@ function PreviewCaption({ text }: { text: string }) {
     </p>
   );
 }
-import { ArrowDown, ArrowUp, Calendar, Clock, ImageIcon, MapPin, MessageSquare, MoreVertical, Share2, Pencil, Play, Plus, SquarePen, Trash2, Video, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Calendar, Clock, ImageIcon, MapPin, MessageSquare, MoreVertical, Share2, Pause, Pencil, Play, Plus, SquarePen, Trash2, Video, X } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { storeelPreviewModel, type StoreelPreviewInput } from './storeelPreview';
 import CampaignCover from '../ui/CampaignCover';
