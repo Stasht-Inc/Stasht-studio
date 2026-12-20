@@ -321,15 +321,10 @@ type Model = ReturnType<typeof storeelPreviewModel>;
  */
 /** A video cover: tap to play or pause, with the play mark centred and hidden while it plays. */
 /** A video cover like the published page: the browser's own controls show while paused and hide while it plays. */
-/** A video cover: the browser's own controls (volume, fullscreen) plus a centred play mark while paused. */
+/** A video cover: the browser's own controls (play, volume, fullscreen) plus a centred play mark while paused. */
 function PreviewVideo({ src }: { src: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
-  const toggle = () => {
-    const v = ref.current;
-    if (!v) return;
-    if (v.paused) void v.play(); else v.pause();
-  };
   return (
     <>
       <video
@@ -341,7 +336,6 @@ function PreviewVideo({ src }: { src: string }) {
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
-        onClick={toggle}
         className="h-full w-full object-cover"
       />
       {playing ? null : (
