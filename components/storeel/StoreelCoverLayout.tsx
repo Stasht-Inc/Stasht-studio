@@ -105,7 +105,7 @@ export function StoreelCoverLayout({
         ) : null}
         {author}
         {/* The app's Continue: full width, the label on the right, down to the timeline. */}
-        <div className="relative z-20 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? 'none' : 'auto' }}>
+        <div className="relative z-30 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? 'none' : 'auto' }}>
           {interactive ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue" style={continueStyle}
               className={`${continueClass} hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70`}>
