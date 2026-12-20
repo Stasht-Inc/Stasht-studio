@@ -91,8 +91,6 @@ const MENU_ITEM = 'flex cursor-pointer items-center gap-2 px-3 py-2 text-sm text
 const BEZEL = 10;
 /** Screen corner radius per phone (device CSS px). */
 const SCREEN_RADIUS: Record<string, number> = { 'iphone-se': 28, 'iphone-15': 55, 'iphone-15-pro-max': 55, 'pixel-8': 46 };
-/** Figma: the first moment card overlaps the bottom of the cover by this much. */
-const CARD_OVERLAP = 85;
 
 /** Phones / narrow windows (follows rotation and resizing): the chooser opens under its "+" there. */
 function useNarrow(): boolean {
@@ -341,7 +339,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
       <div data-testid="storeel-preview-moment-count" className="absolute right-[27px] top-[18px] flex h-10 items-center gap-2 rounded-full bg-black/25 px-4 text-[14px] font-semibold text-white backdrop-blur-sm">
         <Clock className="h-[18px] w-[18px]" aria-hidden="true" />{m.moments}
       </div>
-      <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: CARD_OVERLAP + 4 }}>
+      <div className="absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: 0 }}>
         <div className="flex h-[35px] items-center gap-[5px]">
           {/* The category in its own colour (the same everywhere: MemoryCard / MemoryDetailsPage), then the label in yellow
               as the campaign page shows it (Chris, 26 Nov 2026: not the year). */}
