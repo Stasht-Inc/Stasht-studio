@@ -4045,11 +4045,11 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="campaign-primary-color" className="text-sm font-medium text-gray-700">
-                  Primary colour <span className="font-normal text-gray-400">(optional)</span>
+                  Primary <span className="font-normal text-gray-400">(optional)</span>
                 </label>
                 {formData.primaryColor ? (
                   <button type="button" onClick={() => setFormData(prev => ({ ...prev, primaryColor: null }))} className="text-xs text-[#6C60FF] hover:text-[#5850E5] transition-colors">
-                    Use avatar colour
+                    Use avatar
                   </button>
                 ) : (
                   <span className="text-xs text-gray-400">Automatic (from avatar)</span>
