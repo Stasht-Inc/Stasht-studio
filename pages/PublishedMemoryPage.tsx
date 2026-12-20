@@ -943,10 +943,16 @@ export default function PublishedMemoryPage() {
   useEffect(() => {
     const handleScroll = () => {
       setIsHeaderCollapsed(window.scrollY > 50);
-      setMobileScrollY(window.scrollY);
+      setMobileScrollY(Math.max(0, window.scrollY));
     };
+    // Read the real position on load and when the page is shown again, so Continue starts at the right opacity.
+    handleScroll();
     window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
+    window.addEventListener('pageshow', handleScroll);
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('pageshow', handleScroll);
+    };
   }, []);
 
 
