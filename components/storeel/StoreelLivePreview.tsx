@@ -175,7 +175,10 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
   const chooseDevice = (id: string) => { setDevice(previewDevice(id)); savePreviewDevice(id); };
   const roomRef = useRef<HTMLDivElement>(null);
   const room = useRoom(roomRef);
-  const frame = { width: device.width + 2 * BEZEL, height: device.height + 2 * BEZEL };
+  // Every phone lays out at the same width, so the text wraps the same way on each; each phone keeps its own height.
+  const screenWidth = 393;
+  const screenHeight = Math.round((device.height * screenWidth) / device.width);
+  const frame = { width: screenWidth + 2 * BEZEL, height: screenHeight + 2 * BEZEL };
   const scale = fitScale(frame, room);
   const screenRadius = SCREEN_RADIUS[device.id] ?? 48;
   // A new phone starts at the top of the Storeel.
@@ -236,9 +239,9 @@ export default function StoreelLivePreview({ input, avatarUrl, avatarColor, cont
               aria-label="Storeel preview, scrolls"
               data-testid="storeel-preview-screen"
               className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-white text-gray-900 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#6C60FF]/50 [&::-webkit-scrollbar]:hidden"
-              style={{ width: device.width, height: device.height, borderRadius: screenRadius, scrollbarWidth: 'none' }}
+              style={{ width: screenWidth, height: screenHeight, borderRadius: screenRadius, scrollbarWidth: 'none' }}
             >
-              <Cover m={m} width={device.width} height={device.height} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} />
+              <Cover m={m} width={screenWidth} height={screenHeight} color={color} avatarUrl={avatarUrl} initialCover={initialCover} controls={controls} onContinue={toTimeline} />
               {/* Moment cards: every moment, in order (the page scrolls inside the phone) */}
               {/* White from the cover's bottom edge down: the moments scroll over the sticky photo and cover it (as the published page). */}
               <div className="relative z-10 min-h-full bg-white">
