@@ -54,7 +54,7 @@ function href(link: string | null | undefined): string {
   }
 }
 
-export default function ProductCardButton({ button, memoryId, onClick, onEdit, onDelete, anchorRef, isActive = false, className = '' }: {
+export default function ProductCardButton({ button, memoryId, onClick, onEdit, onDelete, onDetails, anchorRef, isActive = false, className = '' }: {
   button: ProductCardButtonData;
   /** For the widget's click count (the same call the CTA card makes). */
   memoryId?: string | number | null;
@@ -63,6 +63,8 @@ export default function ProductCardButton({ button, memoryId, onClick, onEdit, o
   /** Owner views that offered Edit / Delete on the button's card (the phone timeline) keep them here. */
   onEdit?: () => void;
   onDelete?: () => void;
+  /** The published storeel: open the moment details on the same page instead of the link (no new tab). */
+  onDetails?: () => void;
   /** So the timeline's nav entry for this button can still scroll to it. */
   anchorRef?: (el: HTMLDivElement | null) => void;
   /** Its sidebar entry is the selected one. Marked (data-active) only: no outline round the button any more (Chris 22 Nov
@@ -97,6 +99,16 @@ export default function ProductCardButton({ button, memoryId, onClick, onEdit, o
       data-active={isActive ? 'true' : undefined}
       className={`flex items-center gap-2 rounded-xl ${width ? 'justify-center' : ''} ${className}`}
     >
+      {onDetails ? (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); track(); onDetails(); }}
+          className={`flex min-w-0 items-center justify-center gap-2 px-6 py-3 font-semibold transition-opacity hover:opacity-90 ${width ? '' : 'flex-1'}`}
+          style={style}
+        >
+          <span className="truncate">View Details</span>
+        </button>
+      ) : (
       <a
         href={link || undefined}
         target="_blank"
@@ -108,6 +120,7 @@ export default function ProductCardButton({ button, memoryId, onClick, onEdit, o
         {Icon && <Icon style={{ width: size, height: size }} className="flex-shrink-0" />}
         <span className="truncate">{button.buttonText || 'View Details'}</span>
       </a>
+      )}
       {hasMenu && (
         <Popover>
           <PopoverTrigger asChild>
