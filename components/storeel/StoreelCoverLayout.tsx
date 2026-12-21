@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, type Ref } from 'react';
 import { Calendar, Clock, MapPin, MessageSquare, Share2 } from 'lucide-react';
 import { avatarAccent, BRAND_ACCENT, isLightColor } from './lib/avatarAccent';
 
@@ -34,11 +34,18 @@ export interface StoreelCoverLayoutProps {
   continueOpacity?: number;
   /** The cover's kind, so a caller's tests can tell a video cover from a photo. */
   coverKind?: string;
+  /** Optional: makes the comment count a button (the published page opens the comments). */
+  onComments?: () => void;
+  /** Optional: makes the share count a button; the menu it opens is passed as shareMenu. */
+  onShare?: () => void;
+  shareMenu?: ReactNode;
+  shareRef?: Ref<HTMLDivElement>;
 }
 
 export function StoreelCoverLayout({
   height, background, topLeft, momentCount, commentCount = 0, shareCount = 0, title, location, dateRange, author,
   avatarUrl, primaryColor = null, interactive = false, onContinue, continueOpacity = 1, coverKind,
+  onComments, onShare, shareMenu = null, shareRef,
 }: StoreelCoverLayoutProps) {
   // The Continue button takes the avatar's main colour; until it is read (or if it can't be), the brand colour.
   const [accent, setAccent] = useState<string>(BRAND_ACCENT);
@@ -68,9 +75,20 @@ export function StoreelCoverLayout({
       <div className="pointer-events-auto absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: 0 }}>
         <div className="flex h-[35px] items-center gap-[5px]">
           {topLeft}
-          <span aria-hidden="true" className="ml-auto flex flex-shrink-0 items-center gap-2 text-[13px]">
-            <span className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />{commentCount}</span>
-            <span className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" />{shareCount}</span>
+          <span className="pointer-events-auto ml-auto flex flex-shrink-0 items-center gap-2 text-[13px]">
+            {onComments ? (
+              <button type="button" onClick={onComments} className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />{commentCount}</button>
+            ) : (
+              <span aria-hidden="true" className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />{commentCount}</span>
+            )}
+            <div className="relative" ref={shareRef}>
+              {onShare ? (
+                <button type="button" onClick={onShare} className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" />{shareCount}</button>
+              ) : (
+                <span aria-hidden="true" className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" />{shareCount}</span>
+              )}
+              {shareMenu}
+            </div>
           </span>
         </div>
         {/* No title yet: no row, so no empty band. */}
@@ -87,7 +105,7 @@ export function StoreelCoverLayout({
         ) : null}
         {author}
         {/* The app's Continue: full width, the label on the right, down to the timeline. */}
-        <div className="relative z-20 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? 'none' : 'auto' }}>
+        <div className="relative z-30 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? 'none' : 'auto' }}>
           {interactive ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue" style={continueStyle}
               className={`${continueClass} hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70`}>
