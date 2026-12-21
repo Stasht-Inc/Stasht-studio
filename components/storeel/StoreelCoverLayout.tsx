@@ -69,7 +69,7 @@ export function StoreelCoverLayout({
     </div>
     <div className="pointer-events-none relative" style={{ height }} data-testid="storeel-preview-cover" data-cover-kind={coverKind ?? 'none'}>
       {/* The moment counter (the design's clock chip, top right): the total number of moments. */}
-      <div data-testid="storeel-preview-moment-count" className="absolute right-[27px] top-[18px] flex h-10 items-center gap-2 rounded-full bg-black/25 px-4 text-[14px] font-semibold text-white backdrop-blur-sm">
+      <div data-testid="storeel-preview-moment-count" className="absolute left-[27px] top-[18px] flex h-10 items-center gap-2 rounded-full bg-black/25 px-4 text-[14px] font-semibold text-white backdrop-blur-sm">
         <Clock className="h-[18px] w-[18px]" aria-hidden="true" />{momentCount}
       </div>
       <div className="pointer-events-auto absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: 0 }}>
