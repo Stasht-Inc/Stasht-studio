@@ -1712,7 +1712,8 @@ export default function PublishedMemoryPage() {
     const w = publishedProductButtons.get(String(postId));
     const data = w ? productButtonData(w as any) : null;
     const enquireTitle = enquirePosts.get(String(postId));
-    const row = w && data ? <ProductCardButton button={data} memoryId={w.memory_id ?? memoryData?.id} onClick={() => trackStoreelCtaClick(w.id)} className="mt-3" /> : null;
+    const openDetails = () => { const i = sortedPosts.findIndex((p: any) => String(p.id) === String(postId)); if (i !== -1) handleImageClick(sortedPosts[i], i); };
+    const row = w && data ? <ProductCardButton button={data} memoryId={w.memory_id ?? memoryData?.id} onClick={() => trackStoreelCtaClick(w.id)} onDetails={openDetails} className="mt-3" /> : null;
     if (enquireTitle === undefined) return row;
     return (
       <>
