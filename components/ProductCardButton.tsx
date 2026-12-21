@@ -42,6 +42,12 @@ export function productButtonData(w: { id: string | number; widget_data?: Record
 }
 
 /** http(s) only, scheme added when missing (as the CTA card does); '' when there is no usable link. */
+/** The automatic labels (the imports' "View on website", the app's "View Details", none): not words an owner chose. */
+const DETAILS_LABELS = ['', 'view on website', 'view details'];
+export function isDetailsLabel(text: string | null | undefined): boolean {
+  return DETAILS_LABELS.includes((text || '').trim().replace(/[.…\s]+$/, '').toLowerCase());
+}
+
 function href(link: string | null | undefined): string {
   const u = (link || '').trim();
   if (!u) return '';
@@ -63,7 +69,8 @@ export default function ProductCardButton({ button, memoryId, onClick, onEdit, o
   /** Owner views that offered Edit / Delete on the button's card (the phone timeline) keep them here. */
   onEdit?: () => void;
   onDelete?: () => void;
-  /** The published storeel: open the moment details on the same page instead of the link (no new tab). */
+  /** The published storeel: a button with an automatic label (isDetailsLabel) opens the moment details on the same page
+   *  instead of the link. One whose label the owner changed on the Products page keeps its words, icon and link. */
   onDetails?: () => void;
   /** So the timeline's nav entry for this button can still scroll to it. */
   anchorRef?: (el: HTMLDivElement | null) => void;
@@ -92,6 +99,7 @@ export default function ProductCardButton({ button, memoryId, onClick, onEdit, o
     try { dashboardAPI.trackWidgetClick(String(memoryId), String(button.id)).catch(() => {}); } catch { /* ignore */ }
   };
   const hasMenu = !!(onEdit || onDelete);
+  const opensDetails = !!onDetails && isDetailsLabel(button.buttonText);
   return (
     <div
       ref={anchorRef}
@@ -99,10 +107,10 @@ export default function ProductCardButton({ button, memoryId, onClick, onEdit, o
       data-active={isActive ? 'true' : undefined}
       className={`flex items-center gap-2 rounded-xl ${width ? 'justify-center' : ''} ${className}`}
     >
-      {onDetails ? (
+      {opensDetails ? (
         <button
           type="button"
-          onClick={(e) => { e.stopPropagation(); track(); onDetails(); }}
+          onClick={(e) => { e.stopPropagation(); track(); onDetails?.(); }}
           className={`flex min-w-0 items-center justify-center gap-2 px-6 py-3 font-semibold transition-opacity hover:opacity-90 ${width ? '' : 'flex-1'}`}
           style={style}
         >
