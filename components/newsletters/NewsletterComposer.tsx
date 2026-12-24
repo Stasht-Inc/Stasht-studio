@@ -487,7 +487,8 @@ const NewsletterComposer = forwardRef<NewsletterComposerHandle, NewsletterCompos
       return;
     }
     const id = result.newsletter.id;
-    onChanged?.();
+    // close() tells the page the newsletter changed (onChanged) once it has saved; telling it here as well made the
+    // list and its count load twice each (staging QA 24 Dec 2026: 4 list requests per Save Draft).
     // An edited scheduled newsletter asks whether to put it back on the schedule first (close() keeps it open).
     if (!(await close())) return;
     toast.success(DRAFT_SAVED_MESSAGE);

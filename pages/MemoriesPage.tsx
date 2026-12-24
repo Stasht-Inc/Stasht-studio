@@ -1884,32 +1884,84 @@ function MemoriesPageContent({
     return 0;
   });
 
-  // Calculate filtered memories count for display
-  const filteredMemoriesCount = useMemo(() => {
-    const memoriesToCount = allMemories.length > 0 ? allMemories : (latestMemories.length > 0 ? latestMemories : propMemories);
-    const realCount = memoriesToCount.filter((memory) => {
-      // Filter based on selectedCategory (filter dropdown) first
-      if (selectedCategory) {
-        const matchesSelectedCategory = memory.category?.name === selectedCategory || memory.category === selectedCategory;
-        if (!matchesSelectedCategory) return false;
+  // One rule for which cards the grid shows, used by the grid AND its "N campaigns found" count (staging QA 24 Dec
+  // 2026: a search showed 3 cards while the count still said 747 — the count skipped the search, author and label
+  // filters, and counted product cards whatever was picked).
+  const gridCardVisible = (memory: any): boolean => {
+    // An invite opened from a notification is always shown.
+    if (revealedInviteId && isPendingInvite(memory) && String(memory.id) === revealedInviteId) return true;
+
+    // Filter based on selectedCategory (filter dropdown) first
+    if (selectedCategory) {
+      const matchesSelectedCategory = memory.category?.name === selectedCategory || memory.category === selectedCategory;
+      if (memory.isShared) {
+        // Shared campaigns match the "Shared With" bucket OR their own category name (accounts group shares under
+        // per-sharer/origin categories — a blanket exclusion made those unselectable).
+        if (selectedCategory !== 'Shared With' && !matchesSelectedCategory) return false;
+      } else if (!matchesSelectedCategory) {
+        return false;
       }
-      // Shopify-category memories aren't in the sidebar's expandable category list (that
-      // list is reserved for the separate read-only catalog box), so always show them.
-      if (memory.category?.name === 'Shopify') return true;
-      // Same reasoning for the synthetic Cars cards (Preowned/Hybrid), and for real memories
-      // created with the Cars category — not in the sidebar list.
-      if (memory.isCars || memory.category?.name === 'Cars') return true;
-      // In property view show all memories
-      if (viewType === 'property') return true;
-      // Then filter memories based on expanded categories in sidebar (a category with no sidebar row, e.g. a
-      // published campaign's "Published", can't be collapsed — utils/campaignGridFilter.ts)
-      return !hiddenByCollapsedCategory(memory, expandedCategories, sidebarCategoryNames);
-    }).length;
-    // Cars/Shopify/Website Catalogue cards aren't part of `memoriesToCount` (they're merged in
-    // separately for rendering), so add them in here too — this label should match the
-    // number of cards actually shown in the grid below.
-    return realCount + carsCards.length + shopifyCards.length + catalogueCards.length;
-  }, [allMemories, latestMemories, propMemories, selectedCategory, expandedCategories, sidebarCategoryNames, viewType, carsCards, shopifyCards, catalogueCards]);
+    }
+
+    // Apply "All Categories" filter
+    if (filterCategory !== "All Categories") {
+      const matchesFilterCategory = memory.category?.name === filterCategory || memory.category === filterCategory;
+      if (memory.isShared) {
+        // Same rule as above: "Shared With" or the campaign's own category.
+        if (filterCategory !== "Shared With" && !matchesFilterCategory) return false;
+      } else if (!matchesFilterCategory) {
+        return false;
+      }
+    }
+
+    // Apply "All Authors" filter
+    if (selectedAuthor !== "All Authors") {
+      const matchesAuthor = memory.author?.name === selectedAuthor || memory.author === selectedAuthor;
+      if (!matchesAuthor) return false;
+    }
+
+    // Apply "All Labels" filter
+    if (selectedLabel !== "All Labels") {
+      const matchesLabel = memory.sub_category?.name === selectedLabel ||
+                           memory.label === selectedLabel ||
+                           (Array.isArray(memory.labels) && memory.labels.includes(selectedLabel));
+      if (!matchesLabel) return false;
+    }
+
+    // Search (title, author, category)
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const matchesSearch =
+        memory.title?.toLowerCase().includes(q) ||
+        memory.author?.name?.toLowerCase().includes(q) ||
+        (typeof memory.author === 'string' && memory.author.toLowerCase().includes(q)) ||
+        memory.category?.name?.toLowerCase().includes(q) ||
+        (typeof memory.category === 'string' && memory.category.toLowerCase().includes(q));
+      if (!matchesSearch) return false;
+    }
+
+    // Shopify lives in its own self-contained sidebar box, not in the category list, so `expandedCategories` never
+    // contains "Shopify" and the check below would drop every card. The dropdown filters above still apply.
+    // Real campaigns created with the Shopify category; Shopify product cards are `isCatalogItem` (below).
+    if (memory.category?.name === 'Shopify') return true;
+    // Same reasoning for the synthetic Cars cards (Preowned/Hybrid), and for real memories created with the Cars
+    // category (category.name === 'Cars').
+    if (memory.isCars || memory.category?.name === 'Cars') return true;
+    // Website Catalogue product cards: categories are the website's own, never in the sidebar list.
+    if (memory.isCatalogItem) return true;
+    // In property view show all memories — category sidebar is for navigation only
+    if (viewType === 'property') return true;
+    // Then filter memories based on expanded categories in sidebar. A category with no sidebar row (e.g. a published
+    // campaign's "Published") can't be collapsed, so it never hides a card (utils/campaignGridFilter.ts).
+    return !hiddenByCollapsedCategory(memory, expandedCategories, sidebarCategoryNames);
+  };
+
+  // Same cards as the grid: own + shared campaigns, then the Shopify / Cars / Website Catalogue cards.
+  const filteredMemoriesCount = [
+    ...memoriesToFilter.map((mem: any) => ({ ...mem, isShared: false })),
+    ...sharedWithMemories.map((mem: any) => ({ ...mem, isShared: true })),
+    ...shopifyCards, ...carsCards, ...catalogueCards,
+  ].filter(gridCardVisible).length;
 
   // The Storeels count on the Newsletters | Storeels switch: the cards the Storeels grid shows with no filters (own,
   // shared with you, cars, Shopify, catalogue). No number while they load.
@@ -3081,81 +3133,7 @@ function MemoriesPageContent({
                         });
 
 
-                        const filtered = sorted.filter((memory) => {
-                          if (revealedInviteId && isPendingInvite(memory) && String(memory.id) === revealedInviteId) return true;
-                          // Include all memories in sorted list (removed Invites exclusion)
-                          // const isInvitesCategory = memory.category?.name === 'Invites' || memory.category === 'Invites';
-                          // if (isInvitesCategory) return false;
-
-                          // Filter based on selectedCategory (filter dropdown) first
-                          if (selectedCategory) {
-                            const matchesSelectedCategory = memory.category?.name === selectedCategory || memory.category === selectedCategory;
-                            if (memory.isShared) {
-                              // Shared campaigns match the "Shared With" bucket OR their own
-                              // category name (accounts group shares under per-sharer/origin
-                              // categories — a blanket exclusion made those unselectable).
-                              if (selectedCategory !== 'Shared With' && !matchesSelectedCategory) return false;
-                            } else if (!matchesSelectedCategory) {
-                              return false;
-                            }
-                          }
-
-                          // Apply "All Categories" filter
-                          if (filterCategory !== "All Categories") {
-                            const matchesFilterCategory = memory.category?.name === filterCategory || memory.category === filterCategory;
-                            if (memory.isShared) {
-                              // Same rule as above: "Shared With" or the campaign's own category.
-                              if (filterCategory !== "Shared With" && !matchesFilterCategory) return false;
-                            } else if (!matchesFilterCategory) {
-                              return false;
-                            }
-                          }
-
-                          // Apply "All Authors" filter
-                          if (selectedAuthor !== "All Authors") {
-                            const matchesAuthor = memory.author?.name === selectedAuthor || memory.author === selectedAuthor;
-                            if (!matchesAuthor) return false;
-                          }
-
-                          // Apply "All Labels" filter
-                          if (selectedLabel !== "All Labels") {
-                            const matchesLabel = memory.sub_category?.name === selectedLabel ||
-                                               memory.label === selectedLabel ||
-                                               (Array.isArray(memory.labels) && memory.labels.includes(selectedLabel));
-                            if (!matchesLabel) return false;
-                          }
-
-                          // Shopify lives in its own self-contained sidebar box, not in the
-                          // category list, so `expandedCategories` never contains "Shopify" and the
-                          // check below would drop every card. The dropdown filters above still apply.
-                          // Real campaigns created with the Shopify category; Shopify product cards are
-                          // `isCatalogItem` (below).
-                          if (memory.category?.name === 'Shopify') return true;
-                          // Same reasoning for the synthetic Cars cards (Preowned/Hybrid), and for
-                          // real memories created with the Cars category (category.name === 'Cars').
-                          if (memory.isCars || memory.category?.name === 'Cars') return true;
-                          // Website Catalogue product cards: categories are the website's own, never in the sidebar list.
-                          if (memory.isCatalogItem) return true;
-                          // In property view show all memories — category sidebar is for navigation only
-                          if (viewType === 'property') return true;
-                          // Then filter memories based on expanded categories in sidebar
-                          // If no categories are expanded, show all memories (unless filtered by selectedCategory)
-                          // Show memory if its category is expanded in sidebar, or if it's shared and "Shared With" is expanded.
-                          // A category with no sidebar row (e.g. a published campaign's "Published") can't be collapsed,
-                          // so it never hides a card (utils/campaignGridFilter.ts).
-                          return !hiddenByCollapsedCategory(memory, expandedCategories, sidebarCategoryNames);
-                        }).filter(memory => {
-                          if (!searchQuery.trim()) return true;
-                          if (revealedInviteId && isPendingInvite(memory) && String(memory.id) === revealedInviteId) return true;
-                          const q = searchQuery.toLowerCase();
-                          return (
-                            memory.title?.toLowerCase().includes(q) ||
-                            memory.author?.name?.toLowerCase().includes(q) ||
-                            (typeof memory.author === 'string' && memory.author.toLowerCase().includes(q)) ||
-                            memory.category?.name?.toLowerCase().includes(q) ||
-                            (typeof memory.category === 'string' && memory.category.toLowerCase().includes(q))
-                          );
-                        });
+                        const filtered = sorted.filter(gridCardVisible);
 
 
                         return filtered.map((memory) => {
