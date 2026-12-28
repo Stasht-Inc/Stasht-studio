@@ -1590,8 +1590,10 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                     </div>
                   )}
 
-                  {/* Campaign viewed — always first (a website lead never viewed a campaign) */}
-                  {lead.source !== 'widget' && (lead.story || !lead.source_list?.name?.trim()) && (
+                  {/* Campaign viewed — always first (a website lead never viewed a campaign). Only when there was one: a
+                      lead started from Send Message to a new number has no campaign, and showed viewed "a campaign"
+                      (staging QA 24 Dec 2026). A deleted campaign still shows, with its tag. */}
+                  {lead.source !== 'widget' && (lead.story || lead.campaign_deleted) && (
                     <div className="flex items-center gap-2 py-2.5">
                       <div className="h-8 w-8 rounded-full bg-white flex items-center justify-center shrink-0">
                         <Eye className="w-4 h-4 text-gray-400" />

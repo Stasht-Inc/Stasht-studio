@@ -24,8 +24,10 @@ export interface FlowStep {
 // GET /widgets/{publicId}/flow-targets: the widget owner's properties a handoff can go to.
 export interface FlowTeam { property_id: number; name: string }
 // Page triggers (Chris, 7 Dec 2026): 'first' = the contact form opens when the visitor taps the pop-up; 'after' = the
-// visitor answers the questions first, then leaves their details before the AI or team step.
-export type AskDetails = 'first' | 'after';
+// visitor answers the questions first, then leaves their details before the AI or team step. 'pricing' (Chris, 28 Dec
+// 2026: "only ask for email and phone when the visitor asks for pricing"): asked as 'after', but at the AI step the
+// visitor chats with no form; the form comes when they ask for pricing, the AI hands over, or at a team handoff / the end.
+export type AskDetails = 'first' | 'after' | 'pricing';
 export type FlowStart = 'message' | 'pages';
 /** What the trigger's page is checked against: the widget's allowed domains, and the pages other flows already use. */
 export interface PageContext { domains?: string[]; otherPages?: string[] }
@@ -85,9 +87,32 @@ export const PAGE_URL_REQUIRED_MESSAGE = 'Add a page URL.';
 // before the first AI / Team handoff step) = 'after' with no marker. It never goes below the first AI or handoff step.
 export const CONTACT_ID = 'contact-details';
 export const CONTACT_TITLE = 'Contact details';
+/** The Contact details card's third choice (Chris, 28 Dec 2026): the form only for pricing (or a hand-over). */
+export const ASK_PRICING_LABEL = 'Only for pricing';
 /** The node's line under its title: ask first also takes the visitor's message; asked after, the form has none. */
 export function contactSummary(flow: ContextFlow): string {
-  return askDetailsOf(flow) === 'first' ? 'Name, mobile and message' : 'Name and mobile';
+  const ask = askDetailsOf(flow);
+  if (ask === 'pricing') return `Name and mobile, ${ASK_PRICING_LABEL.toLowerCase()}`;
+  return ask === 'first' ? 'Name, mobile and message' : 'Name and mobile';
+}
+/**
+ * The Contact details card's choices: where the card sits (Ask first at the top, Ask after answers below a step: the
+ * labels of the 7 Dec dropdown it replaced) or Only for pricing.
+ */
+export const ASK_DETAILS_CHOICES: ReadonlyArray<{ value: AskDetails; label: string }> = [
+  { value: 'first', label: 'Ask first' },
+  { value: 'after', label: 'Ask after answers' },
+  { value: 'pricing', label: ASK_PRICING_LABEL },
+];
+/**
+ * The flow with that choice: Ask first puts the card at the top; Ask after answers and Only for pricing at the lowest
+ * slot (right above the first AI / Team handoff step, else the bottom). Choosing what it already is changes nothing (an
+ * Ask after answers card keeps its place).
+ */
+export function withAskDetails(flow: ContextFlow, value: AskDetails): ContextFlow {
+  if (value === askDetailsOf(flow)) return flow;
+  const placed = withContactSlot({ ...flow, ask_details: value }, value === 'first' ? 0 : maxContactSlot(flow));
+  return { ...placed, ask_details: value };
 }
 export const CONTACT_HELP = "Visitors leave their name and number here. Drag it to choose when it's asked. It can't be removed.";
 
@@ -98,7 +123,7 @@ export function flowStart(flow: ContextFlow): FlowStart {
 }
 
 export function askDetailsOf(flow: ContextFlow): AskDetails {
-  return flow.ask_details === 'after' ? 'after' : 'first';
+  return flow.ask_details === 'after' || flow.ask_details === 'pricing' ? flow.ask_details : 'first';
 }
 
 /** A saved page ("/financing") as a link on the widget's website (its first domain), as the owner typed it; else as is. */
@@ -274,18 +299,24 @@ export function maxContactSlot(flow: ContextFlow): number {
   return at >= 0 ? at : main.length;
 }
 
-/** Where the node sits: 0 = before step 01 ('first'); k = after the k-th main-path step; clamped to maxContactSlot. */
+/**
+ * Where the node sits: 0 = before step 01 ('first'); k = after the k-th main-path step; clamped to maxContactSlot. Only
+ * for pricing sits at the lowest slot (it never asks mid-flow; a stale marker is ignored).
+ */
 export function contactSlot(flow: ContextFlow): number {
-  if (askDetailsOf(flow) === 'first') return 0;
+  const ask = askDetailsOf(flow);
+  if (ask === 'first') return 0;
   const main = mainSteps(flow);
   const max = maxContactSlot(flow);
+  if (ask === 'pricing') return max;
   const marked = main.findIndex((s) => s.details_after === true);
   return marked >= 0 && marked + 1 < max ? marked + 1 : max;
 }
 
 /**
  * The flow with the node at `slot` (clamped): 0 → 'first' and no marker; the lowest slot → 'after' and no marker; in
- * between → 'after' and details_after on the main-path step just above it. Segment steps never carry it.
+ * between → 'after' and details_after on the main-path step just above it. Segment steps never carry it. Only for
+ * pricing stays so while the node stays at the lowest slot (steps reordered around it); moved up, it is placed again.
  */
 export function withContactSlot(flow: ContextFlow, slot: number): ContextFlow {
   const max = maxContactSlot(flow);
@@ -293,6 +324,7 @@ export function withContactSlot(flow: ContextFlow, slot: number): ContextFlow {
   // A flow whose first step is an AI or handoff step can only ask first... but 'after' then shows the form at once too:
   // keep what it has when there's no room (max 0).
   if (at === 0 && max === 0) return { ...flow, steps: flow.steps.map(withoutMarker) };
+  if (askDetailsOf(flow) === 'pricing' && at === max) return { ...flow, ask_details: 'pricing', steps: flow.steps.map(withoutMarker) };
   const mark = at > 0 && at < max ? mainSteps(flow)[at - 1]?.id : undefined;
   return {
     ...flow,
@@ -316,6 +348,8 @@ export function mainOrder(flow: ContextFlow): string[] {
 export function contactBefore(flow: ContextFlow, stepId: string | null): boolean {
   if (!hasContactNode(flow)) return false;
   if (stepId === null) return true;
+  // Only for pricing: no form before the AI step (the visitor chats there); before a team handoff, as on the website.
+  if (askDetailsOf(flow) === 'pricing') return flow.steps.find((s) => s.id === stepId)?.type === 'handoff';
   const order = mainOrder(flow);
   const at = order.indexOf(stepId);
   return at >= 0 && at > order.indexOf(CONTACT_ID);
@@ -380,7 +414,7 @@ export function canMoveMainItem(flow: ContextFlow, id: string, delta: -1 | 1): b
 }
 
 // Trim what the visitor will read (name, trigger, option labels) before saving.
-// The Page URL is sent as trigger_pages (its page address; [] = message mode); ask_details is always 'first' or 'after'.
+// The Page URL is sent as trigger_pages (its page address; [] = message mode); ask_details is 'first', 'after' or 'pricing'.
 // A message flow never keeps the page default as its instruction (the AI would match messages against it).
 export function normalizeFlow(flow: ContextFlow, domains: string[] = []): ContextFlow {
   const pageMode = flowStart(flow) === 'pages';

@@ -547,4 +547,23 @@ export const widgetsAPI = {
       return { status: 0, body: null };
     }
   },
+
+  // A page flow's details "Only for pricing" (Chris, 28 Dec 2026): the preview's chat at the flow's AI step. Same body and
+  // answer as the live widget's …/flow/reply ({flow_id, flow_answers, turns, page_path?} → {handover, intent, reply,
+  // products, team_closed}), but the flow may be hidden and nothing is charged or counted. The HTTP status and raw body
+  // for flowReplyOutcome; `error` as testChatAskReply's.
+  testChatFlowReply: async (publicId: string, body: {
+    flow_id: number; flow_answers: unknown[]; turns: { from: 'visitor' | 'ai'; body: string }[]; page_path?: string;
+  }): Promise<{ status: number; body: unknown; error?: string }> => {
+    try {
+      const r = await apiRequest(`/widgets/${encodeURIComponent(publicId)}/test-chat/flow-reply`, {
+        method: 'POST', body: JSON.stringify(body), noRateLimitRetry: true,
+      } as RequestInit);
+      if (r.success) return { status: 200, body: r.data };
+      const status = (r as { statusCode?: number }).statusCode ?? 0;
+      return { status, body: null, ...(status === 429 ? { error: testChatServerMessage(r.message) || TOO_MANY_REQUESTS } : {}) };
+    } catch {
+      return { status: 0, body: null };
+    }
+  },
 };
