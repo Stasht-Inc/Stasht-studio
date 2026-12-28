@@ -358,7 +358,7 @@ function Cover({ m, width, height, color, avatarUrl, initialCover, controls, onC
     <StoreelCoverLayout
       height={height}
       coverKind={m.coverKind}
-      momentCount={m.moments}
+      momentCount={Number(m.moments) || 0}
       title={m.title}
       location={m.location}
       dateRange={m.dateRange}

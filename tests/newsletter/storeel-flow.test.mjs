@@ -100,7 +100,7 @@ test('Edit opens the flow prefilled from the campaign', () => {
   const seed = seedFromMemory({ data: { memory: DETAIL } });
   assert.deepEqual(seed, {
     id: 3021, title: 'Spring Open House', category: 'Service', categoryId: 8, categoryKind: 'regular', label: 'Events', date: '2026-10-01', endDate: '2026-10-09',
-    location: 'Toronto, ON', tags: ['spring', 'open house'], cover: { kind: 'photo', url: 'https://cdn.example.com/cover.jpg' },
+    location: 'Toronto, ON', primaryColor: null, tags: ['spring', 'open house'], cover: { kind: 'photo', url: 'https://cdn.example.com/cover.jpg' },
     slug: 'spring-open-house', published: 0, isCar: false, moments: 2, ownerId: 707,
     // The preview in Edit shows the campaign's own moments (storeel-moments.test.mjs).
     previewMoments: [
@@ -112,7 +112,7 @@ test('Edit opens the flow prefilled from the campaign', () => {
     moderationApplies: null,
   });
   assert.deepEqual(formFromSeed(seed), {
-    title: 'Spring Open House', category: 'Service', label: 'Events', date: '2026-10-01', endDate: '2026-10-09', location: 'Toronto, ON', tags: ['spring', 'open house'],
+    title: 'Spring Open House', category: 'Service', label: 'Events', date: '2026-10-01', endDate: '2026-10-09', location: 'Toronto, ON', primaryColor: null, tags: ['spring', 'open house'],
   });
   assert.deepEqual(coverFromSeed(seed), { kind: 'photo', url: 'https://cdn.example.com/cover.jpg' });
 });
@@ -178,10 +178,10 @@ test('the date range the API reads: "Oct 1, 2026" or "Oct 1, 2026 - Oct 9, 2026"
 test('Set up of an edited campaign saves with PUT /memories/{id}: its fields, and the cover only when it changed', () => {
   const form = { title: '  Spring Open House 2  ', category: 'Personal', label: 'Events', date: '2026-10-02', endDate: '2026-10-09', location: 'Mississauga, ON', tags: ['spring'] };
   assert.deepEqual(updatePayload(form, CATEGORIES, { changed: false, url: null }, 'Service'), {
-    title: 'Spring Open House 2', category_id: 7, sub_category_id: 'Events', date_range: 'Oct 2, 2026 - Oct 9, 2026', location: 'Mississauga, ON', tags: ['spring'],
+    title: 'Spring Open House 2', category_id: 7, sub_category_id: 'Events', date_range: 'Oct 2, 2026 - Oct 9, 2026', location: 'Mississauga, ON', primary_color: null, tags: ['spring'],
   });
   assert.deepEqual(updatePayload({ ...form, label: ' ' }, CATEGORIES, { changed: true, url: 'https://cdn.example.com/new.jpg' }, 'Service'), {
-    title: 'Spring Open House 2', category_id: 7, sub_category_id: null, date_range: 'Oct 2, 2026 - Oct 9, 2026', location: 'Mississauga, ON', tags: ['spring'],
+    title: 'Spring Open House 2', category_id: 7, sub_category_id: null, date_range: 'Oct 2, 2026 - Oct 9, 2026', location: 'Mississauga, ON', primary_color: null, tags: ['spring'],
     last_update_img: 'https://cdn.example.com/new.jpg',
   });
   // Cover removed: null (the campaign falls back to the brand).
