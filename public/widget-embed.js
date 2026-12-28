@@ -141,8 +141,8 @@ const state = {
 
 // The Ask us… conversation while it is still anonymous (no chat yet), else null.
 const askNow = () => (state.phase === 'form' && !state.token ? state.askConvo : null);
-// Its inline form (askFormFor) while it is open, else null.
-const askFormNow = () => askNow()?.form || null;
+// Its inline form (askFormFor) while it is open, else null; or the inline form of a pricing flow's chat (flowChatNow).
+const askFormNow = () => askNow()?.form || flowChatNow()?.form || null;
 
 // Page flows dismissed this visit when sessionStorage is blocked.
 const dismissedFlows = new Set();
@@ -154,6 +154,10 @@ const activeSession = () => {
   if (!s || typeof core.pageFlowFor !== 'function') return null;
   return core.pageFlowFor(state.hostPath, state.config)?.id === s.flow.id ? s : null;
 };
+
+// An "Only for pricing" page flow (Chris, 28 Dec 2026) whose walk reached its AI step: the anonymous chat there, in Ask
+// us…'s shape ({ turns, nextId, form, replying, typing, error, gen }), else null. Nothing is stored before /submit.
+const flowChatNow = () => activeSession()?.chat || null;
 
 // The shown fields, in order (set once the config loads). A page flow makes the message optional (Ask first) or hides
 // it (Ask after answers).
@@ -524,7 +528,7 @@ setInterval(() => {
   if (typeof core.sharedScreenIdle !== 'function' || !state.config) return;
   if (!core.sharedScreenIdle({ config: state.config, lastTouchAt: lastTouch, lastActivityAt: state.lastActivity })) return;
   const typed = Object.values(state.values || {}).some((v) => typeof v === 'string' && v.trim() !== '');
-  if (!state.token && !state.open && !typed && state.messages.length === 0 && !state.askConvo) return;
+  if (!state.token && !state.open && !typed && state.messages.length === 0 && !state.askConvo && !state.flowSession?.chat) return;
   lastTouch = Date.now();
   if (state.token) { endChat(); return; }
   forgetChat();
@@ -548,8 +552,8 @@ function openPanel() {
   render();
   if (state.phase === 'chat') schedulePoll(true);
   // Keyboard users land in the form (or the typing box); a mouse click leaves it unfocused, as in the design. An Ask us…
-  // conversation reopens at its typing box, or at its form when that is open.
-  if (usingKeyboard) focusId(state.phase === 'form' && (!askNow() || askFormNow()) ? firstFieldId() : 'c-input');
+  // conversation reopens at its typing box, or at its form when that is open (a pricing flow's chat too).
+  if (usingKeyboard) focusId(state.phase === 'form' && ((!askNow() && !flowChatNow()) || askFormNow()) ? firstFieldId() : 'c-input');
 }
 
 function closePanel() {
@@ -566,7 +570,7 @@ function closePanel() {
 // The header's ✕ (and Escape): with a conversation, ask first; otherwise just close.
 function askToClose() {
   const confirmable = core.shouldConfirmEnd
-    ? core.shouldConfirmEnd({ ...state, askTurns: askNow()?.turns?.length || 0 })
+    ? core.shouldConfirmEnd({ ...state, askTurns: askNow()?.turns?.length || flowChatNow()?.turns?.length || 0 })
     : state.phase === 'chat' && !!state.token && !state.provisional;
   if (!confirmable) {
     closePanel();
@@ -615,6 +619,9 @@ function forgetChat() {
     flowSending: null, flowTicks: {}, flowDone: new Set(), intakeFiles: [], intakeError: '', ask: null, askOpener: '',
     askConvo: null, chatAiOffline: false,
   });
+  // A pricing flow's anonymous chat ends with it ("End chat", a kiosk reset), as an Ask us… conversation does: the next
+  // open starts the flow again.
+  if (state.flowSession?.chat) state.flowSession = null;
   // Chris, 11 Dec 2026: after a chat the card fell back to "Hi there!": this page's flow question pops up again.
   if (started) schedulePageCallout();
 }
@@ -821,13 +828,15 @@ function panel() {
   // Ask us… (Chris, 12 Dec 2026): the conversation, with the form inside it only when one is needed.
   const ask = inChat ? null : askNow();
   const s = ask ? null : activeSession();
-  // Ask after answers: the flow's questions first; the form once a step needs the server (pageFlowNeedsDetails).
-  const local = !inChat && s && s.flow.askDetails === 'after' && !s.details;
-  const cls = ['panel', (inChat || ask) && 'chat', isLeft() && 'left'].filter(Boolean).join(' ');
+  // Ask after answers: the flow's questions first; the form once a step needs the server (pageFlowNeedsDetails). Only for
+  // pricing: the same, and at its AI step the anonymous chat (flowChatBody) with the form inside it only when needed.
+  const local = !inChat && s && (s.flow.askDetails === 'after' || s.flow.askDetails === 'pricing') && !s.details;
+  const cls = ['panel', (inChat || ask || (local && s.chat)) && 'chat', isLeft() && 'left'].filter(Boolean).join(' ');
   let body;
   if (inChat) body = [chatLog(), composer()];
   else if (ask) body = askBody(ask);
-  else body = local ? pageFlowBody(s) : h('div', { class: 'scroll' }, form());
+  else if (local) body = s.chat ? flowChatBody(s) : pageFlowBody(s);
+  else body = h('div', { class: 'scroll' }, form());
   return h('div', { class: cls, role: 'dialog', 'aria-labelledby': 'w-title' }, head(), body, poweredBy(), state.confirmEnd && endConfirm());
 }
 
@@ -1029,7 +1038,8 @@ function formIntro() {
   if (!s) return promptRow(welcome);
   // A flow that opens with an AI step (or an empty prompt) has no opening line to show: the widget's welcome then.
   const opening = (typeof core.pageFlowTitle === 'function' ? core.pageFlowTitle(s.flow) : '') || welcome;
-  if (s.flow.askDetails === 'after') {
+  // Only for pricing whose walk reached a handoff or the end: the form exactly as Ask after answers'.
+  if (s.flow.askDetails === 'after' || s.flow.askDetails === 'pricing') {
     // Nothing to answer first (the flow opens with an AI step): this form has no message box, so not the welcome's
     // "Enter your question below…".
     if (!s.messages.length) return promptRow('How can we reach you?');
@@ -1479,15 +1489,15 @@ function openForPageFlow(flow, optionId = null) {
 function startSession(flow) {
   if (state.flowSession?.flow.id === flow.id) return;
   state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000 };
-  if (flow.askDetails === 'after') advanceSession(flow.steps[0].id);
+  if (flow.askDetails === 'after' || flow.askDetails === 'pricing') advanceSession(flow.steps[0].id);
 }
 
-// Ask after answers: the pop-up's chip answers the first question (if it is still the one waiting). Ask first: the
-// chip is sent with the form as the first answer, shown under the question meanwhile.
+// Ask after answers (and Only for pricing): the pop-up's chip answers the first question (if it is still the one
+// waiting). Ask first: the chip is sent with the form as the first answer, shown under the question meanwhile.
 function chipAnswer(flow, optionId) {
   const s = state.flowSession;
   const first = flow.steps[0];
-  if (flow.askDetails === 'after') {
+  if (flow.askDetails === 'after' || flow.askDetails === 'pricing') {
     if (s.waitingId === first.id) answerSession(first, [optionId]);
     return;
   }
@@ -1497,14 +1507,25 @@ function chipAnswer(flow, optionId) {
 }
 
 // From `stepId` on: message steps show and move on, a question waits; an AI step, a handoff, the end or the Contact
-// details marker brings the form. `walked` = an already computed walk (pageFlowAfterAnswer).
+// details marker brings the form. Only for pricing: an AI step opens the chat instead (no form). `walked` = an already
+// computed walk (pageFlowAfterAnswer).
 function advanceSession(stepId, walked = null) {
   const s = state.flowSession;
-  const walk = walked || core.pageFlowWalk(s.flow.steps, stepId);
+  const walk = walked || core.pageFlowWalk(s.flow.steps, stepId, walkOptions(s.flow));
   for (const step of walk.shown) s.messages.push(core.pageFlowStepMessage(step, s.nextId--, s.flow.id));
   s.waitingId = walk.waiting ? walk.waiting.id : null;
   s.details = walk.details;
   s.ticks = [];
+  if (walk.ai && !s.chat) {
+    s.chat = { turns: [], nextId: -100000, form: null, replying: false, typing: false, error: '', gen: 0 };
+    stick = true;
+  }
+}
+
+// pageFlowWalk's options for this flow: Only for pricing chats at its AI step (needs the pricing helpers: a cached
+// older widget-core.js never says 'pricing', so this is never asked of it).
+function walkOptions(flow) {
+  return { chatAtAi: flow.askDetails === 'pricing' && typeof core.flowReplyUrl === 'function' };
 }
 
 // The visitor answers the waiting question here (tap, checklist Continue, or typed for a text step). Routing as the
@@ -1515,7 +1536,7 @@ function answerSession(step, optionIds = [], text = '') {
   s.answers.push(core.pageFlowAnswer(step, optionIds, text));
   s.messages.push(core.pageFlowAnswerMessage(step, optionIds, text, s.nextId--));
   // The Contact details node right after this step (details_after): the form now (an older core: the plain walk).
-  if (typeof core.pageFlowAfterAnswer === 'function') advanceSession(null, core.pageFlowAfterAnswer(s.flow.steps, step, optionIds));
+  if (typeof core.pageFlowAfterAnswer === 'function') advanceSession(null, core.pageFlowAfterAnswer(s.flow.steps, step, optionIds, walkOptions(s.flow)));
   else advanceSession(core.flowNextStepId(s.flow.steps, step.id, core.flowRouteFor(step, optionIds)));
 }
 
@@ -1527,6 +1548,11 @@ function afterLocalAnswer() {
   if (!s) return;
   if (s.details) {
     if (usingKeyboard) focusId(firstFieldId());
+    return;
+  }
+  // Only for pricing at its AI step: the typing box (as Ask us…'s General question).
+  if (s.chat) {
+    focusId('c-input');
     return;
   }
   const waiting = s.flow.steps.find((x) => x.id === s.waitingId);
@@ -1599,6 +1625,93 @@ function pageFlowTextBar(s, step) {
     },
   }, s.text);
   return h('div', { class: 'composer' }, h('div', { class: 'bar' }, input, send));
+}
+
+// Only for pricing at its AI step (Chris, 28 Dec 2026): the flow's questions and answers, then the anonymous chat drawn as
+// Ask us…'s (askBody): the AI notice before the assistant's first reply, its product cards, "typing…", and the form
+// inside the thread once the visitor asks for pricing or the AI hands over, else the typing box. A flow that opens with
+// its AI step has nothing above the chat: the widget's welcome then, as the form's opening line would be.
+function flowChatBody(s) {
+  const c = s.chat;
+  const rows = s.messages.length ? s.messages.map(localRow) : [promptRow(state.config.welcome_subtext || DEFAULT_WELCOME)];
+  const msgs = c.turns.map(askMessage);
+  const notices = aiNoticeBefore(msgs);
+  for (const m of msgs) {
+    if (notices.has(m.id)) rows.push(aiNoticeRow());
+    rows.push(messageRow(m));
+  }
+  if (c.typing) rows.push(typingRow());
+  const cls = ['thread', 'log', c.form ? 'withform' : state.tall && 'tall'].filter(Boolean).join(' ');
+  return [
+    h('div', { id: 'c-log', class: cls, 'aria-live': 'polite', onscroll: onLogScroll }, rows),
+    c.form ? h('div', { class: 'scroll askform' }, form()) : askComposer(c, flowChatSend),
+  ];
+}
+
+// A message typed in a pricing flow's chat: …/flow/reply answers it (an AI bubble, product cards too), or says the visitor
+// asked for pricing (the pricing lead-in and Ask us…'s Quotation form, "Pricing request.") or that a person should answer
+// (Ask us…'s hand-over lead-in and form, the question pre-filled). Nothing is stored before the form's /submit.
+async function flowChatSend() {
+  const s = activeSession();
+  const c = s?.chat;
+  if (!c || c.replying || c.form) return;
+  const text = state.draft.trim();
+  const problem = chatSendProblem(text, 0);
+  if (problem) {
+    c.error = problem;
+    render();
+    return;
+  }
+  state.draft = '';
+  const turn = askPush(c, 'visitor', text);
+  c.replying = true;
+  c.error = '';
+  stick = true;
+  render();
+  const typingTimer = setTimeout(() => {
+    if (s.chat !== c || !c.replying) return;
+    c.typing = true;
+    render();
+  }, TYPING_DELAY_MS);
+  let status = 0;
+  let json = null;
+  try {
+    const body = core.flowReplyBody({ flowId: s.flow.id, answers: s.answers, turns: c.turns, path: state.hostPath, hostOrigin: HOST_PAGE });
+    if (body) {
+      const res = await fetch(core.flowReplyUrl(API, widgetId), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
+      });
+      status = res.status;
+      json = await res.json().catch(() => null);
+    }
+  } catch { status = 0; /* offline: a person, as for any reply it can't give */ }
+  clearTimeout(typingTimer);
+  if (state.flowSession !== s || s.chat !== c) return; // dropped meanwhile (another page, kiosk reset, end)
+  c.replying = false;
+  c.typing = false;
+  const outcome = core.flowReplyOutcome(status, json);
+  if (outcome.kind === 'busy') {
+    // Too many messages: it goes back into the typing box, before anything typed meanwhile (as Ask us…).
+    c.turns = c.turns.filter((t) => t !== turn);
+    state.draft = [text, state.draft.trim()].filter(Boolean).join('\n');
+    c.error = "You're sending messages quickly. Please wait a moment and try again.";
+    render();
+    return;
+  }
+  if (outcome.kind === 'answer') {
+    askPush(c, 'ai', outcome.reply, outcome.products.length ? { products: outcome.products } : {});
+    if (outcome.products.length) state.tall = true;
+    stick = true;
+    render();
+    return;
+  }
+  if (outcome.kind === 'quote') {
+    askPush(c, 'ai', core.FLOW_PRICING_LEAD);
+    askOpenForm(c, core.flowPricingFormFor('quote'));
+    return;
+  }
+  askPush(c, 'ai', core.askHandoverText(outcome.teamClosed));
+  askOpenForm(c, core.flowPricingFormFor('rep', { question: text }));
 }
 
 // /submit's page-flow keys (flow_id, flow_answers, page_path), or none.
@@ -1895,7 +2008,8 @@ function startTyping() {
   typingTimer = setTimeout(() => {
     typingTimer = null;
     if (state.phase === 'form') {
-      if (!state.sending || state.askConvo) return; // an Ask us… form: its conversation stays until /submit answers
+      // An Ask us… form (or a pricing flow's chat form): its conversation stays until /submit answers.
+      if (!state.sending || state.askConvo || flowChatNow()) return;
       state.phase = 'chat';
       state.provisional = true;
       state.typing = true;
@@ -2053,6 +2167,9 @@ async function submit(ev) {
   // The Ask us… form inside the thread (Chris, 12 Dec 2026): /submit carries the product, the intent and the turns.
   const askConvo = askNow();
   const askForm = askConvo?.form || null;
+  // Only for pricing (Chris, 28 Dec 2026): the chat's form carries ask_intent + ask_turns with the flow's answers.
+  const flowChat = askForm ? null : flowChatNow();
+  const flowForm = flowChat?.form || null;
   const typed = shown.some((f) => f.key === 'message') ? v.message.trim() : '';
   const shownText = typed || (flowPath !== null && typeof core.pageFlowStartedText === 'function' ? core.pageFlowStartedText(flowPath) : '');
   state.pending = { text: shownText, files: [] };
@@ -2067,6 +2184,7 @@ async function submit(ev) {
         ...submissionValues(all, v, state.contactMethod, phone),
         host_origin: HOST_PAGE,
         ...pageFlowFields(),
+        ...(flowForm ? core.flowAskSubmitFields({ intent: flowForm.intent, turns: flowChat.turns }) : {}),
         ...(askForm ? core.askIntentSubmitFields({
           productId: askConvo.product.id, surface: askConvo.surface, intent: askForm.intent, turns: askConvo.turns,
         }) : {}),
@@ -2114,6 +2232,11 @@ async function submit(ev) {
           const shownTurns = typeof core.askSplitAtRepeatedQuestion === 'function' ? core.askSplitAtRepeatedQuestion(askConvo.turns, sentText).before : askConvo.turns;
           state.messages = mergeMessages(shownTurns.map(askMessage), state.messages);
           state.askConvo = null;
+        }
+        // A pricing flow's chat form: the same (its turns above the form's message, the confirmation in `replies`).
+        if (flowForm) {
+          const shownTurns = typeof core.askSplitAtRepeatedQuestion === 'function' ? core.askSplitAtRepeatedQuestion(flowChat.turns, sentText).before : flowChat.turns;
+          state.messages = mergeMessages(shownTurns.map(askMessage), state.messages);
         }
         focusTarget = 'chat';
       }
@@ -2353,9 +2476,10 @@ function askMessage(t) {
   // business's: no AI notice, no agent picture, no AI tag; signed with the business name (messageRow's unsigned).
   const team = t.from === 'ai';
   const ai = team && !(state.config && aiOff());
+  // A pricing flow's AI answers carry the products …/flow/reply found (productsFrom shapes); Ask us… turns have none.
   return {
     id: t.id, from: team ? 'team' : 'visitor', body: t.body, sentAt: t.sentAt, attachments: [], sender: null, isAi: ai,
-    autoReply: false, campaign: null, products: [], event: null, askTurn: t,
+    autoReply: false, campaign: null, products: team && Array.isArray(t.products) ? t.products : [], event: null, askTurn: t,
   };
 }
 
@@ -2498,10 +2622,11 @@ function askBody(c) {
   ];
 }
 
-// The typing box (the chat's, without the paperclip: files go with the form, once there is a conversation).
-function askComposer(c) {
+// The typing box (the chat's, without the paperclip: files go with the form, once there is a conversation). `onSend`:
+// askSend, or flowChatSend for a pricing flow's chat.
+function askComposer(c, onSend = askSend) {
   const canSend = () => !c.replying && chatSendProblem(state.draft, 0) === null;
-  const send = h('button', { id: 'c-send', class: 'sendbtn', type: 'button', 'aria-label': 'Send message', disabled: !canSend(), onclick: askSend }, sendIcon());
+  const send = h('button', { id: 'c-send', class: 'sendbtn', type: 'button', 'aria-label': 'Send message', disabled: !canSend(), onclick: onSend }, sendIcon());
   return h('div', { class: 'composer' },
     h('div', { class: 'bar' },
       h('label', { class: 'sr', for: 'c-input' }, 'Type a message'),
@@ -2520,7 +2645,7 @@ function askComposer(c) {
         onkeydown: (ev) => {
           if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
             ev.preventDefault();
-            askSend();
+            onSend();
           }
         },
       }, state.draft),
@@ -2711,7 +2836,8 @@ function applyFreshConfig(next) {
   const s = state.flowSession;
   if (s && typeof core.pageFlowFor === 'function') {
     const now = core.pageFlowFor(state.hostPath, next);
-    const unanswered = s.answers.length === 0 && !s.details;
+    // A pricing flow's chat with messages in it is kept like answers are (its AI step may be the flow's first step).
+    const unanswered = s.answers.length === 0 && !s.details && !(s.chat && s.chat.turns.length);
     if (!now) state.flowSession = null;
     else if (unanswered && JSON.stringify(now) !== JSON.stringify(s.flow)) {
       state.flowSession = null;

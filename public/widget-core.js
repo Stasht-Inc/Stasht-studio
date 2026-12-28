@@ -1999,7 +1999,11 @@ function pageFlowStepFrom(raw) {
   return step;
 }
 
-/** The config's page flows, checked: each {id, pages, askDetails: 'first' | 'after', steps}. [] for an older API. */
+/**
+ * The config's page flows, checked: each {id, pages, askDetails: 'first' | 'after' | 'pricing', steps}. [] for an older
+ * API. 'pricing' ("Only for pricing", Chris 28 Dec 2026): asked as 'after', but an AI step is a free chat with no form;
+ * the form comes when the visitor asks for pricing, the AI hands over, or the walk reaches a handoff or the end.
+ */
 export function pageFlowsFrom(config) {
   const list = Array.isArray(config?.page_flows) ? config.page_flows : [];
   const flows = [];
@@ -2009,9 +2013,10 @@ export function pageFlowsFrom(config) {
     const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(pageFlowStepFrom).filter(Boolean);
     // A choice question without answers can't be shown: such a flow is left out rather than half-asked.
     if (!pages.length || !steps.length || steps.some((s) => FLOW_CHOICE_TYPES.includes(s.type) && !s.options.length)) continue;
-    const askDetails = raw.ask_details === 'after' ? 'after' : 'first';
-    // Ask first has no Contact details marker: an older or crafted config's is dropped.
-    if (askDetails === 'first') for (const s of steps) delete s.details_after;
+    const askDetails = raw.ask_details === 'after' || raw.ask_details === 'pricing' ? raw.ask_details : 'first';
+    // Ask first has no Contact details marker, and Only for pricing never asks mid-flow: an older or crafted config's
+    // marker is dropped.
+    if (askDetails !== 'after') for (const s of steps) delete s.details_after;
     flows.push({ id: raw.id, pages, askDetails, steps });
     if (flows.length >= PAGE_FLOWS_MAX) break;
   }
@@ -2065,14 +2070,16 @@ export function pageFlowNeedsDetails(step) {
 /**
  * "Ask after answers", from step `startId` on: the steps shown (message steps show and move on; a question shows and
  * waits), the question waiting for the visitor (or null), and whether the contact form comes next (`details`). A message
- * step carrying the Contact details marker (details_after) shows, then the form comes.
+ * step carrying the Contact details marker (details_after) shows, then the form comes. `chatAtAi` ("Only for pricing"):
+ * an AI step brings no form; the walk stops there with `ai` = that step (the visitor chats; /flow/reply answers).
  */
-export function pageFlowWalk(steps, startId) {
+export function pageFlowWalk(steps, startId, { chatAtAi = false } = {}) {
   const list = Array.isArray(steps) ? steps : [];
   const shown = [];
   let id = startId;
   for (let guard = 0; guard <= list.length; guard += 1) {
     const step = id == null ? null : list.find((s) => s.id === id) || null;
+    if (chatAtAi && step && step.type === 'ai') return { shown, waiting: null, details: false, ai: step };
     if (pageFlowNeedsDetails(step)) return { shown, waiting: null, details: true };
     shown.push(step);
     if (FLOW_STEP_TYPES.includes(step.type)) return { shown, waiting: step, details: false };
@@ -2085,10 +2092,16 @@ export function pageFlowWalk(steps, startId) {
 /**
  * After the visitor answered `step` locally: the walk from where the answer leads, or, when the Contact details node
  * sits right after that step (details_after), straight to the form (the server replays the answers, then goes on).
+ * `options` is pageFlowWalk's ({ chatAtAi } for Only for pricing).
  */
-export function pageFlowAfterAnswer(steps, step, optionIds = []) {
+export function pageFlowAfterAnswer(steps, step, optionIds = [], options = {}) {
   if (step?.details_after === true) return { shown: [], waiting: null, details: true };
-  return pageFlowWalk(steps, flowNextStepId(steps, step?.id, flowRouteFor(step, optionIds)));
+  return pageFlowWalk(steps, flowNextStepId(steps, step?.id, flowRouteFor(step, optionIds)), options);
+}
+
+/** True for a flow asked as 'after' (its questions here first): Ask after answers and Only for pricing. */
+export function pageFlowAsksLater(flow) {
+  return flow?.askDetails === 'after' || flow?.askDetails === 'pricing';
 }
 
 /** The visitor's answer as the server writes it: the chosen labels (in the step's order, joined ", ") or the text. */
@@ -2157,7 +2170,7 @@ export function pageFlowCallout(flow, { fallback = '', session = null } = {}) {
   const opening = pageFlowTitle(flow);
   const resumed = Boolean(session && Array.isArray(session.answers) && session.answers.length);
   let title = opening;
-  if (resumed && flow.askDetails === 'after') {
+  if (resumed && pageFlowAsksLater(flow)) {
     const waiting = flow.steps.find((x) => x.id === session.waitingId);
     title = session.details ? PAGE_FLOW_DETAILS_PROMPT : pageFlowShownPrompt(waiting) || opening;
   }
@@ -2206,11 +2219,12 @@ export function pageFlowDismissKey(widgetId, flowId) {
 
 /**
  * The form's fields during a page flow: "Ask first" keeps the message box (if the widget shows it) but never requires
- * it; "Ask after answers" hides it (the answers are the message).
+ * it; "Ask after answers" hides it (the answers are the message), and so does Only for pricing at a handoff or the end
+ * (its in-thread pricing / hand-over form is askFormFields').
  */
 export function pageFlowFormFields(fields, askDetails) {
   const list = Array.isArray(fields) ? fields : [];
-  if (askDetails === 'after') return list.filter((f) => f.key !== 'message');
+  if (askDetails === 'after' || askDetails === 'pricing') return list.filter((f) => f.key !== 'message');
   return list.map((f) => (f.key === 'message' ? { ...f, required: false, optionalHint: true } : f));
 }
 
@@ -2525,6 +2539,69 @@ export function askIntentSubmitFields({ productId, surface, intent, turns } = {}
   const base = askSendFields({ productId, surface });
   if (!base.product_id || (intent !== 'quote' && intent !== 'handover')) return {};
   return { ...base, ask_intent: intent, ask_turns: askTurnsFrom(turns, ASK_TURNS_MAX) };
+}
+
+// ---- A page flow's details "Only for pricing" (Chris, 28 Dec 2026; spec flow-pricing-details-spec-20261228) ----------
+// ask_details 'pricing': the flow's questions are asked here as for Ask after answers, but at an AI step there is no
+// form. The visitor chats; each message goes to POST …/flow/reply (anonymous, nothing saved) and the AI answers. When
+// they ask for pricing (the server spots it, no AI call) or the AI can't answer, Ask us…'s inline form opens in the
+// thread, and /submit carries the flow's answers with ask_intent + ask_turns (no product). The thread, the turns, the
+// form and the typing box are Ask us…'s (askTurnsFrom, askFormFields, askSplitAtRepeatedQuestion, askHandoverText).
+
+/** The assistant's line before the pricing form (wording from the spec; no AI call is made for a pricing ask). */
+export const FLOW_PRICING_LEAD = 'Happy to get you pricing. Leave your email and phone and our team will send it to you.';
+/** The pricing form's pre-filled message (no product name: the flow has none). */
+export const FLOW_PRICING_PREFILL = 'Pricing request.';
+
+/** POST /widgets/{publicId}/flow/reply: the AI's answer in a pricing flow's chat, or a pricing ask / hand-over. */
+export function flowReplyUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/flow/reply`;
+}
+
+/**
+ * …/flow/reply's body: { flow_id, flow_answers (≤ 25), turns (≤ 16, the last the visitor's), page_path?, host_origin? };
+ * null when it can't be asked (no flow, no turns, or the visitor didn't speak last).
+ */
+export function flowReplyBody({ flowId, answers = [], turns, path = '', hostOrigin = null } = {}) {
+  if (!Number.isInteger(flowId) || flowId <= 0) return null;
+  const list = askTurnsFrom(turns, ASK_REPLY_TURNS_MAX);
+  if (!list.length || list[list.length - 1].from !== 'visitor') return null;
+  const { flow_answers: flowAnswers, page_path: pagePath } = pageFlowSubmitFields({ flowId, answers, path });
+  return {
+    flow_id: flowId, flow_answers: flowAnswers, turns: list,
+    ...(pagePath ? { page_path: pagePath } : {}),
+    ...(typeof hostOrigin === 'string' && hostOrigin ? { host_origin: hostOrigin } : {}),
+  };
+}
+
+/**
+ * What …/flow/reply's response means: { kind: 'answer', reply, products } (an AI bubble, cards as productsFrom draws
+ * them), { kind: 'quote', teamClosed } (the visitor asked for pricing: the pricing form), { kind: 'busy' } (429), else
+ * { kind: 'handover', teamClosed }: the API said so, or anything it could not answer cleanly (404, 422, a server error,
+ * offline: status 0). As askReplyOutcome: the default is a person, never a dead end.
+ */
+export function flowReplyOutcome(status, body) {
+  if (status === 429) return { kind: 'busy' };
+  const data = status >= 200 && status < 300 && body && body.success !== false && body.data && typeof body.data === 'object' ? body.data : null;
+  const teamClosed = !!data && data.team_closed === true;
+  if (data && data.handover === true && data.intent === 'quote') return { kind: 'quote', teamClosed };
+  const reply = data && data.handover !== true && typeof data.reply === 'string' ? data.reply.trim() : '';
+  return reply ? { kind: 'answer', reply, products: productsFrom(data.products) } : { kind: 'handover', teamClosed };
+}
+
+/**
+ * The inline form for a pricing flow, by kind: 'quote' (Ask us…'s Quotation form, the message "Pricing request.") or
+ * 'rep' (Ask us…'s hand-over form, the visitor's question pre-filled). `intent` is /submit's ask_intent.
+ */
+export function flowPricingFormFor(kind, { question = '' } = {}) {
+  if (kind === 'quote') return { ...askFormFor('quote'), prefill: FLOW_PRICING_PREFILL };
+  return askFormFor('rep', { question });
+}
+
+/** /submit's extra keys for a pricing flow's inline form: ask_intent + ask_turns (≤ 20), never a product. {} otherwise. */
+export function flowAskSubmitFields({ intent, turns } = {}) {
+  if (intent !== 'quote' && intent !== 'handover') return {};
+  return { ask_intent: intent, ask_turns: askTurnsFrom(turns, ASK_TURNS_MAX) };
 }
 
 /**
