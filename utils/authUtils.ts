@@ -2335,7 +2335,10 @@ export const dashboardAPI = {
 
   // The campaign page opened (Chris, 19 Nov 2026, point 18): the owner's campaign comes first in the Dashboard's
   // Latest Campaigns ("Last Visited" now). Best effort: an older API without the route just answers 404.
+  // Only a real campaign id: a product page opens as e.g. "catalog_item:913", which this route 404s on (staging QA,
+  // 24 Dec 2026 — a 404 plus a console JSON error on every product opened).
   markMemoryVisited: async (memoryId: string | number): Promise<ApiResponse<any>> => {
+    if (!/^\d+$/.test(String(memoryId))) return { success: false, message: 'Not a campaign id' } as ApiResponse<any>;
     return await apiRequest(`/memories/${memoryId}/visit`, { method: 'POST' });
   },
 
