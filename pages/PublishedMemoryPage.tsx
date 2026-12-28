@@ -2195,7 +2195,7 @@ export default function PublishedMemoryPage() {
         {/* The photo stays at the top; the title and buttons scroll up over it. */}
         <div className="relative">
           <StoreelCoverLayout
-            height={Math.round(window.innerHeight * (isVideoUrl(publishedCover.src) ? 1 : 0.78))}
+            height={Math.round(window.innerHeight)}
             background={(
               <div ref={mobileHeaderImageRef} className="absolute inset-0">
           {(() => {
