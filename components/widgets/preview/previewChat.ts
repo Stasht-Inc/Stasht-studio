@@ -4,7 +4,10 @@
 import {
   answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
-import { askSplitAtRepeatedQuestion, type AskCard, type AskIntentId } from './askConversation.ts';
+import {
+  askHandoverText, askSplitAtRepeatedQuestion, askTurnsFrom, ASK_REPLY_TURNS_MAX, FLOW_PRICING_LEAD, flowPricingFormFor,
+  type AskCard, type AskForm, type AskIntentId, type FlowReplyOutcome,
+} from './askConversation.ts';
 
 // sku / spec / price (a display string such as "$148") when the reply carries them, as on the live widget's cards.
 export interface Product { title: string; url: string; image: string | null; sku?: string | null; spec?: string | null; price?: string | null }
@@ -40,7 +43,17 @@ export interface ChatState {
   // = the form is showing now (a step needs the server, or the flow ended); stepIndex is that step, or null at the end.
   askAfter?: boolean;
   details?: boolean;
+  // "Only for pricing" (Chris, 28 Dec 2026): asked as Ask after answers, but its AI step is a chat with no form
+  // (pricingChat): `from` = the chat's first item; `waiting` = a message is out to test-chat/flow-reply; `form` = the
+  // pricing / hand-over form inside the thread; `teamClosed` from the last reply. flowAnswers = the answers as
+  // /flow/reply takes them ({step_id, option_ids} / {step_id, text}).
+  pricing?: boolean;
+  pricingChat?: { from: number; waiting: boolean; form: AskForm | null; teamClosed: boolean };
+  flowAnswers?: PageFlowAnswer[];
 }
+
+/** One answer as …/flow/reply and /submit take them (widget-core pageFlowAnswer). */
+export type PageFlowAnswer = { step_id: string; option_ids: string[] } | { step_id: string; text: string };
 
 /** Shown under a handoff step's message (D5 happens only on the live widget). */
 export const HANDOFF_NOTE = "Your team is notified here when it's live.";
@@ -87,6 +100,10 @@ function advance(state: ChatState, index: number | null): ChatState {
   let s = state;
   for (let i = index; i !== null && i < steps.length; i = routeTarget(steps, i, steps[i].next)) {
     const step = steps[i];
+    // Only for pricing: its AI step is a chat, no form (widget-core pageFlowWalk with chatAtAi).
+    if (s.askAfter && s.pricing && step.type === 'ai') {
+      return { ...s, askAfter: false, running: false, stepIndex: i, pricingChat: { from: s.items.length, waiting: false, form: null, teamClosed: false } };
+    }
     // Ask after answers: an AI step or a team handoff needs the visitor's details first (widget-core pageFlowWalk).
     if (s.askAfter && (step.type === 'ai' || step.type === 'handoff')) return askForDetails(s, i);
     if (step.type === 'ai') {
@@ -187,9 +204,12 @@ export function pageFlowStartedText(path: string): string {
   return path.startsWith('/') ? `Started from ${path}` : 'Started from your website';
 }
 
-/** The form's fields during a page flow: Ask first never requires the message; Ask after hides it (pageFlowFormFields). */
+/**
+ * The form's fields during a page flow: Ask first never requires the message; Ask after hides it, and so does Only for
+ * pricing at a handoff or the end (pageFlowFormFields).
+ */
 export function pageFlowFields<T extends { key: string; required: boolean }>(fields: T[], flow: ContextFlow): T[] {
-  if (askDetailsOf(flow) === 'after') return fields.filter((f) => f.key !== 'message');
+  if (askDetailsOf(flow) !== 'first') return fields.filter((f) => f.key !== 'message');
   return fields.map((f) => (f.key === 'message' ? { ...f, required: false } : f));
 }
 
@@ -214,6 +234,14 @@ function withChip(state: ChatState, chipIds: string[] | undefined): ChatState {
  */
 export function openAskAfter(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
   return withChip(advance({ ...emptyChat(flow, teams), askAfter: true }, 0), chipIds);
+}
+
+/**
+ * Only for pricing: the panel opens on the flow's questions as Ask after answers; at its AI step the visitor chats
+ * (pricingChat), and a handoff or the end brings the form as Ask after answers.
+ */
+export function openPricing(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
+  return withChip(advance({ ...emptyChat(flow, teams), askAfter: true, pricing: true, flowAnswers: [] }, 0), chipIds);
 }
 
 /** Ask after answers: the form was sent. The flow carries on from the step that needed the details. */
@@ -278,20 +306,27 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
   const step = state.running && state.stepIndex !== null ? state.flow?.steps[state.stepIndex] : undefined;
   const text = clip((input.text ?? '').trim());
 
+  // Only for pricing at its AI step: a typed message goes to test-chat/flow-reply (needsFlowReply), one at a time.
+  if (state.pricingChat) {
+    if (!text || state.pricingChat.waiting || state.pricingChat.form) return state;
+    const s = push(state, { kind: 'visitor', body: text });
+    return { ...s, pricingChat: { ...state.pricingChat, waiting: true } };
+  }
+
   if (step && isChoiceType(step.type) && input.optionIds?.length) {
     const ids = step.type === 'checkbox' ? input.optionIds : input.optionIds.slice(0, 1);
     const chosen = step.options.filter((o) => ids.includes(o.id)); // the step's order, like the server
     if (!chosen.length) return state;
     const label = chosen.map((o) => o.label).join(', ');
     let s = push(closeChips(state, step.id, chosen.map((o) => o.id)), { kind: 'visitor', body: label });
-    s = { ...s, answers: [...s.answers, { prompt: step.prompt, answer: label }] };
+    s = { ...s, answers: [...s.answers, { prompt: step.prompt, answer: label }], ...withFlowAnswer(s, { step_id: step.id, option_ids: chosen.map((o) => o.id) }) };
     return advanceAfter(s, step, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step, chosen.map((o) => o.id))));
   }
   if (!text) return state;
 
   if (step && step.type === 'text') {
     const s = push(state, { kind: 'visitor', body: text });
-    return advanceAfter({ ...s, answers: [...s.answers, { prompt: step.prompt, answer: text }] }, step, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step)));
+    return advanceAfter({ ...s, answers: [...s.answers, { prompt: step.prompt, answer: text }], ...withFlowAnswer(s, { step_id: step.id, text: text.slice(0, 1000) }) }, step, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step)));
   }
 
   // D5: after a handoff the visitor's messages are shown, and the AI stays quiet.
@@ -301,6 +336,68 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
   let s = step && isChoiceType(step.type) ? closeChips(state, step.id, []) : state;
   s = push({ ...s, running: false, stepIndex: null }, { kind: 'visitor', body: text });
   return { ...s, pending: { fromStep: null, flowPayload: afterFlowPayload(s), ...(input.productId ? { productId: input.productId } : {}) } };
+}
+
+// Only for pricing keeps the answers as /flow/reply takes them (max 25, as /submit).
+function withFlowAnswer(state: ChatState, a: PageFlowAnswer): Partial<ChatState> {
+  return state.flowAnswers ? { flowAnswers: [...state.flowAnswers, a].slice(0, ANSWERS_MAX) } : {};
+}
+
+/**
+ * Only for pricing: the body for test-chat/flow-reply (the same as the live …/flow/reply's), or null when no message is
+ * waiting. turns = the chat at the AI step only (≤ 16, the visitor's last); the flow's own answers go as flow_answers.
+ */
+export function needsFlowReply(state: ChatState, path = ''): null | {
+  flow_id: number; flow_answers: PageFlowAnswer[]; turns: { from: 'visitor' | 'ai'; body: string }[]; page_path?: string;
+} {
+  const chat = state.pricingChat;
+  if (!chat?.waiting) return null;
+  const turns = askTurnsFrom(state.items.slice(chat.from)
+    .filter((it) => it.kind !== 'system')
+    .map((it) => ({ from: it.kind === 'visitor' ? 'visitor' : 'ai', body: it.body })), ASK_REPLY_TURNS_MAX);
+  return {
+    flow_id: state.flow?.id ?? 0, flow_answers: (state.flowAnswers ?? []).slice(0, ANSWERS_MAX), turns,
+    ...(path.startsWith('/') ? { page_path: path.slice(0, 200) } : {}),
+  };
+}
+
+/**
+ * test-chat/flow-reply's outcome (askConversation flowReplyOutcome): the AI's bubble and cards; a pricing ask → the
+ * pricing lead-in and form; a hand-over → its lead-in and the rep form (the question pre-filled); the cap → a gray line.
+ */
+export function withFlowReply(state: ChatState, outcome: FlowReplyOutcome, busyMessage = "You're sending messages quickly. Please wait a moment and try again."): ChatState {
+  const chat = state.pricingChat;
+  if (!chat?.waiting) return state;
+  const done = { ...chat, waiting: false };
+  if (outcome.kind === 'answer') return { ...push(state, { kind: 'agent', body: outcome.reply, products: outcome.products }), pricingChat: done };
+  if (outcome.kind === 'busy') return { ...push(state, { kind: 'system', body: busyMessage }), pricingChat: done };
+  if (outcome.kind === 'quote') {
+    return { ...push(state, { kind: 'agent', body: FLOW_PRICING_LEAD }), pricingChat: { ...done, form: flowPricingFormFor('quote'), teamClosed: outcome.teamClosed } };
+  }
+  const question = [...state.items].reverse().find((it) => it.kind === 'visitor')?.body ?? '';
+  return {
+    ...push(state, { kind: 'agent', body: askHandoverText(outcome.teamClosed) }),
+    pricingChat: { ...done, form: flowPricingFormFor('rep', { question }), teamClosed: outcome.teamClosed },
+  };
+}
+
+/**
+ * Only for pricing: the form inside the thread was sent. The preview sends nothing (live: /submit with the answers,
+ * ask_intent and ask_turns): the chat so far, the form's message (a hand-over's question shows once, in its place) and
+ * the confirmation the live server writes; then the normal test chat carries on, the flow's answers as context.
+ */
+export function withPricingForm(state: ChatState, message: string, confirmation: string): ChatState {
+  const chat = state.pricingChat;
+  if (!chat?.form) return state;
+  const wrapped = state.items.slice(chat.from).map((item) => ({ from: item.kind === 'visitor' ? 'visitor' : 'ai', body: item.body, item }));
+  const { before, after } = askSplitAtRepeatedQuestion(wrapped, message);
+  let s: ChatState = {
+    ...state, items: [...state.items.slice(0, chat.from), ...before.map((w) => w.item)],
+    pricingChat: undefined, pricing: false, askAfter: false, running: false, stepIndex: null,
+  };
+  if (message.trim()) s = push(s, { kind: 'visitor', body: clip(message.trim()) });
+  for (const { item } of after) s = push(s, item.kind === 'visitor' ? { kind: 'visitor', body: item.body } : item.kind === 'system' ? { kind: 'system', body: item.body } : { kind: 'agent', body: item.body });
+  return push(s, { kind: 'agent', body: confirmation });
 }
 
 /** The body for test-chat/reply, or null when nothing is waiting for the AI. */

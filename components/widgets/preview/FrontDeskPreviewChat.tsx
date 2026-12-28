@@ -10,12 +10,13 @@ import {
 } from '../widgetHelpers';
 import type { HomepageChatSlot } from './FrontDeskHomepagePreview';
 import {
-  answer, askChatItems, canSendForm, canSendPageForm, formMessage, needsAi, openAskAfter, PAGE_FLOW_DETAILS_PROMPT, PAGE_FLOW_POPUP_DELAY_MS,
-  pageFlowFields, pageFlowPopup, pageFlowTitle, start, startFromAsk, startPageFlow, withAiError, withAiReply, withDetails, type ChatState,
+  answer, askChatItems, canSendForm, canSendPageForm, formMessage, needsAi, needsFlowReply, openAskAfter, openPricing, PAGE_FLOW_DETAILS_PROMPT,
+  PAGE_FLOW_POPUP_DELAY_MS, pageFlowFields, pageFlowPopup, pageFlowTitle, start, startFromAsk, startPageFlow, withAiError, withAiReply, withDetails,
+  withFlowReply, withPricingForm, type ChatState,
 } from './previewChat';
 import {
   ASK_OPEN_DELAY_MS, ASK_STEP_DELAY_MS, askBranch, askCardsFrom, askChooseCard, askChooseIntent, askChosenReply, askConfirmationText,
-  askFormFields, askIntentQuestion, askReplyOutcome, askReplyTurns, askStart, askVisitorSend, askWithOutcome,
+  askFormFields, askIntentQuestion, askReplyOutcome, askReplyTurns, askStart, askVisitorSend, askWithOutcome, flowConfirmationText, flowReplyOutcome,
   type AskCard, type AskConvo, type AskIntentId,
 } from './askConversation';
 import PreviewChatThread, { ThreadRows } from './PreviewChatThread';
@@ -91,7 +92,9 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     required: settings[key].required && !(choice && (key === 'mobile' || key === 'email')),
   }));
   const flow = active ? pageFlow : null;
-  const askForm = askConvo?.form ?? null;
+  // Ask us…'s form inside the thread, or an "Only for pricing" flow's (its chat's pricing / hand-over form).
+  const pricingForm = phase === 'chat' ? chat?.pricingChat?.form ?? null : null;
+  const askForm = askConvo?.form ?? pricingForm;
   const formFields = askForm ? askFormFields(fields) as Field[] : flow ? pageFlowFields(fields, flow) : fields;
   const canSend = flow && !askForm ? canSendPageForm(formFields, values, choice) : canSendForm(formFields, values, choice);
   const title = look.calloutText.trim() || DEFAULT_CALLOUT;
@@ -125,6 +128,21 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
       setChat((c) => (c ? (res.ok && res.data ? withAiReply(c, res.data) : withAiError(c, res.error || FAILED)) : c));
     });
   }, [chat, publicId]);
+
+  // Only for pricing (Chris, 28 Dec 2026): a message typed in the chat at the flow's AI step goes to test-chat/flow-reply
+  // (one at a time); with no saved widget there is nothing to ask, so a person is offered, as the live default.
+  useEffect(() => {
+    const need = chat ? needsFlowReply(chat, path) : null;
+    if (!need || replying.current) return;
+    if (!publicId) { setChat((c) => (c ? withFlowReply(c, { kind: 'handover', teamClosed: false }) : c)); return; }
+    replying.current = true;
+    const mine = session.current;
+    widgetsAPI.testChatFlowReply(publicId, need).then((res) => {
+      if (mine !== session.current) return;
+      replying.current = false;
+      setChat((c) => (c ? withFlowReply(c, flowReplyOutcome(res.status, res.body), res.error) : c));
+    });
+  }, [chat, publicId, path]);
 
   useEffect(() => {
     if (!focusContact.current) return;
@@ -285,6 +303,10 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     if (askDetailsOf(pageFlow) === 'after') {
       setChat(openAskAfter(pageFlow, teams, chipIds));
       setPhase('chat');
+    } else if (askDetailsOf(pageFlow) === 'pricing') {
+      // Only for pricing: its questions as Ask after answers, then the chat at its AI step (no form).
+      setChat(openPricing(pageFlow, teams, chipIds));
+      setPhase('chat');
     }
     setOpen(true);
   };
@@ -310,6 +332,14 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
       askGen.current += 1;
       setAskConvo(null);
       setPhase('chat');
+      setComposerFocus((n) => n + 1);
+      return;
+    }
+    if (pricingForm && chat?.pricingChat) {
+      // Only for pricing's form: as for Ask us…, nothing is sent (live: /submit with the answers, ask_intent and
+      // ask_turns). The chat so far, the form's message and the confirmation the live server writes; then the test chat.
+      const confirmation = flowConfirmationText(pricingForm.kind, { name: values.name, business: look.businessName, teamClosed: chat.pricingChat.teamClosed });
+      setChat((c) => (c ? withPricingForm(c, formMessage({ message: values.message ?? '' }), confirmation) : c));
       setComposerFocus((n) => n + 1);
       return;
     }
@@ -345,8 +375,9 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   };
 
   const waiting = chat && chat.stepIndex !== null ? chat.flow?.steps[chat.stepIndex] : undefined;
-  // Ask after answers: no message box while its questions run (a text question has its own), none with the form.
-  const composer = !chat?.details && !(chat?.askAfter && waiting?.type !== 'text');
+  // Ask after answers: no message box while its questions run (a text question has its own), none with the form (nor
+  // with an Only for pricing chat's form inside the thread).
+  const composer = !chat?.details && !(chat?.askAfter && waiting?.type !== 'text') && !pricingForm;
   const chipLabels = flow && active?.chipIds.length
     ? (flow.steps[0]?.options ?? []).filter((o) => active.chipIds.includes(o.id)).map((o) => o.label).join(', ') : '';
   // Genie (Chris, 12 Dec 2026): no pop-ups of any kind; the chat opens from Ask us… only.
@@ -432,12 +463,27 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
         </form>
       </div>
     );
+  } else if (phase === 'chat' && pricingForm) {
+    // Only for pricing, the visitor asked for pricing or the AI handed over (live flowChatBody()): the chat, then Ask us…'s
+    // form inside the thread (no welcome bubble: the lead-in says it).
+    body = (
+      <>
+        <PreviewChatThread pendingMessage={null} chat={chat} typing={false} composer={false} clip={false} withForm
+          agentName={look.agentName} avatarUrl={stack.logoUrl} onAnswer={() => {}} />
+        <div className="scroll askform">
+          <form className="intake" noValidate aria-label="Your details" onSubmit={send}>
+            {controls}
+            {actions}
+          </form>
+        </div>
+      </>
+    );
   } else if (phase === 'chat') {
     body = (
       <PreviewChatThread
         pendingMessage={chat ? null : formMessage(values)}
         chat={chat}
-        typing={picking || !!chat?.pending}
+        typing={picking || !!chat?.pending || !!chat?.pricingChat?.waiting}
         composer={composer}
         agentName={look.agentName}
         avatarUrl={stack.logoUrl}
