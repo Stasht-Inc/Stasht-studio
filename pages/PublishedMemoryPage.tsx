@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog";
 import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from "../components/ui/popover";
 import { ImageWithFallback } from "../components/figma/ImageWithFallback";
 import CampaignCover from "../components/ui/CampaignCover";
+import { StoreelCoverLayout } from "../components/storeel/StoreelCoverLayout";
 import { categoryDisplayName } from "../utils/products";
 import { campaignCover, ownerCoverColor } from "../utils/campaignCover";
 import { PdfThumbnail } from "../components/PdfThumbnail";
@@ -286,6 +287,7 @@ const carImageLarge = (url: string): string =>
 
 function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentClick, cardButton }: PublishedPostCardProps) {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
+  const [captionOpen, setCaptionOpen] = useState(false);
 
   // Build array of all images (main + sub-images)
   const allImages: { src: string; id: string }[] = [
@@ -308,6 +310,9 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
   const product = isProductPost(post) ? splitProductCaption(post.description, post.title) : null;
   const description: string = product ? product.caption : (post.description || '');
   const hasDescription = !!description.trim();
+  const CAPTION_LIMIT = 160;
+  const captionIsLong = description.length > CAPTION_LIMIT;
+  const shownCaption = captionIsLong && !captionOpen ? description.slice(0, CAPTION_LIMIT).trimEnd() + "…" : description;
   // P7: a moment with no picture (a product without a photo) shows the campaign's brand — the owner's avatar on their
   // profile colour, initials without one — as a campaign with no cover does.
   const brand = { name: memoryData?.user?.name, avatar: memoryData?.user?.profile_image || undefined, profile_color: memoryData?.user?.profile_color || undefined };
@@ -482,6 +487,7 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
 
         {/* Description */}
         {hasDescription && (
+          <>
           <p
             className="whitespace-pre-line"
             style={{
@@ -493,8 +499,18 @@ function PublishedPostCard({ post, index, memoryData, onImageClick, onCommentCli
               letterSpacing: '-0.15px'
             }}
           >
-            {description}
+            {shownCaption}
+            {captionIsLong && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setCaptionOpen((v) => !v); }}
+                className="ml-1 font-semibold text-[#6C60FF]"
+              >
+                {captionOpen ? "Show less" : "Show more"}
+              </button>
+            )}
           </p>
+          </>
         )}
         {cardButton}
       </div>
@@ -741,12 +757,15 @@ export default function PublishedMemoryPage() {
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [showMobileComments, setShowMobileComments] = useState(false);
   const [showAllComments, setShowAllComments] = useState(false);
+  const [sheetCaptionOpen, setSheetCaptionOpen] = useState(false);
   const [mobileCarouselIndex, setMobileCarouselIndex] = useState(0);
   const [showMobileSearch, setShowMobileSearch] = useState(false);
   const [showStickyMenu, setShowStickyMenu] = useState(false);
   const [showAuthorModal, setShowAuthorModal] = useState(false);
   const [showDesktopAuthorModal, setShowDesktopAuthorModal] = useState(false);
   const [isHeaderCollapsed, setIsHeaderCollapsed] = useState(false);
+  // Scroll position for the mobile cover: Continue fades out over the first 120px, as in the preview.
+  const [mobileScrollY, setMobileScrollY] = useState(0);
   const [activeMemoryIndex, setActiveMemoryIndex] = useState(0);
   const [activeWidgetId, setActiveWidgetId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -810,7 +829,7 @@ export default function PublishedMemoryPage() {
   useEffect(() => {
     const applyMuted = () => {
       if (coverVideoMobileRef.current) {
-        coverVideoMobileRef.current.muted = true;
+        coverVideoMobileRef.current.muted = false;
         coverVideoMobileRef.current.load();
       }
       if (coverVideoDesktopRef.current) {
@@ -924,9 +943,16 @@ export default function PublishedMemoryPage() {
   useEffect(() => {
     const handleScroll = () => {
       setIsHeaderCollapsed(window.scrollY > 50);
+      setMobileScrollY(Math.max(0, window.scrollY));
     };
+    // Read the real position on load and when the page is shown again, so Continue starts at the right opacity.
+    handleScroll();
     window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
+    window.addEventListener('pageshow', handleScroll);
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('pageshow', handleScroll);
+    };
   }, []);
 
 
@@ -1686,7 +1712,8 @@ export default function PublishedMemoryPage() {
     const w = publishedProductButtons.get(String(postId));
     const data = w ? productButtonData(w as any) : null;
     const enquireTitle = enquirePosts.get(String(postId));
-    const row = w && data ? <ProductCardButton button={data} memoryId={w.memory_id ?? memoryData?.id} onClick={() => trackStoreelCtaClick(w.id)} className="mt-3" /> : null;
+    const openDetails = () => { const i = sortedPosts.findIndex((p: any) => String(p.id) === String(postId)); if (i !== -1) handleImageClick(sortedPosts[i], i); };
+    const row = w && data ? <ProductCardButton button={data} memoryId={w.memory_id ?? memoryData?.id} onClick={() => trackStoreelCtaClick(w.id)} onDetails={openDetails} className="mt-3" /> : null;
     if (enquireTitle === undefined) return row;
     return (
       <>
@@ -2167,23 +2194,29 @@ export default function PublishedMemoryPage() {
         {/* Header Image with Overlay - shorter height to allow cards to overlap */}
         {/* The photo stays at the top; the title and buttons scroll up over it. */}
         <div className="relative">
-          <div className="sticky top-0 h-0 z-0">
-            <div ref={mobileHeaderImageRef} className="absolute top-0 left-0 right-0 overflow-hidden" style={{ height: '78vh' }}>
+          <StoreelCoverLayout
+            height={Math.round(window.innerHeight * (isVideoUrl(publishedCover.src) ? 1 : 0.78))}
+            background={(
+              <div ref={mobileHeaderImageRef} className="absolute inset-0">
           {(() => {
             const coverSrc = publishedCover.src;
             return isYoutubeUrl(coverSrc) ? (
               <div id="yt-cover-mobile" className="w-full h-full absolute inset-0 rounded-b-3xl overflow-hidden" />
             ) : isVideoUrl(coverSrc) ? (
-              <div className="absolute inset-0 rounded-b-3xl overflow-hidden">
+              <div className="absolute inset-0 rounded-b-3xl overflow-hidden isolate">
                 <video
                   ref={coverVideoMobileRef}
                   src={coverSrc}
                   className="w-full h-full object-cover"
                   playsInline
-                  muted
+                  controls={!isCoverVideoPlaying}
+                  onClick={(e) => { if (isCoverVideoPlaying && !e.currentTarget.paused) e.currentTarget.pause(); }}
+                  onPlay={() => setIsCoverVideoPlaying(true)}
+                  onPause={() => setIsCoverVideoPlaying(false)}
                   preload="metadata"
                   onEnded={() => { setIsCoverVideoPlaying(false); setIsCoverVideoEnded(true); }}
                 />
+                <div className="absolute inset-0 z-10 bg-gradient-to-t from-black/70 via-black/20 to-transparent pointer-events-none" />
               </div>
             ) : (
               // No cover of its own → the brand (the author's avatar), shown like the campaign page (CampaignCover).
@@ -2205,23 +2238,9 @@ export default function PublishedMemoryPage() {
             );
           })()}
 
-          {/* Black Overlay */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none" />
-
-          {/* Cover Video Play/Pause */}
-          {isVideoUrl(publishedCover.src) && (
-            <button
-              type="button"
-              className="absolute inset-0 w-full h-full flex items-center justify-center bg-transparent border-0 p-0 z-20"
-              onClick={handleToggleCoverVideo}
-            >
-              <div className="w-14 h-14 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
-                {isCoverVideoPlaying
-                  ? <Pause className="w-6 h-6 text-white" />
-                  : <Play className="w-6 h-6 text-white ml-0.5" />
-                }
-              </div>
-            </button>
+          {/* Black Overlay (photo covers; video covers have their own above the video) */}
+          {!isVideoUrl(publishedCover.src) && (
+            <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent rounded-b-3xl pointer-events-none" />
           )}
 
           {/* Logo - Top Right */}
@@ -2242,14 +2261,10 @@ export default function PublishedMemoryPage() {
             </svg>
           </div>
 
-            </div>
-          </div>
-          <div className="relative" style={{ height: '78vh' }}>
-          {/* Content Overlay at Bottom */}
-          <div className="absolute bottom-20 left-0 right-0 p-4 z-40">
-            {/* Tags and Stats Row */}
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
+              </div>
+            )}
+            topLeft={(
+              <>
                 <Badge className="bg-[#6C60FF] text-white border-0 px-3 py-1.5 text-base">
                   {categoryDisplayName(memoryData.category?.name || 'Personal')}
                 </Badge>
@@ -2258,33 +2273,16 @@ export default function PublishedMemoryPage() {
                     {memoryData.sub_category.name}
                   </Badge>
                 )}
-              </div>
-              <div className="relative z-10 flex items-center gap-4 text-white text-base pointer-events-auto">
-                {/* Comments: every comment in the campaign. Only for public campaigns; view only has comments off. */}
-                {memoryData.published === 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllComments(true)}
-                    className="flex items-center gap-1.5"
-                  >
-                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/50 backdrop-blur-sm">
-                      <MessageSquare className="w-5 h-5" />
-                    </span>
-                    <span>{memoryData.comments_count || 0}</span>
-                  </button>
-                )}
-                {/* Share button */}
-                <div className="relative" ref={mobileShareMenuRef}>
-                  <button
-                    type="button"
-                    onClick={() => setShowMobileShareMenu(!showMobileShareMenu)}
-                    className="flex items-center gap-1.5"
-                  >
-                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/50 backdrop-blur-sm">
-                      <Share2 className="w-5 h-5" />
-                    </span>
-                    <span>{memoryData.shares_count || 0}</span>
-                  </button>
+              </>
+            )}
+            momentCount={totalMomentsCount}
+            commentCount={memoryData.comments_count || 0}
+            shareCount={memoryData.shares_count || 0}
+            onComments={memoryData.published === 1 ? () => setShowAllComments(true) : undefined}
+            onShare={() => setShowMobileShareMenu(!showMobileShareMenu)}
+            shareRef={mobileShareMenuRef}
+            shareMenu={(
+              <>
                   {showMobileShareMenu && (
                     <div className="absolute top-full right-0 mt-2 w-52 py-1.5 z-50 overflow-hidden" style={{ background: 'rgba(255,255,255,0.75)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', borderRadius: '20px', border: '1px solid rgba(0,0,0,0.1)', boxShadow: '0 2px 8px rgba(0,0,0,0.10), 0 4px 12px rgba(0,0,0,0.10)' }}>
                       <button onClick={() => { handleCopyLink(); setShowMobileShareMenu(false); }} className="w-full px-4 py-2.5 text-left text-base font-medium text-[#101828] hover:bg-black/5 flex items-center gap-3">
@@ -2313,49 +2311,28 @@ export default function PublishedMemoryPage() {
                       </button>
                     </div>
                   )}
-                </div>
-              </div>
-            </div>
-
-            {/* Title */}
-            <h1 className="text-3xl font-bold text-white mb-3">
-              {memoryData.title}
-            </h1>
-
-            {/* Location and Date */}
-            <div className="flex items-center gap-4 text-white/90 text-base mb-2">
-              {memoryData.location && (
-                <div className="flex items-center gap-1.5">
-                  <MapPin className="w-5 h-5" />
-                  <span>{memoryData.location}</span>
-                </div>
-              )}
-              {formatDateRange() && (
-                <div className="flex items-center gap-1.5">
-                  <Calendar className="w-5 h-5" />
-                  <span>{formatDateRange()}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Author Info */}
-            <div className="flex items-center gap-3 mb-2">
-              <Avatar className="h-10 w-10 border-2 border-white/30">
-                <AvatarImage src={memoryData.user?.profile_image} />
-                <AvatarFallback className="bg-[#6C60FF] text-white text-sm">
-                  {memoryData.user?.name?.split(' ').map((n: string) => n[0]).join('') || 'U'}
-                </AvatarFallback>
-              </Avatar>
-              <span className="text-white text-base">Author: {' '}
-                <span
-                  className="font-semibold cursor-pointer underline"
-                  onClick={() => setShowAuthorModal(true)}
-                >
-                  {memoryData.user?.name}
-                </span>
-              </span>
-            </div>
-
+              </>
+            )}
+            title={memoryData.title}
+            location={memoryData.location || undefined}
+            dateRange={formatDateRange() || undefined}
+            author={(
+              <button type="button" onClick={() => setShowAuthorModal(true)} className="pointer-events-auto mt-3 flex items-center gap-2.5 text-left">
+                <Avatar className="h-8 w-8 border border-white/30">
+                  <AvatarImage src={memoryData.user?.profile_image} />
+                  <AvatarFallback className="bg-[#6C60FF] text-white text-xs">
+                    {memoryData.user?.name?.split(' ').map((n: string) => n[0]).join('') || 'U'}
+                  </AvatarFallback>
+                </Avatar>
+                <span className="text-[15px] font-semibold">{memoryData.user?.name}</span>
+              </button>
+            )}
+            avatarUrl={memoryData.user?.profile_image}
+            primaryColor={memoryData.primary_color ?? null}
+            interactive
+            continueOpacity={Math.max(0, Math.min(1, 1 - mobileScrollY / 120))}
+            onContinue={() => { if (mobileFirstContentRef.current) mobileFirstContentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+          />
             {/* Author Modal */}
             {showAuthorModal && (
               <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4" onClick={() => setShowAuthorModal(false)}>
@@ -2440,32 +2417,10 @@ export default function PublishedMemoryPage() {
                 </div>
               </div>
             )}
-
-          </div>
-          </div>
         </div>
 
         {/* Memory Cards - Vertical Stack overlapping header */}
-        <div className="relative px-4 pb-4 -mt-20 space-y-8 z-30">
-          {/* Timeline Info - outside header so play/pause button cannot interfere */}
-          <div className="flex items-center justify-between">
-            <div className="text-white text-lg">
-              <span className="font-semibold">Timeline</span>
-              <span className="mx-2 text-white/70">•</span>
-              <span className="text-white/80" data-pub-mobile-count>{totalMomentsCount}</span>
-            </div>
-            <button
-              className="px-5 py-2 bg-white text-gray-800 text-base font-medium rounded-lg"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (mobileFirstContentRef.current) {
-                  mobileFirstContentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }
-              }}
-            >
-              Continue
-            </button>
-          </div>
+        <div className="relative px-4 pb-4 -mt-16 space-y-8">
           <div ref={mobileFirstContentRef} />
           {renderWidgets(topWidgetList, false)}
           {timelineHasContent ? (
@@ -3294,7 +3249,7 @@ export default function PublishedMemoryPage() {
             </div>
 
             {/* Mobile Image / PDF Container */}
-            <div className="flex-1 flex items-start justify-center">
+            <div className="flex-1 min-h-0 flex items-center justify-center">
               {imageViewer.isPdf ? (
                 pdfBlobUrl
                   ? <iframe src={pdfBlobUrl} className="w-4/5 h-full border-0 rounded-lg" title={imageViewer.title || 'PDF'} style={{ minHeight: '60vh' }} />
@@ -3306,7 +3261,7 @@ export default function PublishedMemoryPage() {
                 <ImageWithFallback
                   src={currentDisplayImage.src}
                   alt={currentDisplayImage.alt}
-                  className="w-full h-full object-contain object-top"
+                  className="w-full h-full object-contain"
                 />
               )}
             </div>
@@ -3863,7 +3818,10 @@ export default function PublishedMemoryPage() {
           />
 
           {/* Bottom Sheet */}
-          <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white z-[100001] rounded-t-3xl max-h-[75vh] flex flex-col">
+          <div
+            className="md:hidden fixed bottom-0 left-0 right-0 bg-white z-[100001] rounded-t-3xl max-h-[75dvh] flex flex-col"
+            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          >
             {/* Drag Handle */}
             <div className="flex justify-center pt-2 pb-1">
               <div className="w-10 h-1 bg-gray-300 rounded-full"></div>
@@ -3903,7 +3861,18 @@ export default function PublishedMemoryPage() {
                   </div>
                   {imageViewer.description && (
                     <p className="text-sm text-gray-700 mt-2 leading-relaxed">
-                      {imageViewer.description}
+                      {sheetCaptionOpen || imageViewer.description.length <= 160
+                        ? imageViewer.description
+                        : imageViewer.description.slice(0, 160).trimEnd() + "…"}
+                      {imageViewer.description.length > 160 && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetCaptionOpen((v) => !v)}
+                          className="ml-1 font-semibold text-[#6C60FF]"
+                        >
+                          {sheetCaptionOpen ? "Show less" : "Show more"}
+                        </button>
+                      )}
                     </p>
                   )}
                   {imageViewer.price ? (

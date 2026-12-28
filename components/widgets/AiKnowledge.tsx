@@ -477,7 +477,7 @@ export const AiKnowledge = forwardRef<AiKnowledgeHandle, {
       {!loading && sources !== null && (usedChars > 0 || (sources || []).length > 0) && (
         <p className={'text-xs ' + (overLimit ? 'text-amber-700' : 'text-gray-400')}>
           {overLimit
-            ? 'Over the limit — the AI uses the first 60,000 characters. Notes are always included in full.'
+            ? `Over the limit — the AI uses the first ${formatChars(limitChars)} characters. Notes are always included in full.`
             : `Using ${formatChars(usedChars)} of ${formatChars(limitChars)} characters.`}
         </p>
       )}

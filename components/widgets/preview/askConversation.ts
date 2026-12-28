@@ -141,7 +141,68 @@ export function askSplitAtRepeatedQuestion<T extends { from: string; body: strin
   return { before: turns, after: [] };
 }
 
+// --- A page flow's details "Only for pricing" (Chris, 28 Dec 2026): mirrors of widget-core FLOW_PRICING_* … -------------
+// The flow's chat at its AI step asks test-chat/flow-reply (the owner's preview twin of …/flow/reply); a pricing ask or a
+// hand-over opens Ask us…'s form inside the thread. tests/widget/flow-pricing.test.mjs checks these agree with the live.
+
+export const FLOW_PRICING_LEAD = 'Happy to get you pricing. Leave your email and phone and our team will send it to you.';
+export const FLOW_PRICING_PREFILL = 'Pricing request.';
+
+export interface FlowReplyProduct { title: string; url: string; image: string | null; sku?: string | null; spec?: string | null; price?: string | null }
+export type FlowReplyOutcome =
+  | { kind: 'answer'; reply: string; products: FlowReplyProduct[] }
+  | { kind: 'quote'; teamClosed: boolean }
+  | { kind: 'busy' }
+  | { kind: 'handover'; teamClosed: boolean };
+
+// The reply's product cards as the thread draws them (title and an http(s) page; the thread shows at most 3).
+function flowReplyProducts(raw: unknown): FlowReplyProduct[] {
+  if (!Array.isArray(raw)) return [];
+  const list: FlowReplyProduct[] = [];
+  for (const p of raw) {
+    if (!p || typeof p !== 'object') continue;
+    const r = p as Record<string, unknown>;
+    const url = webUrl(r.url, false);
+    const title = typeof r.title === 'string' ? r.title.trim() : '';
+    if (!url || !title || list.some((c) => c.url === url)) continue;
+    list.push({ title, url, image: webUrl(r.image, true), sku: shortText(r.sku, 40), spec: shortText(r.spec, 80), price: shortText(r.price, 24) });
+  }
+  return list;
+}
+
+/** widget-core flowReplyOutcome: an answer (with its cards), a pricing ask ('quote'), the cap / throttle, else a person. */
+export function flowReplyOutcome(status: number, body: unknown): FlowReplyOutcome {
+  if (status === 429) return { kind: 'busy' };
+  const b = body && typeof body === 'object' ? body as { success?: boolean; data?: unknown } : null;
+  const data = status >= 200 && status < 300 && b && b.success !== false && b.data && typeof b.data === 'object' ? b.data as Record<string, unknown> : null;
+  const teamClosed = !!data && data.team_closed === true;
+  if (data && data.handover === true && data.intent === 'quote') return { kind: 'quote', teamClosed };
+  const reply = data && data.handover !== true && typeof data.reply === 'string' ? data.reply.trim() : '';
+  return reply ? { kind: 'answer', reply, products: flowReplyProducts(data?.products) } : { kind: 'handover', teamClosed };
+}
+
+/** widget-core flowPricingFormFor: Ask us…'s Quotation form with "Pricing request.", or its hand-over form. */
+export function flowPricingFormFor(kind: 'quote' | 'rep', { question = '' }: { question?: string } = {}): AskForm {
+  return kind === 'quote' ? { ...askFormFor('quote'), prefill: FLOW_PRICING_PREFILL } : askFormFor('rep', { question });
+}
+
 // --- Preview only: the confirmation the live server writes after /submit (WidgetSubmissionController) --------------------
+
+/**
+ * A pricing flow's form went out (no product): "Thanks Jordan. The team at ‹business› has your request and will come
+ * back with pricing shortly. Anything else in the meantime?", or the hand-over's "A representative has your question…".
+ */
+export function flowConfirmationText(kind: 'quote' | 'rep', { name = '', business = '', teamClosed = false }: {
+  name?: string; business?: string | null; teamClosed?: boolean;
+} = {}): string {
+  const first = String(name || '').trim().split(/\s+/)[0] || '';
+  const thanks = first ? `Thanks ${first}.` : 'Thanks.';
+  const when = teamClosed ? 'first thing' : 'shortly';
+  const team = (business ?? '').trim() ? `The team at ${(business ?? '').trim()}` : 'Our team';
+  return kind === 'quote'
+    ? `${thanks} ${team} has your request and will come back with pricing ${when}. Anything else in the meantime?`
+    : `${thanks} A representative has your question and will be in touch ${when}. Anything else in the meantime?`;
+}
 
 /** "Thanks Jordan. The team at ‹business› has your request for the ‹p› and will come back with a price shortly. …" */
 export function askConfirmationText(kind: 'quote' | 'rep', { name = '', product = '', business = '', teamClosed = false }: {

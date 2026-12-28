@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
-import { HelmetProvider } from 'react-helmet-async'
+import { Helmet, HelmetProvider } from 'react-helmet-async'
 import { GoogleOAuthProvider } from '@react-oauth/google'
 import './styles/globals.css'
 import App from './App'
@@ -43,6 +43,9 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
       <HelmetProvider>
+        {/* The tab title when no page sets one (staging QA 24 Dec 2026: after opening a product, every page kept
+            that product's name, e.g. "Hinge Mount Stop" on /leads). A page's own <Helmet><title> still wins. */}
+        <Helmet><title>Stasht Studio</title></Helmet>
         <BrowserRouter>
           <AuthProvider>
             <PropertyProvider>

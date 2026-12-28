@@ -1,7 +1,7 @@
 // Dev-only harness (Front Desk redesign, 9 Dec 2026): Studio's widget previews in the new look, for screenshots.
 // Not part of the app build (Vite builds index.html only). Open /tests/widget/ui/fd-previews.html with:
 //   ?view=setup&brand=%231F5742&pos=bottom-right&mode=open|closed&choice=1   the builder's live preview
-//   ?view=home&brand=…&pos=…&flow=none|first|after&saved=1                     the homepage preview + test chat
+//   ?view=home&brand=…&pos=…&flow=none|first|after|pricing&saved=1             the homepage preview + test chat
 //   &launcher=circle|tab|bookmark&icon=support|chat|message                     either view: the closed launcher (c11dec)
 // The homepage frame and the test-chat API are answered by the Playwright script (nothing real is called).
 import { createRoot } from 'react-dom/client';
@@ -33,7 +33,7 @@ const step = (id: string, type: ContextFlow['steps'][number]['type'], prompt: st
 });
 const flowKind = q.get('flow') || 'none';
 const pageFlow: ContextFlow | null = flowKind === 'none' ? null : {
-  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: true, trigger_pages: ['/'], ask_details: flowKind === 'after' ? 'after' : 'first',
+  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: true, trigger_pages: ['/'], ask_details: flowKind === 'after' || flowKind === 'pricing' ? flowKind : 'first',
   steps: [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring', 'Sheet goods', 'Veneer']), step('s2', 'ai', 'Recommend products.')],
 };
 

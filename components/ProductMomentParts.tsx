@@ -29,7 +29,7 @@ export function ProductEnquireButton({ onClick, postId, className = 'mt-3', colo
       style={{ borderColor: c.border, color: c.text }}
     >
       <MessageSquare className="h-[18px] w-[18px] flex-shrink-0" aria-hidden="true" />
-      Enquire
+      Ask us…
     </button>
   );
 }

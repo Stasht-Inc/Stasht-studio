@@ -112,6 +112,8 @@ export interface CampaignSeed {
   endDate: string;
   location: string;
   tags: string[];
+  /** The campaign's primary colour (#rrggbb), or null to use the avatar's colour. */
+  primaryColor?: string | null;
   /** The chosen cover (memories.last_update_img): a photo or an intro video. */
   cover: { kind: 'photo' | 'video'; url: string } | null;
   slug: string | null;
@@ -136,6 +138,7 @@ export interface SetupForm {
   endDate: string;
   location: string;
   tags: string[];
+  primaryColor?: string | null;
 }
 
 const VIDEO_EXTENSIONS = /\.(mp4|mov|avi|webm|mkv|m4v)(?:[?#]|$)/i;
@@ -206,6 +209,7 @@ export function seedFromMemory(raw: unknown, categories: ReadonlyArray<{ id?: un
     date: start,
     endDate: end && end !== start ? end : '',
     location: String(m.location ?? ''),
+    primaryColor: typeof m.primary_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(m.primary_color) ? m.primary_color : null,
     tags: Array.isArray(m.tags) ? m.tags.map(String) : [],
     cover: coverUrl ? { kind: VIDEO_EXTENSIONS.test(coverUrl) ? 'video' : 'photo', url: coverUrl } : null,
     slug: typeof m.slug === 'string' && m.slug.trim() ? m.slug.trim() : null,
@@ -221,7 +225,7 @@ export function seedFromMemory(raw: unknown, categories: ReadonlyArray<{ id?: un
 
 export function formFromSeed(seed: CampaignSeed): SetupForm {
   return {
-    title: seed.title, category: seed.category, label: seed.label, date: seed.date, endDate: seed.endDate, location: seed.location, tags: [...seed.tags],
+    title: seed.title, category: seed.category, label: seed.label, date: seed.date, endDate: seed.endDate, location: seed.location, primaryColor: seed.primaryColor ?? null, tags: [...seed.tags],
   };
 }
 
@@ -264,6 +268,7 @@ export function updatePayload(form: SetupForm, categories: ReadonlyArray<{ id: n
   const range = dateRangeFor(form.date, form.endDate);
   if (range) body.date_range = range;
   body.location = form.location;
+  body.primary_color = form.primaryColor ?? null;
   body.tags = [...form.tags];
   if (cover.changed) body.last_update_img = cover.url;
   return body;
