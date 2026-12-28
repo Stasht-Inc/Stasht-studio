@@ -174,9 +174,14 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal('ask_surface' in sent, false);
     assert.deepEqual(sent.ask_turns.map((t) => t.from), ['visitor', 'ai', 'visitor', 'ai']);
     assert.equal(sent.ask_turns[3].body, 'Happy to get you pricing. Leave your email and phone and our team will send it to you.');
-    // The chat so far stays above the form's message and the confirmation.
-    assert.equal(await frame.locator('.msg.me .bubble', { hasText: 'Do you have white oak plywood?' }).count(), 1);
-    assert.equal(await frame.locator('.msg.me .bubble', { hasText: 'Pricing request.' }).count(), 1);
+    // The flow's question and answer, then the chat so far, stay above the form's message and the confirmation (the
+    // server's replies carry only the confirmation).
+    const thread = await frame.locator('#c-log .bubble').evaluateAll((els) => els.map((e) => e.textContent.trim()));
+    const at = (t) => thread.findIndex((x) => x.startsWith(t));
+    assert.ok(at(Q1) === 0 && at('Ask a question') === 1 && at('Do you have white oak') > 1 && at('Pricing request.') > at('Happy to get you pricing')
+      && at('Thanks Chris.') === thread.length - 1, `thread order: ${JSON.stringify(thread)}`);
+    assert.equal(await frame.locator('#c-log .fchip:not([disabled])').count(), 0, 'the answered question stays answered');
+    assert.equal(await frame.locator('#c-log .fchip[aria-pressed="true"]', { hasText: 'Ask a question' }).count(), 1);
     ok(`${vp.tag} A: /submit = flow_id + flow_answers + page_path + ask_intent quote + ask_turns, no product; then the live chat`);
     await shot(page, `${vp.tag}-A4-after-submit`);
     await context.close();

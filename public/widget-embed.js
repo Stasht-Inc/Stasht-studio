@@ -2170,6 +2170,7 @@ async function submit(ev) {
   // Only for pricing (Chris, 28 Dec 2026): the chat's form carries ask_intent + ask_turns with the flow's answers.
   const flowChat = askForm ? null : flowChatNow();
   const flowForm = flowChat?.form || null;
+  const flowAsked = flowForm ? activeSession().messages : []; // the flow's questions and answers shown above the chat
   const typed = shown.some((f) => f.key === 'message') ? v.message.trim() : '';
   const shownText = typed || (flowPath !== null && typeof core.pageFlowStartedText === 'function' ? core.pageFlowStartedText(flowPath) : '');
   state.pending = { text: shownText, files: [] };
@@ -2233,10 +2234,13 @@ async function submit(ev) {
           state.messages = mergeMessages(shownTurns.map(askMessage), state.messages);
           state.askConvo = null;
         }
-        // A pricing flow's chat form: the same (its turns above the form's message, the confirmation in `replies`).
+        // A pricing flow's chat form: the same (its turns above the form's message, the confirmation in `replies`). The
+        // server saved the flow's replayed questions and answers before the turns too, so `replies` doesn't carry them:
+        // the ones shown here stay on top, in order (ids below the turns'; a reload shows the server's copies).
         if (flowForm) {
           const shownTurns = typeof core.askSplitAtRepeatedQuestion === 'function' ? core.askSplitAtRepeatedQuestion(flowChat.turns, sentText).before : flowChat.turns;
-          state.messages = mergeMessages(shownTurns.map(askMessage), state.messages);
+          const asked = flowAsked.map((m, i) => ({ ...m, id: -200000 + i }));
+          state.messages = mergeMessages([...asked, ...shownTurns.map(askMessage)], state.messages);
         }
         focusTarget = 'chat';
       }
