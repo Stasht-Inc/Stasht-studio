@@ -5,6 +5,8 @@
 //      Quotation form ("Pricing request."); /submit carries the flow's answers + ask_intent quote + ask_turns, no product.
 //   B. a hand-over → askHandoverText + the rep form with the question; a 429 → the draft comes back with the busy line.
 //   C. regression: the same flow asking 'after' still shows the form at the AI step.
+//   D. the AI step first in the flow: nothing is asked until the visitor types.
+// After answers, the chat starts at once: the last answer goes to /flow/reply as the first visitor turn ("typing…").
 //
 //   node tests/widget/ui/c28dec-flow-pricing.mjs        (PLAYWRIGHT_CORE=/path/to/playwright-core/index.js to override)
 //
@@ -26,15 +28,11 @@ const WIDGET = 'w_rjsqmjyrar';
 mkdirSync(OUT, { recursive: true });
 
 const Q1 = 'Hi! What brings you in today?';
-const flowWith = (ask) => ({
-  id: 14, pages: ['/'], ask_details: ask,
-  steps: [
-    { id: 'q', type: 'radio', prompt: Q1, next: 'next', options: [
-      { id: 'explore', label: 'Explore products', next: 'next' }, { id: 'ask', label: 'Ask a question', next: 'next' }] },
-    { id: 'ai', type: 'ai', prompt: 'Private instruction', next: 'next', options: [] },
-  ],
-});
-const baseConfig = (ask) => ({
+const QUESTION = { id: 'q', type: 'radio', prompt: Q1, next: 'next', options: [
+  { id: 'explore', label: 'Explore products', next: 'next' }, { id: 'ask', label: 'Ask a question', next: 'next' }] };
+const AI_STEP = { id: 'ai', type: 'ai', prompt: 'Private instruction', next: 'next', options: [] };
+const flowWith = (ask, aiFirst = false) => ({ id: 14, pages: ['/'], ask_details: ask, steps: aiFirst ? [AI_STEP] : [QUESTION, AI_STEP] });
+const baseConfig = (ask, aiFirst) => ({
   id: WIDGET, agent_name: 'Chip', callout_text: null, welcome_subtext: null,
   theme: { primary_color: '#5B3A29', logo_url: null, bubble_position: 'bottom-right' },
   form_fields: [
@@ -43,7 +41,7 @@ const baseConfig = (ask) => ({
   ],
   shown_paths: [], hide_paths: [], business_name: 'Royal Wood', chat_timeout_minutes: 30,
   team_online: [], assistant_online: true, team_back_at: null,
-  page_flows: [flowWith(ask)],
+  page_flows: [flowWith(ask, aiFirst)],
 });
 
 const HOST_PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -63,7 +61,7 @@ const pageErrors = [];
 const ok = (what) => console.log('PASS', what);
 
 // `replies`: what …/flow/reply answers, in order ({ status, body }).
-async function openSite({ width, height, label, ask = 'pricing', replies = [] }) {
+async function openSite({ width, height, label, ask = 'pricing', replies = [], aiFirst = false }) {
   const state = { replyBodies: [], submits: [], replies: [...replies] };
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', timezoneId: 'America/Toronto', locale: 'en-US' });
   await context.route('**/*', async (route) => {
@@ -73,11 +71,12 @@ async function openSite({ width, height, label, ask = 'pricing', replies = [] })
     if (url.origin === SITE) return route.fulfill({ status: 200, contentType: 'text/html', body: HOST_PAGE });
     if (url.origin !== STUDIO) return route.abort();
     const p = url.pathname;
-    if (p === `/api/react/widget-embed/${WIDGET}/config`) return json({ success: true, data: baseConfig(ask) });
+    if (p === `/api/react/widget-embed/${WIDGET}/config`) return json({ success: true, data: baseConfig(ask, aiFirst) });
     if (p === `/api/react/widget-embed/${WIDGET}/team`) return json({ success: true, data: { team_online: [], assistant_online: true, team_back_at: null } });
     if (p === `/api/react/widgets/${WIDGET}/flow/reply` && req.method() === 'POST') {
       state.replyBodies.push(JSON.parse(req.postData() || '{}'));
       const next = state.replies.shift() || { status: 200, body: { success: true, data: { handover: true, intent: 'handover', reply: null, products: [], team_closed: false } } };
+      if (next.delay) await new Promise((r) => { setTimeout(r, next.delay); });
       return json(next.body, next.status);
     }
     if (p === `/api/react/widgets/${WIDGET}/submit` && req.method() === 'POST') {
@@ -122,30 +121,39 @@ async function typeAndSend(frame, text) {
   await frame.locator('#c-send').click();
 }
 
-async function startAndAsk(frame) {
+const FIRST = 'Happy to help. What would you like to know?';
+const first = { ...answerOk(FIRST), delay: 1500 }; // slow enough to see "typing…"
+
+// Picks "Ask a question": the chat opens with "typing…" and the first reply to that answer, no form.
+async function startAndAsk(frame, state) {
   await frame.locator('#w-launcher').click();
   await frame.locator('.panel').waitFor();
   await frame.locator('.fchip', { hasText: 'Ask a question' }).click();
   await frame.locator('#c-input').waitFor();
+  await frame.locator('.bubble.typing').waitFor({ timeout: 1400 });
+  await frame.locator('.msg.bot .bubble', { hasText: FIRST }).waitFor();
+  assert.deepEqual(state.replyBodies[0].turns, [{ from: 'visitor', body: 'Ask a question' }]);
+  assert.equal(await frame.locator('.bubble.typing').count(), 0);
 }
 
 for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, height: 844, tag: '390' }]) {
   // ---- A: answer, then a pricing ask and the Quotation form ----
   {
     const product = { title: 'White Oak Plywood 4x8', url: `${SITE}/p/white-oak`, image: null, sku: 'WO-48', price: '$148', spec: '3/4″' };
-    const { context, page, frame, state } = await openSite({ ...vp, label: `A-${vp.tag}`, replies: [answerOk(`Yes, we stock it. ${product.url}`, [product]), quote] });
-    await startAndAsk(frame);
+    const { context, page, frame, state } = await openSite({ ...vp, label: `A-${vp.tag}`, replies: [first, answerOk(`Yes, we stock it. ${product.url}`, [product]), quote] });
+    await startAndAsk(frame, state);
     assert.equal(await frame.locator('#f-name').count(), 0, 'no form at the AI step');
-    ok(`${vp.tag} A: the answer opens the chat, no form`);
+    ok(`${vp.tag} A: the answer opens the chat, no form; "typing…" then the AI answers "Ask a question" at once`);
     await shot(page, `${vp.tag}-A1-chat-open`);
 
     await typeAndSend(frame, 'Do you have white oak plywood?');
     await frame.locator('.msg.bot .bubble', { hasText: 'Yes, we stock it.' }).waitFor();
     assert.equal(await frame.locator('.pc-name', { hasText: product.title }).count(), 1, 'the product card shows');
     assert.equal(await frame.locator('.sys', { hasText: "You're chatting with our AI assistant" }).count(), 1, 'the AI notice before the first AI reply');
-    assert.deepEqual(state.replyBodies[0], {
+    assert.deepEqual(state.replyBodies[1], {
       flow_id: 14, flow_answers: [{ step_id: 'q', option_ids: ['ask'] }],
-      turns: [{ from: 'visitor', body: 'Do you have white oak plywood?' }], page_path: '/', host_origin: SITE,
+      turns: [{ from: 'visitor', body: 'Ask a question' }, { from: 'ai', body: FIRST }, { from: 'visitor', body: 'Do you have white oak plywood?' }],
+      page_path: '/', host_origin: SITE,
     });
     ok(`${vp.tag} A: /flow/reply body as the contract; AI answer with its product card`);
     await shot(page, `${vp.tag}-A2-answer`);
@@ -156,7 +164,7 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(await frame.locator('#f-message').inputValue(), 'Pricing request.');
     assert.equal((await frame.locator('#f-send').textContent()).trim(), 'Send request');
     assert.equal(await frame.locator('#c-input').count(), 0, 'the typing box gives way to the form');
-    assert.equal(state.replyBodies[1].turns.length, 3);
+    assert.equal(state.replyBodies[2].turns.length, 5);
     ok(`${vp.tag} A: pricing ask → lead-in + Quotation form, "Pricing request.", Send request`);
     await shot(page, `${vp.tag}-A3-pricing-form`);
 
@@ -172,13 +180,15 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(sent.message, 'Pricing request.');
     assert.equal('product_id' in sent, false);
     assert.equal('ask_surface' in sent, false);
-    assert.deepEqual(sent.ask_turns.map((t) => t.from), ['visitor', 'ai', 'visitor', 'ai']);
-    assert.equal(sent.ask_turns[3].body, 'Happy to get you pricing. Leave your email and phone and our team will send it to you.');
+    // The seed ("Ask a question") is not a turn: the server replays it from flow_answers.
+    assert.deepEqual(sent.ask_turns.map((t) => t.from), ['ai', 'visitor', 'ai', 'visitor', 'ai']);
+    assert.equal(sent.ask_turns[0].body, FIRST);
+    assert.equal(sent.ask_turns[4].body, 'Happy to get you pricing. Leave your email and phone and our team will send it to you.');
     // The flow's question and answer, then the chat so far, stay above the form's message and the confirmation (the
     // server's replies carry only the confirmation).
     const thread = await frame.locator('#c-log .bubble').evaluateAll((els) => els.map((e) => e.textContent.trim()));
     const at = (t) => thread.findIndex((x) => x.startsWith(t));
-    assert.ok(at(Q1) === 0 && at('Ask a question') === 1 && at('Do you have white oak') > 1 && at('Pricing request.') > at('Happy to get you pricing')
+    assert.ok(at(Q1) === 0 && at('Ask a question') === 1 && at(FIRST) === 2 && at('Do you have white oak') === 3 && at('Pricing request.') > at('Happy to get you pricing')
       && at('Thanks Chris.') === thread.length - 1, `thread order: ${JSON.stringify(thread)}`);
     assert.equal(await frame.locator('#c-log .fchip:not([disabled])').count(), 0, 'the answered question stays answered');
     assert.equal(await frame.locator('#c-log .fchip[aria-pressed="true"]', { hasText: 'Ask a question' }).count(), 1);
@@ -189,8 +199,8 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
 
   // ---- B: a 429, then a hand-over ----
   {
-    const { context, page, frame, state } = await openSite({ ...vp, label: `B-${vp.tag}`, replies: [{ status: 429, body: { message: 'Too Many Attempts.' } }, handover] });
-    await startAndAsk(frame);
+    const { context, page, frame, state } = await openSite({ ...vp, label: `B-${vp.tag}`, replies: [first, { status: 429, body: { message: 'Too Many Attempts.' } }, handover] });
+    await startAndAsk(frame, state);
     await typeAndSend(frame, 'Can you beat a competitor quote?');
     await frame.locator('.composer .err', { hasText: "You're sending messages quickly" }).waitFor();
     assert.equal(await frame.locator('#c-input').inputValue(), 'Can you beat a competitor quote?');
@@ -208,7 +218,7 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     await frame.locator('.msg.bot .bubble', { hasText: 'A representative has your question' }).waitFor();
     const sent = state.submits[0];
     assert.equal(sent.ask_intent, 'handover');
-    assert.deepEqual(sent.ask_turns.map((t) => t.from), ['visitor', 'ai']);
+    assert.deepEqual(sent.ask_turns.map((t) => t.from), ['ai', 'visitor', 'ai']);
     // The question shows once (as the form's message), the hand-over line after it.
     assert.equal(await frame.locator('.msg.me .bubble', { hasText: 'Can you beat a competitor quote?' }).count(), 1);
     ok(`${vp.tag} B: /submit ask_intent handover; the question shows once`);
@@ -227,6 +237,23 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(state.replyBodies.length, 0);
     ok(`${vp.tag} C: Ask after answers still shows the form at the AI step`);
     await shot(page, `${vp.tag}-C1-after-form`);
+    await context.close();
+  }
+
+  // ---- D: the AI step first: it waits for the visitor ----
+  {
+    const { context, page, frame, state } = await openSite({ ...vp, label: `D-${vp.tag}`, aiFirst: true, replies: [answerOk('We are open until 6 today.')] });
+    await frame.locator('#w-launcher').click();
+    await frame.locator('#c-input').waitFor();
+    await page.waitForTimeout(800);
+    assert.equal(state.replyBodies.length, 0, 'nothing asked before the visitor types');
+    assert.equal(await frame.locator('.bubble.typing').count(), 0);
+    await typeAndSend(frame, 'When do you close?');
+    await frame.locator('.msg.bot .bubble', { hasText: 'open until 6' }).waitFor();
+    assert.deepEqual(state.replyBodies[0].turns, [{ from: 'visitor', body: 'When do you close?' }]);
+    assert.deepEqual(state.replyBodies[0].flow_answers, []);
+    ok(`${vp.tag} D: AI step first → waits for the visitor, then answers`);
+    await shot(page, `${vp.tag}-D1-ai-first`);
     await context.close();
   }
 }

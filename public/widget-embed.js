@@ -1517,8 +1517,9 @@ function advanceSession(stepId, walked = null) {
   s.details = walk.details;
   s.ticks = [];
   if (walk.ai && !s.chat) {
-    s.chat = { turns: [], nextId: -100000, form: null, replying: false, typing: false, error: '', gen: 0 };
+    s.chat = { turns: [], nextId: -100000, form: null, replying: false, typing: false, error: '', gen: 0, seed: null };
     stick = true;
+    flowChatStart(s);
   }
 }
 
@@ -1648,6 +1649,18 @@ function flowChatBody(s) {
   ];
 }
 
+// The walk reached the AI step after answers (28 Dec 2026: not a silent wait): …/flow/reply answers the visitor's last
+// flow answer at once (flowReplySeed), "typing…" meanwhile. The AI step opening the flow: nothing to answer yet, the chat
+// waits for the visitor to type.
+function flowChatStart(s) {
+  const c = s.chat;
+  c.seed = typeof core.flowReplySeed === 'function' ? core.flowReplySeed(s.flow.steps, s.answers) : null;
+  if (!c.seed) return;
+  c.replying = true;
+  c.typing = true;
+  flowChatReply(s, c, { turn: null, text: c.seed.body });
+}
+
 // A message typed in a pricing flow's chat: …/flow/reply answers it (an AI bubble, product cards too), or says the visitor
 // asked for pricing (the pricing lead-in and Ask us…'s Quotation form, "Pricing request.") or that a person should answer
 // (Ask us…'s hand-over lead-in and form, the question pre-filled). Nothing is stored before the form's /submit.
@@ -1668,7 +1681,13 @@ async function flowChatSend() {
   c.error = '';
   stick = true;
   render();
-  const typingTimer = setTimeout(() => {
+  await flowChatReply(s, c, { turn, text });
+}
+
+// …/flow/reply for the chat's turns (the seed first when there is one) and what its answer means. `turn` = the visitor's
+// turn just typed (null for the seed), `text` = what a hand-over form is pre-filled with.
+async function flowChatReply(s, c, { turn, text }) {
+  const typingTimer = c.typing ? null : setTimeout(() => {
     if (s.chat !== c || !c.replying) return;
     c.typing = true;
     render();
@@ -1676,7 +1695,8 @@ async function flowChatSend() {
   let status = 0;
   let json = null;
   try {
-    const body = core.flowReplyBody({ flowId: s.flow.id, answers: s.answers, turns: c.turns, path: state.hostPath, hostOrigin: HOST_PAGE });
+    const turns = c.seed ? [c.seed, ...c.turns] : c.turns;
+    const body = core.flowReplyBody({ flowId: s.flow.id, answers: s.answers, turns, path: state.hostPath, hostOrigin: HOST_PAGE });
     if (body) {
       const res = await fetch(core.flowReplyUrl(API, widgetId), {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
@@ -1691,9 +1711,11 @@ async function flowChatSend() {
   c.typing = false;
   const outcome = core.flowReplyOutcome(status, json);
   if (outcome.kind === 'busy') {
-    // Too many messages: it goes back into the typing box, before anything typed meanwhile (as Ask us…).
-    c.turns = c.turns.filter((t) => t !== turn);
-    state.draft = [text, state.draft.trim()].filter(Boolean).join('\n');
+    // Too many messages: a typed one goes back into the typing box, before anything typed meanwhile (as Ask us…).
+    if (turn) {
+      c.turns = c.turns.filter((t) => t !== turn);
+      state.draft = [text, state.draft.trim()].filter(Boolean).join('\n');
+    }
     c.error = "You're sending messages quickly. Please wait a moment and try again.";
     render();
     return;

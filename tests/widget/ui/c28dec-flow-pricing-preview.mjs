@@ -1,6 +1,7 @@
 // Studio's homepage preview of a page flow asking for details "Only for pricing" (Chris, 28 Dec 2026): the flow's question,
-// then the chat at its AI step through test-chat/flow-reply (an answer with a card, a pricing ask → the form inside the
-// thread with "Pricing request."), the form sent shows the confirmation. Nothing reaches /submit.
+// then the chat at its AI step through test-chat/flow-reply: the chip's answer asked at once ("typing…"), an answer with a
+// card, a pricing ask → the form inside the thread with "Pricing request."; the form sent shows the confirmation. Nothing
+// reaches /submit.
 //
 //   npx vite --port 5791 --strictPort --host 127.0.0.1      (in this checkout), then
 //   node tests/widget/ui/c28dec-flow-pricing-preview.mjs     (PRICING_PREVIEW_BASE, default http://127.0.0.1:5791)
@@ -34,6 +35,10 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 1024, heig
       if (p === `/widgets/${WIDGET}/test-chat/flow-reply`) {
         const body = JSON.parse(req.postData() || '{}');
         api.flowReplies.push(body);
+        if (body.turns.length === 1) {
+          await new Promise((r) => { setTimeout(r, 1500); }); // slow enough to see "typing…"
+          return json({ success: true, data: { handover: false, intent: null, reply: 'Happy to help with sheet goods. What do you need?', products: [], team_closed: false } });
+        }
         if (/price|how much/i.test(body.turns.at(-1).body)) return json({ success: true, data: { handover: true, intent: 'quote', reply: null, products: [], team_closed: false } });
         return json({ success: true, data: { handover: false, intent: null, reply: 'We carry Baltic birch in 4x8 sheets.', team_closed: false,
           products: [{ title: 'Baltic Birch 4x8', url: 'https://floor.example.test/p/bb', image: null, sku: 'BB-48', price: '$96', spec: '3/4 in' }] } });
@@ -58,16 +63,19 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 1024, heig
   const box = panel.locator('.composer textarea');
   await box.waitFor();
   assert.equal(await panel.locator('form.intake').count(), 0, 'no form at the AI step');
-  ok(`${vp.tag}: the chip opens the chat at the AI step, no form`);
+  await panel.locator('.bubble.typing').waitFor({ timeout: 1400 });
+  await panel.locator('.bubble', { hasText: 'Happy to help with sheet goods.' }).waitFor();
+  assert.deepEqual(api.flowReplies[0], { flow_id: 7, flow_answers: [{ step_id: 's1', option_ids: ['s1o1'] }], turns: [{ from: 'visitor', body: 'Sheet goods' }], page_path: '/' });
+  ok(`${vp.tag}: the chip opens the chat at the AI step, no form; "typing…" then the answer to "Sheet goods"`);
   await page.screenshot({ path: `${OUT}/${vp.tag}-1-chat.png` });
 
   await box.fill('Do you have birch plywood?');
   await box.press('Enter');
   await panel.locator('.bubble', { hasText: 'Baltic birch in 4x8 sheets' }).waitFor();
   assert.equal(await panel.locator('.pc-name, .cards', { hasText: 'Baltic Birch 4x8' }).count() > 0, true, 'the card shows');
-  assert.deepEqual(api.flowReplies[0], {
-    flow_id: 7, flow_answers: [{ step_id: 's1', option_ids: ['s1o1'] }], turns: [{ from: 'visitor', body: 'Do you have birch plywood?' }], page_path: '/',
-  });
+  assert.deepEqual(api.flowReplies[1].turns, [
+    { from: 'visitor', body: 'Sheet goods' }, { from: 'ai', body: 'Happy to help with sheet goods. What do you need?' }, { from: 'visitor', body: 'Do you have birch plywood?' },
+  ]);
   ok(`${vp.tag}: test-chat/flow-reply body as /flow/reply's; the answer with its card`);
 
   await box.fill('How much is a sheet?');

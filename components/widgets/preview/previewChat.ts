@@ -45,10 +45,11 @@ export interface ChatState {
   details?: boolean;
   // "Only for pricing" (Chris, 28 Dec 2026): asked as Ask after answers, but its AI step is a chat with no form
   // (pricingChat): `from` = the chat's first item; `waiting` = a message is out to test-chat/flow-reply; `form` = the
-  // pricing / hand-over form inside the thread; `teamClosed` from the last reply. flowAnswers = the answers as
-  // /flow/reply takes them ({step_id, option_ids} / {step_id, text}).
+  // pricing / hand-over form inside the thread; `teamClosed` from the last reply; `seed` = the visitor's last flow answer,
+  // the first visitor turn of every flow-reply (widget-core flowReplySeed), null when the AI step opens the flow.
+  // flowAnswers = the answers as /flow/reply takes them ({step_id, option_ids} / {step_id, text}).
   pricing?: boolean;
-  pricingChat?: { from: number; waiting: boolean; form: AskForm | null; teamClosed: boolean };
+  pricingChat?: { from: number; waiting: boolean; form: AskForm | null; teamClosed: boolean; seed: string | null };
   flowAnswers?: PageFlowAnswer[];
 }
 
@@ -100,9 +101,11 @@ function advance(state: ChatState, index: number | null): ChatState {
   let s = state;
   for (let i = index; i !== null && i < steps.length; i = routeTarget(steps, i, steps[i].next)) {
     const step = steps[i];
-    // Only for pricing: its AI step is a chat, no form (widget-core pageFlowWalk with chatAtAi).
+    // Only for pricing: its AI step is a chat, no form (widget-core pageFlowWalk with chatAtAi). After answers it asks
+    // test-chat/flow-reply at once with the last answer (the live flowChatStart); first in the flow, it waits.
     if (s.askAfter && s.pricing && step.type === 'ai') {
-      return { ...s, askAfter: false, running: false, stepIndex: i, pricingChat: { from: s.items.length, waiting: false, form: null, teamClosed: false } };
+      const seed = s.answers.length ? s.answers[s.answers.length - 1].answer.trim() || null : null;
+      return { ...s, askAfter: false, running: false, stepIndex: i, pricingChat: { from: s.items.length, waiting: !!seed, form: null, teamClosed: false, seed } };
     }
     // Ask after answers: an AI step or a team handoff needs the visitor's details first (widget-core pageFlowWalk).
     if (s.askAfter && (step.type === 'ai' || step.type === 'handoff')) return askForDetails(s, i);
@@ -352,9 +355,10 @@ export function needsFlowReply(state: ChatState, path = ''): null | {
 } {
   const chat = state.pricingChat;
   if (!chat?.waiting) return null;
-  const turns = askTurnsFrom(state.items.slice(chat.from)
-    .filter((it) => it.kind !== 'system')
-    .map((it) => ({ from: it.kind === 'visitor' ? 'visitor' : 'ai', body: it.body })), ASK_REPLY_TURNS_MAX);
+  const turns = askTurnsFrom([
+    ...(chat.seed ? [{ from: 'visitor', body: chat.seed }] : []),
+    ...state.items.slice(chat.from).filter((it) => it.kind !== 'system').map((it) => ({ from: it.kind === 'visitor' ? 'visitor' : 'ai', body: it.body })),
+  ], ASK_REPLY_TURNS_MAX);
   return {
     flow_id: state.flow?.id ?? 0, flow_answers: (state.flowAnswers ?? []).slice(0, ANSWERS_MAX), turns,
     ...(path.startsWith('/') ? { page_path: path.slice(0, 200) } : {}),
@@ -374,7 +378,7 @@ export function withFlowReply(state: ChatState, outcome: FlowReplyOutcome, busyM
   if (outcome.kind === 'quote') {
     return { ...push(state, { kind: 'agent', body: FLOW_PRICING_LEAD }), pricingChat: { ...done, form: flowPricingFormFor('quote'), teamClosed: outcome.teamClosed } };
   }
-  const question = [...state.items].reverse().find((it) => it.kind === 'visitor')?.body ?? '';
+  const question = [...state.items.slice(chat.from)].reverse().find((it) => it.kind === 'visitor')?.body ?? chat.seed ?? '';
   return {
     ...push(state, { kind: 'agent', body: askHandoverText(outcome.teamClosed) }),
     pricingChat: { ...done, form: flowPricingFormFor('rep', { question }), teamClosed: outcome.teamClosed },

@@ -2590,6 +2590,21 @@ export function flowReplyOutcome(status, body) {
 }
 
 /**
+ * The visitor's turn that starts the AI step's chat at once (28 Dec 2026: not a silent wait): their last flow answer as
+ * the server writes it (pageFlowAnswerText), e.g. { from: 'visitor', body: 'Explore products' }. It goes first in every
+ * …/flow/reply's turns, never in /submit's ask_turns (the server replays that answer from flow_answers already). null
+ * when nothing was answered before the AI step (it opens the flow): the widget then waits for the visitor to type.
+ */
+export function flowReplySeed(steps, answers) {
+  const list = Array.isArray(answers) ? answers : [];
+  const last = list[list.length - 1];
+  const step = last ? (Array.isArray(steps) ? steps : []).find((s) => s && s.id === last.step_id) : null;
+  if (!step) return null;
+  const body = pageFlowAnswerText(step, last.option_ids || [], last.text || '');
+  return body ? { from: 'visitor', body } : null;
+}
+
+/**
  * The inline form for a pricing flow, by kind: 'quote' (Ask us…'s Quotation form, the message "Pricing request.") or
  * 'rep' (Ask us…'s hand-over form, the visitor's question pre-filled). `intent` is /submit's ask_intent.
  */
