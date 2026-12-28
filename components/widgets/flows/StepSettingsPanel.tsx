@@ -4,9 +4,9 @@ import { ArrowDown, ArrowUp, GitBranch, IdCard, Plus, Sparkles, Trash2, X } from
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, branchFor, canMoveMainItem, contactSummary,
-  hasContactNode, isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem,
-  type ContextFlow, type FlowStep, type FlowTeam, type Route,
+  ASK_DETAILS_CHOICES, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, askDetailsOf, branchFor,
+  canMoveMainItem, contactSummary, hasContactNode, isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem, withAskDetails,
+  type AskDetails, type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
 
@@ -75,6 +75,19 @@ export default function StepSettingsPanel({
             <span className="block text-sm text-slate-300">{contactSummary(flow)}</span>
           </span>
         </div>
+        {/* Chris, 28 Dec 2026: a third choice, Only for pricing (the form only when the visitor asks for pricing or the AI
+            hands over). Ask first / Ask after answers follow the card's place, as dragging it does. */}
+        <label className="block">
+          <FieldLabel>When to ask</FieldLabel>
+          <DarkSelect
+            aria-label="When to ask"
+            data-contact-ask
+            value={askDetailsOf(flow)}
+            onChange={(e) => { const v = e.target.value as AskDetails; onPatchFlow((f) => withAskDetails(f, v)); }}
+          >
+            {ASK_DETAILS_CHOICES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </DarkSelect>
+        </label>
         <p data-contact-help className="rounded-xl border border-[#3A354F] bg-[#272333] p-4 text-sm leading-6 text-slate-300">{CONTACT_HELP}</p>
       </>
     );
