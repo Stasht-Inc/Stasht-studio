@@ -148,6 +148,20 @@ test('flowReplySeed: the last flow answer as the first visitor turn; none when t
   assert.deepEqual(core.flowReplyBody({ flowId: 14, turns: [seed] }).turns, [{ from: 'visitor', body: 'EXPLORE' }]);
 });
 
+test('flowChatOpener: a choice gets an opening question (products / general); typed text or nothing → null', () => {
+  const steps = [
+    { id: 'q', type: 'radio', prompt: 'Q', options: [{ id: 'explore', label: 'Explore products' }, { id: 'ask', label: 'Ask a question' }] },
+    { id: 't', type: 'text', prompt: 'T', options: [] },
+  ];
+  assert.equal(core.flowChatOpener(steps, [{ step_id: 'q', option_ids: ['explore'] }]), core.FLOW_OPENER_PRODUCTS);
+  assert.equal(core.flowChatOpener(steps, [{ step_id: 'q', option_ids: ['ask'] }]), core.FLOW_OPENER_GENERAL);
+  assert.equal(core.flowChatOpener(steps, [{ step_id: 't', text: 'Cedar' }]), null);
+  assert.equal(core.flowChatOpener(steps, []), null);
+  assert.equal(core.flowChatOpener(steps, [{ step_id: 'gone', option_ids: ['x'] }]), null);
+  assert.equal(core.FLOW_OPENER_PRODUCTS, ask.FLOW_OPENER_PRODUCTS);
+  assert.equal(core.FLOW_OPENER_GENERAL, ask.FLOW_OPENER_GENERAL);
+});
+
 test('the embed reaches the pricing helpers through core., never as named imports, and keeps Ask us… intact', () => {
   const embed = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
   const importBlock = embed.slice(0, embed.indexOf("from './widget-core.js'"));
@@ -273,21 +287,32 @@ const royal = () => {
   return { id: 14, name: 'Home', trigger_instruction: '', is_enabled: true, trigger_pages: ['/'], ask_details: 'pricing', steps: [q, ai] };
 };
 
-test('preview: questions as Ask after answers, then the chat at the AI step: no form, the last answer asked at once', () => {
+test('preview: questions as Ask after answers, then the chat at the AI step: no form; a choice gets the opening question, no AI call', () => {
   let s = openPricing(royal());
   assert.deepEqual(s.items.map((i) => [i.kind, i.body]), [['agent', 'How can we help?']]);
   assert.equal(s.askAfter, true);
   s = answer(s, { optionIds: ['ask'] });
   assert.equal(s.details, undefined);
   assert.equal(s.askAfter, false);
-  assert.deepEqual(s.pricingChat, { from: 2, waiting: true, form: null, teamClosed: false, seed: 'Ask a question' });
+  assert.deepEqual(s.pricingChat, { from: 2, waiting: false, form: null, teamClosed: false, seed: 'Ask a question' });
+  assert.deepEqual(s.items.at(-1).body, ask.FLOW_OPENER_GENERAL);
   assert.deepEqual(s.flowAnswers, [{ step_id: 'q', option_ids: ['ask'] }]);
   assert.equal(needsAi(s), null, 'the AI step is not run through test-chat/reply');
-  assert.deepEqual(needsFlowReply(s, '/'), {
-    flow_id: 14, flow_answers: [{ step_id: 'q', option_ids: ['ask'] }], turns: [{ from: 'visitor', body: 'Ask a question' }], page_path: '/',
+  assert.equal(needsFlowReply(s, '/'), null, 'a choice: no AI call until the visitor types');
+  assert.deepEqual(needsFlowReply(answer(s, { text: 'Do you deliver?' }), '/'), {
+    flow_id: 14, flow_answers: [{ step_id: 'q', option_ids: ['ask'] }],
+    turns: [{ from: 'visitor', body: 'Ask a question' }, { from: 'ai', body: ask.FLOW_OPENER_GENERAL }, { from: 'visitor', body: 'Do you deliver?' }], page_path: '/',
   });
-  // The pop-up's chip answers the first question the same way.
-  assert.equal(openPricing(royal(), null, ['explore']).pricingChat.seed, 'Explore products');
+  // Chris 29 Dec 2026: "Explore products" asks what products they're interested in, no product list.
+  const explore = openPricing(royal(), null, ['explore']);
+  assert.equal(explore.pricingChat.seed, 'Explore products');
+  assert.equal(explore.items.at(-1).body, ask.FLOW_OPENER_PRODUCTS);
+  assert.equal(needsFlowReply(explore), null);
+  // A typed answer before the AI step still goes to the AI at once.
+  const typedFlow = { ...royal(), steps: [{ ...newStep('text'), id: 't', prompt: 'What are you looking for?', next: 'next' }, royal().steps[1]] };
+  const typed = answer(openPricing(typedFlow), { text: 'Cedar for a deck' });
+  assert.equal(typed.pricingChat.waiting, true);
+  assert.deepEqual(needsFlowReply(typed).turns, [{ from: 'visitor', body: 'Cedar for a deck' }]);
   // The AI step first in the flow: nothing to answer, it waits for the visitor.
   const aiFirst = openPricing({ ...royal(), steps: [royal().steps[1]] });
   assert.deepEqual(aiFirst.pricingChat, { from: 0, waiting: false, form: null, teamClosed: false, seed: null });
@@ -299,12 +324,10 @@ test('preview: questions as Ask after answers, then the chat at the AI step: no 
 
 test('preview: a typed message → test-chat/flow-reply; an answer, a pricing ask, a hand-over, the cap', () => {
   let s = answer(openPricing(royal()), { optionIds: ['ask'] });
-  assert.equal(answer(s, { text: 'too soon' }), s, 'one message at a time: the first reply is on its way');
-  s = withFlowReply(s, { kind: 'answer', reply: 'Happy to help. What would you like to know?', products: [] });
   s = answer(s, { text: 'Do you have white oak?' });
   assert.equal(s.pricingChat.waiting, true);
   assert.deepEqual(needsFlowReply(s, '/').turns, [
-    { from: 'visitor', body: 'Ask a question' }, { from: 'ai', body: 'Happy to help. What would you like to know?' }, { from: 'visitor', body: 'Do you have white oak?' },
+    { from: 'visitor', body: 'Ask a question' }, { from: 'ai', body: ask.FLOW_OPENER_GENERAL }, { from: 'visitor', body: 'Do you have white oak?' },
   ]);
   assert.equal(answer(s, { text: 'again' }), s, 'one message at a time');
   const products = [{ title: 'White Oak 4″', url: 'https://royalwood.example/p/1', image: null }];
@@ -329,7 +352,8 @@ test('preview: a typed message → test-chat/flow-reply; an answer, a pricing as
 });
 
 test('preview: the form sent shows the chat, the form message (a hand-over question once) and the confirmation', () => {
-  const started = (f = royal()) => withFlowReply(answer(openPricing(f), { optionIds: ['ask'] }), { kind: 'answer', reply: 'What would you like to know?', products: [] });
+  // A choice gets the opening question at once (no AI call), so the chat is ready for the visitor's message.
+  const started = (f = royal()) => answer(openPricing(f), { optionIds: ['ask'] });
   let s = answer(started(), { text: 'Can you beat this price?' });
   s = withFlowReply(s, { kind: 'handover', teamClosed: false });
   const done = withPricingForm(s, 'Can you beat this price?', 'Thanks Jo. A representative has your question and will be in touch shortly. Anything else in the meantime?');
@@ -346,9 +370,10 @@ test('preview: the form sent shows the chat, the form message (a hand-over quest
   let q = withFlowReply(answer(started(), { text: 'Price?' }), { kind: 'quote', teamClosed: false });
   q = withPricingForm(q, 'Pricing request.', 'ok');
   assert.deepEqual(q.items.slice(3).map((i) => i.body), ['Price?', ask.FLOW_PRICING_LEAD, 'Pricing request.', 'ok']);
-  // The first reply itself can hand over: the rep form is pre-filled with the answer that was asked.
-  const handedAtOnce = withFlowReply(answer(openPricing(royal()), { optionIds: ['explore'] }), { kind: 'handover', teamClosed: false });
-  assert.equal(handedAtOnce.pricingChat.form.prefill, 'Explore products');
+  // The first reply to a typed answer can hand over: the rep form is pre-filled with that answer.
+  const typedFlow = { ...royal(), steps: [{ ...newStep('text'), id: 't', prompt: 'What are you looking for?', next: 'next' }, royal().steps[1]] };
+  const handedAtOnce = withFlowReply(answer(openPricing(typedFlow), { text: 'Cedar for a deck' }), { kind: 'handover', teamClosed: false });
+  assert.equal(handedAtOnce.pricingChat.form.prefill, 'Cedar for a deck');
 });
 
 test('preview: a pricing flow that reaches a handoff or the end asks for details exactly like Ask after answers', () => {

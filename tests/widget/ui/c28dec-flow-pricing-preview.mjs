@@ -1,5 +1,5 @@
 // Studio's homepage preview of a page flow asking for details "Only for pricing" (Chris, 28 Dec 2026): the flow's question,
-// then the chat at its AI step through test-chat/flow-reply: the chip's answer asked at once ("typing…"), an answer with a
+// then the chat at its AI step through test-chat/flow-reply: the chip's answer gets a fixed question (no AI call), an answer with a
 // card, a pricing ask → the form inside the thread with "Pricing request."; the form sent shows the confirmation. Nothing
 // reaches /submit.
 //
@@ -63,18 +63,20 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 1024, heig
   const box = panel.locator('.composer textarea');
   await box.waitFor();
   assert.equal(await panel.locator('form.intake').count(), 0, 'no form at the AI step');
-  await panel.locator('.bubble.typing').waitFor({ timeout: 1400 });
-  await panel.locator('.bubble', { hasText: 'Happy to help with sheet goods.' }).waitFor();
-  assert.deepEqual(api.flowReplies[0], { flow_id: 7, flow_answers: [{ step_id: 's1', option_ids: ['s1o1'] }], turns: [{ from: 'visitor', body: 'Sheet goods' }], page_path: '/' });
-  ok(`${vp.tag}: the chip opens the chat at the AI step, no form; "typing…" then the answer to "Sheet goods"`);
+  // A choice: the fixed question at once, no AI call (Chris 29 Dec 2026).
+  await panel.locator('.bubble', { hasText: 'What would you like to know?' }).waitFor();
+  await page.waitForTimeout(600);
+  assert.equal(api.flowReplies.length, 0, 'a choice: nothing sent to test-chat/flow-reply');
+  ok(`${vp.tag}: the chip opens the chat at the AI step, no form; "What would you like to know?" at once, no AI call`);
   await page.screenshot({ path: `${OUT}/${vp.tag}-1-chat.png` });
 
   await box.fill('Do you have birch plywood?');
   await box.press('Enter');
   await panel.locator('.bubble', { hasText: 'Baltic birch in 4x8 sheets' }).waitFor();
   assert.equal(await panel.locator('.pc-name, .cards', { hasText: 'Baltic Birch 4x8' }).count() > 0, true, 'the card shows');
-  assert.deepEqual(api.flowReplies[1].turns, [
-    { from: 'visitor', body: 'Sheet goods' }, { from: 'ai', body: 'Happy to help with sheet goods. What do you need?' }, { from: 'visitor', body: 'Do you have birch plywood?' },
+  assert.deepEqual(api.flowReplies[0], { flow_id: 7, flow_answers: [{ step_id: 's1', option_ids: ['s1o1'] }], page_path: '/', turns: api.flowReplies[0].turns });
+  assert.deepEqual(api.flowReplies[0].turns, [
+    { from: 'visitor', body: 'Sheet goods' }, { from: 'ai', body: 'What would you like to know?' }, { from: 'visitor', body: 'Do you have birch plywood?' },
   ]);
   ok(`${vp.tag}: test-chat/flow-reply body as /flow/reply's; the answer with its card`);
 
