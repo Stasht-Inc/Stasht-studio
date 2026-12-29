@@ -145,6 +145,9 @@ export function askSplitAtRepeatedQuestion<T extends { from: string; body: strin
 // The flow's chat at its AI step asks test-chat/flow-reply (the owner's preview twin of …/flow/reply); a pricing ask or a
 // hand-over opens Ask us…'s form inside the thread. tests/widget/flow-pricing.test.mjs checks these agree with the live.
 
+// A pricing flow's opening question after a choice (widget-core flowChatOpener, Chris 29 Dec 2026).
+export const FLOW_OPENER_PRODUCTS = 'What products are you interested in?';
+export const FLOW_OPENER_GENERAL = 'What would you like to know?';
 export const FLOW_PRICING_LEAD = 'Happy to get you pricing. Leave your email and phone and our team will send it to you.';
 export const FLOW_PRICING_PREFILL = 'Pricing request.';
 

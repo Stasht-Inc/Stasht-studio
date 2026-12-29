@@ -2605,6 +2605,23 @@ export function flowReplySeed(steps, answers) {
 }
 
 /**
+ * Chris, 29 Dec 2026: tapping a choice like "Explore products" must not send the AI off listing products — the chat
+ * asks what they're after instead. When the visitor's last flow answer before the AI step was a choice (not typed
+ * text), this is the assistant's opening question, shown at once with no AI call; null otherwise (a typed answer still
+ * goes to the AI at once, see flowReplySeed).
+ */
+export const FLOW_OPENER_PRODUCTS = 'What products are you interested in?';
+export const FLOW_OPENER_GENERAL = 'What would you like to know?';
+export function flowChatOpener(steps, answers) {
+  const list = Array.isArray(answers) ? answers : [];
+  const last = list[list.length - 1];
+  if (!last || !Array.isArray(last.option_ids) || !last.option_ids.length) return null;
+  const seed = flowReplySeed(steps, list);
+  if (!seed) return null;
+  return /product|shop|browse|catalog/i.test(seed.body) ? FLOW_OPENER_PRODUCTS : FLOW_OPENER_GENERAL;
+}
+
+/**
  * The inline form for a pricing flow, by kind: 'quote' (Ask us…'s Quotation form, the message "Pricing request.") or
  * 'rep' (Ask us…'s hand-over form, the visitor's question pre-filled). `intent` is /submit's ask_intent.
  */
