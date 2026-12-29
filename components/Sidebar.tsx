@@ -28,6 +28,8 @@ import { showsAccountTools } from '../utils/planGate';
 import { DOCUSIGN_ENABLED } from '../constants/features.ts';
 import { createLivePoller } from '../utils/livePoll';
 import { requestLeadsList } from '../utils/leadsNav';
+import { apiKeysAPI } from '../services/apiKeysAPI';
+import { APPS_COUNT_EVENT, appKeysFromResponse, appsBadgeCount } from '../utils/apiKeys';
 
 // Navigation item component
 function NavItem({
@@ -425,20 +427,28 @@ export default function Sidebar({
     return () => poller.stop();
   }, [isAuthenticated]);
 
-  // Apps badge = number of partner API-key "apps". Decorative count for the Apps nav
-  // item, so it's deferred to browser-idle time to keep /user/api-keys off the
-  // initial-load critical path (PERFORMANCE_OPTIMIZATION_PLAN.md #4).
+  // Apps badge = active API keys of both kinds: partner app keys (/user/api-keys) and AI assistant keys (/api-keys),
+  // counted as the Apps page's cards count them. Decorative, so it's deferred to browser-idle time to keep both calls
+  // off the initial-load critical path (PERFORMANCE_OPTIMIZATION_PLAN.md #4). If the AI key list fails, the badge is
+  // the old count (every app key); the Apps page pushes its own count after a key is made, deleted or revoked.
   useEffect(() => {
     if (!isAuthenticated) return;
     let cancelled = false;
     const cancelIdle = runWhenIdle(() => {
-      apiRequest('/user/api-keys', { method: 'GET' }).then((data) => {
-        if (cancelled) return;
-        const appsData = data.data?.data?.apps || data.data?.apps || [];
-        setAppsCount(appsData.length);
-      }).catch(() => {});
+      Promise.all([
+        apiRequest('/user/api-keys', { method: 'GET' }).then(appKeysFromResponse).catch(() => null),
+        apiKeysAPI.list().then((r) => (r.ok ? r.keys : null)).catch(() => null),
+      ]).then(([apps, ai]) => {
+        if (cancelled || apps === null) return;
+        setAppsCount(appsBadgeCount(apps, ai));
+      });
     });
-    return () => { cancelled = true; cancelIdle(); };
+    const onCount = (e: Event) => {
+      const count = (e as CustomEvent<{ count?: number }>).detail?.count;
+      if (typeof count === 'number') setAppsCount(count);
+    };
+    window.addEventListener(APPS_COUNT_EVENT, onCount);
+    return () => { cancelled = true; cancelIdle(); window.removeEventListener(APPS_COUNT_EVENT, onCount); };
   }, [isAuthenticated]);
 
   // Note: Memory limit updates now handled by global event system in useMemoryLimit hook

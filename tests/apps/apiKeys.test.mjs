@@ -91,3 +91,63 @@ test('the MCP address and the Claude Code command', () => {
     'claude mcp add --transport http stasht https://restapi.stasht.com/mcp --header "Authorization: Bearer stasht_sk_abc"',
   );
 });
+
+// ── One list for both kinds (owner, 29 Dec 2026) ──
+import {
+  keyKindLabel, isActiveAiKey, activeKeyCount, keyStats, mergeKeys, appsBadgeCount, appKeysFromResponse, APPS_COUNT_EVENT,
+} from '../../utils/apiKeys.ts';
+
+const ai = (over = {}) => keyRowFromApi({ ...RAW, ...over });
+const app = (active, createdAt, extra = {}) => ({ active, createdAt, ...extra });
+
+test('each row has a short gray kind tag', () => {
+  assert.equal(keyKindLabel('app'), 'App');
+  assert.equal(keyKindLabel('ai'), 'AI assistant');
+});
+
+test('active = active app keys + AI keys that have not expired (revoked ones are not in the list)', () => {
+  assert.equal(isActiveAiKey({ expired: false }), true);
+  assert.equal(isActiveAiKey({ expired: true }), false);
+  assert.equal(activeKeyCount([app(true, null), app(false, null)], [ai(), ai({ id: 8, expired: true })]), 2);
+  assert.equal(activeKeyCount([], []), 0);
+});
+
+test('the cards: total of both kinds, active of both, newest created of either', () => {
+  const s = keyStats(
+    [app(true, '2026-11-01T10:00:00Z'), app(false, null)],
+    [ai({ created_at: '2026-12-29T12:00:00+00:00' }), ai({ id: 8, expired: true, created_at: '2026-10-01T00:00:00Z' })],
+  );
+  assert.deepEqual(s, { total: 4, active: 2, lastCreatedAt: '2026-12-29T12:00:00+00:00' });
+  // An app key newer than every AI key wins.
+  assert.equal(keyStats([app(true, '2027-01-02T00:00:00Z')], [ai()]).lastCreatedAt, '2027-01-02T00:00:00Z');
+  // Nothing dated (or nothing at all): no date.
+  assert.deepEqual(keyStats([], []), { total: 0, active: 0, lastCreatedAt: null });
+  assert.equal(keyStats([app(true, 'not a date')], []).lastCreatedAt, null);
+});
+
+test('one list, newest first; undated rows keep their order at the end', () => {
+  const list = mergeKeys(
+    [app(true, '2026-11-01T10:00:00Z', { id: 'a1' }), app(true, null, { id: 'a2' }), app(true, '2027-01-01T00:00:00Z', { id: 'a3' })],
+    [ai({ id: 7, created_at: '2026-12-29T12:00:00+00:00' }), ai({ id: 8, created_at: null })],
+  );
+  assert.deepEqual(list.map((r) => `${r.kind}:${r.key.id}`), ['app:a3', 'ai:7', 'app:a1', 'app:a2', 'ai:8']);
+  assert.deepEqual(mergeKeys([], []), []);
+});
+
+test('the sidebar badge counts active keys of both kinds; without the AI list it is the old count', () => {
+  const apps = [app(true, null), app(false, null)];
+  assert.equal(appsBadgeCount(apps, [ai()]), 2);
+  assert.equal(appsBadgeCount([], [ai()]), 1); // the reported bug: 0 while an AI key exists
+  assert.equal(appsBadgeCount(apps, null), 2); // AI list failed: every app key, as before
+  assert.equal(APPS_COUNT_EVENT, 'apps-count-refresh');
+});
+
+test('app keys are read from either /user/api-keys body shape', () => {
+  const row = { id: 3, name: 'Site', status: 1, created_at: '2026-11-01T10:00:00Z' };
+  assert.deepEqual(appKeysFromResponse({ success: true, data: { apps: [row, { id: 4, status: 0 }] } }).map(({ active, createdAt }) => [active, createdAt]),
+    [[true, '2026-11-01T10:00:00Z'], [false, null]]);
+  assert.equal(appKeysFromResponse({ success: true, data: { data: { apps: [row] } } }).length, 1);
+  assert.deepEqual(appKeysFromResponse({ success: false }), []);
+  assert.deepEqual(appKeysFromResponse(null), []);
+  assert.deepEqual(appKeysFromResponse({ data: { apps: 'nope' } }), []);
+});
