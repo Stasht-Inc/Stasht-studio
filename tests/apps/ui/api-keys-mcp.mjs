@@ -115,6 +115,12 @@ try {
   expect((await page.getByTestId('api-key-command').innerText()).includes('claude mcp add --transport http stasht'), '1440: Claude Code command');
   await page.getByTestId('api-key-copy').click();
   expect((await page.evaluate(() => navigator.clipboard.readText())) === KEY, '1440: Copy puts the key on the clipboard');
+  expect((await page.getByTestId('api-key-copy-error').count()) === 0, '1440: no copy error after a good copy');
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); });
+  await page.getByTestId('api-key-copy').click();
+  await page.getByTestId('api-key-copy-error').waitFor({ state: 'visible', timeout: 5000 });
+  expect((await page.getByTestId('api-key-copy-error').innerText()) === "Couldn't copy. Select it and copy.", '1440: a failed copy says so instead of the check');
+  expect((await page.getByTestId('api-key-copy').locator('svg.text-green-600').count()) === 0, '1440: no green check after a failed copy');
   await shot(page, '1440-created');
   await page.getByTestId('api-key-done').click();
 

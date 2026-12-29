@@ -119,9 +119,19 @@ export function errorFrom(res: { error?: string; message?: string; errors?: unkn
   return res.message || res.error || GENERIC_ERROR;
 }
 
-/** Where /mcp lives: VITE_MCP_URL if set, else the API's origin (absolute base), else this page's origin. */
+/** Studio hosts that only proxy /api: their /mcp is on the Web API. */
+const MCP_URL_BY_STUDIO_HOST: Record<string, string> = {
+  'studio.stasht.com': 'https://restapi.stasht.com/mcp',
+  'test.stasht.com': 'https://restapi-staging.stasht.com/mcp',
+};
+
+/** Where /mcp lives: VITE_MCP_URL if set, else the mapped Web API for a known Studio host, else the API's origin
+ *  (absolute base), else this page's origin. */
 export function mcpUrlFrom(apiBase: string, origin: string, override?: string): string {
   if (override && override.trim() !== '') return override.trim();
+  let host = '';
+  try { host = new URL(origin).hostname.toLowerCase(); } catch { /* not a URL: fall through */ }
+  if (MCP_URL_BY_STUDIO_HOST[host]) return MCP_URL_BY_STUDIO_HOST[host];
   if (/^https?:\/\//i.test(apiBase)) return `${new URL(apiBase).origin}/mcp`;
   return `${origin}/mcp`;
 }

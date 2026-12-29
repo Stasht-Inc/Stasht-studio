@@ -32,10 +32,20 @@ const AccessKeyForm: React.FC<{
   const [created, setCreated] = useState<string | null>(null);
   const [copied, setCopied] = useState<'key' | 'command' | null>(null);
 
-  const copy = (text: string, what: 'key' | 'command') => {
-    void navigator.clipboard?.writeText(text);
-    setCopied(what);
-    setTimeout(() => setCopied(null), 2000);
+  const [copyFailed, setCopyFailed] = useState(false);
+
+  // The check shows only once the clipboard really has it; otherwise a short message (no unhandled rejection).
+  const copy = async (text: string, what: 'key' | 'command') => {
+    try {
+      if (!navigator.clipboard) throw new Error('no clipboard');
+      await navigator.clipboard.writeText(text);
+      setCopyFailed(false);
+      setCopied(what);
+      setTimeout(() => setCopied(null), 2000);
+    } catch {
+      setCopied(null);
+      setCopyFailed(true);
+    }
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -70,7 +80,7 @@ const AccessKeyForm: React.FC<{
             </div>
             <div className="flex items-center gap-2">
               <code data-testid="api-key-created" className="text-xs sm:text-sm font-mono bg-gray-100 px-2 sm:px-3 py-1.5 rounded text-gray-700 flex-1 min-w-0 break-all">{created}</code>
-              <button data-testid="api-key-copy" onClick={() => copy(created, 'key')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
+              <button data-testid="api-key-copy" onClick={() => void copy(created, 'key')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
                 {copied === 'key' ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
               </button>
             </div>
@@ -79,12 +89,13 @@ const AccessKeyForm: React.FC<{
                 <label className="text-xs font-medium text-gray-600 mb-1 block">Claude Code</label>
                 <div className="flex items-center gap-2">
                   <code data-testid="api-key-command" className="text-xs font-mono bg-gray-100 px-2 sm:px-3 py-1.5 rounded text-gray-700 flex-1 min-w-0 break-all">{command}</code>
-                  <button onClick={() => copy(command, 'command')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
+                  <button onClick={() => void copy(command, 'command')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
                     {copied === 'command' ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
             )}
+            {copyFailed && <p data-testid="api-key-copy-error" role="alert" className="text-sm text-red-600">Couldn't copy. Select it and copy.</p>}
             <div className="flex justify-end">
               <button data-testid="api-key-done" onClick={onClose} className="px-4 py-2 bg-[#6C60FF] text-white rounded-lg font-medium hover:bg-[#5a4fd8] transition-colors">
                 Done

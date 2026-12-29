@@ -77,7 +77,14 @@ test('errors: the first validation message, else the server message, else a gene
 
 test('the MCP address and the Claude Code command', () => {
   assert.equal(mcpUrlFrom('https://restapi.stasht.com/api/react', 'https://studio.stasht.com'), 'https://restapi.stasht.com/mcp');
-  assert.equal(mcpUrlFrom('/api/react', 'https://studio.stasht.com'), 'https://studio.stasht.com/mcp');
+  // Studio's own hosts only proxy /api: /mcp lives on the Web API.
+  assert.equal(mcpUrlFrom('/api/react', 'https://studio.stasht.com'), 'https://restapi.stasht.com/mcp');
+  assert.equal(mcpUrlFrom('/api/react', 'https://test.stasht.com'), 'https://restapi-staging.stasht.com/mcp');
+  assert.equal(mcpUrlFrom('/api/react', 'https://studio.stasht.com', 'https://mcp.example.com/mcp'), 'https://mcp.example.com/mcp');
+  assert.equal(mcpUrlFrom('/api/react', 'https://test.stasht.com', ' https://mcp.example.com/mcp '), 'https://mcp.example.com/mcp');
+  // Elsewhere (local dev): the API's origin, else this page's origin.
+  assert.equal(mcpUrlFrom('http://127.0.0.1:8000/api/react', 'http://localhost:5173'), 'http://127.0.0.1:8000/mcp');
+  assert.equal(mcpUrlFrom('/api/react', 'http://localhost:5173'), 'http://localhost:5173/mcp');
   assert.equal(mcpUrlFrom('/api/react', 'http://localhost:5173', 'http://127.0.0.1:8000/mcp'), 'http://127.0.0.1:8000/mcp');
   assert.equal(
     claudeCodeCommand('https://restapi.stasht.com/mcp', 'stasht_sk_abc'),
