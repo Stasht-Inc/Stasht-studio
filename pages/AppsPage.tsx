@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { toast, Toaster } from 'sonner';
 import CreateAPIKeyModal from '../components/CreateAPIKeyModal';
+import AssistantKeysSection from '../components/apps/AssistantKeysSection';
 import { apiRequest } from '../utils/authUtils';
 
 interface APIKey {
@@ -243,6 +244,9 @@ const AppsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* AI assistant keys (MCP): hidden while the server has MCP off */}
+      <AssistantKeysSection />
 
       {/* API Keys List Section */}
       <div className="bg-white border border-gray-200 rounded-lg mx-0 sm:mx-4">
