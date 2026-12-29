@@ -1,22 +1,177 @@
 import React, { useState } from 'react';
-import { X, AlertCircle } from 'lucide-react';
+import { X, AlertCircle, Copy, CheckCircle2 } from 'lucide-react';
+import {
+  EXPIRY_OPTIONS, DEFAULT_EXPIRY_DAYS, KEY_NAME_MAX, keyNameProblem, scopesFor, type ApiKeyScope,
+} from '../utils/apiKeys';
+
+export interface AccessKeyInput { name: string; scopes: ApiKeyScope[]; expiresInDays: number }
+export type AccessKeyResult = { ok: true; key: string } | { ok: false; error: string };
 
 interface CreateAPIKeyModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreateKey: (name: string, description: string) => void;
+  /** The original Apps keys (name + description). */
+  onCreateKey?: (name: string, description: string) => void;
+  /** AI assistant keys (MCP): access + expiry, then the key shown once. When set, the modal is in this mode. */
+  onCreateAccessKey?: (input: AccessKeyInput) => Promise<AccessKeyResult>;
+  /** The Claude Code command for a new key, shown under it. */
+  setupCommand?: (key: string) => string;
 }
 
-const CreateAPIKeyModal: React.FC<CreateAPIKeyModalProps> = ({ isOpen, onClose, onCreateKey }) => {
+const AccessKeyForm: React.FC<{
+  onClose: () => void;
+  onCreate: (input: AccessKeyInput) => Promise<AccessKeyResult>;
+  setupCommand?: (key: string) => string;
+}> = ({ onClose, onCreate, setupCommand }) => {
+  const [name, setName] = useState('');
+  const [edit, setEdit] = useState(false);
+  const [del, setDel] = useState(false);
+  const [days, setDays] = useState<number>(DEFAULT_EXPIRY_DAYS);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [created, setCreated] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'key' | 'command' | null>(null);
+
+  const copy = (text: string, what: 'key' | 'command') => {
+    void navigator.clipboard?.writeText(text);
+    setCopied(what);
+    setTimeout(() => setCopied(null), 2000);
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const problem = keyNameProblem(name);
+    if (problem) { setError(problem); return; }
+    setSaving(true);
+    setError(null);
+    const result = await onCreate({ name: name.trim(), scopes: scopesFor(edit, del), expiresInDays: days });
+    setSaving(false);
+    if (result.ok === false) setError(result.error);
+    else setCreated(result.key);
+  };
+
+  const command = created && setupCommand ? setupCommand(created) : null;
+
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
+        <div className="flex items-center justify-between p-6 border-b border-gray-200">
+          <h2 className="text-xl font-semibold text-gray-900">{created ? 'Copy your key' : 'New API key'}</h2>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 transition-colors" aria-label="Close">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {created ? (
+          <div className="p-6 space-y-4">
+            <div className="bg-orange-50 border border-orange-200 rounded-lg p-3 flex gap-2">
+              <AlertCircle className="w-5 h-5 text-orange-600 flex-shrink-0 mt-0.5" />
+              <p className="text-sm text-orange-800">You won't see it again.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <code data-testid="api-key-created" className="text-xs sm:text-sm font-mono bg-gray-100 px-2 sm:px-3 py-1.5 rounded text-gray-700 flex-1 min-w-0 break-all">{created}</code>
+              <button data-testid="api-key-copy" onClick={() => copy(created, 'key')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
+                {copied === 'key' ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
+              </button>
+            </div>
+            {command && (
+              <div>
+                <label className="text-xs font-medium text-gray-600 mb-1 block">Claude Code</label>
+                <div className="flex items-center gap-2">
+                  <code data-testid="api-key-command" className="text-xs font-mono bg-gray-100 px-2 sm:px-3 py-1.5 rounded text-gray-700 flex-1 min-w-0 break-all">{command}</code>
+                  <button onClick={() => copy(command, 'command')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
+                    {copied === 'command' ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="flex justify-end">
+              <button data-testid="api-key-done" onClick={onClose} className="px-4 py-2 bg-[#6C60FF] text-white rounded-lg font-medium hover:bg-[#5a4fd8] transition-colors">
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="p-6" noValidate>
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="accessKeyName" className="block text-sm font-medium text-gray-700 mb-2">Name</label>
+                <input
+                  id="accessKeyName"
+                  data-testid="api-key-name"
+                  type="text"
+                  value={name}
+                  maxLength={KEY_NAME_MAX}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Claude on my laptop"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C60FF] focus:border-transparent"
+                />
+              </div>
+
+              <fieldset>
+                <legend className="block text-sm font-medium text-gray-700 mb-2">Access</legend>
+                <div className="flex flex-wrap gap-4 text-sm text-gray-700">
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked disabled aria-label="Read" className="accent-[#6C60FF]" />
+                    Read
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input data-testid="api-key-edit" type="checkbox" checked={edit} onChange={(e) => setEdit(e.target.checked)} className="accent-[#6C60FF]" />
+                    Edit
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input data-testid="api-key-delete" type="checkbox" checked={del} onChange={(e) => setDel(e.target.checked)} className="accent-[#6C60FF]" />
+                    Delete
+                  </label>
+                </div>
+              </fieldset>
+
+              <div>
+                <label htmlFor="accessKeyExpiry" className="block text-sm font-medium text-gray-700 mb-2">Expires</label>
+                <select
+                  id="accessKeyExpiry"
+                  data-testid="api-key-expiry"
+                  value={days}
+                  onChange={(e) => setDays(Number(e.target.value))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C60FF] focus:border-transparent bg-white"
+                >
+                  {EXPIRY_OPTIONS.map((o) => <option key={o.days} value={o.days}>{o.label}</option>)}
+                </select>
+              </div>
+
+              {error && <p data-testid="api-key-error" role="alert" className="text-sm text-red-600">{error}</p>}
+            </div>
+
+            <div className="flex justify-end gap-3 mt-6">
+              <button type="button" onClick={onClose} className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 font-medium hover:bg-gray-50 transition-colors">
+                Cancel
+              </button>
+              <button data-testid="api-key-submit" type="submit" disabled={saving} className="px-4 py-2 bg-[#6C60FF] text-white rounded-lg font-medium hover:bg-[#5a4fd8] transition-colors disabled:opacity-60">
+                Create key
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const CreateAPIKeyModal: React.FC<CreateAPIKeyModalProps> = ({ isOpen, onClose, onCreateKey, onCreateAccessKey, setupCommand }) => {
   const [keyName, setKeyName] = useState('');
   const [description, setDescription] = useState('');
 
   if (!isOpen) return null;
 
+  // AI assistant keys: its own form, mounted fresh on every open (so the shown key never survives a close).
+  if (onCreateAccessKey) {
+    return <AccessKeyForm onClose={onClose} onCreate={onCreateAccessKey} setupCommand={setupCommand} />;
+  }
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (keyName.trim()) {
-      onCreateKey(keyName.trim(), description.trim());
+      onCreateKey?.(keyName.trim(), description.trim());
       setKeyName('');
       setDescription('');
       onClose();
