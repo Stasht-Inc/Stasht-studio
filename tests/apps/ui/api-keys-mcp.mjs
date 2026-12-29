@@ -52,11 +52,13 @@ async function open(width, height) {
     if (p === '/api-keys' && req.method() === 'GET') return route.fulfill({ json: { success: true, data: { enabled: true, max_active: 10, keys: state.keys } } });
     if (p === '/api-keys' && req.method() === 'POST') {
       state.posted = JSON.parse(req.postData() || '{}');
+      state.posts = (state.posts || 0) + 1;
+      await new Promise((r) => setTimeout(r, 800)); // slow enough to check the in-flight state
       const created = row({ scopes: ['read', ...state.posted.scopes] });
       state.keys = [created];
       return route.fulfill({ status: 201, json: { success: true, data: { ...created, key: KEY } } });
     }
-    if (p === '/api-keys/7' && req.method() === 'DELETE') { state.keys = []; return route.fulfill({ json: { success: true } }); }
+    if (p === '/api-keys/7' && req.method() === 'DELETE') { state.deletes = (state.deletes || 0) + 1; await new Promise((r) => setTimeout(r, 800)); state.keys = []; return route.fulfill({ json: { success: true } }); }
     if (p.startsWith('/dashboard/')) return route.fulfill({ status: 404, json: { success: false, message: 'Not found' } });
     return route.fulfill({ json: { success: true, data: [] } });
   });
@@ -109,6 +111,7 @@ try {
   await name.fill('Claude');
   await page.getByTestId('api-key-edit').check();
   await page.getByTestId('api-key-submit').click();
+  expect(await page.getByTestId('api-key-close').isDisabled() && await page.getByTestId('api-key-cancel').isDisabled(), '1440: Close and Cancel are off while the key is being created');
   await page.getByTestId('api-key-created').waitFor({ state: 'visible', timeout: 10000 });
   expect(JSON.stringify(state.posted) === JSON.stringify({ name: 'Claude', scopes: ['edit'], expires_in_days: 90 }), `1440: POST body (got ${JSON.stringify(state.posted)})`);
   expect((await page.getByTestId('api-key-created').innerText()).includes(KEY), '1440: the key is shown once');
@@ -122,6 +125,12 @@ try {
   expect((await page.getByTestId('api-key-copy-error').innerText()) === "Couldn't copy. Select it and copy.", '1440: a failed copy says so instead of the check');
   expect((await page.getByTestId('api-key-copy').locator('svg.text-green-600').count()) === 0, '1440: no green check after a failed copy');
   await shot(page, '1440-created');
+  expect((await page.getByTestId('api-key-copy').getAttribute('aria-label')) === 'Copy key', '1440: copy button has a label');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  await shot(page, '390-created');
+  expect(await noSideScroll(page), '390: created modal has no sideways scroll');
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByTestId('api-key-done').click();
 
   const keyRow = page.getByTestId('assistant-key-row').first();
@@ -139,8 +148,10 @@ try {
   await shot(page, '390-list');
 
   await page.getByTestId('assistant-key-revoke').first().click();
-  await page.getByTestId('assistant-key-revoke-confirm').click();
-  await page.waitForTimeout(800);
+  await page.getByTestId('assistant-key-revoke-confirm').dblclick();
+  await page.waitForTimeout(1500);
+  expect(state.deletes === 1, `390: a double click revokes once (got ${state.deletes})`);
+  expect(state.posts === 1, `1440: create posted once (got ${state.posts})`);
   expect(state.calls.includes('DELETE /api-keys/7'), '390: revoke calls DELETE');
   expect((await page.getByTestId('assistant-key-row').count()) === 0, '390: row gone after revoke');
   await shot(page, '390-revoked');

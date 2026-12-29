@@ -20,7 +20,9 @@ export const apiKeysAPI = {
     const res = await apiRequest('/api-keys', {
       method: 'POST',
       body: JSON.stringify({ name: input.name, scopes: input.scopes.filter((s) => s !== 'read'), expires_in_days: input.expiresInDays }),
-    });
+      // A retry after a dropped connection could mint a second key that is never shown; a 429 shows at once.
+      noRateLimitRetry: true,
+    } as RequestInit);
     if (!res.success) return { ok: false, error: errorFrom(res) };
     const created = createdFromResponse(res.data);
     return created ? { ok: true, ...created } : { ok: false, error: GENERIC_ERROR };

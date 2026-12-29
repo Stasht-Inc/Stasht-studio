@@ -16,6 +16,7 @@ const AssistantKeysSection: React.FC = () => {
   const [keys, setKeys] = useState<ApiKeyRow[]>([]);
   const [showCreate, setShowCreate] = useState(false);
   const [revoking, setRevoking] = useState<ApiKeyRow | null>(null);
+  const [revokeBusy, setRevokeBusy] = useState(false);
 
   const load = useCallback(async () => {
     const res = await apiKeysAPI.list();
@@ -39,8 +40,10 @@ const AssistantKeysSection: React.FC = () => {
   };
 
   const revoke = async () => {
-    if (!revoking) return;
+    if (!revoking || revokeBusy) return;
+    setRevokeBusy(true);
     const res = await apiKeysAPI.revoke(revoking.id);
+    setRevokeBusy(false);
     setRevoking(null);
     if (res.ok === false) {
       toast.error(res.error);
@@ -99,6 +102,7 @@ const AssistantKeysSection: React.FC = () => {
                   onClick={() => setRevoking(k)}
                   className="px-2 py-1.5 text-sm text-gray-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors flex items-center gap-1 flex-shrink-0"
                   title="Revoke"
+                  aria-label="Revoke"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span className="hidden sm:inline">Revoke</span>
@@ -127,7 +131,7 @@ const AssistantKeysSection: React.FC = () => {
                 <button onClick={() => setRevoking(null)} className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 font-medium hover:bg-gray-50 transition-colors">
                   Cancel
                 </button>
-                <button data-testid="assistant-key-revoke-confirm" onClick={revoke} className="px-4 py-2 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition-colors">
+                <button data-testid="assistant-key-revoke-confirm" onClick={revoke} disabled={revokeBusy} className="px-4 py-2 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition-colors disabled:opacity-60">
                   Revoke
                 </button>
               </div>

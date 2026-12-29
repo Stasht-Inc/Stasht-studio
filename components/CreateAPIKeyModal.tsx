@@ -67,7 +67,7 @@ const AccessKeyForm: React.FC<{
       <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
         <div className="flex items-center justify-between p-6 border-b border-gray-200">
           <h2 className="text-xl font-semibold text-gray-900">{created ? 'Copy your key' : 'New API key'}</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 transition-colors" aria-label="Close">
+          <button data-testid="api-key-close" onClick={onClose} disabled={saving} className="text-gray-400 hover:text-gray-600 transition-colors disabled:opacity-40" aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -80,7 +80,7 @@ const AccessKeyForm: React.FC<{
             </div>
             <div className="flex items-center gap-2">
               <code data-testid="api-key-created" className="text-xs sm:text-sm font-mono bg-gray-100 px-2 sm:px-3 py-1.5 rounded text-gray-700 flex-1 min-w-0 break-all">{created}</code>
-              <button data-testid="api-key-copy" onClick={() => void copy(created, 'key')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
+              <button data-testid="api-key-copy" aria-label="Copy key" onClick={() => void copy(created, 'key')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
                 {copied === 'key' ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
               </button>
             </div>
@@ -89,7 +89,7 @@ const AccessKeyForm: React.FC<{
                 <label className="text-xs font-medium text-gray-600 mb-1 block">Claude Code</label>
                 <div className="flex items-center gap-2">
                   <code data-testid="api-key-command" className="text-xs font-mono bg-gray-100 px-2 sm:px-3 py-1.5 rounded text-gray-700 flex-1 min-w-0 break-all">{command}</code>
-                  <button onClick={() => void copy(command, 'command')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
+                  <button aria-label="Copy command" onClick={() => void copy(command, 'command')} className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-colors flex-shrink-0" title="Copy">
                     {copied === 'command' ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
                   </button>
                 </div>
@@ -154,7 +154,7 @@ const AccessKeyForm: React.FC<{
             </div>
 
             <div className="flex justify-end gap-3 mt-6">
-              <button type="button" onClick={onClose} className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 font-medium hover:bg-gray-50 transition-colors">
+              <button data-testid="api-key-cancel" type="button" onClick={onClose} disabled={saving} className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 font-medium hover:bg-gray-50 transition-colors disabled:opacity-60">
                 Cancel
               </button>
               <button data-testid="api-key-submit" type="submit" disabled={saving} className="px-4 py-2 bg-[#6C60FF] text-white rounded-lg font-medium hover:bg-[#5a4fd8] transition-colors disabled:opacity-60">
