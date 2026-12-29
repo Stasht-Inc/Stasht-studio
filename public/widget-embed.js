@@ -1656,6 +1656,12 @@ function flowChatStart(s) {
   const c = s.chat;
   c.seed = typeof core.flowReplySeed === 'function' ? core.flowReplySeed(s.flow.steps, s.answers) : null;
   if (!c.seed) return;
+  // A choice (e.g. "Explore products"): ask what they're after, no AI call (Chris, 29 Dec 2026).
+  const opener = typeof core.flowChatOpener === 'function' ? core.flowChatOpener(s.flow.steps, s.answers) : null;
+  if (opener) {
+    askPush(c, 'ai', opener);
+    return;
+  }
   c.replying = true;
   c.typing = true;
   flowChatReply(s, c, { turn: null, text: c.seed.body });
