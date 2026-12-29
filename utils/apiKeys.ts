@@ -139,3 +139,76 @@ export function mcpUrlFrom(apiBase: string, origin: string, override?: string): 
 export function claudeCodeCommand(url: string, key: string): string {
   return `claude mcp add --transport http stasht ${url} --header "Authorization: Bearer ${key}"`;
 }
+
+// ── One list for both kinds (Apps page) ──────────────────────────────────────────────────────────────────────────
+// "App" keys are the original client id / secret pairs (GET /user/api-keys → apps); "AI assistant" keys are the rows
+// above. The stat cards and the sidebar's Apps badge count both the same way.
+
+export type KeyKind = 'app' | 'ai';
+
+/** The gray tag on each row. */
+export function keyKindLabel(kind: KeyKind): string {
+  return kind === 'ai' ? 'AI assistant' : 'App';
+}
+
+/** What the counts need from an app key: active, and when it was made (ISO, or null). */
+export interface AppKeyLike { active: boolean; createdAt: string | null }
+
+const time = (iso: string | null): number => {
+  if (!iso) return Number.NaN;
+  return new Date(iso).getTime();
+};
+
+/** An AI key is active until it is revoked (the list leaves those out) or expired. */
+export function isActiveAiKey(row: Pick<ApiKeyRow, 'expired'>): boolean {
+  return !row.expired;
+}
+
+export function activeKeyCount(apps: ReadonlyArray<AppKeyLike>, ai: ReadonlyArray<Pick<ApiKeyRow, 'expired'>>): number {
+  return apps.filter((a) => a.active).length + ai.filter(isActiveAiKey).length;
+}
+
+/** Total, active, and the newest created date of either kind (null when there is none with a date). */
+export function keyStats(apps: ReadonlyArray<AppKeyLike>, ai: ReadonlyArray<ApiKeyRow>): { total: number; active: number; lastCreatedAt: string | null } {
+  let lastCreatedAt: string | null = null;
+  let newest = Number.NEGATIVE_INFINITY;
+  for (const iso of [...apps.map((a) => a.createdAt), ...ai.map((k) => k.createdAt)]) {
+    const t = time(iso);
+    if (!Number.isNaN(t) && t > newest) { newest = t; lastCreatedAt = iso; }
+  }
+  return { total: apps.length + ai.length, active: activeKeyCount(apps, ai), lastCreatedAt };
+}
+
+/** Both kinds in one list, newest first. Rows without a date keep their order, after the dated ones. */
+export function mergeKeys<A extends AppKeyLike>(apps: ReadonlyArray<A>, ai: ReadonlyArray<ApiKeyRow>): Array<{ kind: 'app'; key: A } | { kind: 'ai'; key: ApiKeyRow }> {
+  const all: Array<{ kind: 'app'; key: A } | { kind: 'ai'; key: ApiKeyRow }> = [
+    ...apps.map((key) => ({ kind: 'app' as const, key })),
+    ...ai.map((key) => ({ kind: 'ai' as const, key })),
+  ];
+  const rank = (t: number) => (Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t);
+  return all
+    .map((item, i) => ({ item, i, t: rank(time(item.key.createdAt)) }))
+    .sort((a, b) => (b.t - a.t) || (a.i - b.i))
+    .map(({ item }) => item);
+}
+
+/** The sidebar's Apps badge: active keys of both kinds. Without the AI list (call failed) it is the old count:
+ *  every app key. */
+export function appsBadgeCount(apps: ReadonlyArray<AppKeyLike>, ai: ReadonlyArray<Pick<ApiKeyRow, 'expired'>> | null): number {
+  return ai ? activeKeyCount(apps, ai) : apps.length;
+}
+
+/** GET /user/api-keys body → the app keys' count fields (the page and the sidebar read it the same way). */
+export function appKeysFromResponse(body: unknown): Array<AppKeyLike & { raw: Record<string, unknown> }> {
+  const b = body && typeof body === 'object' ? (body as any) : {};
+  const list = b.data?.data?.apps || b.data?.apps || [];
+  if (!Array.isArray(list)) return [];
+  return list.filter((r: unknown) => r && typeof r === 'object').map((r: Record<string, unknown>) => ({
+    active: r.status === 1, // as the row's Active tag reads it
+    createdAt: typeof r.created_at === 'string' ? r.created_at : null,
+    raw: r,
+  }));
+}
+
+/** Sidebar listens for this so its Apps badge follows the page after a key is made, deleted or revoked. */
+export const APPS_COUNT_EVENT = 'apps-count-refresh';

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { X, AlertCircle, Copy, CheckCircle2 } from 'lucide-react';
+import { X, AlertCircle, Copy, CheckCircle2, Globe, Sparkles, ChevronRight } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import {
   EXPIRY_OPTIONS, DEFAULT_EXPIRY_DAYS, KEY_NAME_MAX, keyNameProblem, scopesFor, type ApiKeyScope,
 } from '../utils/apiKeys';
@@ -12,7 +13,8 @@ interface CreateAPIKeyModalProps {
   onClose: () => void;
   /** The original Apps keys (name + description). */
   onCreateKey?: (name: string, description: string) => void;
-  /** AI assistant keys (MCP): access + expiry, then the key shown once. When set, the modal is in this mode. */
+  /** AI assistant keys (MCP): access + expiry, then the key shown once. With onCreateKey too, the modal first asks
+   *  what the key is for; alone, it opens straight on this form. */
   onCreateAccessKey?: (input: AccessKeyInput) => Promise<AccessKeyResult>;
   /** The Claude Code command for a new key, shown under it. */
   setupCommand?: (key: string) => string;
@@ -139,15 +141,20 @@ const AccessKeyForm: React.FC<{
 
               <div>
                 <label htmlFor="accessKeyExpiry" className="block text-sm font-medium text-gray-700 mb-2">Expires</label>
-                <select
-                  id="accessKeyExpiry"
-                  data-testid="api-key-expiry"
-                  value={days}
-                  onChange={(e) => setDays(Number(e.target.value))}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#6C60FF] focus:border-transparent bg-white"
-                >
-                  {EXPIRY_OPTIONS.map((o) => <option key={o.days} value={o.days}>{o.label}</option>)}
-                </select>
+                <Select value={String(days)} onValueChange={(v) => setDays(Number(v))}>
+                  <SelectTrigger
+                    id="accessKeyExpiry"
+                    data-testid="api-key-expiry"
+                    className="w-full h-10 bg-white border-gray-300 rounded-lg text-base text-gray-900 focus:ring-2 focus:ring-[#6C60FF] focus:border-transparent"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white border border-gray-200 rounded-md shadow-lg z-[60] w-[var(--radix-select-trigger-width)]" position="popper" sideOffset={4}>
+                    {EXPIRY_OPTIONS.map((o) => (
+                      <SelectItem key={o.days} value={String(o.days)} data-testid="api-key-expiry-option" className="cursor-pointer">{o.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               {error && <p data-testid="api-key-error" role="alert" className="text-sm text-red-600">{error}</p>}
@@ -168,15 +175,61 @@ const AccessKeyForm: React.FC<{
   );
 };
 
+/** First step when both kinds can be made: one row per kind, like the Add Widget chooser. */
+const KeyKindChooser: React.FC<{ onClose: () => void; onPick: (kind: 'app' | 'ai') => void }> = ({ onClose, onPick }) => {
+  const choices = [
+    { kind: 'app' as const, label: 'An app or website', desc: 'Client ID and secret', icon: <Globe className="w-5 h-5 text-[#6C60FF]" /> },
+    { kind: 'ai' as const, label: 'Claude or another AI assistant', desc: 'Let Claude work on your Front Desk flows.', icon: <Sparkles className="w-5 h-5 text-[#6C60FF]" /> },
+  ];
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4" role="dialog" aria-modal="true" aria-labelledby="apiKeyKindTitle">
+        <div className="flex items-center justify-between p-6 border-b border-gray-200">
+          <h2 id="apiKeyKindTitle" className="text-xl font-semibold text-gray-900">What is this key for?</h2>
+          <button data-testid="api-key-kind-close" onClick={onClose} className="text-gray-400 hover:text-gray-600 transition-colors" aria-label="Close">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="p-6 space-y-3">
+          {choices.map((c) => (
+            <button
+              key={c.kind}
+              type="button"
+              data-testid={`api-key-kind-${c.kind}`}
+              onClick={() => onPick(c.kind)}
+              className="flex w-full items-center gap-4 p-4 text-left border border-gray-200 rounded-lg hover:bg-gray-50 focus:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF] cursor-pointer transition-colors"
+            >
+              <div className="w-10 h-10 flex-shrink-0 rounded-[8px] bg-gray-50 flex items-center justify-center">{c.icon}</div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-gray-900">{c.label}</p>
+                <p className="text-xs text-gray-500">{c.desc}</p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const CreateAPIKeyModal: React.FC<CreateAPIKeyModalProps> = ({ isOpen, onClose, onCreateKey, onCreateAccessKey, setupCommand }) => {
   const [keyName, setKeyName] = useState('');
   const [description, setDescription] = useState('');
+  const both = Boolean(onCreateKey && onCreateAccessKey);
+  const [kind, setKind] = useState<'app' | 'ai' | null>(null);
 
   if (!isOpen) return null;
 
+  // Every open starts on the first step.
+  const close = () => { setKind(null); onClose(); };
+
+  const chosen: 'app' | 'ai' | null = both ? kind : onCreateAccessKey ? 'ai' : 'app';
+  if (chosen === null) return <KeyKindChooser onClose={close} onPick={setKind} />;
+
   // AI assistant keys: its own form, mounted fresh on every open (so the shown key never survives a close).
-  if (onCreateAccessKey) {
-    return <AccessKeyForm onClose={onClose} onCreate={onCreateAccessKey} setupCommand={setupCommand} />;
+  if (chosen === 'ai' && onCreateAccessKey) {
+    return <AccessKeyForm onClose={close} onCreate={onCreateAccessKey} setupCommand={setupCommand} />;
   }
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -185,14 +238,14 @@ const CreateAPIKeyModal: React.FC<CreateAPIKeyModalProps> = ({ isOpen, onClose, 
       onCreateKey?.(keyName.trim(), description.trim());
       setKeyName('');
       setDescription('');
-      onClose();
+      close();
     }
   };
 
   const handleClose = () => {
     setKeyName('');
     setDescription('');
-    onClose();
+    close();
   };
 
   return (
