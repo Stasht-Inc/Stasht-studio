@@ -33,7 +33,7 @@ const step = (id: string, type: ContextFlow['steps'][number]['type'], prompt: st
 });
 const flowKind = q.get('flow') || 'none';
 const pageFlow: ContextFlow | null = flowKind === 'none' ? null : {
-  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: true, trigger_pages: ['/'], ask_details: flowKind === 'after' || flowKind === 'pricing' ? flowKind : 'first',
+  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: true, trigger_pages: ['/'], ask_details: flowKind === 'after' || flowKind === 'pricing' || flowKind === 'never' ? flowKind : 'first',
   steps: [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring', 'Sheet goods', 'Veneer']), step('s2', 'ai', 'Recommend products.')],
 };
 
