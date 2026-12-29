@@ -5,7 +5,7 @@ import {
   answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
 import {
-  askHandoverText, askSplitAtRepeatedQuestion, askTurnsFrom, ASK_REPLY_TURNS_MAX, FLOW_PRICING_LEAD, flowPricingFormFor,
+  askHandoverText, askSplitAtRepeatedQuestion, askTurnsFrom, ASK_REPLY_TURNS_MAX, FLOW_OPENER_GENERAL, FLOW_OPENER_PRODUCTS, FLOW_PRICING_LEAD, flowPricingFormFor,
   type AskCard, type AskForm, type AskIntentId, type FlowReplyOutcome,
 } from './askConversation.ts';
 
@@ -105,6 +105,14 @@ function advance(state: ChatState, index: number | null): ChatState {
     // test-chat/flow-reply at once with the last answer (the live flowChatStart); first in the flow, it waits.
     if (s.askAfter && s.pricing && step.type === 'ai') {
       const seed = s.answers.length ? s.answers[s.answers.length - 1].answer.trim() || null : null;
+      const lastAnswer = s.flowAnswers?.[s.flowAnswers.length - 1];
+      const choice = !!lastAnswer && 'option_ids' in lastAnswer && Array.isArray(lastAnswer.option_ids) && lastAnswer.option_ids.length > 0;
+      // A choice (e.g. "Explore products"): ask what they're after, no AI call (live flowChatOpener, Chris 29 Dec 2026).
+      if (seed && choice) {
+        const opener = /product|shop|browse|catalog/i.test(seed) ? FLOW_OPENER_PRODUCTS : FLOW_OPENER_GENERAL;
+        const at = s.items.length;
+        return { ...push(s, { kind: 'agent', body: opener }), askAfter: false, running: false, stepIndex: i, pricingChat: { from: at, waiting: false, form: null, teamClosed: false, seed } };
+      }
       return { ...s, askAfter: false, running: false, stepIndex: i, pricingChat: { from: s.items.length, waiting: !!seed, form: null, teamClosed: false, seed } };
     }
     // Ask after answers: an AI step or a team handoff needs the visitor's details first (widget-core pageFlowWalk).
