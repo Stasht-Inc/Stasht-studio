@@ -1125,7 +1125,7 @@ function WidgetBuilder({
               <FieldError id={id('launcher-err')} message={errors['theme.launcher_style'] || errors['theme.launcher_icon'] || errors['theme.greeting_pages']} />
             </div>
 
-            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} />
+            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} askUsOn={saved?.ask_us?.enabled === true && form.askEnabled} />
 
             <div>
               <label htmlFor={id('domain')} className="block text-sm font-medium text-gray-800 mb-1.5">Allowed domains</label>

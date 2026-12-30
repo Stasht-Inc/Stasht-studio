@@ -3,6 +3,7 @@
 //   ?view=setup&brand=%231F5742&pos=bottom-right&mode=open|closed&choice=1   the builder's live preview
 //   ?view=home&brand=…&pos=…&flow=none|first|after|pricing&saved=1             the homepage preview + test chat
 //   &launcher=circle|tab|bookmark&icon=support|chat|message                     either view: the closed launcher (c11dec)
+//   ?view=builder&ask=1                                                          the Context Flows section + builder, Ask us on (c29dec)
 // The homepage frame and the test-chat API are answered by the Playwright script (nothing real is called).
 import { createRoot } from 'react-dom/client';
 import '../../../styles/globals.css';
@@ -12,6 +13,7 @@ import FrontDeskPreviewChat from '../../../components/widgets/preview/FrontDeskP
 import { resolveFormFields } from '../../../components/widgets/widgetHelpers';
 import type { ContextFlow } from '../../../components/widgets/flows/flowModel';
 import { launcherIconFrom, launcherStyleFrom } from '../../../components/widgets/preview/frontDeskLook';
+import ContextFlowsSection from '../../../components/widgets/flows/ContextFlowsSection';
 
 const q = new URLSearchParams(location.search);
 const fields = resolveFormFields(null);
@@ -38,6 +40,16 @@ const pageFlow: ContextFlow | null = flowKind === 'none' ? null : {
 };
 
 function App() {
+  // ?view=builder&ask=1   the Context Flows section and its builder (c29dec): the API is answered by the Playwright script.
+  if (q.get('view') === 'builder') {
+    return (
+      <main className="min-h-screen bg-white p-6">
+        <div className="mx-auto max-w-[520px]">
+          <ContextFlowsSection publicId="w_abcdefghij" domains={['floor.example.test']} askUsOn={q.get('ask') === '1'} />
+        </div>
+      </main>
+    );
+  }
   if (q.get('view') === 'setup') {
     // As the builder lays it out (ContactWidgetManager "Live preview"): a grey page band, the widget in the corner.
     return (

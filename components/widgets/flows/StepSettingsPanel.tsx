@@ -4,9 +4,9 @@ import { ArrowDown, ArrowUp, GitBranch, IdCard, Plus, Sparkles, Trash2, X } from
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  ASK_DETAILS_CHOICES, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, REMOVE_CONTACT_LABEL, STEP_TYPES, askDetailsOf, branchFor,
-  canMoveMainItem, contactSummary, hasContactNode, isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem, withAskDetails,
-  type AskDetails, type ContextFlow, type FlowStep, type FlowTeam, type Route,
+  ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, REMOVE_CONTACT_LABEL, STEP_TYPES, FROM_LABEL, STARTS_FROM_CHOICES, askDetailsOf, branchFor,
+  canMoveMainItem, contactSummary, hasContactNode, isChoiceType, laterInSegment, newId, showsFromChoice, startsFromOf, stepFieldErrors, triggerPagesProblem, withAskDetails, withStartsFrom,
+  type AskDetails, type StartsFrom, type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
 
@@ -37,6 +37,8 @@ interface Props {
   domains?: string[];
   /** Pages the widget's other flows already use (one flow per page). */
   otherPages?: string[];
+  /** Ask us is on for this widget: the trigger card offers From (Chris, 29 Dec 2026). */
+  askUsOn?: boolean;
   onTriggerChange(value: string): void;
   /** Trigger settings: Page URL. */
   onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
@@ -54,10 +56,10 @@ interface Props {
 }
 
 export default function StepSettingsPanel({
-  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, domains = [], otherPages = [], onTriggerChange, onPatchFlow, onPatchStep, onMove, onDelete, onRemoveContact, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
+  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, domains = [], otherPages = [], askUsOn = false, onTriggerChange, onPatchFlow, onPatchStep, onMove, onDelete, onRemoveContact, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
 }: Props) {
   if (selectedId === TRIGGER_ID) {
-    return <TriggerSettings flow={flow} domains={domains} otherPages={otherPages} checkFields={checkFields} onTriggerChange={onTriggerChange} onPatchFlow={onPatchFlow} />;
+    return <TriggerSettings flow={flow} domains={domains} otherPages={otherPages} askUsOn={askUsOn} checkFields={checkFields} onTriggerChange={onTriggerChange} onPatchFlow={onPatchFlow} />;
   }
   if (selectedId === CONTACT_ID && hasContactNode(flow)) {
     // The Contact details node (Chris, 11 Dec 2026): it can be moved, and removed (Chris, 29 Dec 2026: ask_details
@@ -253,8 +255,8 @@ export default function StepSettingsPanel({
 // context flow can be assigned to each page.") and the trigger instruction. A filled Page URL makes it a page flow: it pops
 // up on that page; when the visitor's details are asked is the Contact details card's place on the canvas (11 Dec). The
 // Page URL starts as the website's address and is required (Chris, 7 Dec).
-function TriggerSettings({ flow, domains, otherPages, checkFields, onTriggerChange, onPatchFlow }: {
-  flow: ContextFlow; domains: string[]; otherPages: string[]; checkFields: boolean;
+function TriggerSettings({ flow, domains, otherPages, askUsOn, checkFields, onTriggerChange, onPatchFlow }: {
+  flow: ContextFlow; domains: string[]; otherPages: string[]; askUsOn: boolean; checkFields: boolean;
   onTriggerChange(value: string): void; onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
 }) {
   const pageError = triggerPagesProblem(flow, { domains, otherPages });
@@ -265,6 +267,20 @@ function TriggerSettings({ flow, domains, otherPages, checkFields, onTriggerChan
     <>
       <h3 className="text-base font-semibold text-white">When should this flow start?</h3>
       <p className="text-sm leading-6 text-slate-300">Choose the page where this flow runs, then describe the intent or event that starts it.</p>
+      {/* Chris, 29 Dec 2026: where the flow starts. Only while Ask us is on (or the flow already starts from it). */}
+      {showsFromChoice(flow, askUsOn) && (
+        <label className="block">
+          <FieldLabel>{FROM_LABEL}</FieldLabel>
+          <DarkSelect
+            aria-label={FROM_LABEL}
+            data-flow-from
+            value={startsFromOf(flow)}
+            onChange={(e) => { const v = e.target.value as StartsFrom; onPatchFlow((f) => withStartsFrom(f, v)); }}
+          >
+            {STARTS_FROM_CHOICES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </DarkSelect>
+        </label>
+      )}
       <div>
         <label htmlFor="cfb-page-url"><FieldLabel>Page URL</FieldLabel></label>
         <Input
@@ -281,7 +297,7 @@ function TriggerSettings({ flow, domains, otherPages, checkFields, onTriggerChan
           onChange={(e) => { const v = e.target.value; onPatchFlow((f) => ({ ...f, page_url: v })); }}
         />
         {shownError && <span id="cfb-page-error" role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{shownError}</span>}
-        <span id="cfb-page-help" className="mt-2 block text-xs leading-5 text-slate-300">{PAGE_URL_HELP}</span>
+        <span id="cfb-page-help" className="mt-2 block text-xs leading-5 text-slate-300">{startsFromOf(flow) === 'ask' ? ASK_PAGE_URL_HELP : PAGE_URL_HELP}</span>
       </div>
       <label className="block">
         <FieldLabel>Trigger instruction</FieldLabel>

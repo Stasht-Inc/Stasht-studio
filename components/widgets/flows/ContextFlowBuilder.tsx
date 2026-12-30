@@ -13,7 +13,7 @@ import {
 import {
   BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
   ADD_CONTACT_DETAIL, ADD_CONTACT_LABEL, CONTACT_ID, addBranch, addContact, addStepTo, canAddContact, removeContact, arrangeMain, deleteStepById, mainSteps, moveInSegment, moveMainItem, normalizeBranches, normalizeFlow, removeOption, renameOption,
-  flowStart, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
+  flowStart, pagesTakenBy, startsFromOf, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StartsFrom, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, STEP_ICONS } from './builderUi';
@@ -35,11 +35,15 @@ export interface ContextFlowBuilderProps {
   domains?: string[];
   /** The pages the widget's other flows already use ("Only one context flow can be assigned to each page"). */
   otherPages?: string[];
+  /** The widget's other flows: the pages taken are those of the flows with this flow's starting point (otherPages is the fallback). */
+  otherFlows?: ContextFlow[];
+  /** Ask us is on for this widget: the trigger card offers From (Chris, 29 Dec 2026). */
+  askUsOn?: boolean;
   /** keepOpen: "Save segment" saves the flow but stays in the builder (Chris's prototype). */
   onSave(flow: ContextFlow, keepOpen?: boolean): Promise<ContextFlow | void>;
   onClose(): void;
   /** Preview (Chris, 9 Dec 2026): show the saved flow on its page in the homepage preview, as a visitor sees it. */
-  onPreview?(path: string): void;
+  onPreview?(path: string, from?: StartsFrom): void;
 }
 
 /** Shown when Preview is pressed before the latest changes are saved, or on a hidden flow. */
@@ -50,10 +54,12 @@ type Tab = 'edit' | 'test';
 
 const clone = (f: ContextFlow, domains: string[] = []): ContextFlow => withPageFields(normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow)), domains);
 
-export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], otherPages = [], onSave, onClose, onPreview }: ContextFlowBuilderProps) {
-  // What the Trigger's Page URL is checked against (Chris's prototype: one flow per page).
-  const pageCtx = { domains, otherPages };
+export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], otherPages = [], otherFlows, askUsOn = false, onSave, onClose, onPreview }: ContextFlowBuilderProps) {
   const [flow, setFlow] = useState<ContextFlow>(() => clone(initial, domains));
+  // What the Trigger's Page URL is checked against (Chris's prototype: one flow per page). One flow per page for each
+  // starting point (29 Dec 2026): the pages taken by the other flows that start the same way.
+  const takenPages = otherFlows ? pagesTakenBy(otherFlows, flow) : otherPages;
+  const pageCtx = { domains, otherPages: takenPages };
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial, domains)));
   const [selectedId, setSelectedId] = useState(() => initial.steps[0]?.id ?? '');
   const [tab, setTab] = useState<Tab>('edit');
@@ -245,7 +251,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
     if (!onPreview) return;
     if (dirty) { toast.error(PREVIEW_SAVE_FIRST, placed()); return; }
     if (flow.is_enabled === false) { toast.error(PREVIEW_HIDDEN, placed()); return; }
-    onPreview(flow.trigger_pages?.[0] || '/');
+    onPreview(flow.trigger_pages?.[0] || '/', startsFromOf(flow));
   };
 
   return (
@@ -368,7 +374,8 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
                   && !!teams?.length && handoffPropertyName(flow.steps[selectedIndex], teams) === null}
                 selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID || selectedId === CONTACT_ID ? selectedId : ''}
                 domains={domains}
-                otherPages={otherPages}
+                otherPages={takenPages}
+                askUsOn={askUsOn}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}
                 onPatchFlow={(update) => setFlow(update)}
                 onPatchStep={patchStep}
