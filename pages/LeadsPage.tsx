@@ -4,6 +4,7 @@ import LeadDetailDrawer from '../components/LeadDetailDrawer';
 import GroupDetailDrawer from '../components/GroupDetailDrawer';
 import ConversationDrawer from '../components/ConversationDrawer';
 import SendMessageDialog from '../components/leads/SendMessageDialog';
+import DesktopAlertsBar from '../components/leads/DesktopAlertsBar';
 import { Plus } from 'lucide-react';
 import { Lead, CommentaryTarget, Conversation, leadsAPI } from '../services/leadsAPI';
 import { useAuth } from '../contexts/AuthContext';
@@ -171,6 +172,8 @@ export default function LeadsPage({ openConversationLeadId, onConversationOpened
               </button>
               </div>
             </div>
+
+            <DesktopAlertsBar />
 
             <LeadsTab
               selectedLead={selectedLead}
