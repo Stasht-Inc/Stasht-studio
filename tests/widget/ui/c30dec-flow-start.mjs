@@ -6,6 +6,8 @@
 //      box); a 422 shows the field error; a 200 posts /chat/details with the token, closes the form, shows its message.
 //   B. A 'pricing' flow's chat never calls /flow/start (…/flow/reply as before).
 //   C. /flow/start failing (500) → …/flow/reply answers instead (nothing lost).
+//   D. A 500 on the first send (anonymous answer), then the second send retries /flow/start (200) → the live chat, every
+//      turn once.
 //
 //   node tests/widget/ui/c30dec-flow-start.mjs     (PLAYWRIGHT_CORE=/path/to/playwright-core/index.js to override)
 //
@@ -61,9 +63,9 @@ const browser = await chromium.launch({ headless: true, channel: 'chrome' });
 const pageErrors = [];
 const ok = (what) => console.log('PASS', what);
 
-// `start`: what …/flow/start answers ({ status, body }); `replies`: …/flow/reply's answers, in order.
-async function openSite({ width, height, label, ask = 'never', start = null, replies = [] }) {
-  const state = { replyBodies: [], startBodies: [], chatPosts: [], detailPosts: [], detailAnswers: [], replies: [...replies], detailsNeeded: false };
+// `starts`: what …/flow/start answers, in order ({ status, body }; then the default); `replies`: …/flow/reply's answers.
+async function openSite({ width, height, label, ask = 'never', starts = [], replies = [] }) {
+  const state = { replyBodies: [], startBodies: [], chatPosts: [], detailPosts: [], detailAnswers: [], replies: [...replies], starts: [...starts], detailsNeeded: false };
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', timezoneId: 'America/Toronto', locale: 'en-US' });
   await context.route('**/*', async (route) => {
     const req = route.request();
@@ -81,7 +83,7 @@ async function openSite({ width, height, label, ask = 'never', start = null, rep
     }
     if (p === `/api/react/widgets/${WIDGET}/flow/start` && req.method() === 'POST') {
       state.startBodies.push(JSON.parse(req.postData() || '{}'));
-      const answer = start || { status: 200, body: { success: true, data: {
+      const answer = state.starts.shift() || { status: 200, body: { success: true, data: {
         conversation_token: 'tok',
         // As the server presents them: the flow's replayed rows and the opener, oldest first.
         earlier: [msg({ id: 1, body: Q1 }), msg({ id: 2, from: 'visitor', body: 'Ask a question' }), msg({ id: 3, body: FIRST, is_ai: true })],
@@ -173,7 +175,9 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     ok(`${vp.tag} A: the first typed message starts the conversation (one /flow/start, no /flow/reply)`);
     await shot(page, `${vp.tag}-A2-live-chat`);
 
-    await typeAndSend(frame, 'Do you have walnut?');
+    // Sent with Enter (a keyboard user): the details form below then takes the focus.
+    await frame.locator('#c-input').fill('Do you have walnut?');
+    await frame.locator('#c-input').press('Enter');
     await frame.locator('.bubble', { hasText: 'Let me get someone' }).waitFor();
     assert.equal(state.chatPosts.length, 1, 'one chat POST');
     assert.equal(state.chatPosts[0].token, 'tok', 'with the conversation token');
@@ -186,6 +190,8 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(await frame.locator('#f-message').count(), 0, 'no message box on the details form');
     assert.equal(await frame.locator('#f-attach').count(), 0, 'no paperclip on the details form');
     assert.equal(await frame.locator('#c-input').count(), 0, 'the form takes the typing box\'s place');
+    await page.waitForTimeout(100);
+    assert.equal(await frame.locator('#f-name').evaluate((el) => el === document.activeElement), true, 'a keyboard user: the focus is on Name');
     ok(`${vp.tag} A: details_needed brings the in-chat details form`);
     await shot(page, `${vp.tag}-A3-details-form`);
 
@@ -229,7 +235,7 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
 
   // ---- C: /flow/start failing falls back to /flow/reply ----
   {
-    const { context, page, frame, state } = await openSite({ ...vp, label: `C-${vp.tag}`, start: { status: 500, body: { success: false } }, replies: [
+    const { context, page, frame, state } = await openSite({ ...vp, label: `C-${vp.tag}`, starts: [{ status: 500, body: { success: false } }], replies: [
       { status: 200, body: { success: true, data: { handover: false, intent: null, reply: 'We have oak in three finishes.', products: [], team_closed: false } } }] });
     await startAndAsk(frame, page, state);
     await typeAndSend(frame, TYPED);
@@ -239,6 +245,36 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(await bubbles(frame, TYPED), 1, 'the visitor message shows once');
     ok(`${vp.tag} C: a failed /flow/start falls back to /flow/reply`);
     await shot(page, `${vp.tag}-C1-fallback`);
+    await context.close();
+  }
+
+  // ---- D: after a failed /flow/start, the next typed message starts the conversation ----
+  {
+    const NEXT = 'Do you deliver?';
+    const retried = { status: 200, body: { success: true, data: {
+      conversation_token: 'tok',
+      earlier: [msg({ id: 1, body: Q1 }), msg({ id: 2, from: 'visitor', body: 'Ask a question' }), msg({ id: 3, body: FIRST, is_ai: true }),
+        msg({ id: 4, from: 'visitor', body: TYPED }), msg({ id: 5, body: 'We have oak in three finishes.', is_ai: true })],
+      message: msg({ id: 6, from: 'visitor', body: NEXT }),
+      replies: [msg({ id: 7, body: 'Yes, we deliver across the GTA.', is_ai: true })],
+      details_needed: false, assistant_online: true, assistant_offline: false,
+    } } };
+    const { context, page, frame, state } = await openSite({ ...vp, label: `D-${vp.tag}`, starts: [{ status: 500, body: { success: false } }, retried], replies: [
+      { status: 200, body: { success: true, data: { handover: false, intent: null, reply: 'We have oak in three finishes.', products: [], team_closed: false } } }] });
+    await startAndAsk(frame, page, state);
+    await typeAndSend(frame, TYPED);
+    await frame.locator('.bubble', { hasText: 'three finishes' }).waitFor();
+    assert.equal(await frame.locator('#c-attach').count(), 0, 'still the anonymous chat');
+    await typeAndSend(frame, NEXT);
+    await frame.locator('.bubble', { hasText: 'we deliver across' }).waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(state.startBodies.length, 2, 'the second message retried /flow/start');
+    assert.equal(state.replyBodies.length, 1, 'only the first message went to /flow/reply');
+    assert.deepEqual(state.startBodies[1].turns.map((t) => t.body).slice(-3), [TYPED, 'We have oak in three finishes.', NEXT], 'all the turns so far');
+    for (const t of [Q1, FIRST, TYPED, 'three finishes', NEXT, 'we deliver across']) assert.equal(await bubbles(frame, t), 1, `"${t}" shows once`);
+    assert.equal(await frame.locator('#c-attach').count(), 1, 'the live chat composer');
+    ok(`${vp.tag} D: the next message after a failed /flow/start starts the conversation, every turn once`);
+    await shot(page, `${vp.tag}-D1-retry-started`);
     await context.close();
   }
 }

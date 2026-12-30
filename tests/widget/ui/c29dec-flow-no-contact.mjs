@@ -4,6 +4,9 @@
 //      NO form; a hand-over then brings Ask us…'s rep form (the team needs name + mobile), /submit ask_intent handover.
 //   B. "Talk to the team" (a Team handoff step): the contact form appears, no message box.
 //   C. "Just looking" (the end of the flow): no form, nothing sent.
+// Since 30 Dec 2026 a 'never' flow's first typed message starts the conversation (…/flow/start; that path is checked in
+// c30dec-flow-start.mjs). Scenario A deliberately covers the ANONYMOUS FALLBACK: …/flow/start answers 503 here, so each
+// typed message tries it (until it starts) and is answered by …/flow/reply, and a hand-over still ends in /submit.
 //
 //   node tests/widget/ui/c29dec-flow-no-contact.mjs     (PLAYWRIGHT_CORE=/path/to/playwright-core/index.js to override)
 //
@@ -62,7 +65,7 @@ const ok = (what) => console.log('PASS', what);
 
 // `replies`: what …/flow/reply answers, in order ({ status, body }).
 async function openSite({ width, height, label, ask = 'never', replies = [], aiFirst = false }) {
-  const state = { replyBodies: [], submits: [], replies: [...replies] };
+  const state = { replyBodies: [], startBodies: [], submits: [], replies: [...replies] };
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', timezoneId: 'America/Toronto', locale: 'en-US' });
   await context.route('**/*', async (route) => {
     const req = route.request();
@@ -73,6 +76,10 @@ async function openSite({ width, height, label, ask = 'never', replies = [], aiF
     const p = url.pathname;
     if (p === `/api/react/widget-embed/${WIDGET}/config`) return json({ success: true, data: baseConfig(ask, aiFirst) });
     if (p === `/api/react/widget-embed/${WIDGET}/team`) return json({ success: true, data: { team_online: [], assistant_online: true, team_back_at: null } });
+    if (p === `/api/react/widgets/${WIDGET}/flow/start` && req.method() === 'POST') {
+      state.startBodies.push(JSON.parse(req.postData() || '{}'));
+      return json({ success: false, message: 'Service unavailable' }, 503); // the anonymous fallback (see the header)
+    }
     if (p === `/api/react/widgets/${WIDGET}/flow/reply` && req.method() === 'POST') {
       state.replyBodies.push(JSON.parse(req.postData() || '{}'));
       const next = state.replies.shift() || { status: 200, body: { success: true, data: { handover: true, intent: 'handover', reply: null, products: [], team_closed: false } } };
@@ -148,7 +155,8 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     await typeAndSend(frame, 'How much per sheet?');
     await frame.locator('.msg.bot .bubble', { hasText: '$148 a sheet' }).waitFor();
     await page.waitForTimeout(500);
-    assert.equal(state.replyBodies.length, 1, 'the pricing question went to /flow/reply');
+    assert.equal(state.startBodies.length, 1, 'the first typed message tried /flow/start');
+    assert.equal(state.replyBodies.length, 1, 'the pricing question went to /flow/reply (the fallback)');
     assert.equal(state.replyBodies[0].turns.at(-1).body, 'How much per sheet?');
     assert.equal(await frame.locator('#f-name').count(), 0, 'a pricing ask brings NO form');
     assert.equal(await frame.locator('.msg.bot .bubble', { hasText: 'Happy to get you pricing' }).count(), 0, 'no pricing lead-in');
@@ -160,6 +168,7 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     await frame.locator('.msg.bot .bubble', { hasText: 'better answered by someone on our team' }).waitFor();
     await frame.locator('#f-name').waitFor();
     assert.equal(await frame.locator('#f-message').inputValue(), 'Can you install it over radiant heat?');
+    assert.equal(state.startBodies.length, 2, 'not started yet: the next typed message tried /flow/start again');
     ok(`${vp.tag} A: a hand-over shows the form (the question pre-filled)`);
     await shot(page, `${vp.tag}-A3-handover-form`);
     await frame.locator('#f-name').fill('Chris Test');

@@ -699,6 +699,12 @@ function applyDetailsNeeded(data) {
     state.detailsForm = core.flowPricingFormFor('rep', { question: '' });
     state.errors = {};
     stick = true;
+    // A keyboard user: the focus goes into the form once it is drawn (every caller redraws right after), so it's announced.
+    if (usingKeyboard) {
+      setTimeout(() => {
+        if (chatDetailsFormNow()) focusId(fields().some((f) => f.key === 'name') ? 'f-name' : firstFieldId());
+      }, 0);
+    }
     return true;
   }
   if (needed === false && state.detailsForm && !state.sending) {
@@ -1514,6 +1520,10 @@ function openForPageFlow(flow, optionId = null) {
   if (state.flowSession) scrollPanelToEnd();
 }
 
+// Ids for a flow's rows (and a chat's turns) carried into the live chat as shown, when the server's copies aren't in the
+// response: below the session's local ids (nextId -1000 / the chat's -100000), never a real server id (those are > 0).
+const FLOW_SHOWN_ID_BASE = -200000;
+
 function startSession(flow) {
   if (state.flowSession?.flow.id === flow.id) return;
   state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000 };
@@ -1545,7 +1555,8 @@ function advanceSession(stepId, walked = null) {
   s.details = walk.details;
   s.ticks = [];
   if (walk.ai && !s.chat) {
-    s.chat = { turns: [], nextId: -100000, form: null, replying: false, typing: false, error: '', gen: 0, seed: null };
+    // startPending: a 'never' flow whose …/flow/start failed (500, offline): every later typed message tries again.
+    s.chat = { turns: [], nextId: -100000, form: null, replying: false, typing: false, error: '', gen: 0, seed: null, startPending: false };
     stick = true;
     flowChatStart(s);
   }
@@ -1718,8 +1729,9 @@ async function flowChatSend() {
     return;
   }
   // A flow without a contact form (Chris, 30 Dec 2026): the visitor's first typed message starts the conversation.
+  // Until it has started: a failed …/flow/start (c.startPending) leaves the conversation to the next typed message.
   const starts = typeof core.flowStartsConversation === 'function' && typeof core.flowStartUrl === 'function'
-    && core.flowStartsConversation(s.flow, c);
+    && (c.startPending === true || core.flowStartsConversation(s.flow, c));
   state.draft = '';
   const turn = askPush(c, 'visitor', text);
   c.replying = true;
@@ -1765,7 +1777,10 @@ async function flowStartConversation(s, c, { turn, text }) {
   if (state.flowSession !== s || s.chat !== c) return; // dropped meanwhile (another page, kiosk reset, end)
   const outcome = core.flowStartOutcome(status, json);
   if (outcome.kind === 'failed') {
-    await flowChatReply(s, c, { turn, text }); // still answered, nothing lost; the next message tries to start again
+    // Still answered (…/flow/reply), nothing lost; the conversation isn't started yet, so the visitor's next typed
+    // message tries …/flow/start again with all the turns so far.
+    c.startPending = true;
+    await flowChatReply(s, c, { turn, text });
     return;
   }
   c.replying = false;
@@ -1777,7 +1792,7 @@ async function flowStartConversation(s, c, { turn, text }) {
   const data = outcome.data;
   // An older API without `earlier`: what is on screen stays on top (ids below the server's; a reload shows its copies).
   const shown = Array.isArray(data.earlier) && data.earlier.length ? []
-    : [...s.messages.map((m, i) => ({ ...m, id: -200000 + i })), ...c.turns.filter((t) => t !== turn).map(askMessage)];
+    : [...s.messages.map((m, i) => ({ ...m, id: FLOW_SHOWN_ID_BASE + i })), ...c.turns.filter((t) => t !== turn).map(askMessage)];
   state.flowSession = null; // the server's conversation carries on in the chat
   state.pageCalloutId = null;
   startChat(data, text);
@@ -2371,7 +2386,7 @@ async function submit(ev) {
         // the ones shown here stay on top, in order (ids below the turns'; a reload shows the server's copies).
         if (flowForm) {
           const shownTurns = typeof core.askSplitAtRepeatedQuestion === 'function' ? core.askSplitAtRepeatedQuestion(flowChat.turns, sentText).before : flowChat.turns;
-          const asked = flowAsked.map((m, i) => ({ ...m, id: -200000 + i }));
+          const asked = flowAsked.map((m, i) => ({ ...m, id: FLOW_SHOWN_ID_BASE + i }));
           state.messages = mergeMessages([...asked, ...shownTurns.map(askMessage)], state.messages);
         }
         focusTarget = 'chat';
