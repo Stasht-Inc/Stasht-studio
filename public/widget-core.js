@@ -2613,6 +2613,18 @@ export function chatDetailsBody({ token, fields = {} } = {}) {
   return out;
 }
 
+/** The in-chat details form's fields: the widget's own contact fields, never the message box (/chat/details takes none). */
+const CHAT_DETAILS_KEYS = ['name', 'mobile', 'email', 'company'];
+export function chatDetailsFields(fields) {
+  return (Array.isArray(fields) ? fields : []).filter((f) => f && CHAT_DETAILS_KEYS.includes(f.key));
+}
+
+/** A chat response's `details_needed`: true / false, or null when it doesn't say (an older API). */
+export function detailsNeededFrom(data) {
+  const v = data && typeof data === 'object' ? data.details_needed : undefined;
+  return typeof v === 'boolean' ? v : null;
+}
+
 /**
  * What …/flow/reply's response means: { kind: 'answer', reply, products } (an AI bubble, cards as productsFrom draws
  * them), { kind: 'quote', teamClosed } (the visitor asked for pricing: the pricing form), { kind: 'busy' } (429), else

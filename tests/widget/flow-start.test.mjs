@@ -23,3 +23,21 @@ test('chat details body drops empty fields', () => {
     { conversation_token: 't', name: 'Ann', email: 'a@b.c' });
   assert.equal(core.chatDetailsUrl('https://api.x/api/react', 'w'), 'https://api.x/api/react/widgets/w/chat/details');
 });
+
+test('the in-chat details form keeps only the contact fields (no message box)', () => {
+  const all = [
+    { key: 'name', label: 'Name', required: true }, { key: 'mobile', label: 'Mobile', required: true },
+    { key: 'email', label: 'Email', required: false }, { key: 'company', label: 'Company', required: false },
+    { key: 'message', label: 'Message', required: true },
+  ];
+  assert.deepEqual(core.chatDetailsFields(all).map((f) => f.key), ['name', 'mobile', 'email', 'company']);
+  assert.deepEqual(core.chatDetailsFields(null), []);
+});
+
+test('details_needed from a chat response: true, false, or null when absent', () => {
+  assert.equal(core.detailsNeededFrom({ details_needed: true }), true);
+  assert.equal(core.detailsNeededFrom({ details_needed: false }), false);
+  assert.equal(core.detailsNeededFrom({}), null);
+  assert.equal(core.detailsNeededFrom(null), null);
+  assert.equal(core.detailsNeededFrom({ details_needed: 'yes' }), null);
+});
