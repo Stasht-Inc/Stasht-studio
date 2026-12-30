@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
-import { disableWebPush, enableWebPush, getWebPushState, type WebPushState } from '../../utils/webPush';
+import { desktopAlertsUnavailableText, disableWebPush, enableWebPush, getWebPushState, type WebPushState } from '../../utils/webPush';
+import { showEnableResult } from './desktopAlertsPrompt';
 
 // "Desktop alerts" row in Settings → Notification Preferences (Chris, 2026-09-24:
 // moved off the Leads page, off by default). It's a per-browser OneSignal
@@ -24,10 +25,10 @@ export default function DesktopAlertsSetting({ variant }: { variant: 'pill' | 's
         setState(await disableWebPush());
         toast.success('Desktop alerts turned off for this browser');
       } else {
-        const next = await enableWebPush();
-        setState(next);
-        if (next === 'on') toast.success('Desktop alerts on. You’ll get new leads and replies here.');
-        else if (next === 'blocked') toast.error('Notifications are blocked for this site. Allow them in your browser’s site settings.');
+        const result = await enableWebPush();
+        showEnableResult(result);
+        // The honest state after the attempt (a failed enable stays Off; an unavailable one shows why).
+        setState(result === 'on' ? 'on' : result === 'blocked' ? 'blocked' : result === 'unsupported' ? 'unavailable' : await getWebPushState());
       }
     } finally {
       setBusy(false);
@@ -36,8 +37,8 @@ export default function DesktopAlertsSetting({ variant }: { variant: 'pill' | 's
 
   const on = state === 'on';
   const note =
-    state === 'unavailable' ? 'Not available in this browser'
-    : state === 'blocked' ? 'Blocked. Allow notifications for this site in your browser’s settings (the icon left of the address bar).'
+    state === 'unavailable' ? desktopAlertsUnavailableText()
+    : state === 'blocked' ? 'Blocked in this browser — allow notifications in site settings'
     : null;
 
   let control: ReactNode;
@@ -47,6 +48,8 @@ export default function DesktopAlertsSetting({ variant }: { variant: 'pill' | 's
     control = <span className="text-sm text-gray-500">Off</span>;
   } else if (variant === 'switch') {
     control = (
+      <span className="inline-flex items-center gap-2">
+      <span className="text-sm text-gray-500" data-desktop-alerts-status="">{on ? 'On' : 'Off'}</span>
       <button
         type="button"
         role="switch"
@@ -57,6 +60,7 @@ export default function DesktopAlertsSetting({ variant }: { variant: 'pill' | 's
       >
         <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${on ? 'translate-x-6' : 'translate-x-1'}`} />
       </button>
+      </span>
     );
   } else {
     control = (
