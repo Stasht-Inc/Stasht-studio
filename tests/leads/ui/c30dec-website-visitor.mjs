@@ -110,6 +110,18 @@ try {
     expect(!/No contact details yet|Website visitor/.test(johnText), `${tag}: John's row keeps his own details`);
     await shot(page, `task7-${tag}-list`);
 
+    // Message Group's picker (desktop button): the anonymous lead reads "No contact details yet", not "—".
+    if (width >= 768) {
+      await vis(page.getByRole('button', { name: 'Message Group' })).first().click();
+      const panel = page.locator('#message-group-title').locator('xpath=ancestor::div[contains(@class,"z-50")][1]');
+      await panel.getByText('John Cardoso').first().waitFor({ state: 'visible', timeout: 15000 });
+      const panelText = await panel.innerText();
+      expect(/Website visitor\s+(Guest\s+)?No contact details yet/.test(panelText), `${tag}: Message Group picker: "No contact details yet" for the anonymous lead`);
+      expect(panelText.includes('john@example.com') && !/^\s*—\s*$/m.test(panelText), `${tag}: Message Group picker: John keeps his email, no "—"`);
+      await panel.getByRole('button', { name: 'Cancel' }).click();
+      await page.waitForTimeout(300);
+    }
+
     // The anonymous conversation.
     await row.click();
     const box = vis(page.getByPlaceholder('Type a message to Website visitor...')).first();

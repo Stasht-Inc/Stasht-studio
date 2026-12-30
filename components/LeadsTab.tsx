@@ -1,6 +1,6 @@
 ﻿import React, { useState, useEffect, useRef } from 'react';
 import { groupMemberName, initialsOf } from '../utils/leadNames';
-import { WEBSITE_VISITOR, leadDisplayName as leadDisplayNameOf } from '../utils/leadDisplay';
+import { NO_CONTACT_DETAILS, WEBSITE_VISITOR, leadDisplayName as leadDisplayNameOf, leadHasContact } from '../utils/leadDisplay';
 import { ArchiveRestore, Ban, Search, X, MoreHorizontal, MessageSquare, Clock, RefreshCw, Trash2, Archive, Check, CheckCheck, Loader2, Send, Users, ChevronLeft, Sparkles, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, Lightbulb, UserRound, MapPin, CheckCircle2, SlidersHorizontal } from 'lucide-react';
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
 import { useDialogBehavior } from '../hooks/useDialogBehavior';
@@ -1766,7 +1766,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
                                 {leadDisplayName(lead)}
                                 {!lead.user?.id && <GuestBadge />}
                               </div>
-                              <div className="text-xs text-gray-600 truncate">{leadDisplayEmail(lead)}</div>
+                              <div className="text-xs text-gray-600 truncate">{leadHasContact(lead) ? leadDisplayEmail(lead) : NO_CONTACT_DETAILS}</div>
                             </div>
                             {lead.status && (
                               <span

@@ -106,8 +106,10 @@ async function openSite({ width, height, label, ask = 'never', starts = [], repl
     }
     if (p === `/api/react/widgets/${WIDGET}/chat/details` && req.method() === 'POST') {
       state.detailPosts.push(JSON.parse(req.postData() || '{}'));
+      // As the API answers: the visitor's "Left their details" line, then the hand-over form's confirmation.
       const next = state.detailAnswers.shift() || { status: 200, body: { success: true, data: {
-        details_needed: false, message: msg({ body: 'Thanks Chris, the team will be in touch shortly.' }) } } };
+        details_needed: false, message: msg({ from: 'visitor', body: 'Left their details' }),
+        replies: [msg({ body: 'Thanks Chris. A representative has your question and will be in touch shortly. Anything else in the meantime?', is_ai: true })] } } };
       if (next.status === 200) state.detailsNeeded = false;
       return json(next.body, next.status);
     }
@@ -163,6 +165,10 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(state.replyBodies.length, 0, 'no /flow/reply');
     assert.equal(state.startBodies[0].flow_id, 14);
     assert.equal(state.startBodies[0].turns.at(-1).body, TYPED);
+    // Exactly the chat's turns: the opener and the typed message. Never the flow's answer ("Ask a question") as a visitor
+    // turn: the server replays it from flow_answers, so sending it too saved and showed it twice (30 Dec E2E).
+    assert.deepEqual(state.startBodies[0].turns, [{ from: 'ai', body: FIRST }, { from: 'visitor', body: TYPED }], 'the turns posted to /flow/start');
+    assert.equal(state.startBodies[0].turns.some((t) => t.body === 'Ask a question'), false, 'no flow answer as a visitor turn');
     assert.equal(await bubbles(frame, FIRST), 1, 'the opener shows once');
     assert.equal(await bubbles(frame, TYPED), 1, 'the visitor message shows once');
     assert.equal(await bubbles(frame, 'Great choice'), 1);
@@ -204,7 +210,9 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     await shot(page, `${vp.tag}-A4-details-error`);
 
     await frame.locator('#f-send').click();
-    await frame.locator('.bubble', { hasText: 'the team will be in touch' }).waitFor();
+    await frame.locator('.bubble', { hasText: 'A representative has your question' }).waitFor();
+    assert.equal(await bubbles(frame, 'Left their details'), 1, 'the details line shows once');
+    assert.equal(await bubbles(frame, 'A representative has your question'), 1, 'then the confirmation, once');
     assert.equal(state.detailPosts.length, 2);
     assert.equal(state.detailPosts[1].conversation_token, 'tok');
     assert.equal(state.detailPosts[1].name, 'Chris Test');
@@ -242,6 +250,8 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     await frame.locator('.bubble', { hasText: 'three finishes' }).waitFor();
     assert.equal(state.startBodies.length, 1);
     assert.equal(state.replyBodies.length, 1, 'fell back to /flow/reply');
+    assert.equal(state.startBodies[0].turns[0].body, FIRST, '/flow/start: no seed');
+    assert.equal(state.replyBodies[0].turns[0].body, 'Ask a question', '/flow/reply keeps the seed first');
     assert.equal(await bubbles(frame, TYPED), 1, 'the visitor message shows once');
     ok(`${vp.tag} C: a failed /flow/start falls back to /flow/reply`);
     await shot(page, `${vp.tag}-C1-fallback`);

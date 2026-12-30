@@ -1763,8 +1763,8 @@ async function flowStartConversation(s, c, { turn, text }) {
   let status = 0;
   let json = null;
   try {
-    const turns = c.seed ? [c.seed, ...c.turns] : c.turns;
-    const body = core.flowStartBody({ flowId: s.flow.id, answers: s.answers, turns, path: state.hostPath, hostOrigin: HOST_PAGE });
+    // c.turns only, never the seed: the server replays the flow's last answer from flow_answers already (as /submit).
+    const body = core.flowStartBody({ flowId: s.flow.id, answers: s.answers, turns: c.turns, path: state.hostPath, hostOrigin: HOST_PAGE });
     if (body) {
       const res = await fetch(core.flowStartUrl(API, widgetId), {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
@@ -2449,8 +2449,9 @@ async function submitChatDetails(all, v, phone) {
       state.errors = {};
       state.detailsForm = null;
       if (v.name.trim()) state.visitorName = v.name.trim();
-      const own = chatMessageFrom(body.data.message);
-      if (own) state.messages = mergeMessages(state.messages, [own]);
+      // Their "Left their details" line, then the hand-over form's confirmation (replies); none when nothing new was saved.
+      const incoming = [body.data.message, ...(Array.isArray(body.data.replies) ? body.data.replies : [])].map(chatMessageFrom).filter(Boolean);
+      if (incoming.length) state.messages = mergeMessages(state.messages, incoming);
       state.lastActivity = Date.now();
       stick = true;
       markSeen();

@@ -2589,7 +2589,7 @@ export function flowStartUrl(api, widgetId) {
   return `${api}/widgets/${encodeURIComponent(widgetId)}/flow/start`;
 }
 
-/** …/flow/start's body: the same as …/flow/reply's. */
+/** …/flow/start's body: …/flow/reply's shape, but its turns never carry the seed (flowReplySeed): the server replays that answer from flow_answers, as for /submit. */
 export function flowStartBody(opts) {
   return flowReplyBody(opts);
 }
