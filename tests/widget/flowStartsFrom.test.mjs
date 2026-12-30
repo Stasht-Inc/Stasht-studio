@@ -118,3 +118,14 @@ test('preview: a launcher flow sends no product_id', () => {
   s = answer(s, { text: 'Hi' });
   assert.equal('product_id' in needsFlowReply(s, '/shop'), false);
 });
+
+test('P1 (bug pass 29 Dec 2026): the preview runs a home-page flow on /index.html too, as the live widget', () => {
+  const flows = [saved(1, ['/']), saved(2, ['/'], 'ask')];
+  for (const p of ['/', '/index.html', '/INDEX.HTM', '/index.php/']) {
+    assert.equal(launcherFlowForPage(flows, p)?.id, 1, `launcher on ${p}`);
+    assert.equal(askFlowForPage(flows, p)?.id, 2, `Ask us on ${p}`);
+  }
+  assert.equal(pageMatches('/index', ['/']), false);
+  assert.equal(pageMatches('/shop/index.html', ['/']), false);
+  assert.equal(pageMatches('/', ['/index.html']), true);
+});

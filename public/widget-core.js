@@ -2025,9 +2025,18 @@ export function pageFlowsFrom(config) {
   return flows;
 }
 
-/** The first page flow whose pages match this host-page path (pathMatchesAny), or null. */
+/**
+ * A flow's pages match this host-page path: pathMatchesAny, and a flow on the home page runs on every address of it
+ * ("/", "/index.html", …: isHomePath; bug pass 29 Dec 2026, the loader passes location.pathname as it is).
+ */
+export function flowPagesMatch(path, pages) {
+  if (pathMatchesAny(path, pages)) return true;
+  return isHomePath(path) && Array.isArray(pages) && pages.some((p) => typeof p === 'string' && isHomePath(p.trim()));
+}
+
+/** The first page flow whose pages match this host-page path (flowPagesMatch), or null. */
 export function pageFlowFor(path, config) {
-  return pageFlowsFrom(config).find((f) => pathMatchesAny(path, f.pages)) || null;
+  return pageFlowsFrom(config).find((f) => flowPagesMatch(path, f.pages)) || null;
 }
 
 // ---- Ask us flows (Chris, 29 Dec 2026: "From: Ask us button") ------------------------------------------------------
@@ -2043,7 +2052,7 @@ export function askFlowsFrom(config) {
 /** The page's Ask us flow: the first whose own pages match, else the first set to all pages; or null. */
 export function askFlowFor(path, config) {
   const flows = askFlowsFrom(config);
-  return flows.find((f) => pathMatchesAny(path, f.pages.filter((p) => p.trim() !== ALL_PAGES)))
+  return flows.find((f) => flowPagesMatch(path, f.pages.filter((p) => p.trim() !== ALL_PAGES)))
     || flows.find((f) => f.pages.some((p) => p.trim() === ALL_PAGES) && pathMatchesAny(path, [ALL_PAGES]))
     || null;
 }

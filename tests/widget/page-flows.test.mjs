@@ -239,3 +239,15 @@ test('the embed reaches pageFlowAfterAnswer through core. with a typeof guard', 
   assert.equal(embed.slice(0, embed.indexOf("from './widget-core.js'")).includes('pageFlowAfterAnswer'), false);
   assert.match(embed, /typeof core\.pageFlowAfterAnswer === 'function'/);
 });
+
+test('P1 (bug pass 29 Dec 2026): a flow on the home page "/" also runs on /index.html (the loader passes location.pathname)', () => {
+  const config = { page_flows: [flow(1, ['/'], [step('m', 'message')])], ask_flows: [flow(2, ['/'], [step('m', 'message')])] };
+  for (const p of ['/', '/index.html', '/INDEX.HTM', '/index.php/']) {
+    assert.equal(pageFlowFor(p, config)?.id, 1, `launcher on ${p}`);
+    assert.equal(core.askFlowFor(p, config)?.id, 2, `Ask us on ${p}`);
+  }
+  assert.equal(pageFlowFor('/index', config), null);
+  assert.equal(pageFlowFor('/shop/index.html', config), null, 'only the home page');
+  // A flow on /index.html (as typed) runs on "/" too, as the home page.
+  assert.equal(pageFlowFor('/', { page_flows: [flow(3, ['/index.html'], [step('m', 'message')])] })?.id, 3);
+});

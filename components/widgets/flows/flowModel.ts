@@ -120,8 +120,9 @@ export function showsFromChoice(flow: ContextFlow, askUsOn: boolean): boolean {
   return askUsOn || startsFromOf(flow) === 'ask';
 }
 
-// widget-core pathMatchesAny's rules (whole path, any case, trailing slash ignored, "/x/*" includes "/x", "*" elsewhere
-// any characters), so the homepage preview runs the flow the live widget would on that page.
+// widget-core flowPagesMatch's rules (pathMatchesAny: whole path, any case, trailing slash ignored, "/x/*" includes "/x",
+// "*" elsewhere any characters; and a home-page flow runs on "/index.html" too), so the homepage preview runs the flow the
+// live widget would on that page.
 function patternRegex(raw: string): RegExp | null {
   const pattern = raw.trim().length > 1 ? raw.trim().replace(/\/+$/, '') : raw.trim();
   if (!pattern.startsWith('/')) return null;
@@ -130,10 +131,15 @@ function patternRegex(raw: string): RegExp | null {
   return new RegExp(`^${pattern.split('*').map(esc).join('.*')}$`, 'i');
 }
 
+// widget-core HOME_PAGE: "/", "/index.html", "/index.htm" or "/index.php" (any case, trailing slash ignored).
+const HOME_PAGE = /^\/(?:index\.(?:html?|php))?$/i;
+const isHome = (raw: string) => HOME_PAGE.test(raw.length > 1 ? raw.replace(/\/+$/, '') || '/' : raw);
+
 export function pageMatches(path: string, patterns: string[]): boolean {
   if (!path.startsWith('/')) return false;
   const p = path.length > 1 ? path.replace(/\/+$/, '') || '/' : path;
-  return patterns.some((raw) => patternRegex(raw)?.test(p) ?? false);
+  if (patterns.some((raw) => patternRegex(raw)?.test(p) ?? false)) return true;
+  return isHome(p) && patterns.some((raw) => isHome(raw.trim()));
 }
 
 const runs = (f: ContextFlow) => f.is_enabled && (f.trigger_pages?.length ?? 0) > 0;
