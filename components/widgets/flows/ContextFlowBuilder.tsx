@@ -61,6 +61,8 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
   const takenPages = otherFlows ? pagesTakenBy(otherFlows, flow) : otherPages;
   const pageCtx = { domains, otherPages: takenPages };
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial, domains)));
+  // From's dropdown follows the SAVED starting point, so switching it mid-edit never hides it (showsFromChoice).
+  const [savedStartsFrom, setSavedStartsFrom] = useState<StartsFrom>(() => startsFromOf(initial));
   const [selectedId, setSelectedId] = useState(() => initial.steps[0]?.id ?? '');
   const [tab, setTab] = useState<Tab>('edit');
   const [testRun, setTestRun] = useState(0);
@@ -199,6 +201,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
       const next = { ...payload, page_url: (flow.page_url ?? '').trim(), id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
       setFlow(next);
       setSavedJson(JSON.stringify(next));
+      setSavedStartsFrom(startsFromOf(next));
       toast.success('Flow saved', placed());
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : 'Unable to save this flow. Please try again.', placed());
@@ -237,6 +240,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
       const next = { ...payload, page_url: (flow.page_url ?? '').trim(), id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
       setFlow(next);
       setSavedJson(JSON.stringify(next));
+      setSavedStartsFrom(startsFromOf(next));
       toast.success('Segment saved', placed());
       showStep(seg.branch_parent_id || mainSteps(next)[0]?.id || TRIGGER_ID);
     } catch (e) {
@@ -376,6 +380,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
                 domains={domains}
                 otherPages={takenPages}
                 askUsOn={askUsOn}
+                savedStartsFrom={savedStartsFrom}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}
                 onPatchFlow={(update) => setFlow(update)}
                 onPatchStep={patchStep}

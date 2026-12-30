@@ -24,9 +24,11 @@ test('launcher unless ask; withStartsFrom; the dropdown only with Ask us on (or 
   const ask = withStartsFrom(newFlow(), 'ask');
   assert.equal(startsFromOf(ask), 'ask');
   assert.equal(withStartsFrom(ask, 'ask'), ask, 'same value: same object');
-  assert.equal(showsFromChoice(newFlow(), false), false);
-  assert.equal(showsFromChoice(newFlow(), true), true);
-  assert.equal(showsFromChoice(ask, false), true, 'an Ask us flow keeps its dropdown after Ask us is turned off');
+  // Final review S3: on the SAVED starting point, so switching a saved Ask us flow's working copy to the launcher keeps
+  // the dropdown (it can be switched back), and a launcher flow switched to Ask us… can't be (Ask us off).
+  assert.equal(showsFromChoice('launcher', false), false);
+  assert.equal(showsFromChoice('launcher', true), true);
+  assert.equal(showsFromChoice('ask', false), true, 'a saved Ask us flow keeps its dropdown after Ask us is turned off');
 });
 
 test('one flow per page for each starting point', () => {

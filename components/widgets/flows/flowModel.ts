@@ -115,9 +115,12 @@ export function pagesTakenBy(others: ContextFlow[], flow: ContextFlow): string[]
   return others.filter((o) => (flow.id == null || o.id !== flow.id) && startsFromOf(o) === from).flatMap((o) => o.trigger_pages ?? []);
 }
 
-/** The From dropdown shows while Ask us is on, and on a flow that already starts from it (so it can be changed back). */
-export function showsFromChoice(flow: ContextFlow, askUsOn: boolean): boolean {
-  return askUsOn || startsFromOf(flow) === 'ask';
+/**
+ * The From dropdown shows while Ask us is on, and on a flow SAVED as an Ask us flow (so it can be changed back). The saved
+ * value, not the working copy: switching From to the launcher mid-edit never hides the dropdown (final review S3).
+ */
+export function showsFromChoice(savedStartsFrom: StartsFrom, askUsOn: boolean): boolean {
+  return askUsOn || savedStartsFrom === 'ask';
 }
 
 // widget-core flowPagesMatch's rules (pathMatchesAny: whole path, any case, trailing slash ignored, "/x/*" includes "/x",

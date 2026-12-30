@@ -78,6 +78,21 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     }
     await page.screenshot({ path: `${OUT}/${vp.tag}-ask${askOn ? 'on' : 'off'}.png` });
 
+    if (!askOn) {
+      // Final review S3: Ask us off and a SAVED Ask us flow: From shows, and switching it to the launcher mid-edit keeps it
+      // (the saved value decides), so it can be switched back.
+      await page.goto(`${BASE}/tests/widget/ui/fd-previews.html?view=builder`);
+      await page.locator('[data-flow-row] button', { hasText: 'Deals Ask us' }).click();
+      await page.getByRole('button', { name: /When a visitor taps Ask us/ }).first().click();
+      const askFrom = page.locator('select[data-flow-from]');
+      assert.equal(await askFrom.inputValue(), 'ask');
+      await askFrom.selectOption('launcher');
+      await page.waitForTimeout(200);
+      assert.equal(await askFrom.count(), 1, 'From is still there after switching to the launcher');
+      await askFrom.selectOption('ask');
+      assert.equal(await askFrom.inputValue(), 'ask', 'and it switches back');
+      ok(`${vp.tag}: Ask us off: a saved Ask us flow keeps From while it is switched mid-edit`);
+    }
     if (askOn) {
       // Another Ask us flow's page is taken.
       await page.goto(`${BASE}/tests/widget/ui/fd-previews.html?view=builder&ask=1`);
