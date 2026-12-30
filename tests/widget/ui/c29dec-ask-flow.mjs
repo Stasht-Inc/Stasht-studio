@@ -253,6 +253,41 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     await context.close();
   }
 
+  // E. A repeat tap on the SAME product (S1): the panel just opens again with the answers and typed text kept; a tap on
+  // another product restarts the flow for it. genie (no launcher): the Ask us button is the normal way back in.
+  {
+    const SIZE = { id: 'q2', type: 'radio', prompt: 'How big is the room?', next: 'next', options: [
+      { id: 's', label: 'Small', next: 'next' }, { id: 'l', label: 'Large', next: 'next' }] };
+    const twoQ = { id: 31, pages: ['/*'], ask_details: 'after', steps: [ROOM, SIZE, AI] };
+    const { context, page, frame } = await openSite({ ...vp, tag: `${T}-repeat`, config: baseConfig({ ask_flows: [twoQ], theme: { launcher_style: 'genie' } }) });
+    await page.click('#ask-101');
+    await frame.locator('.panel [data-flow-step] button', { hasText: 'Kitchen' }).click();
+    await frame.locator('.panel [data-flow-step] button', { hasText: 'Large' }).click();
+    await frame.locator('#f-name').waitFor();
+    await frame.locator('#f-name').fill('Sam Lee');
+    await frame.locator('.panel button.close').first().click();
+    await frame.locator('#f-name').waitFor({ state: 'hidden' });
+    await page.waitForTimeout(3200); // the same product within 3 s is dropped as a repeat (askThrottle)
+    await page.click('#ask-101');
+    await frame.locator('#f-name').waitFor();
+    assert.equal(await frame.locator('#f-name').inputValue(), 'Sam Lee', 'the typed name is kept');
+    const kept = await frame.locator('.panel').innerText();
+    assert.match(kept, /Front Desk\nKitchen\n[\s\S]*Front Desk\nLarge\n/, 'both answers are kept');
+    assert.equal(kept.split(OPENER).length - 1, 1, 'the opener is not repeated');
+    await shot(page, `${T}-E-repeat-same`);
+    // Another product: the flow starts again for it.
+    await frame.locator('.panel button.close').first().click();
+    await frame.locator('#f-name').waitFor({ state: 'hidden' });
+    await page.waitForTimeout(600);
+    await page.click('#ask-201');
+    await frame.locator('.panel .thread .bubble', { hasText: 'White Oak Plank' }).waitFor();
+    const fresh = await frame.locator('.panel').innerText();
+    assert.ok(!/Front Desk\nKitchen/.test(fresh), 'a different product restarts the flow');
+    assert.equal(await frame.locator('#f-name').count(), 0, 'its first question waits, no form yet');
+    ok(`${T} E: a repeat Ask us tap on the same product keeps the session; another product restarts it`);
+    await context.close();
+  }
+
   // D. No Ask us flow for this page: Ask us…'s fixed conversation, unchanged; and the launcher never runs an Ask us flow.
   {
     const { context, page, frame } = await openSite({ ...vp, tag: `${T}-none`, config: baseConfig({ ask_flows: [askFlow('after', ['/other'])] }) });

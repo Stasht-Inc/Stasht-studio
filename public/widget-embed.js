@@ -2591,6 +2591,17 @@ async function performAsk({ product, surface }) {
   pageCalloutTimer = null;
   if (state.pageCalloutId !== null) dismissedFlows.add(state.pageCalloutId);
   state.pageCalloutId = null;
+  // Ask us again on the SAME product while its Ask us flow is still waiting (closed, then reopened: genie has no
+  // launcher, so this is the normal way back): just open it, answers and typed text kept. Another product restarts.
+  if (state.phase === 'form' && !state.token && state.flowSession?.ask
+    && String(state.flowSession.ask.productId) === String(product.id) && typeof core.askFlowFor === 'function') {
+    const same = core.askFlowFor(state.hostPath, state.config);
+    if (same && same.id === state.flowSession.flow.id) {
+      if (!state.open) openPanel();
+      scrollPanelToEnd();
+      return;
+    }
+  }
   if (state.phase === 'form' && !state.token && state.flowSession) {
     if (!state.flowSession.ask) dismissedFlows.add(state.flowSession.flow.id);
     state.flowSession = null;
