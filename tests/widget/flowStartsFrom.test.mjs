@@ -129,3 +129,25 @@ test('P1 (bug pass 29 Dec 2026): the preview runs a home-page flow on /index.htm
   assert.equal(pageMatches('/shop/index.html', ['/']), false);
   assert.equal(pageMatches('/', ['/index.html']), true);
 });
+
+// Final review S6: an Ask us flow's form sent with nothing typed says what was asked about, as live (askFlowStartedText).
+import { withDetails, builderAskForVisit } from '../../components/widgets/preview/previewChat.ts';
+
+test('S6: after the form, an Ask us flow with no visitor bubble says "Asked about {name}", a launcher flow "Started from"', () => {
+  const flow = { ...askFlowOf('after'), steps: [askFlowOf('after').steps[1]] }; // opens on its AI step: the form first
+  const ask = openAskAfter(flow, null, undefined, { productId: 77, opener: '', name: 'Oak' });
+  assert.equal(ask.details, true);
+  assert.deepEqual(withDetails(ask, '/shop').items.filter((i) => i.kind === 'visitor').map((i) => i.body), ['Asked about Oak']);
+  const noName = openAskAfter(flow, null, undefined, { productId: 77, opener: '' });
+  assert.deepEqual(withDetails(noName, '/shop').items.filter((i) => i.kind === 'visitor').map((i) => i.body), ['Started from /shop'], 'no name: as live');
+  const launcher = openAskAfter({ ...flow, starts_from: 'launcher' });
+  assert.deepEqual(withDetails(launcher, '/shop').items.filter((i) => i.kind === 'visitor').map((i) => i.body), ['Started from /shop']);
+});
+
+// Final review S2: the builder's Preview of an Ask us flow taps Ask us once, on the page it opens (visit 0) only.
+test('S2: builderAskForVisit passes the Ask us tap to the first visit only', () => {
+  const tap = { name: '', nonce: 5 };
+  assert.equal(builderAskForVisit(tap, 0), tap);
+  assert.equal(builderAskForVisit(tap, 1), null, 'another page (or a reload) is a normal visit');
+  assert.equal(builderAskForVisit(null, 0), null);
+});

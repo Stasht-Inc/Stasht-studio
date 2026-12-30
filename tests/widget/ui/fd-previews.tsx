@@ -6,6 +6,8 @@
 //   &launcher=circle|tab|bookmark&icon=support|chat|message                     either view: the closed launcher (c11dec)
 //   ?view=builder&ask=1                                                          the Context Flows section + builder, Ask us on (c29dec)
 //   ?view=home&flow=…&pages=/shop,/x/*&path=/shop&hidden=1                       the flow's pages, the page opened, a hidden flow (bug pass)
+//   ?view=home&flow=ask-after&builder=1&launcherpage=/shop                        the builder's Preview of an Ask us flow (one tap, visit 0),
+//                                                                                  plus a launcher flow on /shop (final review S2)
 // The homepage frame and the test-chat API are answered by the Playwright script (nothing real is called).
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -15,6 +17,7 @@ import { WidgetPreview, type WidgetPreviewValues } from '../../../components/wid
 import FrontDeskHomepagePreview from '../../../components/widgets/preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from '../../../components/widgets/preview/FrontDeskPreviewChat';
 import { resolveFormFields } from '../../../components/widgets/widgetHelpers';
+import { builderAskForVisit } from '../../../components/widgets/preview/previewChat';
 import { askFlowForPage, launcherFlowForPage, type ContextFlow } from '../../../components/widgets/flows/flowModel';
 import { launcherIconFrom, launcherStyleFrom } from '../../../components/widgets/preview/frontDeskLook';
 import ContextFlowsSection from '../../../components/widgets/flows/ContextFlowsSection';
@@ -49,21 +52,28 @@ const flowDef: ContextFlow | null = flowKind === 'none' ? null : {
   steps: [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring', 'Sheet goods', 'Veneer']), step('s2', 'ai', 'Recommend products.')],
 };
 // As ContactWidgetManager: the page's flow by the live widget's page matching (launcherFlowForPage / askFlowForPage).
-const savedFlows = flowDef ? [flowDef] : [];
+const launcherPage = q.get('launcherpage');
+const launcherDef: ContextFlow | null = launcherPage ? {
+  id: 8, name: 'Shop pop-up', trigger_instruction: '', is_enabled: true, trigger_pages: [launcherPage], ask_details: 'after', starts_from: 'launcher',
+  steps: [step('l1', 'radio', 'Which room are you working on?', ['Kitchen', 'Bath']), step('l2', 'ai', 'Help.')],
+} : null;
+const savedFlows = [flowDef, launcherDef].filter((f): f is ContextFlow => !!f);
+// builder=1: as ContactWidgetManager's previewFlowPage(…, 'ask'): one Ask us tap (no product) for the first visit only.
+const builderAsk = q.get('builder') === '1';
 
 function HomeView() {
-  const [ask, setAsk] = useState<{ name: string; nonce: number; productId?: number } | null>(null);
+  const [ask, setAsk] = useState<{ name: string; nonce: number; productId?: number } | null>(builderAsk ? { name: '', nonce: 1 } : null);
   return (
     <div className="flex h-screen flex-col">
       {q.get('tap') === '1' && <button type="button" data-test-ask onClick={() => setAsk({ name: 'Baltic Birch 4x8', productId: 55, nonce: Date.now() })}>Tap Ask us (test)</button>}
       <FrontDeskHomepagePreview
         domain="floor.example.test"
         initialPath={q.get('path') || '/'}
-        pages={flowDef?.trigger_pages ?? []}
+        pages={Array.from(new Set(savedFlows.flatMap((f) => f.trigger_pages ?? [])))}
         look={look}
         publicId={q.get('saved') === '1' ? 'w_abcdefghij' : null}
         onBack={() => {}}
-        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={launcherFlowForPage(savedFlows, slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={ask} />}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={launcherFlowForPage(savedFlows, slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={builderAsk ? builderAskForVisit(ask, slot.visit) : ask} />}
       />
     </div>
   );

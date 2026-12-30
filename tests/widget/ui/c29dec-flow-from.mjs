@@ -137,6 +137,17 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }]) {
   assert.equal(await panel.locator('.bubble', { hasText: 'What are you inquiring about?' }).count(), 0, "not Ask us…'s fixed question");
   ok(`preview ${vp.tag}: an Ask first Ask us flow opens the form with the opener`);
   await page.screenshot({ path: `${OUT}/preview-${vp.tag}-ask-first.png` });
+
+  // Final review S2: the builder's Preview of an Ask us flow taps Ask us on the page it opens only. Switching to a launcher
+  // flow's page is a new visit: its pop-up shows there, no Ask us flow or plain form is forced open.
+  await page.goto(`${BASE}/tests/widget/ui/fd-previews.html?view=home&flow=ask-after&saved=1&builder=1&launcherpage=/shop`);
+  await panel.getByText('What are you shopping for today?', { exact: false }).first().waitFor();
+  ok(`preview ${vp.tag}: the builder's Ask us Preview opens on the Ask us flow`);
+  await page.getByRole('combobox', { name: 'Page' }).selectOption('/shop');
+  await page.locator('[data-page-flow-popup]', { hasText: 'Which room are you working on?' }).first().waitFor({ timeout: 9000 });
+  assert.equal(await panel.count(), 0, 'the panel is not forced open on the next page');
+  ok(`preview ${vp.tag}: after a page change the launcher flow's pop-up shows (the Ask us tap is not repeated)`);
+  await page.screenshot({ path: `${OUT}/preview-${vp.tag}-builder-ask-then-shop.png` });
   await context.close();
 }
 

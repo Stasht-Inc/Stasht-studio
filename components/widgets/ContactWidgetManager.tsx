@@ -20,6 +20,7 @@ import { launcherIconFrom, launcherStyleFrom } from './preview/frontDeskLook';
 import type { WidgetPreviewValues } from './WidgetPreview';
 import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
+import { builderAskForVisit } from './preview/previewChat';
 import AllowedDomainRow from './preview/AllowedDomainRow';
 import AskUsSettings from './AskUsSettings';
 import { ASK_LABEL_DEFAULT, askLabelProblem, askVariantOf, type AskVariant } from './askUs';
@@ -793,7 +794,7 @@ function WidgetBuilder({
         onBack={closePreview}
         pages={flowPages}
         initialPath={previewPath}
-        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={previewAsk} />}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={builderAskForVisit(previewAsk, slot.visit)} />}
       />
     )}
     <div className={previewDomain ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>

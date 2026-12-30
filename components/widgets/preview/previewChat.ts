@@ -57,6 +57,7 @@ export interface ChatState {
   // An Ask us flow (29 Dec 2026): the tapped product (its AI step and flow-reply answer about it) and the visitor's opener.
   askProductId?: number;
   askOpener?: string;
+  askName?: string; // the tapped product's name: "Asked about {name}" when the form goes with nothing typed
 }
 
 /** One answer as …/flow/reply and /submit take them (widget-core pageFlowAnswer). */
@@ -69,6 +70,14 @@ export interface AskStart { productId?: number; opener: string; name?: string }
 export function askFlowStartedText(name: string): string {
   const clean = name.replace(/\s+/g, ' ').trim();
   return clean ? `Asked about ${clean}` : '';
+}
+
+/**
+ * The builder's Preview of an Ask us flow (ContactWidgetManager previewAsk): it taps Ask us once, on the page the preview
+ * opens (visit 0). Another page or a reload is a new, normal visit: its launcher flow pops up as live, no tap repeated.
+ */
+export function builderAskForVisit<T>(ask: T | null, visit: number): T | null {
+  return visit === 0 ? ask : null;
 }
 
 /** Shown under a handoff step's message (D5 happens only on the live widget). */
@@ -260,7 +269,8 @@ export function canSendPageForm(fields: { key: string; required: boolean }[], va
 // An Ask us flow (ask): the product on its AI step / flow-reply, and the opener as the visitor's first bubble.
 function emptyChat(flow: ContextFlow, teams: FlowTeam[] | null, ask?: AskStart): ChatState {
   const s: ChatState = { items: [], flow, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: 1, teams,
-    ...(ask?.productId ? { askProductId: ask.productId } : {}), ...(ask?.opener ? { askOpener: ask.opener } : {}) };
+    ...(ask?.productId ? { askProductId: ask.productId } : {}), ...(ask?.opener ? { askOpener: ask.opener } : {}),
+    ...(ask?.name ? { askName: ask.name } : {}) };
   return ask?.opener ? push(s, { kind: 'visitor', body: ask.opener }) : s;
 }
 
@@ -297,8 +307,11 @@ export function openNoContact(flow: ContextFlow, teams: FlowTeam[] | null = null
 export function withDetails(state: ChatState, path: string): ChatState {
   if (!state.details) return state;
   let s: ChatState = { ...state, details: false };
-  // The server needs the visitor last (and something to answer): as live, "Started from /page" when nothing was typed.
-  if (!s.items.some((it) => it.kind === 'visitor')) s = push(s, { kind: 'visitor', body: pageFlowStartedText(path) });
+  // The server needs the visitor last (and something to answer): as live, "Started from /page" when nothing was typed,
+  // and for an Ask us flow "Asked about {name}" (widget-embed.js submit(): askFlowStartedText first).
+  if (!s.items.some((it) => it.kind === 'visitor')) {
+    s = push(s, { kind: 'visitor', body: (s.askName ? askFlowStartedText(s.askName) : '') || pageFlowStartedText(path) });
+  }
   return s.stepIndex === null ? { ...s, running: false } : advance(s, s.stepIndex);
 }
 
