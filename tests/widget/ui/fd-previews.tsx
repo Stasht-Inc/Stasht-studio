@@ -5,15 +5,17 @@
 //   ?view=home&flow=ask-after|ask-pricing|ask-first&tap=1                       an Ask us flow; a test button taps Ask us (c29dec)
 //   &launcher=circle|tab|bookmark&icon=support|chat|message                     either view: the closed launcher (c11dec)
 //   ?view=builder&ask=1                                                          the Context Flows section + builder, Ask us on (c29dec)
+//   ?view=home&flow=…&pages=/shop,/x/*&path=/shop&hidden=1                       the flow's pages, the page opened, a hidden flow (bug pass)
 // The homepage frame and the test-chat API are answered by the Playwright script (nothing real is called).
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Toaster } from 'sonner';
 import '../../../styles/globals.css';
 import { WidgetPreview, type WidgetPreviewValues } from '../../../components/widgets/WidgetPreview';
 import FrontDeskHomepagePreview from '../../../components/widgets/preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from '../../../components/widgets/preview/FrontDeskPreviewChat';
 import { resolveFormFields } from '../../../components/widgets/widgetHelpers';
-import type { ContextFlow } from '../../../components/widgets/flows/flowModel';
+import { askFlowForPage, launcherFlowForPage, type ContextFlow } from '../../../components/widgets/flows/flowModel';
 import { launcherIconFrom, launcherStyleFrom } from '../../../components/widgets/preview/frontDeskLook';
 import ContextFlowsSection from '../../../components/widgets/flows/ContextFlowsSection';
 
@@ -40,13 +42,14 @@ const flowKind = q.get('flow') || 'none';
 const isAsk = flowKind.startsWith('ask-');
 const askMode = isAsk ? flowKind.slice(4) : flowKind;
 const flowDef: ContextFlow | null = flowKind === 'none' ? null : {
-  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: true, trigger_pages: isAsk ? ['/*'] : ['/'],
+  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: q.get('hidden') !== '1',
+  trigger_pages: q.get('pages') ? q.get('pages')!.split(',') : isAsk ? ['/*'] : ['/'],
   ask_details: askMode === 'after' || askMode === 'pricing' || askMode === 'never' ? askMode : 'first',
   ...(isAsk ? { starts_from: 'ask' as const } : {}),
   steps: [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring', 'Sheet goods', 'Veneer']), step('s2', 'ai', 'Recommend products.')],
 };
-const pageFlow = isAsk ? null : flowDef;
-const askFlowDef = isAsk ? flowDef : null;
+// As ContactWidgetManager: the page's flow by the live widget's page matching (launcherFlowForPage / askFlowForPage).
+const savedFlows = flowDef ? [flowDef] : [];
 
 function HomeView() {
   const [ask, setAsk] = useState<{ name: string; nonce: number; productId?: number } | null>(null);
@@ -55,10 +58,12 @@ function HomeView() {
       {q.get('tap') === '1' && <button type="button" data-test-ask onClick={() => setAsk({ name: 'Baltic Birch 4x8', productId: 55, nonce: Date.now() })}>Tap Ask us (test)</button>}
       <FrontDeskHomepagePreview
         domain="floor.example.test"
+        initialPath={q.get('path') || '/'}
+        pages={flowDef?.trigger_pages ?? []}
         look={look}
         publicId={q.get('saved') === '1' ? 'w_abcdefghij' : null}
         onBack={() => {}}
-        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={pageFlow} askFlow={askFlowDef} ask={ask} />}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={launcherFlowForPage(savedFlows, slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={ask} />}
       />
     </div>
   );
@@ -69,8 +74,11 @@ function App() {
   if (q.get('view') === 'builder') {
     return (
       <main className="min-h-screen bg-white p-6">
+        {/* As App.tsx: the builder's and the section's toasts ("Flow hidden", "Save the flow to preview it.") show. */}
+        <Toaster position="top-right" richColors />
         <div className="mx-auto max-w-[520px]">
-          <ContextFlowsSection publicId="w_abcdefghij" domains={['floor.example.test']} askUsOn={q.get('ask') === '1'} />
+          <ContextFlowsSection publicId="w_abcdefghij" domains={['floor.example.test']} askUsOn={q.get('ask') === '1'}
+            onPreview={(path, from) => { document.body.dataset.previewed = `${path} ${from ?? ''}`; }} />
         </div>
       </main>
     );
