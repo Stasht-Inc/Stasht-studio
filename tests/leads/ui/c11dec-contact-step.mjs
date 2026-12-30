@@ -178,7 +178,7 @@ try {
     expect((await numbers(root)).join() === '01,02,03', `${tag}: steps numbered 01-03, the card has no number`);
     await contact.click();
     const panel = root.getByRole('tabpanel');
-    expect(await panel.getByText("Drag it to choose when it's asked. It can't be removed.", { exact: false }).isVisible(), `${tag}: selected: the short explanation shows`);
+    expect(await panel.getByText("Drag it to choose when it's asked, or remove it.", { exact: false }).isVisible(), `${tag}: selected: the short explanation shows`);
     expect(await root.getByRole('button', { name: /Delete step/ }).count() === 0, `${tag}: no delete for Contact details`);
     expect(await root.getByLabel('Contact details', { exact: true }).count() === 0, `${tag}: the old "Contact details" dropdown is gone`);
     await page.screenshot({ path: `${OUT}/builder-${tag}-1-contact-selected.png`, fullPage: false });
