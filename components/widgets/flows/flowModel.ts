@@ -27,7 +27,10 @@ export interface FlowTeam { property_id: number; name: string }
 // visitor answers the questions first, then leaves their details before the AI or team step. 'pricing' (Chris, 28 Dec
 // 2026: "only ask for email and phone when the visitor asks for pricing"): asked as 'after', but at the AI step the
 // visitor chats with no form; the form comes when they ask for pricing, the AI hands over, or at a team handoff / the end.
-export type AskDetails = 'first' | 'after' | 'pricing';
+// 'never' (Chris, 29 Dec 2026: a client wants no contact form): the Contact details card is removed. The visitor chats
+// at the AI step as for 'pricing', but a pricing ask gets an AI answer; the form only comes before a team handoff or when
+// the AI hands over (the team needs a name and mobile to reply). "Add contact form" brings the card back ('after').
+export type AskDetails = 'first' | 'after' | 'pricing' | 'never';
 export type FlowStart = 'message' | 'pages';
 /** What the trigger's page is checked against: the widget's allowed domains, and the pages other flows already use. */
 export interface PageContext { domains?: string[]; otherPages?: string[] }
@@ -82,7 +85,8 @@ export const PAGE_TAKEN_MESSAGE = 'Another flow already uses this page.'; // = F
 export const PAGE_URL_REQUIRED_MESSAGE = 'Add a page URL.';
 
 // ---- Contact details node (Chris, 11 Dec 2026: "the form is in the context flow and we can move it") -------------------
-// On a page flow the contact form is a card on the canvas. It can't be deleted, only moved; where it sits is the data:
+// On a page flow the contact form is a card on the canvas. It can be moved or removed (ask_details 'never', Chris 29 Dec
+// 2026); where it sits is the data:
 // at the top = ask_details 'first'; after main-path step k = 'after' + details_after on step k; at the bottom (or right
 // before the first AI / Team handoff step) = 'after' with no marker. It never goes below the first AI or handoff step.
 export const CONTACT_ID = 'contact-details';
@@ -93,8 +97,13 @@ export const ASK_PRICING_LABEL = 'Only for pricing';
 export function contactSummary(flow: ContextFlow): string {
   const ask = askDetailsOf(flow);
   if (ask === 'pricing') return `Name and mobile, ${ASK_PRICING_LABEL.toLowerCase()}`;
+  // 'never': no card; the Test flow's row before a team handoff.
   return ask === 'first' ? 'Name, mobile and message' : 'Name and mobile';
 }
+/** The Contact details card's Remove button, and the Add step menu's choice that brings the card back. */
+export const REMOVE_CONTACT_LABEL = 'Remove contact form';
+export const ADD_CONTACT_LABEL = 'Contact form';
+export const ADD_CONTACT_DETAIL = 'Ask for name and mobile';
 /**
  * The Contact details card's choices: where the card sits (Ask first at the top, Ask after answers below a step: the
  * labels of the 7 Dec dropdown it replaced) or Only for pricing.
@@ -111,10 +120,24 @@ export const ASK_DETAILS_CHOICES: ReadonlyArray<{ value: AskDetails; label: stri
  */
 export function withAskDetails(flow: ContextFlow, value: AskDetails): ContextFlow {
   if (value === askDetailsOf(flow)) return flow;
+  if (value === 'never') return { ...flow, ask_details: 'never', steps: flow.steps.map(withoutMarker) };
   const placed = withContactSlot({ ...flow, ask_details: value }, value === 'first' ? 0 : maxContactSlot(flow));
   return { ...placed, ask_details: value };
 }
-export const CONTACT_HELP = "Visitors leave their name and number here. Drag it to choose when it's asked. It can't be removed.";
+export const CONTACT_HELP = "Visitors leave their name and number here. Drag it to choose when it's asked, or remove it.";
+
+/** Remove the Contact details card (ask_details 'never'). */
+export function removeContact(flow: ContextFlow): ContextFlow {
+  return withAskDetails(flow, 'never');
+}
+/** "Add contact form": the card back at the lowest slot, as Ask after answers (withAskDetails). */
+export function addContact(flow: ContextFlow): ContextFlow {
+  return withAskDetails(flow, 'after');
+}
+/** The Add step menu offers "Contact form" on a page flow whose card was removed. */
+export function canAddContact(flow: ContextFlow): boolean {
+  return flowStart(flow) === 'pages' && askDetailsOf(flow) === 'never';
+}
 
 /** Page flow when its Page URL (as typed, else its saved pages) is filled. */
 export function flowStart(flow: ContextFlow): FlowStart {
@@ -123,7 +146,7 @@ export function flowStart(flow: ContextFlow): FlowStart {
 }
 
 export function askDetailsOf(flow: ContextFlow): AskDetails {
-  return flow.ask_details === 'after' || flow.ask_details === 'pricing' ? flow.ask_details : 'first';
+  return flow.ask_details === 'after' || flow.ask_details === 'pricing' || flow.ask_details === 'never' ? flow.ask_details : 'first';
 }
 
 /** A saved page ("/financing") as a link on the widget's website (its first domain), as the owner typed it; else as is. */
@@ -286,7 +309,7 @@ const withoutMarker = (s: FlowStep): FlowStep => {
 
 /** True when the canvas shows the Contact details node: page flows only (a message flow always asks first). */
 export function hasContactNode(flow: ContextFlow): boolean {
-  return flowStart(flow) === 'pages';
+  return flowStart(flow) === 'pages' && askDetailsOf(flow) !== 'never';
 }
 
 /**
@@ -319,6 +342,8 @@ export function contactSlot(flow: ContextFlow): number {
  * pricing stays so while the node stays at the lowest slot (steps reordered around it); moved up, it is placed again.
  */
 export function withContactSlot(flow: ContextFlow, slot: number): ContextFlow {
+  // No card ('never'): nothing to place, and a stale marker is dropped.
+  if (askDetailsOf(flow) === 'never') return { ...flow, steps: flow.steps.map(withoutMarker) };
   const max = maxContactSlot(flow);
   const at = Math.max(0, Math.min(Math.round(slot), max));
   // A flow whose first step is an AI or handoff step can only ask first... but 'after' then shows the form at once too:
@@ -346,6 +371,11 @@ export function mainOrder(flow: ContextFlow): string[] {
  * the flow (`null`): yes, so a branch that ends the flow still asks for details, like the widget does.
  */
 export function contactBefore(flow: ContextFlow, stepId: string | null): boolean {
+  // No contact form ('never'): only before a team handoff on a page flow (the team needs a name and mobile), never at
+  // the end.
+  if (flowStart(flow) === 'pages' && askDetailsOf(flow) === 'never') {
+    return stepId !== null && flow.steps.find((s) => s.id === stepId)?.type === 'handoff';
+  }
   if (!hasContactNode(flow)) return false;
   if (stepId === null) return true;
   // Only for pricing: no form before the AI step (the visitor chats there); before a team handoff, as on the website.
@@ -414,7 +444,8 @@ export function canMoveMainItem(flow: ContextFlow, id: string, delta: -1 | 1): b
 }
 
 // Trim what the visitor will read (name, trigger, option labels) before saving.
-// The Page URL is sent as trigger_pages (its page address; [] = message mode); ask_details is 'first', 'after' or 'pricing'.
+// The Page URL is sent as trigger_pages (its page address; [] = message mode); ask_details is 'first', 'after', 'pricing'
+// or 'never'.
 // A message flow never keeps the page default as its instruction (the AI would match messages against it).
 export function normalizeFlow(flow: ContextFlow, domains: string[] = []): ContextFlow {
   const pageMode = flowStart(flow) === 'pages';

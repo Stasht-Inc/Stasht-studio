@@ -1,9 +1,9 @@
 // Shared look of the dark Context flow builder (Chris's prototype classes, verbatim).
 import { forwardRef, type ComponentProps, type ReactNode } from 'react';
-import { ChevronDown, CircleDot, MessageCircle, MousePointer2, Sparkles, SquareCheckBig, Type, Users, type LucideIcon } from 'lucide-react';
+import { ChevronDown, CircleDot, IdCard, MessageCircle, MousePointer2, Sparkles, SquareCheckBig, Type, Users, type LucideIcon } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../ui/dropdown-menu';
-import { STEP_TYPES, type Route, type StepType } from './flowModel';
+import { ADD_CONTACT_DETAIL, ADD_CONTACT_LABEL, STEP_TYPES, type Route, type StepType } from './flowModel';
 
 export const DARK_FIELD = 'min-h-11 rounded-lg border-[#3C3C48] bg-[#17171D] text-sm text-white placeholder:text-slate-300 focus-visible:ring-[#9B93FF]';
 export const ICON = 'h-4 w-4 shrink-0';
@@ -65,9 +65,12 @@ export function RouteSelect({ value, onChange, label, later, disabled = false }:
   );
 }
 
-/** The step-type menu behind every "+ Add step" / "+ Branch" button. */
-export function StepTypeMenu({ disabled, onPick, children, className = '' }: {
-  disabled?: boolean; onPick(type: StepType): void; children: ReactNode; className?: string;
+/**
+ * The step-type menu behind every "+ Add step" / "+ Branch" button. onAddContact (the main path of a page flow whose
+ * Contact details card was removed): a last "Contact form" choice that brings it back.
+ */
+export function StepTypeMenu({ disabled, onPick, onAddContact, children, className = '' }: {
+  disabled?: boolean; onPick(type: StepType): void; onAddContact?(): void; children: ReactNode; className?: string;
 }) {
   return (
     <DropdownMenu modal={false}>
@@ -93,6 +96,19 @@ export function StepTypeMenu({ disabled, onPick, children, className = '' }: {
             </DropdownMenuItem>
           );
         })}
+        {onAddContact && (
+          <DropdownMenuItem
+            data-add-contact
+            onSelect={() => onAddContact()}
+            className="cursor-pointer gap-3 rounded-md px-2 py-2 text-white focus:bg-[#30303A] focus:text-white data-[highlighted]:bg-[#30303A]"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-900/50 text-emerald-300"><IdCard className={ICON} /></span>
+            <span className="min-w-0">
+              <span className="block text-sm text-white">{ADD_CONTACT_LABEL}</span>
+              <span className="block text-xs text-slate-300">{ADD_CONTACT_DETAIL}</span>
+            </span>
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

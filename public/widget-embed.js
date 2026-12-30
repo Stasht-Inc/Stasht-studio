@@ -830,7 +830,7 @@ function panel() {
   const s = ask ? null : activeSession();
   // Ask after answers: the flow's questions first; the form once a step needs the server (pageFlowNeedsDetails). Only for
   // pricing: the same, and at its AI step the anonymous chat (flowChatBody) with the form inside it only when needed.
-  const local = !inChat && s && (s.flow.askDetails === 'after' || s.flow.askDetails === 'pricing') && !s.details;
+  const local = !inChat && s && asksLater(s.flow) && !s.details;
   const cls = ['panel', (inChat || ask || (local && s.chat)) && 'chat', isLeft() && 'left'].filter(Boolean).join(' ');
   let body;
   if (inChat) body = [chatLog(), composer()];
@@ -1039,7 +1039,7 @@ function formIntro() {
   // A flow that opens with an AI step (or an empty prompt) has no opening line to show: the widget's welcome then.
   const opening = (typeof core.pageFlowTitle === 'function' ? core.pageFlowTitle(s.flow) : '') || welcome;
   // Only for pricing whose walk reached a handoff or the end: the form exactly as Ask after answers'.
-  if (s.flow.askDetails === 'after' || s.flow.askDetails === 'pricing') {
+  if (asksLater(s.flow)) {
     // Nothing to answer first (the flow opens with an AI step): this form has no message box, so not the welcome's
     // "Enter your question below…".
     if (!s.messages.length) return promptRow('How can we reach you?');
@@ -1489,7 +1489,7 @@ function openForPageFlow(flow, optionId = null) {
 function startSession(flow) {
   if (state.flowSession?.flow.id === flow.id) return;
   state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000 };
-  if (flow.askDetails === 'after' || flow.askDetails === 'pricing') advanceSession(flow.steps[0].id);
+  if (asksLater(flow)) advanceSession(flow.steps[0].id);
 }
 
 // Ask after answers (and Only for pricing): the pop-up's chip answers the first question (if it is still the one
@@ -1497,7 +1497,7 @@ function startSession(flow) {
 function chipAnswer(flow, optionId) {
   const s = state.flowSession;
   const first = flow.steps[0];
-  if (flow.askDetails === 'after' || flow.askDetails === 'pricing') {
+  if (asksLater(flow)) {
     if (s.waitingId === first.id) answerSession(first, [optionId]);
     return;
   }
@@ -1523,10 +1523,18 @@ function advanceSession(stepId, walked = null) {
   }
 }
 
-// pageFlowWalk's options for this flow: Only for pricing chats at its AI step (needs the pricing helpers: a cached
-// older widget-core.js never says 'pricing', so this is never asked of it).
+// The flow's questions are asked here first (Ask after answers, Only for pricing, 'never'); a cached older core: as before.
+function asksLater(flow) {
+  if (typeof core.pageFlowAsksLater === 'function') return core.pageFlowAsksLater(flow);
+  return flow.askDetails === 'after' || flow.askDetails === 'pricing';
+}
+
+// pageFlowWalk's options for this flow: Only for pricing and 'never' (no contact form, Chris 29 Dec 2026) chat at their
+// AI step (needs the pricing helpers: a cached older widget-core.js never says 'pricing' or 'never', so this is never
+// asked of it); 'never' also shows no form at the end.
 function walkOptions(flow) {
-  return { chatAtAi: flow.askDetails === 'pricing' && typeof core.flowReplyUrl === 'function' };
+  const chats = (flow.askDetails === 'pricing' || flow.askDetails === 'never') && typeof core.flowReplyUrl === 'function';
+  return { chatAtAi: chats, noForm: flow.askDetails === 'never' };
 }
 
 // The visitor answers the waiting question here (tap, checklist Continue, or typed for a text step). Routing as the

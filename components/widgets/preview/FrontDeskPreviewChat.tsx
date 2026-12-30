@@ -10,7 +10,7 @@ import {
 } from '../widgetHelpers';
 import type { HomepageChatSlot } from './FrontDeskHomepagePreview';
 import {
-  answer, askChatItems, canSendForm, canSendPageForm, formMessage, needsAi, needsFlowReply, openAskAfter, openPricing, PAGE_FLOW_DETAILS_PROMPT,
+  answer, askChatItems, canSendForm, canSendPageForm, formMessage, needsAi, needsFlowReply, openAskAfter, openNoContact, openPricing, PAGE_FLOW_DETAILS_PROMPT,
   PAGE_FLOW_POPUP_DELAY_MS, pageFlowFields, pageFlowPopup, pageFlowTitle, start, startFromAsk, startPageFlow, withAiError, withAiReply, withDetails,
   withFlowReply, withPricingForm, type ChatState,
 } from './previewChat';
@@ -306,6 +306,10 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     } else if (askDetailsOf(pageFlow) === 'pricing') {
       // Only for pricing: its questions as Ask after answers, then the chat at its AI step (no form).
       setChat(openPricing(pageFlow, teams, chipIds));
+      setPhase('chat');
+    } else if (askDetailsOf(pageFlow) === 'never') {
+      // No contact form (Chris, 29 Dec 2026): as Only for pricing, the form only at a handoff or when the AI hands over.
+      setChat(openNoContact(pageFlow, teams, chipIds));
       setPhase('chat');
     }
     setOpen(true);
