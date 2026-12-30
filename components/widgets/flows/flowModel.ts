@@ -32,6 +32,7 @@ export interface FlowTeam { property_id: number; name: string }
 // the AI hands over (the team needs a name and mobile to reply). "Add contact form" brings the card back ('after').
 export type AskDetails = 'first' | 'after' | 'pricing' | 'never';
 export type FlowStart = 'message' | 'pages';
+export type StartsFrom = 'launcher' | 'ask';
 /** What the trigger's page is checked against: the widget's allowed domains, and the pages other flows already use. */
 export interface PageContext { domains?: string[]; otherPages?: string[] }
 export interface ContextFlow {
@@ -44,6 +45,9 @@ export interface ContextFlow {
   // The page addresses the flow pops up on ([] or absent = it starts when a message matches). An older API sends none.
   trigger_pages?: string[];
   ask_details?: AskDetails;
+  // "From" (Chris, 29 Dec 2026): the Front-end launcher (its page pop-up, as before) or the Ask us button on a product card.
+  // Absent (an older API) = 'launcher'.
+  starts_from?: StartsFrom;
   // Builder-only: the Trigger's "Page URL" as typed (Chris's prototype, 7 Dec 2026: one page per flow). Filled = a page
   // flow. Never sent: normalizeFlow() turns it into trigger_pages.
   page_url?: string;
@@ -83,6 +87,69 @@ export const PAGE_TRIGGER = 'When a visitor opens this page';
 export const PAGE_URL_HELP = 'Only one context flow can be assigned to each page.';
 export const PAGE_TAKEN_MESSAGE = 'Another flow already uses this page.'; // = FlowDefinition::PAGE_TAKEN
 export const PAGE_URL_REQUIRED_MESSAGE = 'Add a page URL.';
+
+// ---- "From" (Chris, 29 Dec 2026) ----------------------------------------------------------------------------------
+// Under "When should this flow start?", only while Ask us is on for the widget (or the flow already starts from it).
+export const FROM_LABEL = 'From';
+export const STARTS_FROM_CHOICES: ReadonlyArray<{ value: StartsFrom; label: string }> = [
+  { value: 'launcher', label: 'Front-end launcher' },
+  { value: 'ask', label: 'Ask us button' },
+];
+/** Every page (widget-core ALL_PAGES / FlowDefinition::ALL_PAGES). */
+export const ALL_PAGES = '/*';
+/** What the server stores as an Ask us flow's empty trigger instruction (FlowDefinition::ASK_TRIGGER). */
+export const ASK_TRIGGER = 'When a visitor taps Ask us';
+export const ASK_PAGE_URL_HELP = 'Only one Ask us flow can be assigned to each page. Use /* for all pages.';
+
+export function startsFromOf(flow: ContextFlow): StartsFrom {
+  return flow.starts_from === 'ask' ? 'ask' : 'launcher';
+}
+
+export function withStartsFrom(flow: ContextFlow, value: StartsFrom): ContextFlow {
+  return value === startsFromOf(flow) ? flow : { ...flow, starts_from: value };
+}
+
+/** The pages the other flows with this flow's starting point use (one flow per page for each starting point). */
+export function pagesTakenBy(others: ContextFlow[], flow: ContextFlow): string[] {
+  const from = startsFromOf(flow);
+  return others.filter((o) => (flow.id == null || o.id !== flow.id) && startsFromOf(o) === from).flatMap((o) => o.trigger_pages ?? []);
+}
+
+/** The From dropdown shows while Ask us is on, and on a flow that already starts from it (so it can be changed back). */
+export function showsFromChoice(flow: ContextFlow, askUsOn: boolean): boolean {
+  return askUsOn || startsFromOf(flow) === 'ask';
+}
+
+// widget-core pathMatchesAny's rules (whole path, any case, trailing slash ignored, "/x/*" includes "/x", "*" elsewhere
+// any characters), so the homepage preview runs the flow the live widget would on that page.
+function patternRegex(raw: string): RegExp | null {
+  const pattern = raw.trim().length > 1 ? raw.trim().replace(/\/+$/, '') : raw.trim();
+  if (!pattern.startsWith('/')) return null;
+  const esc = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  if (pattern.length > 2 && pattern.endsWith('/*')) return new RegExp(`^${pattern.slice(0, -2).split('*').map(esc).join('.*')}(?:/.*)?$`, 'i');
+  return new RegExp(`^${pattern.split('*').map(esc).join('.*')}$`, 'i');
+}
+
+export function pageMatches(path: string, patterns: string[]): boolean {
+  if (!path.startsWith('/')) return false;
+  const p = path.length > 1 ? path.replace(/\/+$/, '') || '/' : path;
+  return patterns.some((raw) => patternRegex(raw)?.test(p) ?? false);
+}
+
+const runs = (f: ContextFlow) => f.is_enabled && (f.trigger_pages?.length ?? 0) > 0;
+
+/** The launcher's page flow for this page (widget-core pageFlowFor): the first shown launcher flow whose pages match. */
+export function launcherFlowForPage(flows: ContextFlow[], path: string): ContextFlow | null {
+  return flows.find((f) => runs(f) && startsFromOf(f) === 'launcher' && pageMatches(path, f.trigger_pages ?? [])) ?? null;
+}
+
+/** The Ask us flow for this page (widget-core askFlowFor): a specific page first, else one set to all pages. */
+export function askFlowForPage(flows: ContextFlow[], path: string): ContextFlow | null {
+  const ask = flows.filter((f) => runs(f) && startsFromOf(f) === 'ask');
+  return ask.find((f) => pageMatches(path, (f.trigger_pages ?? []).filter((p) => p.trim() !== ALL_PAGES)))
+    ?? ask.find((f) => (f.trigger_pages ?? []).some((p) => p.trim() === ALL_PAGES))
+    ?? null;
+}
 
 // ---- Contact details node (Chris, 11 Dec 2026: "the form is in the context flow and we can move it") -------------------
 // On a page flow the contact form is a card on the canvas. It can be moved or removed (ask_details 'never', Chris 29 Dec
@@ -167,7 +234,7 @@ export function websiteUrl(domains: string[] = []): string {
  */
 export function withPageFields(flow: ContextFlow, domains: string[] = []): ContextFlow {
   const pages = Array.isArray(flow.trigger_pages) ? flow.trigger_pages.filter((p) => typeof p === 'string') : [];
-  return { ...flow, trigger_pages: pages, ask_details: askDetailsOf(flow), page_url: flow.page_url || pageUrlFor(pages[0], domains) || websiteUrl(domains) };
+  return { ...flow, trigger_pages: pages, ask_details: askDetailsOf(flow), starts_from: startsFromOf(flow), page_url: flow.page_url || pageUrlFor(pages[0], domains) || websiteUrl(domains) };
 }
 
 /** The Page URL reduced to the page address the server stores, or why it can't be (same rules as the widget's page lists). */
@@ -192,7 +259,9 @@ export function triggerPagesProblem(flow: ContextFlow, ctx: PageContext = {}): s
 /** The Trigger card's title: the instruction (a page flow's empty one shows what the server will store). */
 export function triggerSummary(flow: ContextFlow): string {
   const t = flow.trigger_instruction.trim();
-  return t || (flowStart(flow) === 'pages' ? PAGE_TRIGGER : '');
+  if (t) return t;
+  if (flowStart(flow) !== 'pages') return '';
+  return startsFromOf(flow) === 'ask' ? ASK_TRIGGER : PAGE_TRIGGER;
 }
 
 /** The Trigger card's line under the title: the Page URL, or '' (the card then offers "Add a page URL"). */
@@ -464,6 +533,7 @@ export function normalizeFlow(flow: ContextFlow, domains: string[] = []): Contex
     trigger_instruction: !pageMode && trigger === PAGE_TRIGGER ? DEFAULT_TRIGGER : trigger,
     trigger_pages: pages,
     ask_details: askDetailsOf(placed),
+    starts_from: startsFromOf(flow),
     steps: orderSteps(placed.steps).map((s) => ({
       ...withPropertyShape(s),
       options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
