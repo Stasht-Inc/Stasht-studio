@@ -226,6 +226,17 @@ export function pageFlowPopup(flow: ContextFlow, fallback: string): { title: str
   return { title: title || fallback, chips, radio: first?.type === 'radio', greeting: !title };
 }
 
+/**
+ * Ask first opened with no chip tapped (the launcher, an Ask us tap): the first question's answers above the form, as the
+ * live widget's formIntro() (Chris, 11 Dec 2026). A pick is kept with the form, as a pop-up chip is. Radio / buttons only
+ * (the pop-up's chips); none once one is picked, nor for the walk-first modes, which ask it in the thread.
+ */
+export function askFirstChoices(flow: ContextFlow | null, chipIds: string[]): FlowOption[] {
+  const first = flow?.steps?.[0];
+  if (!flow || !first || askDetailsOf(flow) !== 'first' || chipIds.length || !pageFlowTitle(flow)) return [];
+  return first.type === 'radio' || first.type === 'buttons' ? first.options : [];
+}
+
 /** The visitor's side of a page-flow form sent with no message (widget-core pageFlowStartedText). */
 export function pageFlowStartedText(path: string): string {
   return path.startsWith('/') ? `Started from ${path}` : 'Started from your website';

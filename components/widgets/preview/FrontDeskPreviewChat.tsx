@@ -10,7 +10,7 @@ import {
 } from '../widgetHelpers';
 import type { HomepageChatSlot } from './FrontDeskHomepagePreview';
 import {
-  answer, askChatItems, canSendForm, canSendPageForm, formMessage, needsAi, needsFlowReply, openAskAfter, openNoContact, openPricing, PAGE_FLOW_DETAILS_PROMPT,
+  answer, askChatItems, askFirstChoices, canSendForm, canSendPageForm, formMessage, needsAi, needsFlowReply, openAskAfter, openNoContact, openPricing, PAGE_FLOW_DETAILS_PROMPT,
   PAGE_FLOW_POPUP_DELAY_MS, pageFlowFields, pageFlowPopup, pageFlowTitle, start, startFromAsk, startPageFlow, withAiError, withAiReply, withDetails,
   withFlowReply, withPricingForm, type AskStart, type ChatState,
 } from './previewChat';
@@ -394,6 +394,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   // Ask after answers: no message box while its questions run (a text question has its own), none with the form (nor
   // with an Only for pricing chat's form inside the thread).
   const composer = !chat?.details && !(chat?.askAfter && waiting?.type !== 'text') && !pricingForm;
+  const firstChoices = askFirstChoices(flow, active?.chipIds ?? []);
   const chipLabels = flow && active?.chipIds.length
     ? (flow.steps[0]?.options ?? []).filter((o) => active.chipIds.includes(o.id)).map((o) => o.label).join(', ') : '';
   // Genie (Chris, 12 Dec 2026): no pop-ups of any kind; the chat opens from Ask us… only.
@@ -561,6 +562,22 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
           <div className="intro">
             <PromptRow text={(flow && pageFlowTitle(flow)) || look.welcomeSubtext.trim() || DEFAULT_WELCOME} avatarUrl={stack.logoUrl} />
             {chipLabels && <div className="thread-rows"><div className="msg me"><div className="bubble">{chipLabels}</div></div></div>}
+            {/* Opened with no chip (the launcher, an Ask us tap): the first question's answers here, as live formIntro(). */}
+            {firstChoices.length > 0 && (
+              <div className="thread-rows">
+                <div className="msg bot first-q">
+                  <div className="flow" role="group" aria-label={pageFlowTitle(flow)}>
+                    {firstChoices.map((o) => (
+                      <button key={o.id} className={flow?.steps[0]?.type === 'radio' ? 'fchip radio' : 'fchip'} type="button" aria-pressed="false"
+                        onClick={() => setActive((a) => (a ? { ...a, chipIds: [o.id] } : a))}>
+                        {flow?.steps[0]?.type === 'radio' && <span className="fdot" />}
+                        <span>{o.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           {controls}
           {actions}
