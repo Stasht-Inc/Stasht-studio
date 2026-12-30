@@ -251,3 +251,17 @@ test('P1 (bug pass 29 Dec 2026): a flow on the home page "/" also runs on /index
   // A flow on /index.html (as typed) runs on "/" too, as the home page.
   assert.equal(pageFlowFor('/', { page_flows: [flow(3, ['/index.html'], [step('m', 'message')])] })?.id, 3);
 });
+
+test('S4 (final review): an exact page match beats the home-page alias, for launcher and Ask us flows', () => {
+  const m = [step('m', 'message')];
+  // A on "/" sorted before B on "/index.html": /index.html gets B (exactly its page), "/" gets A.
+  const config = { page_flows: [flow(1, ['/'], m), flow(2, ['/index.html'], m)], ask_flows: [flow(3, ['/'], m), flow(4, ['/index.html'], m), flow(5, ['/*'], m)] };
+  assert.equal(pageFlowFor('/index.html', config)?.id, 2);
+  assert.equal(pageFlowFor('/', config)?.id, 1);
+  assert.equal(core.askFlowFor('/index.html', config)?.id, 4);
+  assert.equal(core.askFlowFor('/', config)?.id, 3);
+  // The alias still applies when nothing matches exactly, and a specific page (even by alias) beats all pages.
+  assert.equal(pageFlowFor('/index.php', config)?.id, 1);
+  assert.equal(core.askFlowFor('/index.php', config)?.id, 3);
+  assert.equal(core.askFlowFor('/about', config)?.id, 5);
+});

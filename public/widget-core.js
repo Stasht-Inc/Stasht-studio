@@ -2030,13 +2030,22 @@ export function pageFlowsFrom(config) {
  * ("/", "/index.html", …: isHomePath; bug pass 29 Dec 2026, the loader passes location.pathname as it is).
  */
 export function flowPagesMatch(path, pages) {
-  if (pathMatchesAny(path, pages)) return true;
+  return pathMatchesAny(path, pages) || homePageAlias(path, pages);
+}
+
+function homePageAlias(path, pages) {
   return isHomePath(path) && Array.isArray(pages) && pages.some((p) => typeof p === 'string' && isHomePath(p.trim()));
 }
 
-/** The first page flow whose pages match this host-page path (flowPagesMatch), or null. */
+// The first flow whose pages match `path` exactly (pathMatchesAny), else the first by the home-page alias only: a flow on
+// "/index.html" wins on /index.html over an earlier one on "/" (final review S4, as before the alias).
+function firstPageMatch(flows, path, pagesOf) {
+  return flows.find((f) => pathMatchesAny(path, pagesOf(f))) || flows.find((f) => homePageAlias(path, pagesOf(f))) || null;
+}
+
+/** The first page flow whose pages match this host-page path (flowPagesMatch; an exact match first), or null. */
 export function pageFlowFor(path, config) {
-  return pageFlowsFrom(config).find((f) => flowPagesMatch(path, f.pages)) || null;
+  return firstPageMatch(pageFlowsFrom(config), path, (f) => f.pages);
 }
 
 // ---- Ask us flows (Chris, 29 Dec 2026: "From: Ask us button") ------------------------------------------------------
@@ -2052,7 +2061,7 @@ export function askFlowsFrom(config) {
 /** The page's Ask us flow: the first whose own pages match, else the first set to all pages; or null. */
 export function askFlowFor(path, config) {
   const flows = askFlowsFrom(config);
-  return flows.find((f) => flowPagesMatch(path, f.pages.filter((p) => p.trim() !== ALL_PAGES)))
+  return firstPageMatch(flows, path, (f) => f.pages.filter((p) => p.trim() !== ALL_PAGES))
     || flows.find((f) => f.pages.some((p) => p.trim() === ALL_PAGES) && pathMatchesAny(path, [ALL_PAGES]))
     || null;
 }

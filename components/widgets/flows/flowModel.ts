@@ -138,24 +138,36 @@ function patternRegex(raw: string): RegExp | null {
 const HOME_PAGE = /^\/(?:index\.(?:html?|php))?$/i;
 const isHome = (raw: string) => HOME_PAGE.test(raw.length > 1 ? raw.replace(/\/+$/, '') || '/' : raw);
 
+const trimmedPath = (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') || '/' : path);
+
+function exactPageMatch(path: string, patterns: string[]): boolean {
+  return path.startsWith('/') && patterns.some((raw) => patternRegex(raw)?.test(trimmedPath(path)) ?? false);
+}
+
+function homePageAlias(path: string, patterns: string[]): boolean {
+  return path.startsWith('/') && isHome(trimmedPath(path)) && patterns.some((raw) => isHome(raw.trim()));
+}
+
 export function pageMatches(path: string, patterns: string[]): boolean {
-  if (!path.startsWith('/')) return false;
-  const p = path.length > 1 ? path.replace(/\/+$/, '') || '/' : path;
-  if (patterns.some((raw) => patternRegex(raw)?.test(p) ?? false)) return true;
-  return isHome(p) && patterns.some((raw) => isHome(raw.trim()));
+  return exactPageMatch(path, patterns) || homePageAlias(path, patterns);
+}
+
+// widget-core firstPageMatch: an exact match first, then the home-page alias (final review S4).
+function firstPageMatch(flows: ContextFlow[], path: string, pagesOf: (f: ContextFlow) => string[]): ContextFlow | null {
+  return flows.find((f) => exactPageMatch(path, pagesOf(f))) ?? flows.find((f) => homePageAlias(path, pagesOf(f))) ?? null;
 }
 
 const runs = (f: ContextFlow) => f.is_enabled && (f.trigger_pages?.length ?? 0) > 0;
 
 /** The launcher's page flow for this page (widget-core pageFlowFor): the first shown launcher flow whose pages match. */
 export function launcherFlowForPage(flows: ContextFlow[], path: string): ContextFlow | null {
-  return flows.find((f) => runs(f) && startsFromOf(f) === 'launcher' && pageMatches(path, f.trigger_pages ?? [])) ?? null;
+  return firstPageMatch(flows.filter((f) => runs(f) && startsFromOf(f) === 'launcher'), path, (f) => f.trigger_pages ?? []);
 }
 
 /** The Ask us flow for this page (widget-core askFlowFor): a specific page first, else one set to all pages. */
 export function askFlowForPage(flows: ContextFlow[], path: string): ContextFlow | null {
   const ask = flows.filter((f) => runs(f) && startsFromOf(f) === 'ask');
-  return ask.find((f) => pageMatches(path, (f.trigger_pages ?? []).filter((p) => p.trim() !== ALL_PAGES)))
+  return firstPageMatch(ask, path, (f) => (f.trigger_pages ?? []).filter((p) => p.trim() !== ALL_PAGES))
     ?? ask.find((f) => (f.trigger_pages ?? []).some((p) => p.trim() === ALL_PAGES))
     ?? null;
 }

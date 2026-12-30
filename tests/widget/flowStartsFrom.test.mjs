@@ -153,3 +153,14 @@ test('S2: builderAskForVisit passes the Ask us tap to the first visit only', () 
   assert.equal(builderAskForVisit(tap, 1), null, 'another page (or a reload) is a normal visit');
   assert.equal(builderAskForVisit(null, 0), null);
 });
+
+test('S4 (final review): the preview, as widget-core, prefers an exact page over the home-page alias', () => {
+  const flows = [saved(1, ['/']), saved(2, ['/index.html']), saved(3, ['/'], 'ask'), saved(4, ['/index.html'], 'ask'), saved(5, ['/*'], 'ask')];
+  assert.equal(launcherFlowForPage(flows, '/index.html')?.id, 2);
+  assert.equal(launcherFlowForPage(flows, '/')?.id, 1);
+  assert.equal(askFlowForPage(flows, '/index.html')?.id, 4);
+  assert.equal(askFlowForPage(flows, '/')?.id, 3);
+  assert.equal(launcherFlowForPage(flows, '/index.php')?.id, 1);
+  assert.equal(askFlowForPage(flows, '/index.php')?.id, 3);
+  assert.equal(askFlowForPage(flows, '/about')?.id, 5);
+});
