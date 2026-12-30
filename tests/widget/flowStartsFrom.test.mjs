@@ -63,3 +63,58 @@ test('page matching mirrors widget-core, and each starting point only sees its o
   assert.equal(askFlowForPage(flows, '/shop')?.id, 3, 'a specific page wins over all pages');
   assert.equal(askFlowForPage(flows, '/about')?.id, 2);
 });
+
+// The homepage preview / Products' Ask us preview (Task 10): an Ask us tap runs the page's Ask us flow with the product.
+import { openAskAfter, openPricing, openNoContact, startPageFlow, needsAi, needsFlowReply, answer, askFlowStartedText } from '../../components/widgets/preview/previewChat.ts';
+
+const askFlowOf = (ask) => ({ id: 31, name: 'Ask', trigger_instruction: '', is_enabled: true, trigger_pages: ['/*'], starts_from: 'ask', ask_details: ask, steps: [
+  { id: 'q', type: 'radio', title: 'Room', prompt: 'What room is it for?', next: 'next', options: [{ id: 'k', label: 'Kitchen', next: 'next' }] },
+  { id: 'a', type: 'ai', title: 'AI', prompt: 'Help.', next: 'end', options: [] },
+] });
+const OPENER = 'I want to know more about Oak.';
+
+test('preview: an Ask us flow (after) starts with the opener; the AI step carries the product', () => {
+  let s = openAskAfter(askFlowOf('after'), null, undefined, { productId: 77, opener: OPENER });
+  assert.deepEqual(s.items.slice(0, 2).map((i) => [i.kind, i.body]), [['visitor', OPENER], ['agent', 'What room is it for?']]);
+  s = answer(s, { optionIds: ['k'] });
+  assert.equal(s.details, true, 'the form before the AI step, as live');
+});
+
+test('preview: an Ask us flow (pricing) seeds the chat and sends product_id', () => {
+  let s = openPricing(askFlowOf('pricing'), null, undefined, { productId: 77, opener: OPENER });
+  s = answer(s, { optionIds: ['k'] });
+  s = answer(s, { text: 'Good for a kitchen?' });
+  const body = needsFlowReply(s, '/shop');
+  assert.equal(body.product_id, 77);
+  assert.equal(body.flow_id, 31);
+});
+
+test('preview: an Ask us flow that opens on its AI step (pricing) seeds the chat with the opener', () => {
+  const flow = { ...askFlowOf('pricing'), steps: [askFlowOf('pricing').steps[1]] };
+  const s = openPricing(flow, null, undefined, { productId: 77, opener: OPENER });
+  const body = needsFlowReply(s, '/shop');
+  assert.equal(body.product_id, 77);
+  assert.equal(body.turns[0].body, OPENER);
+});
+
+test("preview: an Ask us flow with no contact form ('never') starts with the opener and sends product_id", () => {
+  let s = openNoContact(askFlowOf('never'), null, undefined, { productId: 77, opener: OPENER });
+  assert.equal(s.items[0].body, OPENER);
+  s = answer(s, { optionIds: ['k'] });
+  s = answer(s, { text: 'Good for a kitchen?' });
+  assert.equal(needsFlowReply(s, '/shop').product_id, 77);
+});
+
+test('preview: Ask first sends the product with the AI step and says what was asked about', () => {
+  const s = startPageFlow({ name: 'Sam', message: '' }, { ...askFlowOf('first'), steps: [askFlowOf('first').steps[1]] }, '/shop', null, undefined, { productId: 77, opener: OPENER, name: 'Oak' });
+  assert.equal(s.items[0].body, askFlowStartedText('Oak'));
+  assert.equal(needsAi(s).productId, 77);
+  assert.equal(askFlowStartedText('Oak'), 'Asked about Oak');
+});
+
+test('preview: a launcher flow sends no product_id', () => {
+  let s = openPricing({ ...askFlowOf('pricing'), starts_from: 'launcher' });
+  s = answer(s, { optionIds: ['k'] });
+  s = answer(s, { text: 'Hi' });
+  assert.equal('product_id' in needsFlowReply(s, '/shop'), false);
+});

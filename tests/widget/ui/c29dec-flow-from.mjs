@@ -96,6 +96,50 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
   }
 }
 
+// The homepage preview: an Ask us tap runs the Ask us flow (pricing) and test-chat/flow-reply carries the product.
+// The homepage preview is a desktop preview (c28dec checks it at 1440 and 1024): 1440 only here.
+for (const vp of [{ width: 1440, height: 900, tag: '1440' }]) {
+  const replies = [];
+  const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, serviceWorkers: 'block' });
+  await context.route('**/*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.hostname === 'floor.example.test') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body><h1>Floor Company</h1></body>' });
+    if (url.pathname.startsWith('/api/')) {
+      const p = url.pathname.replace(/^\/api\/react/, '');
+      if (p === `/widgets/${WIDGET}/test-chat/flow-reply`) { replies.push(JSON.parse(req.postData() || '{}')); return json({ success: true, data: { handover: false, intent: null, reply: 'Birch suits a kitchen.', products: [], team_closed: false } }); }
+      return json({ success: true, data: { teams: [] } });
+    }
+    if (['localhost', '127.0.0.1'].includes(url.hostname)) return route.continue();
+    return route.abort('blockedbyclient');
+  });
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(`preview ${vp.tag}: ${e.message}`));
+  await page.goto(`${BASE}/tests/widget/ui/fd-previews.html?view=home&flow=ask-pricing&saved=1&tap=1`);
+  await page.locator('[data-test-ask]').click();
+  const panel = page.locator('section[aria-label="Front Desk test chat"]');
+  await panel.locator('.bubble', { hasText: 'I want to know more about Baltic Birch 4x8.' }).waitFor();
+  await panel.locator('.fchip, button', { hasText: 'Hardwood flooring' }).first().click();
+  await panel.locator('.composer textarea').fill('Good for a kitchen?');
+  await panel.locator('.composer textarea').press('Enter');
+  await panel.locator('.bubble', { hasText: 'Birch suits a kitchen.' }).waitFor();
+  assert.equal(replies.at(-1).product_id, 55);
+  assert.equal(await panel.locator('.bubble', { hasText: 'What are you inquiring about?' }).count(), 0, "not Ask us…'s fixed question");
+  ok(`preview ${vp.tag}: an Ask us tap runs the Ask us flow; flow-reply carries the product`);
+  await page.screenshot({ path: `${OUT}/preview-${vp.tag}-ask-flow.png` });
+
+  // Ask first: the form opens with the opener in its message box (live startAskSession), not Ask us…'s conversation.
+  await page.goto(`${BASE}/tests/widget/ui/fd-previews.html?view=home&flow=ask-first&saved=1&tap=1`);
+  await page.locator('[data-test-ask]').click();
+  await panel.locator('textarea[name="message"]').waitFor();
+  assert.equal(await panel.locator('textarea[name="message"]').inputValue(), 'I want to know more about Baltic Birch 4x8.');
+  assert.equal(await panel.locator('.bubble', { hasText: 'What are you inquiring about?' }).count(), 0, "not Ask us…'s fixed question");
+  ok(`preview ${vp.tag}: an Ask first Ask us flow opens the form with the opener`);
+  await page.screenshot({ path: `${OUT}/preview-${vp.tag}-ask-first.png` });
+  await context.close();
+}
+
 await browser.close();
 assert.deepEqual(errors, []);
 console.log('done');

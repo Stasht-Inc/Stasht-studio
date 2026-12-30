@@ -2,9 +2,11 @@
 // Not part of the app build (Vite builds index.html only). Open /tests/widget/ui/fd-previews.html with:
 //   ?view=setup&brand=%231F5742&pos=bottom-right&mode=open|closed&choice=1   the builder's live preview
 //   ?view=home&brand=…&pos=…&flow=none|first|after|pricing&saved=1             the homepage preview + test chat
+//   ?view=home&flow=ask-after|ask-pricing|ask-first&tap=1                       an Ask us flow; a test button taps Ask us (c29dec)
 //   &launcher=circle|tab|bookmark&icon=support|chat|message                     either view: the closed launcher (c11dec)
 //   ?view=builder&ask=1                                                          the Context Flows section + builder, Ask us on (c29dec)
 // The homepage frame and the test-chat API are answered by the Playwright script (nothing real is called).
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../../styles/globals.css';
 import { WidgetPreview, type WidgetPreviewValues } from '../../../components/widgets/WidgetPreview';
@@ -34,10 +36,33 @@ const step = (id: string, type: ContextFlow['steps'][number]['type'], prompt: st
   id, type, title: prompt, prompt, next: 'next', options: options.map((label, i) => ({ id: `${id}o${i}`, label, next: 'next' })),
 });
 const flowKind = q.get('flow') || 'none';
-const pageFlow: ContextFlow | null = flowKind === 'none' ? null : {
-  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: true, trigger_pages: ['/'], ask_details: flowKind === 'after' || flowKind === 'pricing' || flowKind === 'never' ? flowKind : 'first',
+// flow=ask-…: the same flow as an Ask us flow (starts_from 'ask', all pages), run by an Ask us tap, not the launcher.
+const isAsk = flowKind.startsWith('ask-');
+const askMode = isAsk ? flowKind.slice(4) : flowKind;
+const flowDef: ContextFlow | null = flowKind === 'none' ? null : {
+  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: true, trigger_pages: isAsk ? ['/*'] : ['/'],
+  ask_details: askMode === 'after' || askMode === 'pricing' || askMode === 'never' ? askMode : 'first',
+  ...(isAsk ? { starts_from: 'ask' as const } : {}),
   steps: [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring', 'Sheet goods', 'Veneer']), step('s2', 'ai', 'Recommend products.')],
 };
+const pageFlow = isAsk ? null : flowDef;
+const askFlowDef = isAsk ? flowDef : null;
+
+function HomeView() {
+  const [ask, setAsk] = useState<{ name: string; nonce: number; productId?: number } | null>(null);
+  return (
+    <div className="flex h-screen flex-col">
+      {q.get('tap') === '1' && <button type="button" data-test-ask onClick={() => setAsk({ name: 'Baltic Birch 4x8', productId: 55, nonce: Date.now() })}>Tap Ask us (test)</button>}
+      <FrontDeskHomepagePreview
+        domain="floor.example.test"
+        look={look}
+        publicId={q.get('saved') === '1' ? 'w_abcdefghij' : null}
+        onBack={() => {}}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={pageFlow} askFlow={askFlowDef} ask={ask} />}
+      />
+    </div>
+  );
+}
 
 function App() {
   // ?view=builder&ask=1   the Context Flows section and its builder (c29dec): the API is answered by the Playwright script.
@@ -66,17 +91,7 @@ function App() {
       </main>
     );
   }
-  return (
-    <div className="flex h-screen flex-col">
-      <FrontDeskHomepagePreview
-        domain="floor.example.test"
-        look={look}
-        publicId={q.get('saved') === '1' ? 'w_abcdefghij' : null}
-        onBack={() => {}}
-        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={pageFlow} />}
-      />
-    </div>
-  );
+  return <HomeView />;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

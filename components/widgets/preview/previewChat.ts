@@ -54,10 +54,22 @@ export interface ChatState {
   noForm?: boolean;
   pricingChat?: { from: number; waiting: boolean; form: AskForm | null; teamClosed: boolean; seed: string | null };
   flowAnswers?: PageFlowAnswer[];
+  // An Ask us flow (29 Dec 2026): the tapped product (its AI step and flow-reply answer about it) and the visitor's opener.
+  askProductId?: number;
+  askOpener?: string;
 }
 
 /** One answer as …/flow/reply and /submit take them (widget-core pageFlowAnswer). */
 export type PageFlowAnswer = { step_id: string; option_ids: string[] } | { step_id: string; text: string };
+
+/** An Ask us… tap that starts an Ask us flow (Chris, 29 Dec 2026): the visitor's opener and the tapped product. */
+export interface AskStart { productId?: number; opener: string; name?: string }
+
+/** An Ask us flow's form sent with no message (widget-core askFlowStartedText / the web API's ASK_FLOW_BODY). */
+export function askFlowStartedText(name: string): string {
+  const clean = name.replace(/\s+/g, ' ').trim();
+  return clean ? `Asked about ${clean}` : '';
+}
 
 /** Shown under a handoff step's message (D5 happens only on the live widget). */
 export const HANDOFF_NOTE = "Your team is notified here when it's live.";
@@ -107,7 +119,8 @@ function advance(state: ChatState, index: number | null): ChatState {
     // Only for pricing: its AI step is a chat, no form (widget-core pageFlowWalk with chatAtAi). After answers it asks
     // test-chat/flow-reply at once with the last answer (the live flowChatStart); first in the flow, it waits.
     if (s.askAfter && s.pricing && step.type === 'ai') {
-      const seed = s.answers.length ? s.answers[s.answers.length - 1].answer.trim() || null : null;
+      // An Ask us flow opening on its AI step: the opener is the first visitor turn (widget-core askFlowSeed).
+      const seed = s.answers.length ? s.answers[s.answers.length - 1].answer.trim() || null : (s.askOpener?.trim() || null);
       const lastAnswer = s.flowAnswers?.[s.flowAnswers.length - 1];
       const choice = !!lastAnswer && 'option_ids' in lastAnswer && Array.isArray(lastAnswer.option_ids) && lastAnswer.option_ids.length > 0;
       // A choice (e.g. "Explore products"): ask what they're after, no AI call (live flowChatOpener, Chris 29 Dec 2026).
@@ -123,7 +136,7 @@ function advance(state: ChatState, index: number | null): ChatState {
     if (step.type === 'ai') {
       return {
         ...s, running: true, stepIndex: i,
-        pending: { fromStep: i, flowPayload: { instructions: clip(step.prompt), answers: answersPayload(s.answers) } },
+        pending: { fromStep: i, flowPayload: { instructions: clip(step.prompt), answers: answersPayload(s.answers) }, ...(s.askProductId ? { productId: s.askProductId } : {}) },
       };
     }
     if (step.type === 'handoff') {
@@ -233,8 +246,11 @@ export function canSendPageForm(fields: { key: string; required: boolean }[], va
   return fields.every((f) => !f.required || filled(f.key)) && (!contactChoice || filled('mobile') || filled('email'));
 }
 
-function emptyChat(flow: ContextFlow, teams: FlowTeam[] | null): ChatState {
-  return { items: [], flow, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: 1, teams };
+// An Ask us flow (ask): the product on its AI step / flow-reply, and the opener as the visitor's first bubble.
+function emptyChat(flow: ContextFlow, teams: FlowTeam[] | null, ask?: AskStart): ChatState {
+  const s: ChatState = { items: [], flow, running: false, handedOff: false, stepIndex: null, answers: [], pending: null, nextId: 1, teams,
+    ...(ask?.productId ? { askProductId: ask.productId } : {}), ...(ask?.opener ? { askOpener: ask.opener } : {}) };
+  return ask?.opener ? push(s, { kind: 'visitor', body: ask.opener }) : s;
 }
 
 // The pop-up's chip answers the first question (when that question is the one waiting).
@@ -246,24 +262,24 @@ function withChip(state: ChatState, chipIds: string[] | undefined): ChatState {
  * Ask after answers: the panel opens on the flow's questions (and the pop-up's chip, if one was tapped); the contact
  * form comes when a step needs the server or the flow ends (state.details).
  */
-export function openAskAfter(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
-  return withChip(advance({ ...emptyChat(flow, teams), askAfter: true }, 0), chipIds);
+export function openAskAfter(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[], ask?: AskStart): ChatState {
+  return withChip(advance({ ...emptyChat(flow, teams, ask), askAfter: true }, 0), chipIds);
 }
 
 /**
  * Only for pricing: the panel opens on the flow's questions as Ask after answers; at its AI step the visitor chats
  * (pricingChat), and a handoff or the end brings the form as Ask after answers.
  */
-export function openPricing(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
-  return withChip(advance({ ...emptyChat(flow, teams), askAfter: true, pricing: true, flowAnswers: [] }, 0), chipIds);
+export function openPricing(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[], ask?: AskStart): ChatState {
+  return withChip(advance({ ...emptyChat(flow, teams, ask), askAfter: true, pricing: true, flowAnswers: [] }, 0), chipIds);
 }
 
 /**
  * No contact form ('never'): as Only for pricing (the chat at its AI step; the server answers a pricing ask), but the end
  * of the flow brings no form; only a handoff or the AI handing over does.
  */
-export function openNoContact(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
-  return withChip(advance({ ...emptyChat(flow, teams), askAfter: true, pricing: true, noForm: true, flowAnswers: [] }, 0), chipIds);
+export function openNoContact(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[], ask?: AskStart): ChatState {
+  return withChip(advance({ ...emptyChat(flow, teams, ask), askAfter: true, pricing: true, noForm: true, flowAnswers: [] }, 0), chipIds);
 }
 
 /** Ask after answers: the form was sent. The flow carries on from the step that needed the details. */
@@ -279,8 +295,9 @@ export function withDetails(state: ChatState, path: string): ChatState {
  * Ask first: the form was sent. The first question and the pop-up's chip (if tapped), the visitor's message (or
  * "Started from /page"), then the flow's steps.
  */
-export function startPageFlow(form: Record<string, string>, flow: ContextFlow, path: string, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
-  let s = emptyChat(flow, teams);
+export function startPageFlow(form: Record<string, string>, flow: ContextFlow, path: string, teams: FlowTeam[] | null = null, chipIds?: string[], ask?: AskStart): ChatState {
+  // An Ask us flow: its opener sits in the form's message box, not as a bubble.
+  let s = emptyChat(flow, teams, ask ? { ...ask, opener: '' } : undefined);
   const first = flow.steps[0];
   const chosen = chipIds?.length && first && isChoiceType(first.type) ? first.options.filter((o) => chipIds.includes(o.id)) : [];
   if (chosen.length) {
@@ -290,9 +307,9 @@ export function startPageFlow(form: Record<string, string>, flow: ContextFlow, p
     s = { ...s, answers: [{ prompt: first.prompt, answer: label }] };
   }
   const message = clip((form.message ?? '').trim());
-  const opening = message || (chosen.length ? '' : pageFlowStartedText(path));
+  const opening = message || (chosen.length ? '' : (ask?.name ? askFlowStartedText(ask.name) : pageFlowStartedText(path)));
   if (opening) s = push(s, { kind: 'visitor', body: opening });
-  if (!flow.steps.length) return { ...s, pending: { fromStep: null, flowPayload: null } };
+  if (!flow.steps.length) return { ...s, pending: { fromStep: null, flowPayload: null, ...(s.askProductId ? { productId: s.askProductId } : {}) } };
   return advance(s, chosen.length ? routeTarget(flow.steps, 0, answerRoute(first, chosen.map((o) => o.id))) : 0);
 }
 
@@ -370,7 +387,7 @@ function withFlowAnswer(state: ChatState, a: PageFlowAnswer): Partial<ChatState>
  * waiting. turns = the chat at the AI step only (≤ 16, the visitor's last); the flow's own answers go as flow_answers.
  */
 export function needsFlowReply(state: ChatState, path = ''): null | {
-  flow_id: number; flow_answers: PageFlowAnswer[]; turns: { from: 'visitor' | 'ai'; body: string }[]; page_path?: string;
+  flow_id: number; flow_answers: PageFlowAnswer[]; turns: { from: 'visitor' | 'ai'; body: string }[]; page_path?: string; product_id?: number;
 } {
   const chat = state.pricingChat;
   if (!chat?.waiting) return null;
@@ -381,6 +398,7 @@ export function needsFlowReply(state: ChatState, path = ''): null | {
   return {
     flow_id: state.flow?.id ?? 0, flow_answers: (state.flowAnswers ?? []).slice(0, ANSWERS_MAX), turns,
     ...(path.startsWith('/') ? { page_path: path.slice(0, 200) } : {}),
+    ...(state.askProductId ? { product_id: state.askProductId } : {}),
   };
 }
 
