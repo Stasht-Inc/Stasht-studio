@@ -242,6 +242,25 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     await context.close();
   }
 
+  // C3. Ask first keeps a message the visitor already typed in the launcher's form (S5); only an empty box gets the opener.
+  {
+    const { context, page, frame, api } = await openSite({ ...vp, tag: `${T}-first-typed`, config: baseConfig({ ask_flows: [askFlow('first')] }) });
+    await frame.locator('#w-launcher').click();
+    await frame.locator('#f-message').fill('Do you deliver to Brampton?');
+    await frame.locator('.panel button.close').first().click();
+    await frame.locator('#f-message').waitFor({ state: 'hidden' });
+    await page.waitForTimeout(400);
+    await page.click('#ask-101');
+    await frame.locator('#f-message').waitFor();
+    assert.equal(await frame.locator('#f-message').inputValue(), 'Do you deliver to Brampton?', 'the typed message is kept');
+    await fillContact(frame, { name: 'Sam Lee', mobile: '4165550122' });
+    await frame.locator('.panel button[type="submit"]').click();
+    await page.waitForTimeout(500);
+    assert.deepEqual([api.submits.at(-1).flow_id, api.submits.at(-1).product_id, api.submits.at(-1).message], [31, 101, 'Do you deliver to Brampton?']);
+    ok(`${T} C3: Ask first keeps a typed message; /submit still carries flow + product`);
+    await context.close();
+  }
+
   // C2. Never (fix/flow-no-contact-form): the opener, the question, no form at the AI step.
   {
     const { context, page, frame } = await openSite({ ...vp, tag: `${T}-never`, config: baseConfig({ ask_flows: [askFlow('never')] }) });

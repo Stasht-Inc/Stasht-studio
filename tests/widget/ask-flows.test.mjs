@@ -48,3 +48,14 @@ test('submit and flow-reply bodies carry the product only for an Ask us flow', (
   assert.equal(flowReplyBody({ flowId: 4, turns, ask: { productId: 77, surface: 'site' } }).product_id, 77);
   assert.equal('product_id' in flowReplyBody({ flowId: 4, turns }), false);
 });
+
+test('S5 (final review): Ask first writes the opener into the message box only when it is empty or holds an earlier opener', () => {
+  const OAK = 'I want to know more about Oak.';
+  const ASH = 'I want to know more about Ash.';
+  assert.equal(core.askFlowMessage('', OAK, ''), OAK);
+  assert.equal(core.askFlowMessage('   ', OAK, ''), OAK);
+  assert.equal(core.askFlowMessage('Do you deliver to Brampton?', OAK, ''), 'Do you deliver to Brampton?', 'a typed message is kept');
+  assert.equal(core.askFlowMessage('Do you deliver to Brampton?', OAK, ASH), 'Do you deliver to Brampton?');
+  assert.equal(core.askFlowMessage(ASH, OAK, ASH), OAK, "an earlier tap's opener is replaced");
+  assert.equal(core.askFlowMessage(undefined, OAK, undefined), OAK);
+});

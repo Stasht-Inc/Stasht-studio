@@ -1547,6 +1547,7 @@ function startSession(flow) {
 // product (`ask`), which goes with /submit and …/flow/reply so the flow's AI step knows it. The walk-first modes (Ask
 // after answers, Only for pricing, 'never'): the visitor's opener, then the questions. Ask first: the form, the opener in
 // its message box.
+let askFlowOpener = ''; // the opener an Ask first tap last wrote into the message box (askFlowMessage)
 function startAskSession(flow, ask) {
   state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000, ask };
   const s = state.flowSession;
@@ -1555,8 +1556,15 @@ function startAskSession(flow, ask) {
     if (ask.opener) s.messages.push(core.askFlowOpenerMessage(ask.opener, s.nextId--));
     advanceSession(flow.steps[0].id);
   } else {
-    state.values.message = (ask.opener || '').slice(0, MESSAGE_MAX);
-    if (state.errors.message) clearFieldError('message');
+    // A message the visitor already typed stays (an empty box, or an earlier tap's opener, gets this opener).
+    const opener = (ask.opener || '').slice(0, MESSAGE_MAX);
+    const next = typeof core.askFlowMessage === 'function'
+      ? core.askFlowMessage(state.values.message, opener, askFlowOpener) : opener;
+    if (next !== state.values.message) {
+      state.values.message = next;
+      if (state.errors.message) clearFieldError('message');
+    }
+    askFlowOpener = next === opener ? opener : '';
   }
   stick = true;
   if (state.open) render();

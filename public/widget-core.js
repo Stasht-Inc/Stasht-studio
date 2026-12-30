@@ -2074,6 +2074,16 @@ export function askFlowOpenerMessage(opener, id) {
   };
 }
 
+/**
+ * Ask first (an Ask us flow): the form's message box after a tap. The opener goes in only when the box is empty or still
+ * holds the opener an earlier tap put there; a message the visitor typed is kept (final review S5, as the older form path).
+ */
+export function askFlowMessage(typed, opener, lastOpener) {
+  const now = typeof typed === 'string' ? typed.trim() : '';
+  const last = typeof lastOpener === 'string' ? lastOpener.trim() : '';
+  return !now || (last !== '' && now === last) ? (typeof opener === 'string' ? opener : '') : typed;
+}
+
 /** An Ask us flow's form sent with no message: the web API stores this (WidgetSubmissionController::ASK_FLOW_BODY). */
 export function askFlowStartedText(name) {
   const clean = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : '';
