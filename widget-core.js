@@ -2000,9 +2000,11 @@ function pageFlowStepFrom(raw) {
 }
 
 /**
- * The config's page flows, checked: each {id, pages, askDetails: 'first' | 'after' | 'pricing', steps}. [] for an older
- * API. 'pricing' ("Only for pricing", Chris 28 Dec 2026): asked as 'after', but an AI step is a free chat with no form;
- * the form comes when the visitor asks for pricing, the AI hands over, or the walk reaches a handoff or the end.
+ * The config's page flows, checked: each {id, pages, askDetails: 'first' | 'after' | 'pricing' | 'never', steps}. [] for
+ * an older API. 'pricing' ("Only for pricing", Chris 28 Dec 2026): asked as 'after', but an AI step is a free chat with
+ * no form; the form comes when the visitor asks for pricing, the AI hands over, or the walk reaches a handoff or the end.
+ * 'never' (the Contact details card removed, Chris 29 Dec 2026): the same chat, but a pricing ask gets an AI answer; the
+ * form only comes when the AI hands over or before a handoff, never at the end.
  */
 export function pageFlowsFrom(config) {
   const list = Array.isArray(config?.page_flows) ? config.page_flows : [];
@@ -2013,9 +2015,9 @@ export function pageFlowsFrom(config) {
     const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(pageFlowStepFrom).filter(Boolean);
     // A choice question without answers can't be shown: such a flow is left out rather than half-asked.
     if (!pages.length || !steps.length || steps.some((s) => FLOW_CHOICE_TYPES.includes(s.type) && !s.options.length)) continue;
-    const askDetails = raw.ask_details === 'after' || raw.ask_details === 'pricing' ? raw.ask_details : 'first';
-    // Ask first has no Contact details marker, and Only for pricing never asks mid-flow: an older or crafted config's
-    // marker is dropped.
+    const askDetails = ['after', 'pricing', 'never'].includes(raw.ask_details) ? raw.ask_details : 'first';
+    // Ask first has no Contact details marker, Only for pricing never asks mid-flow and 'never' has no card: an older or
+    // crafted config's marker is dropped.
     if (askDetails !== 'after') for (const s of steps) delete s.details_after;
     flows.push({ id: raw.id, pages, askDetails, steps });
     if (flows.length >= PAGE_FLOWS_MAX) break;
@@ -2072,36 +2074,38 @@ export function pageFlowNeedsDetails(step) {
  * waits), the question waiting for the visitor (or null), and whether the contact form comes next (`details`). A message
  * step carrying the Contact details marker (details_after) shows, then the form comes. `chatAtAi` ("Only for pricing"):
  * an AI step brings no form; the walk stops there with `ai` = that step (the visitor chats; /flow/reply answers).
+ * `noForm` ('never', no contact form): the end brings no form either (`done`: nothing more to show); only a handoff does.
  */
-export function pageFlowWalk(steps, startId, { chatAtAi = false } = {}) {
+export function pageFlowWalk(steps, startId, { chatAtAi = false, noForm = false } = {}) {
   const list = Array.isArray(steps) ? steps : [];
   const shown = [];
   let id = startId;
   for (let guard = 0; guard <= list.length; guard += 1) {
     const step = id == null ? null : list.find((s) => s.id === id) || null;
     if (chatAtAi && step && step.type === 'ai') return { shown, waiting: null, details: false, ai: step };
+    if (noForm && !step) return { shown, waiting: null, details: false, done: true };
     if (pageFlowNeedsDetails(step)) return { shown, waiting: null, details: true };
     shown.push(step);
     if (FLOW_STEP_TYPES.includes(step.type)) return { shown, waiting: step, details: false };
     if (step.details_after === true) return { shown, waiting: null, details: true };
     id = flowNextStepId(list, step.id, flowRouteFor(step));
   }
-  return { shown, waiting: null, details: true };
+  return noForm ? { shown, waiting: null, details: false, done: true } : { shown, waiting: null, details: true };
 }
 
 /**
  * After the visitor answered `step` locally: the walk from where the answer leads, or, when the Contact details node
  * sits right after that step (details_after), straight to the form (the server replays the answers, then goes on).
- * `options` is pageFlowWalk's ({ chatAtAi } for Only for pricing).
+ * `options` is pageFlowWalk's ({ chatAtAi } for Only for pricing, also { noForm } for 'never').
  */
 export function pageFlowAfterAnswer(steps, step, optionIds = [], options = {}) {
   if (step?.details_after === true) return { shown: [], waiting: null, details: true };
   return pageFlowWalk(steps, flowNextStepId(steps, step?.id, flowRouteFor(step, optionIds)), options);
 }
 
-/** True for a flow asked as 'after' (its questions here first): Ask after answers and Only for pricing. */
+/** True for a flow asked as 'after' (its questions here first): Ask after answers, Only for pricing and 'never'. */
 export function pageFlowAsksLater(flow) {
-  return flow?.askDetails === 'after' || flow?.askDetails === 'pricing';
+  return flow?.askDetails === 'after' || flow?.askDetails === 'pricing' || flow?.askDetails === 'never';
 }
 
 /** The visitor's answer as the server writes it: the chosen labels (in the step's order, joined ", ") or the text. */
@@ -2219,12 +2223,12 @@ export function pageFlowDismissKey(widgetId, flowId) {
 
 /**
  * The form's fields during a page flow: "Ask first" keeps the message box (if the widget shows it) but never requires
- * it; "Ask after answers" hides it (the answers are the message), and so does Only for pricing at a handoff or the end
- * (its in-thread pricing / hand-over form is askFormFields').
+ * it; "Ask after answers" hides it (the answers are the message), and so do Only for pricing at a handoff or the end and
+ * 'never' at a handoff (their in-thread pricing / hand-over form is askFormFields').
  */
 export function pageFlowFormFields(fields, askDetails) {
   const list = Array.isArray(fields) ? fields : [];
-  if (askDetails === 'after' || askDetails === 'pricing') return list.filter((f) => f.key !== 'message');
+  if (askDetails === 'after' || askDetails === 'pricing' || askDetails === 'never') return list.filter((f) => f.key !== 'message');
   return list.map((f) => (f.key === 'message' ? { ...f, required: false, optionalHint: true } : f));
 }
 
