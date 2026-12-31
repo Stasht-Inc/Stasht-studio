@@ -13,7 +13,7 @@ import {
 import {
   BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
   ADD_CONTACT_DETAIL, ADD_CONTACT_LABEL, CONTACT_ID, addBranch, addContact, addStepTo, canAddContact, removeContact, arrangeMain, deleteStepById, mainSteps, moveInSegment, moveMainItem, normalizeBranches, normalizeFlow, removeOption, renameOption,
-  flowStart, pagesTakenBy, startsFromOf, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StartsFrom, type StepType,
+  flowStart, linkHandlesTakenBy, pagesTakenBy, startsFromOf, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StartsFrom, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, STEP_ICONS } from './builderUi';
@@ -43,7 +43,7 @@ export interface ContextFlowBuilderProps {
   onSave(flow: ContextFlow, keepOpen?: boolean): Promise<ContextFlow | void>;
   onClose(): void;
   /** Preview (Chris, 9 Dec 2026): show the saved flow on its page in the homepage preview, as a visitor sees it. */
-  onPreview?(path: string, from?: StartsFrom): void;
+  onPreview?(path: string, from?: StartsFrom, flowId?: number): void;
 }
 
 /** Shown when Preview is pressed before the latest changes are saved, or on a hidden flow. */
@@ -59,7 +59,9 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
   // What the Trigger's Page URL is checked against (Chris's prototype: one flow per page). One flow per page for each
   // starting point (29 Dec 2026): the pages taken by the other flows that start the same way.
   const takenPages = otherFlows ? pagesTakenBy(otherFlows, flow) : otherPages;
-  const pageCtx = { domains, otherPages: takenPages };
+  // A website button flow's short name: one flow per name (31 Dec 2026).
+  const takenHandles = otherFlows ? linkHandlesTakenBy(otherFlows, flow) : [];
+  const pageCtx = { domains, otherPages: takenPages, otherHandles: takenHandles };
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial, domains)));
   // From's dropdown follows the SAVED starting point, so switching it mid-edit never hides it (showsFromChoice).
   const [savedStartsFrom, setSavedStartsFrom] = useState<StartsFrom>(() => startsFromOf(initial));
@@ -166,7 +168,8 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
       // The Page URL (Chris: the prefilled website address may be in use): focus it, which also scrolls it into view on
       // a phone, where the settings sit under the canvas.
       showStep(TRIGGER_ID);
-      requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('cfb-page-url')?.focus()));
+      const field = startsFromOf(f) === 'link' ? 'cfb-link-handle' : 'cfb-page-url';
+      requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(field)?.focus()));
       return;
     }
     if ((!trigger && flowStart(f) !== 'pages') || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
@@ -255,7 +258,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
     if (!onPreview) return;
     if (dirty) { toast.error(PREVIEW_SAVE_FIRST, placed()); return; }
     if (flow.is_enabled === false) { toast.error(PREVIEW_HIDDEN, placed()); return; }
-    onPreview(flow.trigger_pages?.[0] || '/', startsFromOf(flow));
+    onPreview(flow.trigger_pages?.[0] || '/', startsFromOf(flow), flow.id);
   };
 
   return (
@@ -379,6 +382,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
                 selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID || selectedId === CONTACT_ID ? selectedId : ''}
                 domains={domains}
                 otherPages={takenPages}
+                otherHandles={takenHandles}
                 askUsOn={askUsOn}
                 savedStartsFrom={savedStartsFrom}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}

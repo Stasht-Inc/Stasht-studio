@@ -384,6 +384,108 @@
     return true;
   }
 
+  // Website button or link flows (Chris, 31 Dec 2026, Paneless Glass: "Get a Quote"): a link ending #stasht-<handle> on
+  // this page, or any element with data-stasht-flow="<handle>", opens Front Desk on that flow. One click catcher on the
+  // page (capture phase, so the site's own scroll-to-anchor scripts see it handled); the handle goes to the embed through
+  // the Ask us… queue above. Once the embed has said which handles the widget has, every other link and button works as
+  // usual. A page opened with #stasht-<handle> (a link from another page) opens it too, and the hash is taken out of
+  // the address so a reload doesn't open it again. An older embed ignores the message.
+  // <flow-links>
+  var FLOW_LINK_HASH = '#stasht-';
+  var FLOW_LINK_ATTR = 'data-stasht-flow';
+  var FLOW_HANDLE_MAX = 40;
+  var FLOW_HANDLES_MAX = 10;
+
+  // A flow's short name as the web API stores it (WidgetContextFlow::LINK_HANDLE_PATTERN): trimmed and lowercased,
+  // letters, digits and dashes, no dash at either end, at most 40. Anything else: null.
+  function flowHandleFrom(value) {
+    if (typeof value !== 'string') return null;
+    var handle = value.replace(/^\s+|\s+$/g, '').toLowerCase();
+    if (handle.length > FLOW_HANDLE_MAX || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(handle)) return null;
+    return handle;
+  }
+
+  // "#stasht-quote" (any case, escaped or not) → "quote"; any other hash → null.
+  function flowHandleFromHash(hash) {
+    if (typeof hash !== 'string' || hash.length <= FLOW_LINK_HASH.length) return null;
+    var raw = hash;
+    try { raw = decodeURIComponent(hash); } catch (e) { /* malformed escape: as is */ }
+    if (raw.slice(0, FLOW_LINK_HASH.length).toLowerCase() !== FLOW_LINK_HASH) return null;
+    return flowHandleFrom(raw.slice(FLOW_LINK_HASH.length));
+  }
+
+  // A link (its resolved address, a.href) opens a flow here when it is this page's own address with #stasht-<handle>:
+  // the handle. A link to another page is followed instead, and that page opens the flow when it loads.
+  function flowHandleFromLink(href, here) {
+    if (typeof href !== 'string' || typeof here !== 'string') return null;
+    var at = href.indexOf('#');
+    if (at === -1) return null;
+    var handle = flowHandleFromHash(href.slice(at));
+    if (!handle) return null;
+    var hereAt = here.indexOf('#');
+    return href.slice(0, at) === (hereAt === -1 ? here : here.slice(0, hereAt)) ? handle : null;
+  }
+
+  // The embed's list of the widget's handles ({ type: 'link-flows', handles }), checked; null when it isn't a list.
+  function flowHandlesFrom(raw) {
+    if (!Array.isArray(raw)) return null;
+    var out = [];
+    for (var i = 0; i < raw.length && out.length < FLOW_HANDLES_MAX; i++) {
+      var handle = flowHandleFrom(raw[i]);
+      if (handle && out.indexOf(handle) === -1) out.push(handle);
+    }
+    return out;
+  }
+  // </flow-links>
+  var flowHandles = null; // the widget's handles, once the embed has said (null: not known yet, so any is passed on)
+
+  function openFlow(handle) {
+    if (!handle || (flowHandles && flowHandles.indexOf(handle) === -1)) return false;
+    askQueue.push({ source: 'stasht-widget-host', id: widgetId, type: 'flow', handle: handle });
+    if (askQueue.length > 5) askQueue.shift();
+    // Focus into the frame inside the visitor's click, as ask() does.
+    try { if (frame.isConnected) frame.focus(); } catch (e) { /* focus stays on the page */ }
+    flushAsks();
+    return true;
+  }
+
+  function flowFromHash() {
+    if (installed && !frame.isConnected) return;
+    var handle = flowHandleFromHash(window.location.hash || '');
+    if (!handle || !openFlow(handle)) return;
+    try {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    } catch (e) { /* history locked down: the hash stays */ }
+  }
+
+  function onFlowClick(event) {
+    if (installed && !frame.isConnected) {
+      try { document.removeEventListener('click', onFlowClick, true); } catch (e) { /* nothing to remove */ }
+      return;
+    }
+    if (!event || event.defaultPrevented) return; // another widget on the page (or the site) already took it
+    var target = event.target;
+    if (target && typeof target.closest !== 'function') target = target.parentElement;
+    if (!target || typeof target.closest !== 'function') return;
+    var handle = null;
+    var holder = target.closest('[' + FLOW_LINK_ATTR + ']');
+    if (holder) {
+      handle = flowHandleFrom(holder.getAttribute(FLOW_LINK_ATTR));
+    } else {
+      var link = target.closest('a[href]');
+      // A new tab or window (a modifier key, the middle button) is the visitor's choice: that page opens the flow.
+      if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      handle = flowHandleFromLink(link.href, window.location.href);
+    }
+    if (handle && openFlow(handle)) event.preventDefault();
+  }
+
+  try {
+    if (document.addEventListener) document.addEventListener('click', onFlowClick, true);
+    window.addEventListener('hashchange', flowFromHash);
+    flowFromHash();
+  } catch (e) { /* a page that blocks listeners: no website buttons there */ }
+
   window.addEventListener('message', function onFrameMessage(event) {
     if (installed && !frame.isConnected) { // this frame was taken off the page: stop listening
       if (window.removeEventListener) window.removeEventListener('message', onFrameMessage);
@@ -398,6 +500,13 @@
       embedReady = true;
       onNavigate();
       flushAsks();
+    }
+
+    // The widget's website button handles (link flows), from its config: only those are caught from now on.
+    if (msg.type === 'link-flows') {
+      var handles = flowHandlesFrom(msg.handles);
+      if (handles) flowHandles = handles;
+      return;
     }
 
     if (msg.type === 'hide') {

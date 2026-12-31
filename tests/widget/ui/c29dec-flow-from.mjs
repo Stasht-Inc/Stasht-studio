@@ -1,5 +1,5 @@
-// Front Desk "From" in the flow editor (Chris, 29 Dec 2026): with Ask us on, the trigger card has a From dropdown
-// (Front-end launcher / Ask us button); with it off nothing changes. An Ask us flow may share a launcher flow's page, not
+// Front Desk "From" in the flow editor (Chris, 29 Dec 2026): with Ask us on, the trigger card's From dropdown offers the
+// Ask us button; with it off, From still shows (31 Dec 2026: Website button or link) without it. An Ask us flow may share a launcher flow's page, not
 // another Ask us flow's; the save carries starts_from. 1440 and 390 wide.
 //
 //   npx vite --port 5792 --strictPort --host 127.0.0.1      (in this checkout), then
@@ -55,13 +55,14 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     const rows = await page.locator('[data-flow-row]').allTextContents();
     assert.ok(rows[1].includes('Ask us ·'), `the Ask us flow's row says so: ${rows[1]}`);
 
-    // The launcher flow: From only with Ask us on.
+    // The launcher flow: From always shows since "Website button or link" (31 Dec 2026); Ask us button only with Ask us on.
     await page.locator('[data-flow-row] button', { hasText: 'Shop pop-up' }).click();
     await page.getByRole('button', { name: /When a visitor opens this page/ }).first().click();
     const from = page.locator('select[data-flow-from]');
-    assert.equal(await from.count(), askOn ? 1 : 0, `From shows only with Ask us on (askOn=${askOn})`);
+    assert.equal(await from.count(), 1, `From always shows (askOn=${askOn})`);
+    assert.deepEqual(await from.locator('option').allTextContents(),
+      askOn ? ['Front-end launcher', 'Ask us button', 'Website button or link'] : ['Front-end launcher', 'Website button or link']);
     if (askOn) {
-      assert.deepEqual(await from.locator('option').allTextContents(), ['Front-end launcher', 'Ask us button']);
       assert.equal(await from.inputValue(), 'launcher');
       await from.scrollIntoViewIfNeeded(); // at 390 the settings panel sits below the canvas
       await page.screenshot({ path: `${OUT}/${vp.tag}-launcher-from.png` });
@@ -74,7 +75,7 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
       assert.deepEqual(saves.at(-1).trigger_pages, ['/shop']);
       ok(`${vp.tag}: From shows with Ask us on; a launcher page is free for an Ask us flow; Save sends starts_from`);
     } else {
-      ok(`${vp.tag}: Ask us off: no From dropdown, the trigger card is unchanged`);
+      ok(`${vp.tag}: Ask us off: From offers the launcher and Website button or link, no Ask us button`);
     }
     await page.screenshot({ path: `${OUT}/${vp.tag}-ask${askOn ? 'on' : 'off'}.png` });
 

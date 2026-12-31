@@ -342,7 +342,9 @@ function WidgetBuilder({
   const lastPreviewRef = useRef<string | null>(null);
   // The builder's Preview of an Ask us flow: the preview opens as if Ask us… was tapped (no product named).
   const [previewAsk, setPreviewAsk] = useState<{ name: string; nonce: number } | null>(null);
-  const closePreview = useCallback(() => { setPreviewDomain(null); setPreviewAsk(null); }, []);
+  // The builder's Preview of a website button flow (31 Dec 2026): the preview opens as if its button was clicked.
+  const [previewLink, setPreviewLink] = useState<{ flowId: number; nonce: number } | null>(null);
+  const closePreview = useCallback(() => { setPreviewDomain(null); setPreviewAsk(null); setPreviewLink(null); }, []);
   // Context flows in the preview (Chris, 9 Dec 2026: show prospects the flow working): the saved flows, the page the
   // preview opens on, and the shown flows' pages for its address bar.
   const [savedFlows, setSavedFlows] = useState<ContextFlow[]>([]);
@@ -350,9 +352,10 @@ function WidgetBuilder({
   // Launcher flows pop up on their pages; Ask us flows run on an Ask us… tap (29 Dec 2026). Each only for its own starting point.
   const flowPages = Array.from(new Set(savedFlows.filter((f) => f.is_enabled).flatMap((f) => f.trigger_pages ?? [])));
   const flowForPage = (path: string) => launcherFlowForPage(savedFlows, path);
-  const previewFlowPage = useCallback((path: string, from: StartsFrom = 'launcher') => {
+  const previewFlowPage = useCallback((path: string, from: StartsFrom = 'launcher', flowId?: number) => {
     if (!form.domains[0]) return;
     setPreviewAsk(from === 'ask' ? { name: '', nonce: Date.now() } : null);
+    setPreviewLink(from === 'link' && flowId ? { flowId, nonce: Date.now() } : null);
     setPreviewPath(path);
     setPreviewDomain(form.domains[0]);
   }, [form.domains]);
@@ -796,7 +799,11 @@ function WidgetBuilder({
         onBack={closePreview}
         pages={flowPages}
         initialPath={previewPath}
-        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={builderAskForVisit(previewAsk, slot.visit)} />}
+        renderChat={(slot) => {
+          const link = builderAskForVisit(previewLink, slot.visit);
+          return <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={builderAskForVisit(previewAsk, slot.visit)}
+            linkFlow={link ? savedFlows.find((f) => f.id === link.flowId && f.is_enabled) ?? null : null} link={link} />;
+        }}
       />
     )}
     <div className={previewDomain ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>

@@ -1515,6 +1515,7 @@ function removeFile(index) {
 // The flow that may run on this page for a session's starting point (Chris, 29 Dec 2026): an Ask us flow for a session an
 // Ask us… tap started (s.ask), else the launcher's page flow. A cached older widget-core.js has no askFlowFor: none.
 function sessionFlowOnPage(s) {
+  if (s.link) return typeof core.linkFlowFor === 'function' ? core.linkFlowFor(s.link.handle, state.config) : null;
   if (s.ask) return typeof core.askFlowFor === 'function' ? core.askFlowFor(state.hostPath, state.config) : null;
   return core.pageFlowFor(state.hostPath, state.config);
 }
@@ -1524,9 +1525,10 @@ function pageFlowDismissed(id) {
   try { return sessionStorage.getItem(core.pageFlowDismissKey(widgetId, id)) === '1'; } catch { return false; }
 }
 
-// The page flow for the host page now: none during a chat (a chat in progress always wins) or an Ask us flow.
+// The page flow for the host page now: none during a chat (a chat in progress always wins), an Ask us flow or a website
+// button's flow.
 function pageFlowNow() {
-  if (typeof core.pageFlowFor !== 'function' || !state.config || state.phase === 'chat' || state.token || state.askConvo || state.flowSession?.ask) return null;
+  if (typeof core.pageFlowFor !== 'function' || !state.config || state.phase === 'chat' || state.token || state.askConvo || state.flowSession?.ask || state.flowSession?.link) return null;
   return core.pageFlowFor(state.hostPath, state.config) || null;
 }
 
@@ -2742,6 +2744,100 @@ function sendHeldOpener() {
   if (opener && ask && state.phase === 'chat' && state.token) sendOpener(opener, ask);
 }
 
+// --- Website button or link flows (Chris, 31 Dec 2026, Paneless Glass: "Get a Quote") ------------------------------
+// The loader catches a click on a link ending #stasht-<handle> (or any element with data-stasht-flow="<handle>"), or a
+// page opened with that hash, and posts { type: 'flow', handle }. That link flow (config.link_flows) starts at once, on
+// any page and with the launcher hidden too, and runs as a page flow does (its steps, ask_details, AI step, hand-off):
+// /submit carries its flow_id. An unknown handle does nothing. Clicks before the config are held until it loads, and the
+// loader is told the handles (tellLinkFlows) so every other link on the page works as usual.
+const linkFlowWaiting = [];
+let linkFlowsLoaded = false;
+
+window.addEventListener('message', (event) => {
+  // Only the page the widget was loaded on (its loader), never another frame posting into it.
+  if (event.source !== window.parent || !HOST_PAGE || event.origin !== HOST_PAGE) return;
+  const msg = event.data;
+  if (!msg || msg.source !== 'stasht-widget-host' || msg.id !== widgetId || msg.type !== 'flow') return;
+  const handle = typeof core.flowHandleFrom === 'function' ? core.flowHandleFrom(msg.handle) : null;
+  if (!handle) return;
+  if (!linkFlowsLoaded) {
+    if (!linkFlowWaiting.includes(handle)) linkFlowWaiting.push(handle);
+    if (linkFlowWaiting.length > 5) linkFlowWaiting.shift();
+    return;
+  }
+  runLinkFlow(handle);
+});
+
+// The config has loaded (init): tell the loader the handles, then run the clicks that came before it.
+function releaseLinkFlows() {
+  linkFlowsLoaded = true;
+  tellLinkFlows();
+  linkFlowWaiting.splice(0).forEach(runLinkFlow);
+}
+
+function tellLinkFlows() {
+  if (typeof core.linkFlowHandles === 'function' && state.config) tell('link-flows', { handles: core.linkFlowHandles(state.config) });
+}
+
+// One at a time, in the same queue as Ask us… taps.
+function runLinkFlow(handle) {
+  askChain = askChain.then(() => performLinkFlow(handle)).catch(() => {});
+}
+
+async function performLinkFlow(handle) {
+  const flow = state.config && typeof core.linkFlowFor === 'function' && typeof core.pageFlowWalk === 'function'
+    ? core.linkFlowFor(handle, state.config) : null;
+  if (!flow) return;
+  // A click shows the widget on any page (it was asked for), and starts it if this page hadn't.
+  if (!hostShown) {
+    hostShown = true;
+    lastReport = '';
+  }
+  await start();
+  // A form on its way to /submit (or a chat message going out) decides first.
+  for (let i = 0; i < 60 && (state.sending || state.provisional); i++) {
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+  }
+  if (state.phase === 'chat' && (state.ended || chatExpired())) forgetChat();
+  // A conversation already running wins (as a page flow's pop-up never interrupts one): the button opens it.
+  if (state.phase === 'chat' || state.token) {
+    if (!state.open) openPanel();
+    return;
+  }
+  // The same flow still waiting (closed, then the button again): just open it, answers and typed text kept.
+  const s = state.flowSession;
+  if (s?.link && s.flow.id === flow.id) {
+    if (!state.open) openPanel();
+    scrollPanelToEnd();
+    return;
+  }
+  // A page flow's pop-up waiting on this page gives way, for this visit, as on an Ask us… tap.
+  clearTimeout(pageCalloutTimer);
+  pageCalloutTimer = null;
+  if (state.pageCalloutId !== null) dismissedFlows.add(state.pageCalloutId);
+  state.pageCalloutId = null;
+  if (s && !s.ask && !s.link) dismissedFlows.add(s.flow.id);
+  state.flowSession = null;
+  state.errors = {};
+  state.ask = null;
+  state.askOpener = '';
+  state.askConvo = null;
+  startLinkSession(flow);
+}
+
+// As openForPageFlow(): Ask first opens on the form (the flow's first question above it), the walk-first modes on the
+// questions.
+function startLinkSession(flow) {
+  state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000, link: { handle: flow.handle } };
+  const walkFirst = asksLater(flow);
+  if (walkFirst) advanceSession(flow.steps[0].id);
+  stick = true;
+  if (state.open) render();
+  else openPanel();
+  scrollPanelToEnd();
+  if (!walkFirst) focusId(firstFieldId());
+}
+
 // --- Ask us… as a conversation (Chris, 12 Dec 2026: "Front Desk — conversation flow update"; the demo's askAbout,
 // askIntent, generalPath, quotePath, repPath, answerGeneral, collectDetails) --------------------------------------------
 // The visitor's opener, then "What are you inquiring about?" with General question / Quotation as pills inside that AI
@@ -3074,6 +3170,7 @@ async function init() {
   window.addEventListener('message', onHostPath);
   // Asks held until the config came (Ask us…) run next, on a page the widget shows on or not: a tap shows it anyway.
   setTimeout(releaseAsks, 0);
+  setTimeout(releaseLinkFlows, 0);
   hostShown = shownOnPath(params.get('path'));
   if (!hostShown) return tell('hide', { soft: true });
   await start();
@@ -3156,12 +3253,13 @@ function applyFreshConfig(next) {
   if (!state.config || JSON.stringify(next) === JSON.stringify(state.config)) return;
   state.config = next;
   applyTheme();
+  tellLinkFlows();
   const s = state.flowSession;
   if (s && typeof core.pageFlowFor === 'function') {
     // An Ask us session is checked against the Ask us flows (it never turns into a launcher session): kept while its
     // flow is still this page's, else dropped.
     const now = sessionFlowOnPage(s);
-    if (s.ask) {
+    if (s.ask || s.link) {
       if (now?.id !== s.flow.id) state.flowSession = null;
       schedulePageCallout();
       render();

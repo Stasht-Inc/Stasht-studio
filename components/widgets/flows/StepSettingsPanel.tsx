@@ -1,13 +1,17 @@
 // "Step settings" tab of the Context flow builder: the trigger's settings, or the selected step's
 // (name, message / AI instructions, answer options with routing, "After this step").
-import { ArrowDown, ArrowUp, GitBranch, IdCard, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowDown, ArrowUp, Check, Copy, GitBranch, IdCard, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, REMOVE_CONTACT_LABEL, STEP_TYPES, FROM_LABEL, STARTS_FROM_CHOICES, askDetailsOf, branchFor,
-  canMoveMainItem, contactSummary, hasContactNode, isChoiceType, laterInSegment, newId, showsFromChoice, startsFromOf, stepFieldErrors, triggerPagesProblem, withAskDetails, withStartsFrom,
+  ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, BUILDER_TOAST_WIDE, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LINK_ATTRIBUTE_LABEL, LINK_HANDLE_HELP, LINK_HANDLE_LABEL, LINK_HANDLE_MAX, LINK_HOOK_HELP, LINK_HOOK_LABEL,
+  PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, REMOVE_CONTACT_LABEL, STEP_TYPES, FROM_LABEL, askDetailsOf, branchFor, builderToastPosition,
+  canMoveMainItem, contactSummary, fromChoicesFor, hasContactNode, isChoiceType, laterInSegment, linkHandleInput, linkHandleOf, linkHandleValue, linkSnippets, newId, startsFromOf, stepFieldErrors, triggerPagesProblem, withAskDetails, withStartsFrom,
   type AskDetails, type StartsFrom, type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
+import { copyText } from '../widgetHelpers';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
 
 export const TRIGGER_ID = 'trigger';
@@ -37,6 +41,8 @@ interface Props {
   domains?: string[];
   /** Pages the widget's other flows already use (one flow per page). */
   otherPages?: string[];
+  /** Short names the widget's other website button flows use (one flow per name). */
+  otherHandles?: string[];
   /** Ask us is on for this widget: the trigger card offers From (Chris, 29 Dec 2026). */
   askUsOn?: boolean;
   /** The flow's starting point as last saved ('launcher' for a new flow): decides whether From shows (showsFromChoice). */
@@ -58,10 +64,10 @@ interface Props {
 }
 
 export default function StepSettingsPanel({
-  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, domains = [], otherPages = [], askUsOn = false, savedStartsFrom = 'launcher', onTriggerChange, onPatchFlow, onPatchStep, onMove, onDelete, onRemoveContact, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
+  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, domains = [], otherPages = [], otherHandles = [], askUsOn = false, savedStartsFrom = 'launcher', onTriggerChange, onPatchFlow, onPatchStep, onMove, onDelete, onRemoveContact, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
 }: Props) {
   if (selectedId === TRIGGER_ID) {
-    return <TriggerSettings flow={flow} domains={domains} otherPages={otherPages} askUsOn={askUsOn} savedStartsFrom={savedStartsFrom} checkFields={checkFields} onTriggerChange={onTriggerChange} onPatchFlow={onPatchFlow} />;
+    return <TriggerSettings flow={flow} domains={domains} otherPages={otherPages} otherHandles={otherHandles} askUsOn={askUsOn} savedStartsFrom={savedStartsFrom} checkFields={checkFields} onTriggerChange={onTriggerChange} onPatchFlow={onPatchFlow} />;
   }
   if (selectedId === CONTACT_ID && hasContactNode(flow)) {
     // The Contact details node (Chris, 11 Dec 2026): it can be moved, and removed (Chris, 29 Dec 2026: ask_details
@@ -257,32 +263,36 @@ export default function StepSettingsPanel({
 // context flow can be assigned to each page.") and the trigger instruction. A filled Page URL makes it a page flow: it pops
 // up on that page; when the visitor's details are asked is the Contact details card's place on the canvas (11 Dec). The
 // Page URL starts as the website's address and is required (Chris, 7 Dec).
-function TriggerSettings({ flow, domains, otherPages, askUsOn, savedStartsFrom, checkFields, onTriggerChange, onPatchFlow }: {
-  flow: ContextFlow; domains: string[]; otherPages: string[]; askUsOn: boolean; savedStartsFrom: StartsFrom; checkFields: boolean;
+function TriggerSettings({ flow, domains, otherPages, otherHandles, askUsOn, savedStartsFrom, checkFields, onTriggerChange, onPatchFlow }: {
+  flow: ContextFlow; domains: string[]; otherPages: string[]; otherHandles: string[]; askUsOn: boolean; savedStartsFrom: StartsFrom; checkFields: boolean;
   onTriggerChange(value: string): void; onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
 }) {
-  const pageError = triggerPagesProblem(flow, { domains, otherPages });
+  const pageError = triggerPagesProblem(flow, { domains, otherPages, otherHandles });
   // Shown once the owner tried to save (Chris: the prefilled website address may already be used; Save says so).
   const shownError = checkFields ? pageError : null;
+  // "Website button or link" (Chris, 31 Dec 2026): no page; a short name and the two ways to hook a button instead.
+  const link = startsFromOf(flow) === 'link';
 
   return (
     <>
       <h3 className="text-base font-semibold text-white">When should this flow start?</h3>
-      <p className="text-sm leading-6 text-slate-300">Choose the page where this flow runs, then describe the intent or event that starts it.</p>
-      {/* Chris, 29 Dec 2026: where the flow starts. Only while Ask us is on (or the flow already starts from it). */}
-      {showsFromChoice(savedStartsFrom, askUsOn) && (
-        <label className="block">
-          <FieldLabel>{FROM_LABEL}</FieldLabel>
-          <DarkSelect
-            aria-label={FROM_LABEL}
-            data-flow-from
-            value={startsFromOf(flow)}
-            onChange={(e) => { const v = e.target.value as StartsFrom; onPatchFlow((f) => withStartsFrom(f, v)); }}
-          >
-            {STARTS_FROM_CHOICES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </DarkSelect>
-        </label>
-      )}
+      <p className="text-sm leading-6 text-slate-300">
+        {link ? 'Choose the short name your website buttons use, then describe the intent or event that starts it.' : 'Choose the page where this flow runs, then describe the intent or event that starts it.'}
+      </p>
+      {/* Chris, 29 Dec 2026: where the flow starts. Ask us button only while Ask us is on (or the flow already starts from
+          it); Website button or link (31 Dec 2026) always, so From always shows. */}
+      <label className="block">
+        <FieldLabel>{FROM_LABEL}</FieldLabel>
+        <DarkSelect
+          aria-label={FROM_LABEL}
+          data-flow-from
+          value={startsFromOf(flow)}
+          onChange={(e) => { const v = e.target.value as StartsFrom; onPatchFlow((f) => withStartsFrom(f, v)); }}
+        >
+          {fromChoicesFor(savedStartsFrom, askUsOn).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </DarkSelect>
+      </label>
+      {link ? <LinkSettings flow={flow} shownError={shownError} onPatchFlow={onPatchFlow} /> : (
       <div>
         <label htmlFor="cfb-page-url"><FieldLabel>Page URL</FieldLabel></label>
         <Input
@@ -301,6 +311,7 @@ function TriggerSettings({ flow, domains, otherPages, askUsOn, savedStartsFrom, 
         {shownError && <span id="cfb-page-error" role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{shownError}</span>}
         <span id="cfb-page-help" className="mt-2 block text-xs leading-5 text-slate-300">{startsFromOf(flow) === 'ask' ? ASK_PAGE_URL_HELP : PAGE_URL_HELP}</span>
       </div>
+      )}
       <label className="block">
         <FieldLabel>Trigger instruction</FieldLabel>
         <Textarea
@@ -312,5 +323,73 @@ function TriggerSettings({ flow, domains, otherPages, askUsOn, savedStartsFrom, 
         />
       </label>
     </>
+  );
+}
+
+// A website button flow's short name and the two ways to hook a button to it, each ready to copy (the install code's
+// pattern: the code in a box, Copy → Copied with a toast; ContactWidgetManager InstallSnippetBox).
+function LinkSettings({ flow, shownError, onPatchFlow }: {
+  flow: ContextFlow; shownError: string | null; onPatchFlow(update: (flow: ContextFlow) => ContextFlow): void;
+}) {
+  const handle = linkHandleValue(flow.link_handle);
+  const snippets = handle ? linkSnippets(handle) : null;
+  return (
+    <>
+      <div>
+        <label htmlFor="cfb-link-handle"><FieldLabel>{LINK_HANDLE_LABEL}</FieldLabel></label>
+        <Input
+          id="cfb-link-handle"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="quote"
+          value={linkHandleOf(flow)}
+          maxLength={LINK_HANDLE_MAX}
+          className={`${DARK_FIELD} ${shownError ? 'border-rose-400 focus-visible:ring-rose-400' : ''}`}
+          aria-invalid={shownError ? true : undefined}
+          aria-describedby={`cfb-link-help${shownError ? ' cfb-link-error' : ''}`}
+          onChange={(e) => { const v = linkHandleInput(e.target.value); onPatchFlow((f) => ({ ...f, link_handle: v })); }}
+        />
+        {shownError && <span id="cfb-link-error" role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{shownError}</span>}
+        <span id="cfb-link-help" className="mt-2 block text-xs leading-5 text-slate-300">{LINK_HANDLE_HELP}</span>
+      </div>
+      {snippets && (
+        <div data-flow-link-hooks className="space-y-3">
+          <LinkCopyRow label={LINK_HOOK_LABEL} text={snippets.link} />
+          <LinkCopyRow label={LINK_ATTRIBUTE_LABEL} text={snippets.attribute} />
+          <span className="block text-xs leading-5 text-slate-300">{LINK_HOOK_HELP}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+function LinkCopyRow({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    const position = builderToastPosition(typeof window !== 'undefined' && window.matchMedia(BUILDER_TOAST_WIDE).matches);
+    if (await copyText(text)) {
+      setCopied(true);
+      toast.success(`${label} copied`, { position });
+      window.setTimeout(() => setCopied(false), 2000);
+    } else {
+      toast.error('Could not copy. Select the text and copy it manually.', { position });
+    }
+  };
+  return (
+    <div>
+      <FieldLabel>{label}</FieldLabel>
+      <div className="flex items-start gap-2">
+        <pre
+          className="min-w-0 flex-1 select-all whitespace-pre-wrap break-all rounded-lg border border-[#3C3C48] bg-[#17171D] px-3 py-2.5 font-mono text-[12px] text-white"
+          aria-label={label}
+        >
+          {text}
+        </pre>
+        <DarkGhostButton onClick={copy} aria-label={`Copy ${label.toLowerCase()}`} className="shrink-0 border border-[#3C3C48]">
+          {copied ? <Check className={ICON} /> : <Copy className={ICON} />}
+          {copied ? 'Copied' : 'Copy'}
+        </DarkGhostButton>
+      </div>
+    </div>
   );
 }
