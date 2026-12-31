@@ -12,6 +12,7 @@ import { planKey } from '../utils/effectivePlan';
 import { accountTrialOf, defaultPickerPlan, hasActiveSubscription, isCurrentPlan, pickerButton, pickerCurrentPlan } from '../utils/planPicker';
 import { dashboardAPI } from '../utils/authUtils';
 import { PLAN_DESCRIPTIONS, PLAN_FEATURES, PLAN_PRICING, POPULAR_PLAN, priceLabel, yearlyMonthlyPrice } from '../utils/planPricing';
+import { dueTodayChanged, dueTodayLabel, previewIsStale, prorationDateOf, startsOnLabel, type PlanChangePreview } from '../utils/planChangePreview';
 
 // Initialize Stripe
 const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY);
@@ -96,6 +97,11 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
   const [error, setError] = useState<string>('');
   const [showDowngradeConfirm, setShowDowngradeConfirm] = useState(false);
   const [isProcessingDowngrade, setIsProcessingDowngrade] = useState(false);
+  // What the selected plan charges today (utils/planChangePreview): asked when the card form opens.
+  const [planPreview, setPlanPreview] = useState<PlanChangePreview | null>(null);
+  const [planPreviewAt, setPlanPreviewAt] = useState<number | null>(null);
+  // Bumped when a purchase was stopped because the amount changed: the card form's Pay button comes back.
+  const [paymentRetry, setPaymentRetry] = useState(0);
   const triggerMustSelectWarning = () => {
     toast.info('Please select a plan to access the Stasht portal.');
   };
@@ -263,6 +269,20 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
     setError('');
   };
 
+  // Ask what the selected plan charges today. A failed ask keeps the amount already shown when keepOnFailure.
+  const fetchPlanPreview = async (keepOnFailure = false): Promise<PlanChangePreview | null> => {
+    const preview = await stripeApi.previewPlanChange({
+      plan_name: selectedPlan as 'intermediate' | 'professional',
+      billing_period: isYearly ? 'yearly' : 'monthly',
+    }).catch(() => null);
+    const usable = preview && preview.success ? preview : null;
+    if (usable || !keepOnFailure) {
+      setPlanPreview(usable);
+      setPlanPreviewAt(usable ? Date.now() : null);
+    }
+    return usable;
+  };
+
   const handlePaymentContinue = async (paymentMethod: string) => {
     setSelectedPaymentMethod(paymentMethod);
     setError('');
@@ -278,8 +298,10 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
       }, 50);
 
       try {
-        // Create Setup Intent from backend
-        const response = await stripeApi.createSetupIntent();
+        // Create Setup Intent from backend, and ask what the plan change charges today (shown on the Pay button)
+        setPlanPreview(null);
+        setPlanPreviewAt(null);
+        const [response] = await Promise.all([stripeApi.createSetupIntent(), fetchPlanPreview()]);
 
         if (response.success && response.clientSecret) {
           setClientSecret(response.clientSecret);
@@ -319,6 +341,8 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
     setIsStripeFormOpen(false);
     setIsPaymentModalOpen(true);
     setClientSecret('');
+    setPlanPreview(null);
+    setPlanPreviewAt(null);
   };
 
   const handlePaymentSuccess = async (paymentMethodId: string) => {
@@ -330,13 +354,35 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
         throw new Error('Selected plan not found');
       }
 
+      // An upgrade is charged at its preview's time, which the API takes for an hour: an older preview is asked again
+      // first, and a different amount goes back on the Pay button before anything is charged.
+      let preview = planPreview;
+      if (preview?.change === 'upgrade' && previewIsStale(planPreviewAt)) {
+        const fresh = await fetchPlanPreview(true);
+        if (!fresh || dueTodayChanged(preview, fresh)) {
+          toast.error(fresh ? 'The amount shown is out of date. Please check the new amount and pay again.' : 'Could not check the amount. Please try again.', { id: toastId, duration: 5000 });
+          setPaymentRetry((n) => n + 1);
+          return;
+        }
+        preview = fresh;
+      }
+
       // Create subscription via backend
       // Backend will determine the price_id based on plan_name and billing_period
       const response = await stripeApi.createSubscription({
         payment_method_id: paymentMethodId,
         plan_name: selectedPlan as 'intermediate' | 'professional',
         billing_period: isYearly ? 'yearly' : 'monthly',
+        proration_date: prorationDateOf(preview),
       });
+
+      // The API refused an out-of-date amount (nothing charged): show the new one and let the customer pay again.
+      if (!response.success && response.code === 'preview_expired') {
+        await fetchPlanPreview(true);
+        toast.error(response.error || 'The amount shown is out of date. Please check the new amount and pay again.', { id: toastId, duration: 5000 });
+        setPaymentRetry((n) => n + 1);
+        return;
+      }
 
       if (response.success) {
         // Show success message from API response
@@ -387,6 +433,8 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
     setIsPaymentModalOpen(false);
     setIsStripeFormOpen(false);
     setClientSecret('');
+    setPlanPreview(null);
+    setPlanPreviewAt(null);
     setError('');
     setShowDowngradeConfirm(false);
     if (canClose) onClose();
@@ -700,6 +748,9 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
             isYearly={isYearly}
             clientSecret={clientSecret}
             onPaymentSuccess={handlePaymentSuccess}
+            dueToday={dueTodayLabel(planPreview)}
+            startsOn={startsOnLabel(planPreview)}
+            retrySignal={paymentRetry}
           />
         </Elements>
       )}
