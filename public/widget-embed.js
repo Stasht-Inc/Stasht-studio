@@ -1479,10 +1479,15 @@ function pageFlowDismissed(id) {
   try { return sessionStorage.getItem(core.pageFlowDismissKey(widgetId, id)) === '1'; } catch { return false; }
 }
 
-// The page flow for the host page now: none during a chat (a chat in progress always wins), or once dismissed.
-function popupFlow() {
+// The page flow for the host page now: none during a chat (a chat in progress always wins).
+function pageFlowNow() {
   if (typeof core.pageFlowFor !== 'function' || !state.config || state.phase === 'chat' || state.token || state.askConvo) return null;
-  const flow = core.pageFlowFor(state.hostPath, state.config);
+  return core.pageFlowFor(state.hostPath, state.config) || null;
+}
+
+// Its pop-up: none once dismissed (× hides the pop-up for the visit).
+function popupFlow() {
+  const flow = pageFlowNow();
   return flow && !pageFlowDismissed(flow.id) ? flow : null;
 }
 
@@ -1503,9 +1508,10 @@ function dismissPageFlow(ev, id) {
   if (usingKeyboard) focusId('w-launcher');
 }
 
-// The launcher: on a page-flow page (not dismissed, no chat), the panel opens for that flow; otherwise as before.
+// The launcher: on a page-flow page (no chat), the panel opens for that flow, also after its pop-up was dismissed (×
+// only hides the pop-up: Chris, 31 Dec 2026, the chat icon must still show the flow's question, never the plain form).
 function openFromLauncher() {
-  const flow = popupFlow();
+  const flow = pageFlowNow();
   if (flow) openForPageFlow(flow);
   else openPanel();
 }
