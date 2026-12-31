@@ -416,6 +416,8 @@ function flowBody(flow: ContextFlow) {
   return {
     name: f.name, trigger_instruction: f.trigger_instruction, steps: f.steps, is_enabled: f.is_enabled,
     trigger_pages: f.trigger_pages ?? [], ask_details: f.ask_details ?? 'first', starts_from: f.starts_from ?? 'launcher',
+    // A website button flow's short name (31 Dec 2026); left out on every other flow.
+    ...(f.starts_from === 'link' ? { link_handle: f.link_handle ?? '' } : {}),
   };
 }
 

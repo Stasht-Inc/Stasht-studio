@@ -63,7 +63,7 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
       </div>
       <div className="flex-1 space-y-5 overflow-y-auto p-5" aria-live="polite">
         <div data-flow-started className="flex items-center gap-2 text-xs text-slate-300">
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />{startsFromOf(flow) === 'ask' ? 'Flow started · Ask us button' : 'Flow started'}
+          <span className="h-2 w-2 rounded-full bg-emerald-400" />{startsFromOf(flow) === 'ask' ? 'Flow started · Ask us button' : startsFromOf(flow) === 'link' ? 'Flow started · Website button or link' : 'Flow started'}
         </div>
         {history.map((h, i) => (
           <div key={i} className="space-y-3">

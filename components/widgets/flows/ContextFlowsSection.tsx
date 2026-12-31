@@ -22,7 +22,7 @@ export interface ContextFlowsSectionProps {
   /** The saved flows whenever they change, so the homepage preview can show each page's flow (Chris, 9 Dec 2026). */
   onFlowsChange?: (flows: ContextFlow[]) => void;
   /** The builder's Preview: open the homepage preview on this page (the builder closes; the flow is saved). */
-  onPreview?: (path: string, from?: StartsFrom) => void;
+  onPreview?: (path: string, from?: StartsFrom, flowId?: number) => void;
   /** Ask us is on for this widget: the builder offers From (Chris, 29 Dec 2026). */
   askUsOn?: boolean;
 }
@@ -136,7 +136,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
               onClick={() => open(f)}
             >
               <span className={`min-w-0 break-words ${f.is_enabled ? 'text-gray-900' : 'text-gray-500'}`}>{f.name}</span>
-              <span className="shrink-0 text-xs text-gray-600">{startsFromOf(f) === 'ask' ? 'Ask us · ' : ''}{f.steps.length} steps · {f.is_enabled ? 'Edit' : 'Hidden'}</span>
+              <span className="shrink-0 text-xs text-gray-600">{startsFromOf(f) === 'ask' ? 'Ask us · ' : startsFromOf(f) === 'link' ? 'Button · ' : ''}{f.steps.length} steps · {f.is_enabled ? 'Edit' : 'Hidden'}</span>
             </Button>
             <Button
               type="button"
@@ -196,7 +196,7 @@ export default function ContextFlowsSection({ publicId, ensurePublicId, domains 
           askUsOn={askUsOn}
           onSave={save}
           onClose={() => setEditing(null)}
-          onPreview={onPreview && domains.length ? (path, from) => { setEditing(null); onPreview(path, from); } : undefined}
+          onPreview={onPreview && domains.length ? (path, from, flowId) => { setEditing(null); onPreview(path, from, flowId); } : undefined}
         />,
         document.body,
       )}

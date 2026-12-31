@@ -12,7 +12,7 @@ const saved = (id, pages, from = 'launcher', extra = {}) => ({ ...newFlow(`F${id
 
 test('the agreed labels', () => {
   assert.equal(FROM_LABEL, 'From');
-  assert.deepEqual(STARTS_FROM_CHOICES, [{ value: 'launcher', label: 'Front-end launcher' }, { value: 'ask', label: 'Ask us button' }]);
+  assert.deepEqual(STARTS_FROM_CHOICES, [{ value: 'launcher', label: 'Front-end launcher' }, { value: 'ask', label: 'Ask us button' }, { value: 'link', label: 'Website button or link' }]);
   assert.equal(ALL_PAGES, '/*');
   assert.equal(ASK_TRIGGER, 'When a visitor taps Ask us');
   assert.equal(ASK_PAGE_URL_HELP, 'Only one Ask us flow can be assigned to each page. Use /* for all pages.');
