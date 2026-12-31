@@ -12,6 +12,7 @@ import { planKey } from '../utils/effectivePlan';
 import { accountTrialOf, defaultPickerPlan, hasActiveSubscription, isCurrentPlan, pickerButton, pickerCurrentPlan } from '../utils/planPicker';
 import { dashboardAPI } from '../utils/authUtils';
 import { PLAN_DESCRIPTIONS, PLAN_FEATURES, PLAN_PRICING, POPULAR_PLAN, priceLabel, yearlyMonthlyPrice } from '../utils/planPricing';
+import { dueTodayLabel, prorationDateOf, startsOnLabel, type PlanChangePreview } from '../utils/planChangePreview';
 
 // Initialize Stripe
 const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY);
@@ -96,6 +97,8 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
   const [error, setError] = useState<string>('');
   const [showDowngradeConfirm, setShowDowngradeConfirm] = useState(false);
   const [isProcessingDowngrade, setIsProcessingDowngrade] = useState(false);
+  // What the selected plan charges today (utils/planChangePreview): asked when the card form opens.
+  const [planPreview, setPlanPreview] = useState<PlanChangePreview | null>(null);
   const triggerMustSelectWarning = () => {
     toast.info('Please select a plan to access the Stasht portal.');
   };
@@ -278,8 +281,16 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
       }, 50);
 
       try {
-        // Create Setup Intent from backend
-        const response = await stripeApi.createSetupIntent();
+        // Create Setup Intent from backend, and ask what the plan change charges today (shown on the Pay button)
+        setPlanPreview(null);
+        const [response, preview] = await Promise.all([
+          stripeApi.createSetupIntent(),
+          stripeApi.previewPlanChange({
+            plan_name: selectedPlan as 'intermediate' | 'professional',
+            billing_period: isYearly ? 'yearly' : 'monthly',
+          }).catch(() => null),
+        ]);
+        setPlanPreview(preview && preview.success ? preview : null);
 
         if (response.success && response.clientSecret) {
           setClientSecret(response.clientSecret);
@@ -319,6 +330,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
     setIsStripeFormOpen(false);
     setIsPaymentModalOpen(true);
     setClientSecret('');
+    setPlanPreview(null);
   };
 
   const handlePaymentSuccess = async (paymentMethodId: string) => {
@@ -336,6 +348,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
         payment_method_id: paymentMethodId,
         plan_name: selectedPlan as 'intermediate' | 'professional',
         billing_period: isYearly ? 'yearly' : 'monthly',
+        proration_date: prorationDateOf(planPreview),
       });
 
       if (response.success) {
@@ -387,6 +400,7 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
     setIsPaymentModalOpen(false);
     setIsStripeFormOpen(false);
     setClientSecret('');
+    setPlanPreview(null);
     setError('');
     setShowDowngradeConfirm(false);
     if (canClose) onClose();
@@ -700,6 +714,8 @@ export function UpgradePlanModal({ isOpen, onClose, currentPlan, onUpgrade, onSu
             isYearly={isYearly}
             clientSecret={clientSecret}
             onPaymentSuccess={handlePaymentSuccess}
+            dueToday={dueTodayLabel(planPreview)}
+            startsOn={startsOnLabel(planPreview)}
           />
         </Elements>
       )}

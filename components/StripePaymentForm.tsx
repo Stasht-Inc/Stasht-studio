@@ -13,6 +13,10 @@ interface StripePaymentFormProps {
   clientSecret: string;
   onPaymentSuccess: (paymentMethodId: string) => void;
   mode?: 'setup' | 'payment'; // 'setup' = SetupIntent (subscriptions), 'payment' = PaymentIntent (one-time)
+  /** A plan change: what is charged today (prorated upgrade, 0.00 for a downgrade), shown on Pay instead of the plan price. */
+  dueToday?: string | null;
+  /** A downgrade: when the new plan starts ("Jan 31, 2027"). */
+  startsOn?: string | null;
 }
 
 export interface BillingData {
@@ -54,6 +58,8 @@ export function StripePaymentForm({
   clientSecret,
   onPaymentSuccess,
   mode = 'setup',
+  dueToday = null,
+  startsOn = null,
 }: StripePaymentFormProps) {
   const stripe = useStripe();
   const elements = useElements();
@@ -116,6 +122,8 @@ export function StripePaymentForm({
     : isYearly
     ? (parseFloat(planPrice) * 12).toFixed(2)
     : planPrice;
+  // A plan change charges only what the web API's preview says (utils/planChangePreview); a first plan, the plan price.
+  const payAmount = mode === 'setup' && dueToday ? dueToday : displayPrice;
 
   const handleInputChange = (field: keyof BillingData, value: string | boolean) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -718,6 +726,7 @@ export function StripePaymentForm({
                   <p className="text-sm font-bold text-gray-900">
                     ${displayPrice}/{billingPeriod}
                   </p>
+                  {mode === 'setup' && startsOn && <p className="text-xs text-gray-500">Starts {startsOn}</p>}
                 </div>
                 <button
                   onClick={handleSubmit}
@@ -731,7 +740,7 @@ export function StripePaymentForm({
                     </>
                   ) : (
                     <>
-                      Pay ${displayPrice}
+                      Pay ${payAmount}
                       <svg
                         className="w-4 h-4"
                         fill="none"

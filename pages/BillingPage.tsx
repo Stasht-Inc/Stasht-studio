@@ -810,7 +810,8 @@ export default function BillingPage({ onNavigateToMemory, openCredits = false }:
                     <div className="mb-6">
                       <h3 className="text-sm font-semibold text-gray-900 mb-3 flex items-center gap-2">
                         <Check className="w-4 h-4 text-blue-600" />
-                        Scheduled Plan Changes (Paid)
+                        {/* "(Paid)" only for old-style changes paid up front; a downgrade now charges nothing in advance. */}
+                        Scheduled Plan Changes{scheduledChanges.some(change => change.charged_at) ? ' (Paid)' : ''}
                       </h3>
                       <div className="space-y-3">
                         {scheduledChanges.map((change) => {
@@ -873,11 +874,13 @@ export default function BillingPage({ onNavigateToMemory, openCredits = false }:
                                   </div>
                                 )}
                               </div>
-                              <div className="mt-3 p-2 sm:p-3 bg-blue-100 border border-blue-200 rounded-lg">
-                                <p className="text-xs text-blue-800 break-words">
-                                  ✓ Payment received. This plan will automatically activate when your current subscription ends.
-                                </p>
-                              </div>
+                              {chargedDate && (
+                                <div className="mt-3 p-2 sm:p-3 bg-blue-100 border border-blue-200 rounded-lg">
+                                  <p className="text-xs text-blue-800 break-words">
+                                    ✓ Payment received. This plan will automatically activate when your current subscription ends.
+                                  </p>
+                                </div>
+                              )}
                             </div>
                           );
                         })}

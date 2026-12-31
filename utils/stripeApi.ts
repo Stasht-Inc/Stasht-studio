@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getApiBaseUrl } from './authUtils';
+import type { PlanChangePreview } from './planChangePreview';
 
 // Same host as every other API call — a separate Stripe URL setting drifted once already.
 const STRIPE_API_URL = getApiBaseUrl();
@@ -41,6 +42,8 @@ export interface CreateSubscriptionRequest {
   payment_method_id: string;
   plan_name: 'intermediate' | 'professional';
   billing_period: 'monthly' | 'yearly';
+  /** From the preview: charge the upgrade exactly as shown (utils/planChangePreview). */
+  proration_date?: number;
 }
 
 export interface SubscriptionResponse {
@@ -53,6 +56,9 @@ export interface SubscriptionResponse {
   starts_at?: string;
   invoice_id?: string;
   status?: string;
+  /** upgrade (now, prorated) / downgrade (at the period end) / resume; absent for a first plan. */
+  change?: string;
+  code?: string;
   message?: string;
   error?: string;
 }
@@ -201,6 +207,22 @@ export const stripeApi = {
       return {
         success: false,
         error: error.response?.data?.error || error.message || 'Failed to create subscription',
+      };
+    }
+  },
+
+  /**
+   * What picking a plan charges today (prorated upgrade, nothing for a downgrade), before paying.
+   */
+  async previewPlanChange(data: Pick<CreateSubscriptionRequest, 'plan_name' | 'billing_period'>): Promise<PlanChangePreview> {
+    try {
+      const response = await stripeAxios.post('/stripe/preview-plan-change', data);
+      return response.data;
+    } catch (error: any) {
+      return {
+        success: false,
+        code: error.response?.data?.code,
+        error: error.response?.data?.error || error.message || 'Failed to preview the plan change',
       };
     }
   },
