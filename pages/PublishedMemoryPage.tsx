@@ -2278,7 +2278,7 @@ export default function PublishedMemoryPage() {
             momentCount={totalMomentsCount}
             commentCount={memoryData.comments_count || 0}
             shareCount={memoryData.shares_count || 0}
-            onComments={memoryData.published === 1 ? () => setShowAllComments(true) : undefined}
+            showComments={false}
             onShare={() => setShowMobileShareMenu(!showMobileShareMenu)}
             shareRef={mobileShareMenuRef}
             shareMenu={(
