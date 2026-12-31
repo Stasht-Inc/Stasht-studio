@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { toUploadableImage } from '../../utils/uploadFiles';
+import { orderWidgets } from '../../utils/widgetListOrder';
 import { widgetsAPI } from '../../services/widgetsAPI';
 import type {
   ContactWidget, ContactWidgetInput, FormFieldKey, FormFieldSetting, FormFieldSettings, LeadRecipient, WidgetBubblePosition, WidgetStatus,
@@ -1859,7 +1860,8 @@ export function ContactWidgetManager({
 
             {widgets !== null && widgets.length > 0 && (
               <ul className="rounded-2xl border border-gray-200 divide-y divide-gray-100 overflow-hidden">
-                {widgets.map((w) => (
+                {/* Live first (most recently seen at the top), then paused, then drafts (Chris, plan to 3 January). */}
+                {orderWidgets(widgets).map((w) => (
                   <li
                     key={w.id}
                     className={`flex items-center gap-4 px-5 py-4 flex-wrap ${w.id === justCreatedId ? 'bg-[#6C60FF]/5' : ''}`}
@@ -1877,8 +1879,11 @@ export function ContactWidgetManager({
                         <p className="text-xs text-gray-400 mt-0.5">{w.property.name} team</p>
                       )}
                     </div>
-                    <div className="text-sm text-gray-600 w-24 flex-shrink-0">
-                      {w.leads_count ?? 0} {w.leads_count === 1 ? 'lead' : 'leads'}
+                    {/* Same gray count badge as the Studio sidebar (Campaigns, Leads...): components/Sidebar.tsx. */}
+                    <div className="w-24 flex-shrink-0">
+                      <span className="text-sm px-2 py-1 rounded-full bg-gray-100 text-gray-600 whitespace-nowrap">
+                        {w.leads_count ?? 0} {w.leads_count === 1 ? 'lead' : 'leads'}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2 flex-wrap max-w-full min-w-0">
                       {(() => {
