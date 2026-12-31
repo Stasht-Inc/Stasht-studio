@@ -28,6 +28,7 @@ import { ASK_LABEL_DEFAULT, askLabelProblem, askVariantOf, type AskVariant } fro
 import { defaultWidgetName } from './widgetNameDefault';
 import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
+import { widgetEngagementFrom, widgetEngagementLine, widgetEngagementTitle } from './frontDeskEngagement';
 import { AfterHoursSettings } from './AfterHoursSettings';
 import type { AfterHoursValue } from './AfterHoursSettings';
 import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
@@ -1880,10 +1881,19 @@ export function ContactWidgetManager({
                       )}
                     </div>
                     {/* Same gray count badge as the Studio sidebar (Campaigns, Leads...): components/Sidebar.tsx. */}
-                    <div className="w-24 flex-shrink-0">
+                    <div className="min-w-[6rem] flex-shrink-0">
                       <span className="text-sm px-2 py-1 rounded-full bg-gray-100 text-gray-600 whitespace-nowrap">
                         {w.leads_count ?? 0} {w.leads_count === 1 ? 'lead' : 'leads'}
                       </span>
+                      {(() => {
+                        // Front Desk engagement numbers (Chris, 31 Dec 2026), last 30 days; nothing before the SQL.
+                        const engagement = widgetEngagementFrom(w.engagement);
+                        return engagement && (
+                          <p className="text-xs text-gray-400 mt-1.5 whitespace-nowrap" title={widgetEngagementTitle(engagement)}>
+                            {widgetEngagementLine(engagement)}
+                          </p>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center gap-2 flex-wrap max-w-full min-w-0">
                       {(() => {

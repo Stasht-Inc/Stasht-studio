@@ -2797,3 +2797,83 @@ export function askSplitAtRepeatedQuestion(turns, message) {
   }
   return { before: list, after: [] };
 }
+
+// --- Front Desk engagement numbers (Chris, 31 Dec 2026) -----------------------------------------------------------------
+// The embed counts two things per visitor, anonymously: 'open' (the chat opened: launcher, greeting card, a page flow's
+// pop-up, Ask us…) and 'chat' (a message sent or a flow choice tapped). Each browser gets a random id kept in the iframe's
+// own localStorage (Studio's origin, never the customer's site); the server stores only a one-way hash of it per widget
+// per day (WidgetEngagement), never an IP or a name. Studio's previews never count: the homepage preview's frame never
+// gets the widget (widget-loader.js), the builder's preview and test chat are Studio's own React (no beacon), and a page
+// marked surface=preview sends none (engagementCounted).
+
+export const ENGAGEMENT_KINDS = ['open', 'chat'];
+/** Where the browser's anonymous id lives (one for every widget: the server's hash is per widget and per day). */
+export const VISITOR_ID_KEY = 'stasht-widget-visitor';
+const VISITOR_ID_RE = /^[a-f0-9]{32}$/;
+
+/** POST /widgets/{publicId}/engagement. */
+export function engagementUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/engagement`;
+}
+
+/** 16 random bytes as 32 lowercase hex characters; null for anything else. */
+export function visitorIdFrom(bytes) {
+  if (!bytes || typeof bytes.length !== 'number' || bytes.length !== 16) return null;
+  let out = '';
+  for (let i = 0; i < 16; i++) {
+    const b = Number(bytes[i]);
+    if (!Number.isInteger(b) || b < 0 || b > 255) return null;
+    out += b.toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+/**
+ * The browser's anonymous id: the one kept in `storage`, else a new one from `randomBytes()` (16 bytes), saved when the
+ * storage allows. Storage blocked: a new id each call (the embed keeps one for the page view). Null without randomness.
+ */
+export function anonVisitorId(storage, randomBytes) {
+  let saved = null;
+  try {
+    saved = storage ? storage.getItem(VISITOR_ID_KEY) : null;
+  } catch {
+    saved = null;
+  }
+  if (typeof saved === 'string' && VISITOR_ID_RE.test(saved)) return saved;
+  let id = null;
+  try {
+    id = visitorIdFrom(typeof randomBytes === 'function' ? randomBytes() : null);
+  } catch {
+    id = null;
+  }
+  if (!id) return null;
+  try {
+    if (storage) storage.setItem(VISITOR_ID_KEY, id);
+  } catch {
+    // storage blocked: counted for this page view only
+  }
+  return id;
+}
+
+/** The beacon's body: { kind, visitor, host_origin }; null for an unknown kind or a malformed id. */
+export function engagementBody(kind, visitor, hostOrigin) {
+  if (!ENGAGEMENT_KINDS.includes(kind) || typeof visitor !== 'string' || !VISITOR_ID_RE.test(visitor)) return null;
+  const host = typeof hostOrigin === 'string' && hostOrigin.trim() ? hostOrigin.trim().slice(0, 255) : null;
+  return { kind, visitor, host_origin: host };
+}
+
+/** Whether this page's widget counts at all: never on a page marked as a Studio preview (?surface=preview). */
+export function engagementCounted({ surface } = {}) {
+  return surface !== 'preview';
+}
+
+/**
+ * The kinds to send now for `kind`, given those already sent this page view (a Set), and marks them sent: at most one
+ * 'open' and one 'chat' a page view. A 'chat' also stands for 'open' (the server counts whoever chatted as opened).
+ */
+export function engagementToSend(sent, kind) {
+  if (!ENGAGEMENT_KINDS.includes(kind) || !sent || sent.has(kind)) return [];
+  sent.add(kind);
+  if (kind === 'chat') sent.add('open');
+  return [kind];
+}

@@ -52,7 +52,7 @@ test('the embed: guarded namespace use, × and opening the chat both remember th
   const src = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
   assert.match(src, /typeof core\.greetingFirstSession !== 'function'/);
   assert.match(src, /core\.greetingFirstSession\(widgetId, chatStore, session\)/);
-  const open = src.slice(src.indexOf('function openPanel()'), src.indexOf('function closePanel()'));
+  const open = src.slice(src.indexOf('function openPanel('), src.indexOf('function closePanel()'));
   assert.match(open, /rememberCalloutDismissed\(\)/);
   const dismiss = src.slice(src.indexOf('function dismissCallout('), src.indexOf('function dismissCallout(') + 300);
   assert.match(dismiss, /rememberCalloutDismissed\(\)/);
