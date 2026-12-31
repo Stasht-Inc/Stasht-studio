@@ -2098,6 +2098,94 @@ export function askFlowSeed(steps, answers, opener) {
   return text ? { from: 'visitor', body: text } : null;
 }
 
+// ---- Website button or link flows (Chris, 31 Dec 2026, Paneless Glass: "Get a Quote") -------------------------------
+// The config's `link_flows` ({id, handle, ask_details, steps}, present only when the widget has one): a button or link on
+// the customer's site opens Front Desk on one of them, on every page the widget is installed on, also with the launcher
+// hidden. A link ending #stasht-<handle> on this page, or data-stasht-flow="<handle>" on any element. The loader catches
+// the click on the host page and posts { type: 'flow', handle }; the launcher, the pop-up, Ask us and a message never
+// start these flows.
+//
+// FLOW_LINK_HASH … flowHandleFromLink are copied verbatim into widget-loader.js between <flow-links> markers
+// (tests/widget/flow-links.test.mjs checks they match), so they stay ES5 and DOM-free.
+// <flow-links>
+var FLOW_LINK_HASH = '#stasht-';
+var FLOW_LINK_ATTR = 'data-stasht-flow';
+var FLOW_HANDLE_MAX = 40;
+var FLOW_HANDLES_MAX = 10;
+
+// A flow's short name as the web API stores it (WidgetContextFlow::LINK_HANDLE_PATTERN): trimmed and lowercased,
+// letters, digits and dashes, no dash at either end, at most 40. Anything else: null.
+function flowHandleFrom(value) {
+  if (typeof value !== 'string') return null;
+  var handle = value.replace(/^\s+|\s+$/g, '').toLowerCase();
+  if (handle.length > FLOW_HANDLE_MAX || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(handle)) return null;
+  return handle;
+}
+
+// "#stasht-quote" (any case, escaped or not) → "quote"; any other hash → null.
+function flowHandleFromHash(hash) {
+  if (typeof hash !== 'string' || hash.length <= FLOW_LINK_HASH.length) return null;
+  var raw = hash;
+  try { raw = decodeURIComponent(hash); } catch (e) { /* malformed escape: as is */ }
+  if (raw.slice(0, FLOW_LINK_HASH.length).toLowerCase() !== FLOW_LINK_HASH) return null;
+  return flowHandleFrom(raw.slice(FLOW_LINK_HASH.length));
+}
+
+// A link (its resolved address, a.href) opens a flow here when it is this page's own address with #stasht-<handle>:
+// the handle. A link to another page is followed instead, and that page opens the flow when it loads.
+function flowHandleFromLink(href, here) {
+  if (typeof href !== 'string' || typeof here !== 'string') return null;
+  var at = href.indexOf('#');
+  if (at === -1) return null;
+  var handle = flowHandleFromHash(href.slice(at));
+  if (!handle) return null;
+  var hereAt = here.indexOf('#');
+  return href.slice(0, at) === (hereAt === -1 ? here : here.slice(0, hereAt)) ? handle : null;
+}
+
+// The embed's list of the widget's handles ({ type: 'link-flows', handles }), checked; null when it isn't a list.
+function flowHandlesFrom(raw) {
+  if (!Array.isArray(raw)) return null;
+  var out = [];
+  for (var i = 0; i < raw.length && out.length < FLOW_HANDLES_MAX; i++) {
+    var handle = flowHandleFrom(raw[i]);
+    if (handle && out.indexOf(handle) === -1) out.push(handle);
+  }
+  return out;
+}
+// </flow-links>
+export { FLOW_LINK_HASH, FLOW_LINK_ATTR, FLOW_HANDLE_MAX, FLOW_HANDLES_MAX, flowHandleFrom, flowHandleFromHash, flowHandleFromLink, flowHandlesFrom };
+
+/**
+ * The config's link flows, checked as page flows are (pageFlowsFrom): each {id, handle, pages: [], askDetails, steps}.
+ * A bad or repeated handle is left out. [] for an older API or a widget with none.
+ */
+export function linkFlowsFrom(config) {
+  const list = Array.isArray(config?.link_flows) ? config.link_flows : [];
+  const flows = [];
+  for (const raw of list) {
+    const handle = flowHandleFrom(raw?.handle);
+    if (!handle || flows.some((f) => f.handle === handle)) continue;
+    // The same checks as a page flow's (steps, choices, ask_details), on every page.
+    const [flow] = pageFlowsFrom({ page_flows: [{ ...raw, pages: [ALL_PAGES] }] });
+    if (!flow) continue;
+    flows.push({ ...flow, pages: [], handle });
+    if (flows.length >= PAGE_FLOWS_MAX) break;
+  }
+  return flows;
+}
+
+/** The link flow with this handle (any page), or null. */
+export function linkFlowFor(handle, config) {
+  const want = flowHandleFrom(handle);
+  return want ? linkFlowsFrom(config).find((f) => f.handle === want) || null : null;
+}
+
+/** The handles the loader may open (its click catcher lets every other link and button work as usual). */
+export function linkFlowHandles(config) {
+  return linkFlowsFrom(config).map((f) => f.handle);
+}
+
 /**
  * Where a route from step `fromId` leads, exactly as FlowRunner::target(): 'end' (or an unknown step) → null; 'next' →
  * the next step with the same segment_id (main-path steps skip branch steps; a branch ends after its own last step); a
