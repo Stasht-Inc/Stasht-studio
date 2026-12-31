@@ -60,6 +60,8 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { CatalogueSyncWatcher } from './components/CatalogueSyncWatcher';
 import { Toaster, toast } from 'sonner';
 import { maybeAskForDesktopAlerts } from './components/leads/desktopAlertsPrompt';
+import { playNewChatSound } from './components/leads/newChatSound';
+import { newLeadAlertIds, titleWithCount, isUnreadLeadAlert } from './utils/newConversationSignal.js';
 import { UploadProgressProvider } from './contexts/UploadProgressContext';
 import { SyncProgressProvider } from './contexts/SyncProgressContext';
 import { GoogleOAuthProvider } from '@react-oauth/google';
@@ -1832,12 +1834,22 @@ function MainApp() {
     })));
   }, []);
 
+  // Lead alerts already seen this session (null = not seeded yet: the first poll after load/login stays silent).
+  const seenLeadAlertIdsRef = useRef<Set<string> | null>(null);
+  // Unread lead alerts shown as "(n) " in the tab title.
+  const leadAlertCountRef = useRef(0);
+
   // Fetch initial notification count when app loads and user is authenticated
   useEffect(() => {
+    let cancelled = false;
+    let lastFetchAt = 0;
+    seenLeadAlertIdsRef.current = null;
     const fetchInitialNotificationCount = async () => {
       if (isAuthenticated && !isLoading) {
+        lastFetchAt = Date.now();
         try {
           const response = await dashboardAPI.getUserNotifications();
+          if (cancelled) return;
           if (response.success && response.data) {
             let notificationsData = response.data.notifications || response.data.data || response.data;
             if (Array.isArray(notificationsData)) {
@@ -1848,6 +1860,19 @@ function MainApp() {
               console.log('📊 Initial notification count:', unreadCount);
               // First lead alert → offer desktop alerts once (they start off).
               maybeAskForDesktopAlerts(notificationsData);
+              // New chat / lead while Studio is open (even a background tab): a short sound once per poll with new
+              // alerts, and "(n) " in the tab title for unread lead alerts (cleared when they are all read).
+              const leadIds = notificationsData.filter(isUnreadLeadAlert).map((n: any) => String(n.id));
+              const seen = seenLeadAlertIdsRef.current;
+              if (seen === null) {
+                seenLeadAlertIdsRef.current = new Set(leadIds);
+              } else {
+                if (newLeadAlertIds(seen, notificationsData).length > 0) playNewChatSound();
+                leadIds.forEach(id => seen.add(id));
+              }
+              leadAlertCountRef.current = leadIds.length;
+              const nextTitle = titleWithCount(document.title, leadIds.length);
+              if (document.title !== nextTitle) document.title = nextTitle;
             }
           }
         } catch (error) {
@@ -1860,19 +1885,45 @@ function MainApp() {
 
     // Keep the bell live (ClickUp wdy2xh18d8): new-lead / assigned / reply alerts
     // used to appear only after a full reload. Refresh every 30s while the tab is
-    // visible, when it becomes visible again, and whenever something reads
+    // visible, every 60s while it is hidden (so a background tab still notices a
+    // new chat), when it becomes visible again, and whenever something reads
     // notifications (e.g. opening a lead) fires 'notifications-count-refresh'.
-    if (!isAuthenticated || isLoading) return;
+    const clearTitleCount = () => {
+      leadAlertCountRef.current = 0;
+      const plain = titleWithCount(document.title, 0);
+      if (document.title !== plain) document.title = plain;
+    };
+    if (!isAuthenticated || isLoading) {
+      clearTitleCount();
+      return () => { cancelled = true; };
+    }
     const onVisible = () => { if (document.visibilityState === 'visible') fetchInitialNotificationCount(); };
-    const timer = window.setInterval(onVisible, 30000);
+    const onTick = () => {
+      const gap = document.visibilityState === 'visible' ? 30000 : 60000;
+      // 1s slack so timer jitter never skips a whole cycle.
+      if (Date.now() - lastFetchAt >= gap - 1000) fetchInitialNotificationCount();
+    };
+    const timer = window.setInterval(onTick, 30000);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('notifications-count-refresh', fetchInitialNotificationCount);
+    // Pages set their own titles; put the count back whenever the title changes underneath it.
+    const titleEl = document.querySelector('title');
+    const titleObserver = titleEl && typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+          const want = titleWithCount(document.title, leadAlertCountRef.current);
+          if (document.title !== want) document.title = want;
+        })
+      : null;
+    if (titleObserver && titleEl) titleObserver.observe(titleEl, { childList: true, characterData: true, subtree: true });
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('notifications-count-refresh', fetchInitialNotificationCount);
+      titleObserver?.disconnect();
+      clearTitleCount();
     };
-  }, [isAuthenticated, isLoading]);
+  }, [isAuthenticated, isLoading, user?.id]);
 
   // Check for pending redirect after login (from published memory page)
   useEffect(() => {

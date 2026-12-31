@@ -128,6 +128,14 @@ export interface Lead {
   // null when there's no viewer account AND no guest details on the lead row
   // (rare/malformed rows); guest leads still populate this from viewer_* columns.
   user: LeadUser | null;
+  // Leads list (30 Dec 2026): how to call the lead ("Website visitor" for a no-form website chat with no name, phone
+  // or email — user is null then) and whether it can be texted or emailed. Read through utils/leadDisplay.
+  display_name?: string | null;
+  has_contact?: boolean;
+  // The lead's own endpoint may send the raw guest columns instead of a user block.
+  viewer_name?: string | null;
+  viewer_email?: string | null;
+  viewer_phone?: string | null;
   // null for a direct lead started from "+ Send Message" without a campaign.
   story: LeadStory | null;
   // The lead's campaign was deleted: the lead stays listed and story keeps its

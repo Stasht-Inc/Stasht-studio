@@ -6,7 +6,9 @@
 //   B. a hand-over → askHandoverText + the rep form with the question; a 429 → the draft comes back with the busy line.
 //   C. regression: the same flow asking 'after' still shows the form at the AI step.
 //   D. the AI step first in the flow: nothing is asked until the visitor types.
-// After answers, the chat starts at once: the last answer goes to /flow/reply as the first visitor turn ("typing…").
+// After a choice the chat opens with a fixed question, no AI call (Chris 29 Dec 2026: "Explore products" → "What
+// products are you interested in?", "Ask a question" → "What would you like to know?"):
+//   E. "Explore products" asks what products, nothing sent to /flow/reply until the visitor types.
 //
 //   node tests/widget/ui/c28dec-flow-pricing.mjs        (PLAYWRIGHT_CORE=/path/to/playwright-core/index.js to override)
 //
@@ -121,18 +123,17 @@ async function typeAndSend(frame, text) {
   await frame.locator('#c-send').click();
 }
 
-const FIRST = 'Happy to help. What would you like to know?';
-const first = { ...answerOk(FIRST), delay: 1500 }; // slow enough to see "typing…"
+const FIRST = 'What would you like to know?';
 
-// Picks "Ask a question": the chat opens with "typing…" and the first reply to that answer, no form.
-async function startAndAsk(frame, state) {
+// Picks "Ask a question": the chat opens with the fixed question at once, no AI call, no form.
+async function startAndAsk(frame, state, page) {
   await frame.locator('#w-launcher').click();
   await frame.locator('.panel').waitFor();
   await frame.locator('.fchip', { hasText: 'Ask a question' }).click();
   await frame.locator('#c-input').waitFor();
-  await frame.locator('.bubble.typing').waitFor({ timeout: 1400 });
   await frame.locator('.msg.bot .bubble', { hasText: FIRST }).waitFor();
-  assert.deepEqual(state.replyBodies[0].turns, [{ from: 'visitor', body: 'Ask a question' }]);
+  await page.waitForTimeout(600);
+  assert.equal(state.replyBodies.length, 0, 'a choice: nothing sent to /flow/reply');
   assert.equal(await frame.locator('.bubble.typing').count(), 0);
 }
 
@@ -140,17 +141,17 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
   // ---- A: answer, then a pricing ask and the Quotation form ----
   {
     const product = { title: 'White Oak Plywood 4x8', url: `${SITE}/p/white-oak`, image: null, sku: 'WO-48', price: '$148', spec: '3/4″' };
-    const { context, page, frame, state } = await openSite({ ...vp, label: `A-${vp.tag}`, replies: [first, answerOk(`Yes, we stock it. ${product.url}`, [product]), quote] });
-    await startAndAsk(frame, state);
+    const { context, page, frame, state } = await openSite({ ...vp, label: `A-${vp.tag}`, replies: [answerOk(`Yes, we stock it. ${product.url}`, [product]), quote] });
+    await startAndAsk(frame, state, page);
     assert.equal(await frame.locator('#f-name').count(), 0, 'no form at the AI step');
-    ok(`${vp.tag} A: the answer opens the chat, no form; "typing…" then the AI answers "Ask a question" at once`);
+    ok(`${vp.tag} A: the answer opens the chat, no form; the question "What would you like to know?" at once, no AI call`);
     await shot(page, `${vp.tag}-A1-chat-open`);
 
     await typeAndSend(frame, 'Do you have white oak plywood?');
     await frame.locator('.msg.bot .bubble', { hasText: 'Yes, we stock it.' }).waitFor();
     assert.equal(await frame.locator('.pc-name', { hasText: product.title }).count(), 1, 'the product card shows');
     assert.equal(await frame.locator('.sys', { hasText: "You're chatting with our AI assistant" }).count(), 1, 'the AI notice before the first AI reply');
-    assert.deepEqual(state.replyBodies[1], {
+    assert.deepEqual(state.replyBodies[0], {
       flow_id: 14, flow_answers: [{ step_id: 'q', option_ids: ['ask'] }],
       turns: [{ from: 'visitor', body: 'Ask a question' }, { from: 'ai', body: FIRST }, { from: 'visitor', body: 'Do you have white oak plywood?' }],
       page_path: '/', host_origin: SITE,
@@ -164,7 +165,7 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(await frame.locator('#f-message').inputValue(), 'Pricing request.');
     assert.equal((await frame.locator('#f-send').textContent()).trim(), 'Send request');
     assert.equal(await frame.locator('#c-input').count(), 0, 'the typing box gives way to the form');
-    assert.equal(state.replyBodies[2].turns.length, 5);
+    assert.equal(state.replyBodies[1].turns.length, 5);
     ok(`${vp.tag} A: pricing ask → lead-in + Quotation form, "Pricing request.", Send request`);
     await shot(page, `${vp.tag}-A3-pricing-form`);
 
@@ -199,8 +200,8 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
 
   // ---- B: a 429, then a hand-over ----
   {
-    const { context, page, frame, state } = await openSite({ ...vp, label: `B-${vp.tag}`, replies: [first, { status: 429, body: { message: 'Too Many Attempts.' } }, handover] });
-    await startAndAsk(frame, state);
+    const { context, page, frame, state } = await openSite({ ...vp, label: `B-${vp.tag}`, replies: [{ status: 429, body: { message: 'Too Many Attempts.' } }, handover] });
+    await startAndAsk(frame, state, page);
     await typeAndSend(frame, 'Can you beat a competitor quote?');
     await frame.locator('.composer .err', { hasText: "You're sending messages quickly" }).waitFor();
     assert.equal(await frame.locator('#c-input').inputValue(), 'Can you beat a competitor quote?');
@@ -237,6 +238,27 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
     assert.equal(state.replyBodies.length, 0);
     ok(`${vp.tag} C: Ask after answers still shows the form at the AI step`);
     await shot(page, `${vp.tag}-C1-after-form`);
+    await context.close();
+  }
+
+  // ---- E: "Explore products" asks what products (Chris 29 Dec 2026), no product list ----
+  {
+    const { context, page, frame, state } = await openSite({ ...vp, label: `E-${vp.tag}`, replies: [answerOk('We carry 4 panel and shaker doors.')] });
+    await frame.locator('#w-launcher').click();
+    await frame.locator('.fchip', { hasText: 'Explore products' }).click();
+    await frame.locator('.msg.bot .bubble', { hasText: 'What products are you interested in?' }).waitFor();
+    await page.waitForTimeout(800);
+    assert.equal(state.replyBodies.length, 0, 'nothing sent before the visitor types');
+    assert.equal(await frame.locator('.pc-name').count(), 0, 'no product cards');
+    assert.equal(await frame.locator('#f-name').count(), 0, 'no form');
+    await shot(page, `${vp.tag}-E1-explore-question`);
+    await typeAndSend(frame, 'Interior doors');
+    await frame.locator('.msg.bot .bubble', { hasText: '4 panel and shaker' }).waitFor();
+    assert.deepEqual(state.replyBodies[0].turns, [
+      { from: 'visitor', body: 'Explore products' }, { from: 'ai', body: 'What products are you interested in?' }, { from: 'visitor', body: 'Interior doors' },
+    ]);
+    ok(`${vp.tag} E: Explore products → "What products are you interested in?", then the AI answers what they type`);
+    await shot(page, `${vp.tag}-E2-answer`);
     await context.close();
   }
 

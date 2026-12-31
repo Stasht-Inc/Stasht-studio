@@ -2195,7 +2195,7 @@ export default function PublishedMemoryPage() {
         {/* The photo stays at the top; the title and buttons scroll up over it. */}
         <div className="relative">
           <StoreelCoverLayout
-            height={Math.round(window.innerHeight)}
+            height={window.innerHeight /* Chris 29 Dec: the cover fills the screen (photo or video), so Continue sits at the bottom, as in the Studio preview */}
             background={(
               <div ref={mobileHeaderImageRef} className="absolute inset-0">
           {(() => {

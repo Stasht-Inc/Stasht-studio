@@ -8,6 +8,7 @@ import {
 } from '../ui/dropdown-menu';
 import { leadViaLabel, leadViaTitle } from '../../services/leadsAPI';
 import type { Lead } from '../../services/leadsAPI';
+import { NO_CONTACT_DETAILS, WEBSITE_VISITOR, leadHasContact, leadPersonName } from '../../utils/leadDisplay';
 import { STATUS_STYLES, type LeadStatus } from '../LeadDetailsSidebar';
 import AssigneeControl, { AssigneeBadge } from './AssigneeControl';
 import RowActionButton from './RowActionButton';
@@ -85,9 +86,10 @@ const CELL = 'h-9 px-3 py-0 text-sm align-middle';
 const HEAD = 'h-10 px-3 text-left text-sm font-bold text-gray-700 whitespace-nowrap';
 
 // The phone/email have their own columns, so an unnamed contact shows "—" here
-// (as in Chris's reference) rather than repeating the number.
+// (as in Chris's reference) rather than repeating the number. No name and no contact at all (a no-form website
+// chat, 30 Dec 2026): "Website visitor".
 function leadName(lead: Lead): string {
-  return lead.user?.name?.trim() || '—';
+  return leadPersonName(lead) || (leadHasContact(lead) ? '—' : WEBSITE_VISITOR);
 }
 
 const STATUS_ICON: Partial<Record<LeadStatus, { src: string; className: string }>> = {
@@ -154,7 +156,7 @@ type ActionProps = Pick<Props, 'isClosedTab' | 'onSelect' | 'onArchive' | 'onDel
 function MoreMenu({ lead, onSelect, onDelete, onMarkRead, onMarkUnread }: ActionProps) {
   const rawPhone = lead.user?.phone_number?.trim() ?? '';
   const email = leadEmail(lead);
-  const heading = lead.user?.name?.trim() || leadPhone(lead) || email || 'Lead';
+  const heading = leadPersonName(lead) || leadPhone(lead) || email || WEBSITE_VISITOR;
   const item = 'cursor-pointer rounded-md px-2 py-1.5 text-sm flex items-center gap-2 text-gray-800 focus:!bg-gray-100 focus:!text-gray-900';
 
   const copy = async (text: string, what: string) => {
@@ -299,7 +301,7 @@ export default function LeadsInboxTable(props: Props) {
     [headerBox.current, phoneBox.current].forEach((box) => { if (box) box.indeterminate = pageState === 'some'; });
   }, [pageState, leads]);
 
-  const leadLabel = (lead: Lead) => lead.user?.name?.trim() || leadPhone(lead) || leadEmail(lead) || 'this lead';
+  const leadLabel = (lead: Lead) => leadPersonName(lead) || leadPhone(lead) || leadEmail(lead) || WEBSITE_VISITOR;
   // The row/card opens the lead on click, so the checkbox keeps its clicks to itself.
   const box = (lead: Lead) => {
     if (!choosing) return null;
@@ -378,6 +380,7 @@ export default function LeadsInboxTable(props: Props) {
               const when = lead.last_activity_at || lead.last_engaged_at;
               const phone = leadPhone(lead);
               const email = leadEmail(lead);
+              const noContact = !leadHasContact(lead);
               const tone = flashTone(flash, lead.id);
               return (
                 <tr
@@ -401,11 +404,12 @@ export default function LeadsInboxTable(props: Props) {
                     <span className="hidden [@container(min-width:70rem)]:inline">{formatInboxDate(when)}</span>
                   </td>
                   <td className={`${CELL} text-gray-800 truncate`} title={[phone, email].filter(Boolean).join(' · ') || undefined}>
-                    <span className="[@container(min-width:62rem)]:hidden">{phone || email || '—'}</span>
+                    <span className="[@container(min-width:62rem)]:hidden">{phone || email || (noContact ? NO_CONTACT_DETAILS : '—')}</span>
                     <span className="hidden [@container(min-width:62rem)]:inline">{phone || '—'}</span>
                   </td>
+                  {/* No phone or email at all: the wider Email column says so (the Phone column is too narrow for it). */}
                   <td className={`${CELL} hidden [@container(min-width:62rem)]:table-cell text-gray-800 truncate`} title={email || undefined}>
-                    {email || '—'}
+                    {email || (noContact ? NO_CONTACT_DETAILS : '—')}
                   </td>
                   <td className={`${CELL} text-gray-900`} title={leadViaTitle(lead)}>
                     <span className="flex items-center gap-1.5 min-w-0">
@@ -456,8 +460,9 @@ export default function LeadsInboxTable(props: Props) {
         {status ? <div className="bg-white rounded-xl border border-gray-200">{status}</div> : leads.map((lead) => {
           const unread = isUnread(lead);
           const selected = selectedLeadId === lead.id;
-          const contact = [leadPhone(lead), leadEmail(lead)].filter(Boolean).join(' · ') || '—';
-          const name = lead.user?.name?.trim();
+          const contact = [leadPhone(lead), leadEmail(lead)].filter(Boolean).join(' · ') || NO_CONTACT_DETAILS;
+          // No name and no contact (a no-form website chat): "Website visitor" over "No contact details yet".
+          const name = leadPersonName(lead) || (leadHasContact(lead) ? '' : WEBSITE_VISITOR);
           const isChosen = choosing && chosen!.has(lead.id);
           const tone = flashTone(flash, lead.id);
           return (

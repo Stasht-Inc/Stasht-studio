@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import { toast, Toaster } from 'sonner';
 import CreateAPIKeyModal from '../components/CreateAPIKeyModal';
+import { useAssistantKeys, AssistantKeyRow, RevokeKeyDialog } from '../components/apps/AssistantKeysSection';
 import { apiRequest } from '../utils/authUtils';
+import { APPS_COUNT_EVENT, formatWhen, keyKindLabel, keyStats, mergeKeys } from '../utils/apiKeys';
 
 interface APIKey {
   id: string;
@@ -23,6 +25,8 @@ interface APIKey {
   client_secret: string;
   status: 'active' | 'inactive';
   createdAt: string;
+  /** created_at as the API sent it, for sorting and the Last Created card. */
+  createdAtIso: string | null;
   lastUsed: string;
 }
 
@@ -38,8 +42,21 @@ const AppsPage: React.FC = () => {
     keyName: ''
   });
 
-  const activeKeysCount = apiKeys.filter(key => key.status === 'active').length;
-  const lastCreatedKey = apiKeys.length > 0 ? apiKeys[0].createdAt : 'N/A';
+  const assistant = useAssistantKeys();
+
+  // Cards and the sidebar badge count both kinds: app keys and AI assistant keys (not revoked or expired).
+  const appKeysForCounts = apiKeys.map((k) => ({ ...k, active: k.status === 'active', createdAt: k.createdAtIso }));
+  const stats = keyStats(appKeysForCounts, assistant.keys);
+  const activeKeysCount = stats.active;
+  const lastCreatedKey = stats.lastCreatedAt ? formatWhen(stats.lastCreatedAt) : 'N/A';
+  const listLoading = isLoading || !assistant.loaded;
+  const rows = mergeKeys(appKeysForCounts, assistant.keys);
+  const appKeyById = new Map(apiKeys.map((k) => [k.id, k]));
+
+  useEffect(() => {
+    if (listLoading) return;
+    window.dispatchEvent(new CustomEvent(APPS_COUNT_EVENT, { detail: { count: activeKeysCount } }));
+  }, [listLoading, activeKeysCount]);
 
   // Fetch API keys on component mount
   useEffect(() => {
@@ -73,6 +90,7 @@ const AppsPage: React.FC = () => {
           createdAt: item.created_at
             ? new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
             : 'N/A',
+          createdAtIso: typeof item.created_at === 'string' ? item.created_at : null,
           lastUsed: item.last_used || 'Never'
         }));
 
@@ -213,7 +231,7 @@ const AppsPage: React.FC = () => {
                 <Key className="w-5 h-5 text-[#6C60FF]" />
               </div>
             </div>
-            <h3 className="text-2xl font-bold text-gray-900 mb-1">{apiKeys.length}</h3>
+            <h3 data-testid="stat-total" className="text-2xl font-bold text-gray-900 mb-1">{stats.total}</h3>
             <p className="text-sm text-gray-600 mb-1">Total Keys</p>
             <p className="text-xs text-gray-500">{activeKeysCount} active</p>
           </div>
@@ -225,7 +243,7 @@ const AppsPage: React.FC = () => {
                 <CheckCircle2 className="w-5 h-5 text-green-600" />
               </div>
             </div>
-            <h3 className="text-2xl font-bold text-gray-900 mb-1">{activeKeysCount}</h3>
+            <h3 data-testid="stat-active" className="text-2xl font-bold text-gray-900 mb-1">{activeKeysCount}</h3>
             <p className="text-sm text-gray-600 mb-1">Active Keys</p>
             <p className="text-xs text-gray-500">Currently in use</p>
           </div>
@@ -237,7 +255,7 @@ const AppsPage: React.FC = () => {
                 <Calendar className="w-5 h-5 text-blue-600" />
               </div>
             </div>
-            <h3 className="text-2xl font-bold text-gray-900 mb-1">{lastCreatedKey}</h3>
+            <h3 data-testid="stat-last" className="text-2xl font-bold text-gray-900 mb-1">{lastCreatedKey}</h3>
             <p className="text-sm text-gray-600 mb-1">Last Created</p>
             <p className="text-xs text-gray-500">Most recent key</p>
           </div>
@@ -254,7 +272,7 @@ const AppsPage: React.FC = () => {
         </div>
 
         <div className="divide-y divide-gray-200">
-          {isLoading ? (
+          {listLoading ? (
             <div className="p-8 text-center">
               <div className="animate-pulse">
                 <div className="h-12 w-12 bg-gray-200 rounded-full mx-auto mb-4"></div>
@@ -262,26 +280,24 @@ const AppsPage: React.FC = () => {
                 <div className="h-3 bg-gray-200 rounded w-48 mx-auto"></div>
               </div>
             </div>
-          ) : apiKeys.length === 0 ? (
+          ) : rows.length === 0 ? (
             <div className="p-8 text-center">
               <Key className="w-12 h-12 text-gray-400 mx-auto mb-4" />
               <h3 className="text-lg font-medium text-gray-900 mb-2">No API Keys</h3>
-              <p className="text-gray-600 mb-4">Get started by creating your first API key</p>
-              <button
-                onClick={() => setShowCreateModal(true)}
-                className="px-4 py-2 bg-[#6C60FF] text-white rounded-lg font-medium hover:bg-[#5a4fd8] transition-colors flex items-center gap-2 mx-auto"
-              >
-                <Plus className="w-4 h-4" />
-                Create API Key
-              </button>
+              <p className="text-gray-600">Get started by creating your first API key</p>
             </div>
           ) : (
-            apiKeys.map((apiKey) => (
-              <div key={apiKey.id} className="p-3 sm:p-4 hover:bg-gray-50 transition-colors">
+            rows.map((r) => {
+              if (r.kind === 'ai') return <AssistantKeyRow key={`ai-${r.key.id}`} k={r.key} onRevoke={assistant.setRevoking} />;
+              const apiKey = appKeyById.get(r.key.id);
+              if (!apiKey) return null;
+              return (
+              <div key={`app-${apiKey.id}`} data-testid="app-key-row" className="p-3 sm:p-4 hover:bg-gray-50 transition-colors">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 sm:gap-3 mb-2">
                       <h3 className="text-sm sm:text-base font-semibold text-gray-900 truncate">{apiKey.name}</h3>
+                      <span data-testid="key-kind" className="px-2 py-0.5 sm:py-1 text-xs font-medium rounded-full flex-shrink-0 bg-gray-100 text-gray-700">{keyKindLabel('app')}</span>
                       <span
                         className={`px-2 py-0.5 sm:py-1 text-xs font-medium rounded-full flex-shrink-0 ${
                           apiKey.status === 'active'
@@ -356,7 +372,8 @@ const AppsPage: React.FC = () => {
                   </button>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
@@ -402,11 +419,17 @@ const AppsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Create API Key Modal */}
+      {assistant.revoking && (
+        <RevokeKeyDialog k={assistant.revoking} busy={assistant.revokeBusy} onCancel={() => assistant.setRevoking(null)} onConfirm={assistant.revoke} />
+      )}
+
+      {/* Create API Key Modal: asks what the key is for (app or AI assistant) while the server has MCP on */}
       <CreateAPIKeyModal
         isOpen={showCreateModal}
         onClose={() => setShowCreateModal(false)}
         onCreateKey={handleCreateKey}
+        onCreateAccessKey={assistant.enabled ? assistant.create : undefined}
+        setupCommand={assistant.setupCommand}
       />
     </div>
   </>

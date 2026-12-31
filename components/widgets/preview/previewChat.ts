@@ -5,7 +5,7 @@ import {
   answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
 import {
-  askHandoverText, askSplitAtRepeatedQuestion, askTurnsFrom, ASK_REPLY_TURNS_MAX, FLOW_PRICING_LEAD, flowPricingFormFor,
+  askHandoverText, askSplitAtRepeatedQuestion, askTurnsFrom, ASK_REPLY_TURNS_MAX, FLOW_OPENER_GENERAL, FLOW_OPENER_PRODUCTS, FLOW_PRICING_LEAD, flowPricingFormFor,
   type AskCard, type AskForm, type AskIntentId, type FlowReplyOutcome,
 } from './askConversation.ts';
 
@@ -49,6 +49,9 @@ export interface ChatState {
   // the first visitor turn of every flow-reply (widget-core flowReplySeed), null when the AI step opens the flow.
   // flowAnswers = the answers as /flow/reply takes them ({step_id, option_ids} / {step_id, text}).
   pricing?: boolean;
+  // 'never' (the Contact details card removed, Chris 29 Dec 2026): chats as pricing (test-chat/flow-reply answers a
+  // pricing ask with the AI), and the end of the flow brings no form; a handoff still does (widget-core noForm).
+  noForm?: boolean;
   pricingChat?: { from: number; waiting: boolean; form: AskForm | null; teamClosed: boolean; seed: string | null };
   flowAnswers?: PageFlowAnswer[];
 }
@@ -105,6 +108,14 @@ function advance(state: ChatState, index: number | null): ChatState {
     // test-chat/flow-reply at once with the last answer (the live flowChatStart); first in the flow, it waits.
     if (s.askAfter && s.pricing && step.type === 'ai') {
       const seed = s.answers.length ? s.answers[s.answers.length - 1].answer.trim() || null : null;
+      const lastAnswer = s.flowAnswers?.[s.flowAnswers.length - 1];
+      const choice = !!lastAnswer && 'option_ids' in lastAnswer && Array.isArray(lastAnswer.option_ids) && lastAnswer.option_ids.length > 0;
+      // A choice (e.g. "Explore products"): ask what they're after, no AI call (live flowChatOpener, Chris 29 Dec 2026).
+      if (seed && choice) {
+        const opener = /product|shop|browse|catalog/i.test(seed) ? FLOW_OPENER_PRODUCTS : FLOW_OPENER_GENERAL;
+        const at = s.items.length;
+        return { ...push(s, { kind: 'agent', body: opener }), askAfter: false, running: false, stepIndex: i, pricingChat: { from: at, waiting: false, form: null, teamClosed: false, seed } };
+      }
       return { ...s, askAfter: false, running: false, stepIndex: i, pricingChat: { from: s.items.length, waiting: !!seed, form: null, teamClosed: false, seed } };
     }
     // Ask after answers: an AI step or a team handoff needs the visitor's details first (widget-core pageFlowWalk).
@@ -128,7 +139,7 @@ function advance(state: ChatState, index: number | null): ChatState {
     // The Contact details node right after this message step (widget-core pageFlowWalk): the form now.
     if (s.askAfter && markedForDetails(step)) return askForDetails(s, routeTarget(steps, i, step.next));
   }
-  if (s.askAfter) return askForDetails(s, null);
+  if (s.askAfter) return s.noForm ? { ...s, running: false, stepIndex: null } : askForDetails(s, null);
   return { ...s, running: false, stepIndex: null };
 }
 
@@ -208,8 +219,8 @@ export function pageFlowStartedText(path: string): string {
 }
 
 /**
- * The form's fields during a page flow: Ask first never requires the message; Ask after hides it, and so does Only for
- * pricing at a handoff or the end (pageFlowFormFields).
+ * The form's fields during a page flow: Ask first never requires the message; Ask after hides it, and so do Only for
+ * pricing at a handoff or the end and 'never' at a handoff (pageFlowFormFields).
  */
 export function pageFlowFields<T extends { key: string; required: boolean }>(fields: T[], flow: ContextFlow): T[] {
   if (askDetailsOf(flow) !== 'first') return fields.filter((f) => f.key !== 'message');
@@ -245,6 +256,14 @@ export function openAskAfter(flow: ContextFlow, teams: FlowTeam[] | null = null,
  */
 export function openPricing(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
   return withChip(advance({ ...emptyChat(flow, teams), askAfter: true, pricing: true, flowAnswers: [] }, 0), chipIds);
+}
+
+/**
+ * No contact form ('never'): as Only for pricing (the chat at its AI step; the server answers a pricing ask), but the end
+ * of the flow brings no form; only a handoff or the AI handing over does.
+ */
+export function openNoContact(flow: ContextFlow, teams: FlowTeam[] | null = null, chipIds?: string[]): ChatState {
+  return withChip(advance({ ...emptyChat(flow, teams), askAfter: true, pricing: true, noForm: true, flowAnswers: [] }, 0), chipIds);
 }
 
 /** Ask after answers: the form was sent. The flow carries on from the step that needed the details. */

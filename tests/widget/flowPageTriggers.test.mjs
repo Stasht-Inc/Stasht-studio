@@ -15,7 +15,7 @@ test('labels are the agreed ones', () => {
   assert.equal(PAGE_URL_HELP, 'Only one context flow can be assigned to each page.');
   assert.equal(PAGE_TAKEN_MESSAGE, 'Another flow already uses this page.');
   assert.equal(CONTACT_TITLE, 'Contact details');
-  assert.equal(CONTACT_HELP, "Visitors leave their name and number here. Drag it to choose when it's asked. It can't be removed.");
+  assert.equal(CONTACT_HELP, "Visitors leave their name and number here. Drag it to choose when it's asked, or remove it.");
   assert.equal(PAGE_TRIGGER, 'When a visitor opens this page');
 });
 

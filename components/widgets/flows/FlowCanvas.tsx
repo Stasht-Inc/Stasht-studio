@@ -29,6 +29,8 @@ interface Props {
   onArrange?(order: string[]): void;
   /** Arrow keys on a focused grip: move that main-path item (a step id or CONTACT_ID) one place. */
   onMoveItem?(id: string, delta: -1 | 1): void;
+  /** The main path's "+ Add step" offers "Contact form" (a page flow whose card was removed; flowModel canAddContact). */
+  onAddContact?(): void;
 }
 
 interface Drag { id: string; pointerId: number; startY: number; startScroll: number; dy: number; order: string[] | null }
@@ -42,7 +44,7 @@ function scroller(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, onAdd, onArrange, onMoveItem }: Props) {
+export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, onAdd, onArrange, onMoveItem, onAddContact }: Props) {
   const full = flow.steps.length >= FLOW_LIMITS.steps;
   const order = mainOrder(flow);
   const stepsById = new Map(flow.steps.map((s) => [s.id, s]));
@@ -213,7 +215,7 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
     );
   };
 
-  // The Contact details node (page flows): moved, never deleted; no step number.
+  // The Contact details node (page flows): moved or removed (its settings' Remove); no step number.
   const contactCard = () => {
     const selected = selectedId === CONTACT_ID;
     return (
@@ -301,7 +303,7 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
         {!mainEndsInBranches(flow) && (
           <>
             <div className="h-9 w-px bg-[#494953]" aria-hidden="true" />
-            <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, null)}><Plus className={ICON} />Add step</StepTypeMenu>
+            <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, null)} onAddContact={onAddContact}><Plus className={ICON} />Add step</StepTypeMenu>
             <div className="h-9 w-px bg-[#494953]" aria-hidden="true" />
             <span className="flex items-center gap-2 rounded-full border border-[#3C3C48] bg-[#1C1C22] px-4 py-2 text-xs text-slate-300">
               <Check className="h-3 w-3 shrink-0" />End of flow
