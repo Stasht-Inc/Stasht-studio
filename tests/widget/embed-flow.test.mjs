@@ -217,3 +217,10 @@ test('the embed reaches the flow helpers through the namespace, guarded, never a
     assert.ok(new RegExp(`typeof core\\.${name} [!=]== 'function'`).test(src), `${name} is checked before use`);
   }
 });
+
+test('S5 (final review): startAskSession keeps a typed message (askFlowMessage), behind a typeof guard', () => {
+  const embed = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+  const body = embed.slice(embed.indexOf('function startAskSession('), embed.indexOf('function chipAnswer('));
+  assert.match(body, /typeof core\.askFlowMessage === 'function'/);
+  assert.doesNotMatch(body, /state\.values\.message = \(ask\.opener \|\| ''\)\.slice/, 'no unconditional overwrite');
+});

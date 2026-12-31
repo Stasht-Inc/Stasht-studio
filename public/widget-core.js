@@ -2025,9 +2025,165 @@ export function pageFlowsFrom(config) {
   return flows;
 }
 
-/** The first page flow whose pages match this host-page path (pathMatchesAny), or null. */
+/**
+ * A flow's pages match this host-page path: pathMatchesAny, and a flow on the home page runs on every address of it
+ * ("/", "/index.html", …: isHomePath; bug pass 29 Dec 2026, the loader passes location.pathname as it is).
+ */
+export function flowPagesMatch(path, pages) {
+  return pathMatchesAny(path, pages) || homePageAlias(path, pages);
+}
+
+function homePageAlias(path, pages) {
+  return isHomePath(path) && Array.isArray(pages) && pages.some((p) => typeof p === 'string' && isHomePath(p.trim()));
+}
+
+// The first flow whose pages match `path` exactly (pathMatchesAny), else the first by the home-page alias only: a flow on
+// "/index.html" wins on /index.html over an earlier one on "/" (final review S4, as before the alias).
+function firstPageMatch(flows, path, pagesOf) {
+  return flows.find((f) => pathMatchesAny(path, pagesOf(f))) || flows.find((f) => homePageAlias(path, pagesOf(f))) || null;
+}
+
+/** The first page flow whose pages match this host-page path (flowPagesMatch; an exact match first), or null. */
 export function pageFlowFor(path, config) {
-  return pageFlowsFrom(config).find((f) => pathMatchesAny(path, f.pages)) || null;
+  return firstPageMatch(pageFlowsFrom(config), path, (f) => f.pages);
+}
+
+// ---- Ask us flows (Chris, 29 Dec 2026: "From: Ask us button") ------------------------------------------------------
+// The config's `ask_flows` (same shape as page_flows, present only while Ask us… is on): flows only an Ask us… tap
+// starts, on their pages ('/*' = all pages). The launcher, the pop-up and a message never start them, and an Ask us…
+// tap never starts a launcher flow. With none for the page, Ask us…'s own conversation runs as before.
+export const ALL_PAGES = '/*';
+
+export function askFlowsFrom(config) {
+  return pageFlowsFrom({ page_flows: Array.isArray(config?.ask_flows) ? config.ask_flows : [] });
+}
+
+/** The page's Ask us flow: the first whose own pages match, else the first set to all pages; or null. */
+export function askFlowFor(path, config) {
+  const flows = askFlowsFrom(config);
+  return firstPageMatch(flows, path, (f) => f.pages.filter((p) => p.trim() !== ALL_PAGES))
+    || flows.find((f) => f.pages.some((p) => p.trim() === ALL_PAGES) && pathMatchesAny(path, [ALL_PAGES]))
+    || null;
+}
+
+/** The visitor's opener ("I want to know more about …") as the first local bubble of an Ask us flow (negative id). */
+export function askFlowOpenerMessage(opener, id) {
+  return {
+    id, from: 'visitor', body: typeof opener === 'string' ? opener : '', sentAt: null, attachments: [], sender: null,
+    isAi: false, autoReply: false, campaign: null, products: [], event: null,
+  };
+}
+
+/**
+ * Ask first (an Ask us flow): the form's message box after a tap. The opener goes in only when the box is empty or still
+ * holds the opener an earlier tap put there; a message the visitor typed is kept (final review S5, as the older form path).
+ */
+export function askFlowMessage(typed, opener, lastOpener) {
+  const now = typeof typed === 'string' ? typed.trim() : '';
+  const last = typeof lastOpener === 'string' ? lastOpener.trim() : '';
+  return !now || (last !== '' && now === last) ? (typeof opener === 'string' ? opener : '') : typed;
+}
+
+/** An Ask us flow's form sent with no message: the web API stores this (WidgetSubmissionController::ASK_FLOW_BODY). */
+export function askFlowStartedText(name) {
+  const clean = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : '';
+  return clean ? `Asked about ${clean}` : '';
+}
+
+/** …/flow/reply's first visitor turn for an Ask us flow: the last flow answer (flowReplySeed), else the opener. */
+export function askFlowSeed(steps, answers, opener) {
+  const seed = flowReplySeed(steps, answers);
+  if (seed) return seed;
+  const text = typeof opener === 'string' ? opener.trim() : '';
+  return text ? { from: 'visitor', body: text } : null;
+}
+
+// ---- Website button or link flows (Chris, 31 Dec 2026, Paneless Glass: "Get a Quote") -------------------------------
+// The config's `link_flows` ({id, handle, ask_details, steps}, present only when the widget has one): a button or link on
+// the customer's site opens Front Desk on one of them, on every page the widget is installed on, also with the launcher
+// hidden. A link ending #stasht-<handle> on this page, or data-stasht-flow="<handle>" on any element. The loader catches
+// the click on the host page and posts { type: 'flow', handle }; the launcher, the pop-up, Ask us and a message never
+// start these flows.
+//
+// FLOW_LINK_HASH … flowHandleFromLink are copied verbatim into widget-loader.js between <flow-links> markers
+// (tests/widget/flow-links.test.mjs checks they match), so they stay ES5 and DOM-free.
+// <flow-links>
+var FLOW_LINK_HASH = '#stasht-';
+var FLOW_LINK_ATTR = 'data-stasht-flow';
+var FLOW_HANDLE_MAX = 40;
+var FLOW_HANDLES_MAX = 10;
+
+// A flow's short name as the web API stores it (WidgetContextFlow::LINK_HANDLE_PATTERN): trimmed and lowercased,
+// letters, digits and dashes, no dash at either end, at most 40. Anything else: null.
+function flowHandleFrom(value) {
+  if (typeof value !== 'string') return null;
+  var handle = value.replace(/^\s+|\s+$/g, '').toLowerCase();
+  if (handle.length > FLOW_HANDLE_MAX || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(handle)) return null;
+  return handle;
+}
+
+// "#stasht-quote" (any case, escaped or not) → "quote"; any other hash → null.
+function flowHandleFromHash(hash) {
+  if (typeof hash !== 'string' || hash.length <= FLOW_LINK_HASH.length) return null;
+  var raw = hash;
+  try { raw = decodeURIComponent(hash); } catch (e) { /* malformed escape: as is */ }
+  if (raw.slice(0, FLOW_LINK_HASH.length).toLowerCase() !== FLOW_LINK_HASH) return null;
+  return flowHandleFrom(raw.slice(FLOW_LINK_HASH.length));
+}
+
+// A link (its resolved address, a.href) opens a flow here when it is this page's own address with #stasht-<handle>:
+// the handle. A link to another page is followed instead, and that page opens the flow when it loads.
+function flowHandleFromLink(href, here) {
+  if (typeof href !== 'string' || typeof here !== 'string') return null;
+  var at = href.indexOf('#');
+  if (at === -1) return null;
+  var handle = flowHandleFromHash(href.slice(at));
+  if (!handle) return null;
+  var hereAt = here.indexOf('#');
+  return href.slice(0, at) === (hereAt === -1 ? here : here.slice(0, hereAt)) ? handle : null;
+}
+
+// The embed's list of the widget's handles ({ type: 'link-flows', handles }), checked; null when it isn't a list.
+function flowHandlesFrom(raw) {
+  if (!Array.isArray(raw)) return null;
+  var out = [];
+  for (var i = 0; i < raw.length && out.length < FLOW_HANDLES_MAX; i++) {
+    var handle = flowHandleFrom(raw[i]);
+    if (handle && out.indexOf(handle) === -1) out.push(handle);
+  }
+  return out;
+}
+// </flow-links>
+export { FLOW_LINK_HASH, FLOW_LINK_ATTR, FLOW_HANDLE_MAX, FLOW_HANDLES_MAX, flowHandleFrom, flowHandleFromHash, flowHandleFromLink, flowHandlesFrom };
+
+/**
+ * The config's link flows, checked as page flows are (pageFlowsFrom): each {id, handle, pages: [], askDetails, steps}.
+ * A bad or repeated handle is left out. [] for an older API or a widget with none.
+ */
+export function linkFlowsFrom(config) {
+  const list = Array.isArray(config?.link_flows) ? config.link_flows : [];
+  const flows = [];
+  for (const raw of list) {
+    const handle = flowHandleFrom(raw?.handle);
+    if (!handle || flows.some((f) => f.handle === handle)) continue;
+    // The same checks as a page flow's (steps, choices, ask_details), on every page.
+    const [flow] = pageFlowsFrom({ page_flows: [{ ...raw, pages: [ALL_PAGES] }] });
+    if (!flow) continue;
+    flows.push({ ...flow, pages: [], handle });
+    if (flows.length >= PAGE_FLOWS_MAX) break;
+  }
+  return flows;
+}
+
+/** The link flow with this handle (any page), or null. */
+export function linkFlowFor(handle, config) {
+  const want = flowHandleFrom(handle);
+  return want ? linkFlowsFrom(config).find((f) => f.handle === want) || null : null;
+}
+
+/** The handles the loader may open (its click catcher lets every other link and button work as usual). */
+export function linkFlowHandles(config) {
+  return linkFlowsFrom(config).map((f) => f.handle);
 }
 
 /**
@@ -2210,10 +2366,11 @@ export function flowStartedNote(body) {
 }
 
 /** /submit's extra keys for a page flow: flow_id, flow_answers (max 25) and page_path (max 200 characters). */
-export function pageFlowSubmitFields({ flowId, answers = [], path = '' } = {}) {
+export function pageFlowSubmitFields({ flowId, answers = [], path = '', ask = null } = {}) {
   const fields = { flow_id: flowId, flow_answers: (Array.isArray(answers) ? answers : []).slice(0, PAGE_FLOW_ANSWERS_MAX) };
   if (typeof path === 'string' && path.startsWith('/')) fields.page_path = path.slice(0, SHOWN_PATH_LENGTH_MAX);
-  return fields;
+  // An Ask us flow (29 Dec 2026): the tapped product, as Ask us…'s own /submit sends it.
+  return ask ? { ...fields, ...askSendFields(ask) } : fields;
 }
 
 /** sessionStorage key: this page flow's pop-up was dismissed (×) for this visit. */
@@ -2566,15 +2723,17 @@ export function flowReplyUrl(api, widgetId) {
  * …/flow/reply's body: { flow_id, flow_answers (≤ 25), turns (≤ 16, the last the visitor's), page_path?, host_origin? };
  * null when it can't be asked (no flow, no turns, or the visitor didn't speak last).
  */
-export function flowReplyBody({ flowId, answers = [], turns, path = '', hostOrigin = null } = {}) {
+export function flowReplyBody({ flowId, answers = [], turns, path = '', hostOrigin = null, ask = null } = {}) {
   if (!Number.isInteger(flowId) || flowId <= 0) return null;
   const list = askTurnsFrom(turns, ASK_REPLY_TURNS_MAX);
   if (!list.length || list[list.length - 1].from !== 'visitor') return null;
   const { flow_answers: flowAnswers, page_path: pagePath } = pageFlowSubmitFields({ flowId, answers, path });
+  const productId = ask ? askProductId(ask.productId) : null;
   return {
     flow_id: flowId, flow_answers: flowAnswers, turns: list,
     ...(pagePath ? { page_path: pagePath } : {}),
     ...(typeof hostOrigin === 'string' && hostOrigin ? { host_origin: hostOrigin } : {}),
+    ...(productId !== null ? { product_id: productId } : {}),
   };
 }
 
@@ -2725,4 +2884,84 @@ export function askSplitAtRepeatedQuestion(turns, message) {
     }
   }
   return { before: list, after: [] };
+}
+
+// --- Front Desk engagement numbers (Chris, 31 Dec 2026) -----------------------------------------------------------------
+// The embed counts two things per visitor, anonymously: 'open' (the chat opened: launcher, greeting card, a page flow's
+// pop-up, Ask us…) and 'chat' (a message sent or a flow choice tapped). Each browser gets a random id kept in the iframe's
+// own localStorage (Studio's origin, never the customer's site); the server stores only a one-way hash of it per widget
+// per day (WidgetEngagement), never an IP or a name. Studio's previews never count: the homepage preview's frame never
+// gets the widget (widget-loader.js), the builder's preview and test chat are Studio's own React (no beacon), and a page
+// marked surface=preview sends none (engagementCounted).
+
+export const ENGAGEMENT_KINDS = ['open', 'chat'];
+/** Where the browser's anonymous id lives (one for every widget: the server's hash is per widget and per day). */
+export const VISITOR_ID_KEY = 'stasht-widget-visitor';
+const VISITOR_ID_RE = /^[a-f0-9]{32}$/;
+
+/** POST /widgets/{publicId}/engagement. */
+export function engagementUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/engagement`;
+}
+
+/** 16 random bytes as 32 lowercase hex characters; null for anything else. */
+export function visitorIdFrom(bytes) {
+  if (!bytes || typeof bytes.length !== 'number' || bytes.length !== 16) return null;
+  let out = '';
+  for (let i = 0; i < 16; i++) {
+    const b = Number(bytes[i]);
+    if (!Number.isInteger(b) || b < 0 || b > 255) return null;
+    out += b.toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+/**
+ * The browser's anonymous id: the one kept in `storage`, else a new one from `randomBytes()` (16 bytes), saved when the
+ * storage allows. Storage blocked: a new id each call (the embed keeps one for the page view). Null without randomness.
+ */
+export function anonVisitorId(storage, randomBytes) {
+  let saved = null;
+  try {
+    saved = storage ? storage.getItem(VISITOR_ID_KEY) : null;
+  } catch {
+    saved = null;
+  }
+  if (typeof saved === 'string' && VISITOR_ID_RE.test(saved)) return saved;
+  let id = null;
+  try {
+    id = visitorIdFrom(typeof randomBytes === 'function' ? randomBytes() : null);
+  } catch {
+    id = null;
+  }
+  if (!id) return null;
+  try {
+    if (storage) storage.setItem(VISITOR_ID_KEY, id);
+  } catch {
+    // storage blocked: counted for this page view only
+  }
+  return id;
+}
+
+/** The beacon's body: { kind, visitor, host_origin }; null for an unknown kind or a malformed id. */
+export function engagementBody(kind, visitor, hostOrigin) {
+  if (!ENGAGEMENT_KINDS.includes(kind) || typeof visitor !== 'string' || !VISITOR_ID_RE.test(visitor)) return null;
+  const host = typeof hostOrigin === 'string' && hostOrigin.trim() ? hostOrigin.trim().slice(0, 255) : null;
+  return { kind, visitor, host_origin: host };
+}
+
+/** Whether this page's widget counts at all: never on a page marked as a Studio preview (?surface=preview). */
+export function engagementCounted({ surface } = {}) {
+  return surface !== 'preview';
+}
+
+/**
+ * The kinds to send now for `kind`, given those already sent this page view (a Set), and marks them sent: at most one
+ * 'open' and one 'chat' a page view. A 'chat' also stands for 'open' (the server counts whoever chatted as opened).
+ */
+export function engagementToSend(sent, kind) {
+  if (!ENGAGEMENT_KINDS.includes(kind) || !sent || sent.has(kind)) return [];
+  sent.add(kind);
+  if (kind === 'chat') sent.add('open');
+  return [kind];
 }

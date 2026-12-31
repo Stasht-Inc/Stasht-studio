@@ -47,7 +47,7 @@ test('the Page URL starts as the website address (Chris, 7 Dec), and is required
 
 test('flows from the API: a saved page shows as a link on the website; no page and no domain stays empty', () => {
   const old = { name: 'x', trigger_instruction: 't', steps: [], is_enabled: true };
-  assert.deepEqual(withPageFields(old), { ...old, trigger_pages: [], ask_details: 'first', page_url: '' });
+  assert.deepEqual(withPageFields(old), { ...old, trigger_pages: [], ask_details: 'first', starts_from: 'launcher', page_url: '' });
   assert.equal(withPageFields(old, ['shop.example']).page_url, 'https://shop.example/');
   const saved = withPageFields({ ...old, trigger_pages: ['/financing'], ask_details: 'after' }, ['shop.example']);
   assert.equal(saved.page_url, 'https://shop.example/financing');

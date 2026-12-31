@@ -108,6 +108,9 @@ export interface ContactWidget {
   // Ask us… on product cards (Chris, 9 Dec 2026): on/off, label, variant, whether Storefront is ready and why not, the
   // product count and the last 30 days. Absent from older API builds (shown as not available).
   ask_us?: AskUsInfo | null;
+  // Front Desk engagement numbers (Chris, 31 Dec 2026): visitors who opened the chat, who chatted, and leads, over the last
+  // `days` days. null before the web API's SQL has run; absent from older API builds (both: nothing shown).
+  engagement?: { days: number; opened: number; chatted: number; leads: number } | null;
 }
 
 // A dealership a widget's leads can go to (GET /widgets team_options).
@@ -415,7 +418,9 @@ function flowBody(flow: ContextFlow) {
   const f = normalizeFlow(flow);
   return {
     name: f.name, trigger_instruction: f.trigger_instruction, steps: f.steps, is_enabled: f.is_enabled,
-    trigger_pages: f.trigger_pages ?? [], ask_details: f.ask_details ?? 'first',
+    trigger_pages: f.trigger_pages ?? [], ask_details: f.ask_details ?? 'first', starts_from: f.starts_from ?? 'launcher',
+    // A website button flow's short name (31 Dec 2026); left out on every other flow.
+    ...(f.starts_from === 'link' ? { link_handle: f.link_handle ?? '' } : {}),
   };
 }
 
@@ -553,7 +558,7 @@ export const widgetsAPI = {
   // products, team_closed}), but the flow may be hidden and nothing is charged or counted. The HTTP status and raw body
   // for flowReplyOutcome; `error` as testChatAskReply's.
   testChatFlowReply: async (publicId: string, body: {
-    flow_id: number; flow_answers: unknown[]; turns: { from: 'visitor' | 'ai'; body: string }[]; page_path?: string;
+    flow_id: number; flow_answers: unknown[]; turns: { from: 'visitor' | 'ai'; body: string }[]; page_path?: string; product_id?: number;
   }): Promise<{ status: number; body: unknown; error?: string }> => {
     try {
       const r = await apiRequest(`/widgets/${encodeURIComponent(publicId)}/test-chat/flow-reply`, {

@@ -13,7 +13,7 @@ import {
 import {
   BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
   ADD_CONTACT_DETAIL, ADD_CONTACT_LABEL, CONTACT_ID, addBranch, addContact, addStepTo, canAddContact, removeContact, arrangeMain, deleteStepById, mainSteps, moveInSegment, moveMainItem, normalizeBranches, normalizeFlow, removeOption, renameOption,
-  flowStart, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
+  flowStart, linkHandlesTakenBy, pagesTakenBy, startsFromOf, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StartsFrom, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import { DarkGhostButton, DARK_FIELD, FieldLabel, ICON, STEP_ICONS } from './builderUi';
@@ -35,11 +35,15 @@ export interface ContextFlowBuilderProps {
   domains?: string[];
   /** The pages the widget's other flows already use ("Only one context flow can be assigned to each page"). */
   otherPages?: string[];
+  /** The widget's other flows: the pages taken are those of the flows with this flow's starting point (otherPages is the fallback). */
+  otherFlows?: ContextFlow[];
+  /** Ask us is on for this widget: the trigger card offers From (Chris, 29 Dec 2026). */
+  askUsOn?: boolean;
   /** keepOpen: "Save segment" saves the flow but stays in the builder (Chris's prototype). */
   onSave(flow: ContextFlow, keepOpen?: boolean): Promise<ContextFlow | void>;
   onClose(): void;
   /** Preview (Chris, 9 Dec 2026): show the saved flow on its page in the homepage preview, as a visitor sees it. */
-  onPreview?(path: string): void;
+  onPreview?(path: string, from?: StartsFrom, flowId?: number): void;
 }
 
 /** Shown when Preview is pressed before the latest changes are saved, or on a hidden flow. */
@@ -50,11 +54,17 @@ type Tab = 'edit' | 'test';
 
 const clone = (f: ContextFlow, domains: string[] = []): ContextFlow => withPageFields(normalizeBranches(forceHandoffEnd(JSON.parse(JSON.stringify(f)) as ContextFlow)), domains);
 
-export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], otherPages = [], onSave, onClose, onPreview }: ContextFlowBuilderProps) {
-  // What the Trigger's Page URL is checked against (Chris's prototype: one flow per page).
-  const pageCtx = { domains, otherPages };
+export default function ContextFlowBuilder({ flow: initial, publicId = null, domains = [], otherPages = [], otherFlows, askUsOn = false, onSave, onClose, onPreview }: ContextFlowBuilderProps) {
   const [flow, setFlow] = useState<ContextFlow>(() => clone(initial, domains));
+  // What the Trigger's Page URL is checked against (Chris's prototype: one flow per page). One flow per page for each
+  // starting point (29 Dec 2026): the pages taken by the other flows that start the same way.
+  const takenPages = otherFlows ? pagesTakenBy(otherFlows, flow) : otherPages;
+  // A website button flow's short name: one flow per name (31 Dec 2026).
+  const takenHandles = otherFlows ? linkHandlesTakenBy(otherFlows, flow) : [];
+  const pageCtx = { domains, otherPages: takenPages, otherHandles: takenHandles };
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(clone(initial, domains)));
+  // From's dropdown follows the SAVED starting point, so switching it mid-edit never hides it (showsFromChoice).
+  const [savedStartsFrom, setSavedStartsFrom] = useState<StartsFrom>(() => startsFromOf(initial));
   const [selectedId, setSelectedId] = useState(() => initial.steps[0]?.id ?? '');
   const [tab, setTab] = useState<Tab>('edit');
   const [testRun, setTestRun] = useState(0);
@@ -158,7 +168,8 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
       // The Page URL (Chris: the prefilled website address may be in use): focus it, which also scrolls it into view on
       // a phone, where the settings sit under the canvas.
       showStep(TRIGGER_ID);
-      requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('cfb-page-url')?.focus()));
+      const field = startsFromOf(f) === 'link' ? 'cfb-link-handle' : 'cfb-page-url';
+      requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(field)?.focus()));
       return;
     }
     if ((!trigger && flowStart(f) !== 'pages') || trigger.length > FLOW_LIMITS.trigger) { showStep(TRIGGER_ID); return; }
@@ -193,6 +204,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
       const next = { ...payload, page_url: (flow.page_url ?? '').trim(), id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
       setFlow(next);
       setSavedJson(JSON.stringify(next));
+      setSavedStartsFrom(startsFromOf(next));
       toast.success('Flow saved', placed());
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : 'Unable to save this flow. Please try again.', placed());
@@ -231,6 +243,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
       const next = { ...payload, page_url: (flow.page_url ?? '').trim(), id: saved?.id ?? payload.id, updated_at: saved?.updated_at ?? payload.updated_at };
       setFlow(next);
       setSavedJson(JSON.stringify(next));
+      setSavedStartsFrom(startsFromOf(next));
       toast.success('Segment saved', placed());
       showStep(seg.branch_parent_id || mainSteps(next)[0]?.id || TRIGGER_ID);
     } catch (e) {
@@ -245,7 +258,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
     if (!onPreview) return;
     if (dirty) { toast.error(PREVIEW_SAVE_FIRST, placed()); return; }
     if (flow.is_enabled === false) { toast.error(PREVIEW_HIDDEN, placed()); return; }
-    onPreview(flow.trigger_pages?.[0] || '/');
+    onPreview(flow.trigger_pages?.[0] || '/', startsFromOf(flow), flow.id);
   };
 
   return (
@@ -368,7 +381,10 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
                   && !!teams?.length && handoffPropertyName(flow.steps[selectedIndex], teams) === null}
                 selectedId={selectedIndex >= 0 || selectedId === TRIGGER_ID || selectedId === CONTACT_ID ? selectedId : ''}
                 domains={domains}
-                otherPages={otherPages}
+                otherPages={takenPages}
+                otherHandles={takenHandles}
+                askUsOn={askUsOn}
+                savedStartsFrom={savedStartsFrom}
                 onTriggerChange={(v) => setFlow((f) => ({ ...f, trigger_instruction: v }))}
                 onPatchFlow={(update) => setFlow(update)}
                 onPatchStep={patchStep}

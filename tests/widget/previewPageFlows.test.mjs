@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { newStep } from '../../components/widgets/flows/flowModel.ts';
 import {
   answer, needsAi, withAiReply, openAskAfter, withDetails, startPageFlow, pageFlowPopup, pageFlowTitle, pageFlowFields,
-  canSendPageForm, pageFlowStartedText, PAGE_FLOW_DETAILS_PROMPT, PAGE_FLOW_POPUP_DELAY_MS,
+  canSendPageForm, pageFlowStartedText, PAGE_FLOW_DETAILS_PROMPT, PAGE_FLOW_POPUP_DELAY_MS, askFirstChoices,
 } from '../../components/widgets/preview/previewChat.ts';
 
 const flowOf = (ask, ...steps) => ({ id: 7, name: 'Finance', trigger_instruction: '', is_enabled: true, trigger_pages: ['/financing'], ask_details: ask, steps });
@@ -127,4 +127,18 @@ test('ask after with the Contact details node after step 1: the form right after
   assert.equal(last(plain).body, 'Give us some details about your project.');
   plain = answer(plain, { text: 'A new deck' });
   assert.equal(plain.details, true);
+});
+
+test('X1 (bug pass 29 Dec 2026): Ask first opened with no chip: the first question keeps its answers above the form (live formIntro)', () => {
+  const q = newStep('radio');
+  q.prompt = 'What are you shopping for?';
+  q.options = ['A', 'B', 'C', 'D', 'E'].map((l, i) => ({ id: `o${i}`, label: l, next: 'next' }));
+  assert.deepEqual(askFirstChoices(flowOf('first', q, newStep('ai')), []).map((o) => o.label), ['A', 'B', 'C', 'D', 'E'], 'every answer');
+  const b = { ...newStep('buttons'), prompt: 'Pick one' };
+  assert.equal(askFirstChoices(flowOf('first', b), []).length, b.options.length, 'buttons too');
+  assert.deepEqual(askFirstChoices(flowOf('first', q), ['o1']), [], 'once a chip is picked: its answer instead');
+  for (const ask of ['after', 'pricing', 'never']) assert.deepEqual(askFirstChoices(flowOf(ask, q), []), [], `${ask}: the questions are asked in the thread`);
+  assert.deepEqual(askFirstChoices(flowOf('first', newStep('ai')), []), [], 'an AI first step');
+  assert.deepEqual(askFirstChoices(flowOf('first', { ...q, prompt: '  ' }), []), [], 'no opening line');
+  assert.deepEqual(askFirstChoices(null, []), []);
 });

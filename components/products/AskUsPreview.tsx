@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import type { ContactWidget } from '../../services/widgetsAPI';
+import { widgetsAPI, type ContactWidget } from '../../services/widgetsAPI';
+import { askFlowForPage, type ContextFlow } from '../widgets/flows/flowModel';
 import type { WidgetPreviewValues } from '../widgets/WidgetPreview';
 import FrontDeskHomepagePreview from '../widgets/preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from '../widgets/preview/FrontDeskPreviewChat';
@@ -42,6 +43,14 @@ export default function AskUsPreview({ widget, ask, onClose }: {
   const look = lookFromWidget(widget, user ? { name: user.name, avatar: user.avatar, profile_color: user.profile_color } : null);
   const domain = widget.allowed_domains?.[0] ?? null;
   const backRef = useRef<HTMLButtonElement>(null);
+  // The widget's flows (Chris, 29 Dec 2026): the page's Ask us flow runs on the tap. The chat waits for them (null =
+  // loading), since the tap runs once, when the chat opens; if they fail to load, Ask us… runs as before.
+  const [flows, setFlows] = useState<ContextFlow[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    void widgetsAPI.listFlows(widget.id).then((res) => { if (live) setFlows(res.ok && Array.isArray(res.data) ? res.data : []); });
+    return () => { live = false; };
+  }, [widget.id]);
 
   // Without the homepage screen (no domain), Esc and Back close it here.
   useEffect(() => {
@@ -60,7 +69,7 @@ export default function AskUsPreview({ widget, ask, onClose }: {
           look={look}
           publicId={widget.id}
           onBack={onClose}
-          renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} ask={ask} />}
+          renderChat={(slot) => (flows ? <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} askFlow={askFlowForPage(flows, slot.path)} ask={ask} /> : null)}
         />
       ) : (
         <div className="flex h-full flex-col bg-gray-100">
@@ -73,7 +82,7 @@ export default function AskUsPreview({ widget, ask, onClose }: {
           </header>
           <div className="relative flex-1">
             <div className={`absolute bottom-7 flex max-h-[calc(100%-3.5rem)] w-[360px] max-w-[calc(100%-3.5rem)] flex-col ${look.position === 'bottom-left' ? 'left-7 items-start' : 'right-7 items-end'}`}>
-              <FrontDeskPreviewChat look={look} publicId={widget.id} position={look.position} fullscreen={false} path="/" visit={0} ask={ask} />
+              {flows && <FrontDeskPreviewChat look={look} publicId={widget.id} position={look.position} fullscreen={false} path="/" visit={0} askFlow={askFlowForPage(flows, '/')} ask={ask} />}
             </div>
           </div>
         </div>

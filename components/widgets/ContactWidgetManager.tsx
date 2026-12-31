@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, ArrowLeft, Camera, Check, Code2, Copy, Loader2, Lock, Pencil, Plus, Trash2, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { toUploadableImage } from '../../utils/uploadFiles';
+import { orderWidgets } from '../../utils/widgetListOrder';
 import { widgetsAPI } from '../../services/widgetsAPI';
 import type {
   ContactWidget, ContactWidgetInput, FormFieldKey, FormFieldSetting, FormFieldSettings, LeadRecipient, WidgetBubblePosition, WidgetStatus,
@@ -20,18 +21,20 @@ import { launcherIconFrom, launcherStyleFrom } from './preview/frontDeskLook';
 import type { WidgetPreviewValues } from './WidgetPreview';
 import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
+import { builderAskForVisit } from './preview/previewChat';
 import AllowedDomainRow from './preview/AllowedDomainRow';
 import AskUsSettings from './AskUsSettings';
 import { ASK_LABEL_DEFAULT, askLabelProblem, askVariantOf, type AskVariant } from './askUs';
 import { defaultWidgetName } from './widgetNameDefault';
 import { InstallGuide } from './InstallGuide';
 import { InstallStatusLine } from './InstallStatus';
+import { widgetEngagementFrom, widgetEngagementLine, widgetEngagementTitle } from './frontDeskEngagement';
 import { AfterHoursSettings } from './AfterHoursSettings';
 import type { AfterHoursValue } from './AfterHoursSettings';
 import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 import { LeadRecipientsPanel } from './LeadRecipientsPanel';
 import ContextFlowsSection from './flows/ContextFlowsSection';
-import type { ContextFlow } from './flows/flowModel';
+import { askFlowForPage, launcherFlowForPage, type ContextFlow, type StartsFrom } from './flows/flowModel';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
 import {
   DEFAULT_BRAND, DEFAULT_CALLOUT, DEFAULT_WELCOME, DEFAULT_FORM_FIELD_SETTINGS, FORM_FIELD_KEYS, FORM_FIELD_LABEL_MAX, FORM_FIELD_NAMES, WELCOME_MAX, copyText,
@@ -337,16 +340,22 @@ function WidgetBuilder({
   // nothing unsaved is lost, and Back returns focus to that row's Preview button.
   const [previewDomain, setPreviewDomain] = useState<string | null>(null);
   const lastPreviewRef = useRef<string | null>(null);
-  const closePreview = useCallback(() => setPreviewDomain(null), []);
+  // The builder's Preview of an Ask us flow: the preview opens as if Ask us… was tapped (no product named).
+  const [previewAsk, setPreviewAsk] = useState<{ name: string; nonce: number } | null>(null);
+  // The builder's Preview of a website button flow (31 Dec 2026): the preview opens as if its button was clicked.
+  const [previewLink, setPreviewLink] = useState<{ flowId: number; nonce: number } | null>(null);
+  const closePreview = useCallback(() => { setPreviewDomain(null); setPreviewAsk(null); setPreviewLink(null); }, []);
   // Context flows in the preview (Chris, 9 Dec 2026: show prospects the flow working): the saved flows, the page the
   // preview opens on, and the shown flows' pages for its address bar.
   const [savedFlows, setSavedFlows] = useState<ContextFlow[]>([]);
   const [previewPath, setPreviewPath] = useState('/');
-  const shownFlows = savedFlows.filter((f) => f.is_enabled && (f.trigger_pages?.length ?? 0) > 0);
-  const flowPages = Array.from(new Set(shownFlows.flatMap((f) => f.trigger_pages ?? [])));
-  const flowForPage = (path: string) => shownFlows.find((f) => (f.trigger_pages ?? []).includes(path)) ?? null;
-  const previewFlowPage = useCallback((path: string) => {
+  // Launcher flows pop up on their pages; Ask us flows run on an Ask us… tap (29 Dec 2026). Each only for its own starting point.
+  const flowPages = Array.from(new Set(savedFlows.filter((f) => f.is_enabled).flatMap((f) => f.trigger_pages ?? [])));
+  const flowForPage = (path: string) => launcherFlowForPage(savedFlows, path);
+  const previewFlowPage = useCallback((path: string, from: StartsFrom = 'launcher', flowId?: number) => {
     if (!form.domains[0]) return;
+    setPreviewAsk(from === 'ask' ? { name: '', nonce: Date.now() } : null);
+    setPreviewLink(from === 'link' && flowId ? { flowId, nonce: Date.now() } : null);
     setPreviewPath(path);
     setPreviewDomain(form.domains[0]);
   }, [form.domains]);
@@ -790,7 +799,11 @@ function WidgetBuilder({
         onBack={closePreview}
         pages={flowPages}
         initialPath={previewPath}
-        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} />}
+        renderChat={(slot) => {
+          const link = builderAskForVisit(previewLink, slot.visit);
+          return <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={builderAskForVisit(previewAsk, slot.visit)}
+            linkFlow={link ? savedFlows.find((f) => f.id === link.flowId && f.is_enabled) ?? null : null} link={link} />;
+        }}
       />
     )}
     <div className={previewDomain ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>
@@ -1125,7 +1138,7 @@ function WidgetBuilder({
               <FieldError id={id('launcher-err')} message={errors['theme.launcher_style'] || errors['theme.launcher_icon'] || errors['theme.greeting_pages']} />
             </div>
 
-            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} />
+            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} askUsOn={saved?.ask_us?.enabled === true && form.askEnabled} />
 
             <div>
               <label htmlFor={id('domain')} className="block text-sm font-medium text-gray-800 mb-1.5">Allowed domains</label>
@@ -1855,7 +1868,8 @@ export function ContactWidgetManager({
 
             {widgets !== null && widgets.length > 0 && (
               <ul className="rounded-2xl border border-gray-200 divide-y divide-gray-100 overflow-hidden">
-                {widgets.map((w) => (
+                {/* Live first (most recently seen at the top), then paused, then drafts (Chris, plan to 3 January). */}
+                {orderWidgets(widgets).map((w) => (
                   <li
                     key={w.id}
                     className={`flex items-center gap-4 px-5 py-4 flex-wrap ${w.id === justCreatedId ? 'bg-[#6C60FF]/5' : ''}`}
@@ -1873,8 +1887,20 @@ export function ContactWidgetManager({
                         <p className="text-xs text-gray-400 mt-0.5">{w.property.name} team</p>
                       )}
                     </div>
-                    <div className="text-sm text-gray-600 w-24 flex-shrink-0">
-                      {w.leads_count ?? 0} {w.leads_count === 1 ? 'lead' : 'leads'}
+                    {/* Same gray count badge as the Studio sidebar (Campaigns, Leads...): components/Sidebar.tsx. */}
+                    <div className="min-w-[6rem] flex-shrink-0">
+                      <span className="text-sm px-2 py-1 rounded-full bg-gray-100 text-gray-600 whitespace-nowrap">
+                        {w.leads_count ?? 0} {w.leads_count === 1 ? 'lead' : 'leads'}
+                      </span>
+                      {(() => {
+                        // Front Desk engagement numbers (Chris, 31 Dec 2026), last 30 days; nothing before the SQL.
+                        const engagement = widgetEngagementFrom(w.engagement);
+                        return engagement && (
+                          <p className="text-xs text-gray-400 mt-1.5 whitespace-nowrap" title={widgetEngagementTitle(engagement)}>
+                            {widgetEngagementLine(engagement)}
+                          </p>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center gap-2 flex-wrap max-w-full min-w-0">
                       {(() => {

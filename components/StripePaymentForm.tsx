@@ -13,6 +13,12 @@ interface StripePaymentFormProps {
   clientSecret: string;
   onPaymentSuccess: (paymentMethodId: string) => void;
   mode?: 'setup' | 'payment'; // 'setup' = SetupIntent (subscriptions), 'payment' = PaymentIntent (one-time)
+  /** A plan change: what is charged today (prorated upgrade, 0.00 for a downgrade), shown on Pay instead of the plan price. */
+  dueToday?: string | null;
+  /** A downgrade: when the new plan starts ("Jan 31, 2027"). */
+  startsOn?: string | null;
+  /** Changes when the parent stopped a purchase the customer can make again (the amount was updated). */
+  retrySignal?: number;
 }
 
 export interface BillingData {
@@ -54,6 +60,9 @@ export function StripePaymentForm({
   clientSecret,
   onPaymentSuccess,
   mode = 'setup',
+  dueToday = null,
+  startsOn = null,
+  retrySignal = 0,
 }: StripePaymentFormProps) {
   const stripe = useStripe();
   const elements = useElements();
@@ -79,6 +88,15 @@ export function StripePaymentForm({
   const [isLoadingPaymentMethods, setIsLoadingPaymentMethods] = useState(true);
   const [paymentOption, setPaymentOption] = useState<'saved' | 'new'>('new');
   const [selectedSavedCard, setSelectedSavedCard] = useState<string>('');
+
+  // A card already set up by this form: paying again (after the amount was updated) reuses it, as Stripe won't set up
+  // the same card twice on one SetupIntent.
+  const [confirmedPaymentMethod, setConfirmedPaymentMethod] = useState('');
+
+  // The parent stopped the purchase so the customer can check a new amount: the Pay button comes back.
+  useEffect(() => {
+    if (retrySignal) setIsProcessing(false);
+  }, [retrySignal]);
 
   // Fetch saved payment methods on mount
   useEffect(() => {
@@ -116,6 +134,8 @@ export function StripePaymentForm({
     : isYearly
     ? (parseFloat(planPrice) * 12).toFixed(2)
     : planPrice;
+  // A plan change charges only what the web API's preview says (utils/planChangePreview); a first plan, the plan price.
+  const payAmount = mode === 'setup' && dueToday ? dueToday : displayPrice;
 
   const handleInputChange = (field: keyof BillingData, value: string | boolean) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -231,6 +251,11 @@ export function StripePaymentForm({
         return;
       }
 
+      if (confirmedPaymentMethod) {
+        onPaymentSuccess(confirmedPaymentMethod);
+        return;
+      }
+
       const cardElement = elements.getElement(CardElement);
       if (!cardElement) throw new Error('Card element not found');
 
@@ -246,6 +271,7 @@ export function StripePaymentForm({
       }
 
       if (setupIntent.status === 'succeeded' && setupIntent.payment_method) {
+        setConfirmedPaymentMethod(setupIntent.payment_method as string);
         onPaymentSuccess(setupIntent.payment_method as string);
       }
     } catch (error: any) {
@@ -470,6 +496,7 @@ export function StripePaymentForm({
                         if (!e.empty) {
                           setPaymentOption('new');
                           setSelectedSavedCard(''); // Deselect saved card when typing
+                          setConfirmedPaymentMethod(''); // a different card
                         }
                         setCardComplete(e.complete);
                         if (e.error) {
@@ -718,6 +745,7 @@ export function StripePaymentForm({
                   <p className="text-sm font-bold text-gray-900">
                     ${displayPrice}/{billingPeriod}
                   </p>
+                  {mode === 'setup' && startsOn && <p className="text-xs text-gray-500">Starts {startsOn}</p>}
                 </div>
                 <button
                   onClick={handleSubmit}
@@ -731,7 +759,7 @@ export function StripePaymentForm({
                     </>
                   ) : (
                     <>
-                      Pay ${displayPrice}
+                      Pay ${payAmount}
                       <svg
                         className="w-4 h-4"
                         fill="none"
