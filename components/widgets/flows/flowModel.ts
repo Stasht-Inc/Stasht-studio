@@ -116,7 +116,8 @@ export function withStartsFrom(flow: ContextFlow, value: StartsFrom): ContextFlo
   if (value === startsFromOf(flow)) return flow;
   // To or from a website button flow (31 Dec 2026): a trigger still on a starting point's default wording ("When a visitor
   // opens this page", …) is cleared, so the new one's default shows and is stored. Typed wording is kept.
-  const defaults = [PAGE_TRIGGER, ASK_TRIGGER, LINK_TRIGGER];
+  // A new flow's own wording (DEFAULT_TRIGGER) counts too: it read "starts a conversation" on a button flow (31 Dec QA).
+  const defaults = [DEFAULT_TRIGGER, PAGE_TRIGGER, ASK_TRIGGER, LINK_TRIGGER];
   const clear = (value === 'link' || startsFromOf(flow) === 'link') && defaults.includes(flow.trigger_instruction.trim());
   return { ...flow, starts_from: value, ...(clear ? { trigger_instruction: '' } : {}) };
 }
