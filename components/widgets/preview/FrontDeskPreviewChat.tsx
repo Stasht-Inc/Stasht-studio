@@ -41,7 +41,7 @@ const FAILED = 'Something went wrong. Please try again.';
 type Method = 'mobile' | 'email';
 interface Field { key: FormFieldKey; label: string; required: boolean }
 
-export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null, askFlow = null, ask = null, edgeLayer = null }: HomepageChatSlot & {
+export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null, askFlow = null, ask = null, linkFlow = null, link = null, edgeLayer = null }: HomepageChatSlot & {
   // This page's context flow (Chris, 9 Dec 2026): it pops up 5 s after the page opens, and runs as on the live widget.
   pageFlow?: ContextFlow | null;
   // This page's Ask us flow (Chris, 29 Dec 2026): an Ask us… tap runs it instead of Ask us…'s own conversation.
@@ -49,6 +49,10 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   // Ask us… tapped on a product (Studio's Products page; surface 'preview'): opens as the live widget does (plan
   // decision 7). A new `nonce` is a new tap. Nothing is sent or saved, as for the rest of the preview.
   ask?: { name: string; nonce: number; productId?: number } | null;
+  // A website button flow (Chris, 31 Dec 2026): the builder's Preview opens it as if its button was clicked on the site.
+  // A new `nonce` is a new click.
+  linkFlow?: ContextFlow | null;
+  link?: { nonce: number } | null;
 }) {
   const [open, setOpen] = useState(false);
   const [popped, setPopped] = useState(false); // the page flow's pop-up is showing (after its delay)
@@ -111,13 +115,13 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
 
   // flow-targets names a Team handoff's property in its note; if it fails the plain note shows.
   useEffect(() => {
-    if ((!pageFlow && !askFlow) || !publicId) return;
+    if ((!pageFlow && !askFlow && !linkFlow) || !publicId) return;
     let live = true;
     widgetsAPI.flowTargets(publicId).then((res) => {
       if (live && res.ok && Array.isArray(res.data?.teams)) setTeams(res.data.teams);
     });
     return () => { live = false; };
-  }, [pageFlow, askFlow, publicId]);
+  }, [pageFlow, askFlow, linkFlow, publicId]);
 
   // Whenever the conversation waits for the AI, ask test-chat/reply (one request at a time).
   useEffect(() => {
@@ -203,6 +207,17 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     // Runs per tap only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask?.nonce]);
+
+  // A website button click (widget-embed.js performLinkFlow): its flow opens at once, the page's pop-up gives way; a test
+  // chat already running is just shown.
+  useEffect(() => {
+    if (!link || !linkFlow) return;
+    setDismissed(true);
+    setOpen(true);
+    if (phase !== 'chat') openForFlow(linkFlow);
+    // Runs per click only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link?.nonce]);
 
   // A tap: the visitor's opener now, "What are you inquiring about?" with the pills ASK_OPEN_DELAY_MS later; the product's
   // card and its variants are fetched meanwhile (the widget's public lookup), for General question.
