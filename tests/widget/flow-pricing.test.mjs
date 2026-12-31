@@ -169,7 +169,7 @@ test('the embed reaches the pricing helpers through core., never as named import
     assert.equal(importBlock.includes(name), false, `${name} must not be a named import`);
   }
   // The chat at the AI step only with the helpers present (a cached older widget-core.js never says 'pricing' anyway).
-  assert.match(embed, /chatAtAi: flow\.askDetails === 'pricing' && typeof core\.flowReplyUrl === 'function'/);
+  assert.match(embed, /const chats = \(flow\.askDetails === 'pricing' \|\| flow\.askDetails === 'never'\) && typeof core\.flowReplyUrl === 'function';/);
   // /submit: the flow's keys plus ask_intent / ask_turns from the pricing chat's form; Ask us…'s own keys unchanged.
   assert.match(embed, /core\.flowAskSubmitFields\(\{ intent: flowForm\.intent, turns: flowChat\.turns \}\)/);
   assert.match(embed, /core\.askIntentSubmitFields\(\{\s*productId: askConvo\.product\.id/);

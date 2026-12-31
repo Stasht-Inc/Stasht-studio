@@ -1,15 +1,18 @@
 import { toast } from 'sonner';
 import { BellRing } from 'lucide-react';
-import { enableWebPush, getWebPushState } from '../../utils/webPush';
+import { enableWebPush, enableWebPushMessage, getWebPushState } from '../../utils/webPush';
+import { isSnoozed, snooze } from '../../utils/desktopAlertsSnooze.js';
 
-// Desktop alerts start off (Chris, 2026-09-24). The first time someone has an
-// unread lead notification in the bell, we ask once whether they want them on.
-// "Once" is per user per browser; after that it lives in Settings.
+// Desktop alerts start off (Chris, 2026-09-24). When someone has an unread lead notification in the bell, we ask whether
+// they want them on — once per visit, and again on later visits until they turn them on (no-form conversations,
+// 30 Dec 2026). "Not now" hides the offer for 7 days, per user per browser, shared with the Leads page bar
+// (DesktopAlertsBar). The old one-time "asked" key is no longer read, so an earlier "Not now" doesn't hide it for good.
 
 const LEAD_TYPES = ['lead_message', 'lead_unassigned', 'lead_assigned', 'lead_reply'];
 let askedThisSession = false;
 
-function currentUserId(): string | null {
+// The signed-in user's id for the per-browser snooze (same lookup the OneSignal login uses).
+export function desktopAlertsUserId(): string | null {
   try {
     const u = JSON.parse(localStorage.getItem('stasht_user') || 'null');
     const id = u?.external_user_id ?? u?.id;
@@ -19,13 +22,23 @@ function currentUserId(): string | null {
   }
 }
 
-function alreadyAsked(key: string): boolean {
-  try { return localStorage.getItem(key) === '1'; } catch { return askedThisSession; }
+// localStorage, or null where reading it throws (blocked storage): the snooze helpers treat null as "not snoozed".
+export function desktopAlertsStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
 }
 
-function markAsked(key: string) {
-  askedThisSession = true;
-  try { localStorage.setItem(key, '1'); } catch { /* private mode: session flag covers it */ }
+export function desktopAlertsSnoozed(userId: string | null): boolean {
+  return isSnoozed(desktopAlertsStorage(), userId, Date.now());
+}
+
+export function snoozeDesktopAlerts(userId: string | null): void {
+  snooze(desktopAlertsStorage(), userId, Date.now());
+}
+
+export function showEnableResult(result: Awaited<ReturnType<typeof enableWebPush>>): void {
+  const msg = enableWebPushMessage(result);
+  if (msg.ok) toast.success(msg.text);
+  else toast.error(msg.text);
 }
 
 export async function maybeAskForDesktopAlerts(notifications: any[]): Promise<void> {
@@ -34,15 +47,14 @@ export async function maybeAskForDesktopAlerts(notifications: any[]): Promise<vo
     LEAD_TYPES.includes(String(n?.type)) && !(n?.is_read === true || n?.is_read === 1));
   if (!hasUnreadLeadAlert) return;
 
-  const userId = currentUserId();
+  const userId = desktopAlertsUserId();
   if (!userId) return;
-  const key = `stasht_desktop_alerts_asked_${userId}`;
-  if (alreadyAsked(key)) return;
+  if (desktopAlertsSnoozed(userId)) return;
 
   // Only ask when it could actually be turned on here and isn't already.
   if ((await getWebPushState()) !== 'off') return;
   if (askedThisSession) return; // another poll got here while we awaited
-  markAsked(key);
+  askedThisSession = true;
 
   toast.custom((id) => (
     <div className="w-[360px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-gray-100 p-4">
@@ -62,6 +74,7 @@ export async function maybeAskForDesktopAlerts(notifications: any[]): Promise<vo
           type="button"
           onClick={() => {
             toast.dismiss(id);
+            snoozeDesktopAlerts(userId);
             toast('You can turn desktop alerts on anytime in Settings → Notification Preferences.');
           }}
           className="flex-1 h-10 rounded-xl bg-white border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50"
@@ -72,9 +85,7 @@ export async function maybeAskForDesktopAlerts(notifications: any[]): Promise<vo
           type="button"
           onClick={async () => {
             toast.dismiss(id);
-            const next = await enableWebPush();
-            if (next === 'on') toast.success('Desktop alerts on. You’ll get new leads and replies here.');
-            else if (next === 'blocked') toast.error('Notifications are blocked for this site. Allow them in your browser’s site settings.');
+            showEnableResult(await enableWebPush());
           }}
           className="flex-1 h-10 rounded-xl bg-[#6C60FF] hover:bg-[#5A4FE5] text-white text-sm font-medium"
         >

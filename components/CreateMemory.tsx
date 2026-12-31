@@ -2596,13 +2596,14 @@ const CreateMemory = forwardRef<CreateMemoryHandle, CreateMemoryProps>(function 
           setTitleError(response.message);
           showActionError(response.message, 'title');
         } else {
-          // Generic error - use alert for non-title errors
-          setActionError(`The campaign couldn't be created: ${response.error || response.message || 'Unknown error'}`);
+          // Not about a field: the line above the actions is scrolled into view, so a save from the header's buttons
+          // (far above it) still shows why (Deepak, 31 Dec 2026).
+          showActionError(`The campaign couldn't be created: ${response.error || response.message || 'Unknown error'}`, 'st-actions');
         }
       }
     } catch (error) {
       console.error('Error creating memory:', error);
-      setActionError("The campaign couldn't be created. Check your connection and try again.");
+      showActionError("The campaign couldn't be created. Check your connection and try again.", 'st-actions');
     } finally {
       setIsSubmitting(false);
       setSavingAction(null);

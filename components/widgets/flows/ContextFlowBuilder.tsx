@@ -3,7 +3,7 @@
 // The caller saves: onSave gets the trimmed flow and resolves (optionally with the saved flow, whose id and
 // updated_at are kept), or throws an Error whose message is shown as the toast (e.g. the server's 422 message).
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, GitBranch, Monitor, Play, Save, Sparkles } from 'lucide-react';
+import { ArrowLeft, GitBranch, IdCard, Monitor, Play, Save, Sparkles } from 'lucide-react';
 import { toast, type ExternalToast } from 'sonner';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
@@ -12,7 +12,7 @@ import {
 } from '../../ui/alert-dialog';
 import {
   BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
-  CONTACT_ID, addBranch, addStepTo, arrangeMain, deleteStepById, mainSteps, moveInSegment, moveMainItem, normalizeBranches, normalizeFlow, removeOption, renameOption,
+  ADD_CONTACT_DETAIL, ADD_CONTACT_LABEL, CONTACT_ID, addBranch, addContact, addStepTo, canAddContact, removeContact, arrangeMain, deleteStepById, mainSteps, moveInSegment, moveMainItem, normalizeBranches, normalizeFlow, removeOption, renameOption,
   flowStart, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { widgetsAPI } from '../../../services/widgetsAPI';
@@ -136,6 +136,17 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
     setFlow(next);
     setSelectedId(next.steps[0]?.id ?? '');
   };
+
+  // Chris, 29 Dec 2026: the Contact details card can be removed (ask_details 'never') and added back from Add step.
+  const deleteContact = () => {
+    setFlow((f) => removeContact(f));
+    setSelectedId(flow.steps[0]?.id ?? '');
+  };
+  const restoreContact = () => {
+    setFlow((f) => addContact(f));
+    select(CONTACT_ID);
+  };
+  const contactAddable = canAddContact(flow);
 
   // Point at what's wrong: the name field, the trigger, or the first bad step (selected and scrolled to).
   const showProblem = (f: ContextFlow) => {
@@ -299,6 +310,19 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
                 </DarkGhostButton>
               );
             })}
+            {contactAddable && (
+              <DarkGhostButton
+                data-palette-contact
+                className="h-auto min-h-16 justify-start gap-3 whitespace-normal border border-[#303039] bg-[#202027] px-3 py-3 text-left hover:border-[#8B80FF]"
+                onClick={restoreContact}
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-900/50 text-emerald-300"><IdCard className="h-[18px] w-[18px] shrink-0" /></span>
+                <span className="min-w-0">
+                  <span className="block text-sm text-white">{ADD_CONTACT_LABEL}</span>
+                  <span className="mt-1 hidden text-xs text-slate-300 sm:block">{ADD_CONTACT_DETAIL}</span>
+                </span>
+              </DarkGhostButton>
+            )}
           </div>
           <div className="mt-6 rounded-xl border border-[#3A354F] bg-[#272333] p-3">
             <Sparkles className="mb-2 h-4 w-4 shrink-0 text-[#B9B2FF]" />
@@ -314,6 +338,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
           onAdd={addStep}
           onArrange={(order) => setFlow((f) => arrangeMain(f, order))}
           onMoveItem={(id, d) => setFlow((f) => moveMainItem(f, id, d))}
+          onAddContact={contactAddable ? restoreContact : undefined}
         />
 
         <aside className="flex min-h-[440px] min-w-0 shrink-0 flex-col border-t border-[#303039] bg-[#1C1C22] lg:w-[320px] lg:border-l lg:border-t-0 xl:w-[360px]">
@@ -350,6 +375,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
                 onMove={(d) => setFlow((f) => (selectedId === CONTACT_ID || !f.steps.find((s) => s.id === selectedId)?.segment_id
                   ? moveMainItem(f, selectedId, d) : moveInSegment(f, selectedId, d)))}
                 onDelete={deleteStep}
+                onRemoveContact={deleteContact}
                 onBranch={branch}
                 onRenameOption={(optionId, label) => setFlow((f) => renameOption(f, selectedId, optionId, label))}
                 onRemoveOption={(optionId) => setFlow((f) => removeOption(f, selectedId, optionId))}

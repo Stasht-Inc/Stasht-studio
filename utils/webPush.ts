@@ -113,9 +113,15 @@ export async function getWebPushState(): Promise<WebPushState> {
   return os.User?.PushSubscription?.optedIn ? 'on' : 'off';
 }
 
-export async function enableWebPush(): Promise<WebPushState> {
+// What turning desktop alerts on did — every caller shows a message for each (enableWebPushMessage), so a click never
+// silently does nothing: 'on'; 'blocked' (the browser denies notifications for this site); 'unsupported' (web push isn't
+// available here: wrong address, unsupported browser, SDK blocked); 'failed' (the SDK threw, or the browser's question
+// was dismissed so nothing turned on).
+export type EnableWebPushResult = 'on' | 'blocked' | 'unsupported' | 'failed';
+
+export async function enableWebPush(): Promise<EnableWebPushResult> {
   const os = await initWebPush();
-  if (!os) return 'unavailable';
+  if (!os) return 'unsupported';
   try {
     if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
       await os.Notifications.requestPermission();
@@ -124,8 +130,36 @@ export async function enableWebPush(): Promise<WebPushState> {
     await os.User.PushSubscription.optIn();
   } catch (e) {
     console.warn('[WebPush] enable failed', e);
+    return 'failed';
   }
-  return getWebPushState();
+  const state = await getWebPushState();
+  return state === 'on' ? 'on' : state === 'blocked' ? 'blocked' : 'failed';
+}
+
+// Why web push is unavailable here, known without loading the SDK: 'host' = not studio.stasht.com (and no dev app id),
+// 'browser' = the browser can't do web push. null = it should work (the SDK can still fail to load).
+export function webPushUnavailableReason(): 'host' | 'browser' | null {
+  if (!appIdForThisSite()) return 'host';
+  if (!isWebPushSupported()) return 'browser';
+  return null;
+}
+
+export const DESKTOP_ALERTS_ON_TEXT = 'Desktop alerts on. You’ll get new leads and replies here.';
+export const DESKTOP_ALERTS_BLOCKED_TEXT = 'Desktop alerts are blocked for this site. Allow notifications in your browser\'s site settings.';
+export const DESKTOP_ALERTS_WRONG_HOST_TEXT = 'Not available on this address — use studio.stasht.com';
+export const DESKTOP_ALERTS_UNSUPPORTED_TEXT = 'Not available in this browser';
+export const DESKTOP_ALERTS_FAILED_TEXT = 'Couldn\'t turn on desktop alerts. Try again.';
+
+export function desktopAlertsUnavailableText(): string {
+  return webPushUnavailableReason() === 'host' ? DESKTOP_ALERTS_WRONG_HOST_TEXT : DESKTOP_ALERTS_UNSUPPORTED_TEXT;
+}
+
+// The toast to show for an enable result.
+export function enableWebPushMessage(result: EnableWebPushResult): { ok: boolean; text: string } {
+  if (result === 'on') return { ok: true, text: DESKTOP_ALERTS_ON_TEXT };
+  if (result === 'blocked') return { ok: false, text: DESKTOP_ALERTS_BLOCKED_TEXT };
+  if (result === 'unsupported') return { ok: false, text: desktopAlertsUnavailableText() };
+  return { ok: false, text: DESKTOP_ALERTS_FAILED_TEXT };
 }
 
 export async function disableWebPush(): Promise<WebPushState> {

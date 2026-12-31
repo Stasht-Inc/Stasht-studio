@@ -69,10 +69,10 @@ export function StoreelCoverLayout({
     </div>
     <div className="pointer-events-none relative" style={{ height }} data-testid="storeel-preview-cover" data-cover-kind={coverKind ?? 'none'}>
       {/* The moment counter (the design's clock chip, top right): the total number of moments. */}
-      <div data-testid="storeel-preview-moment-count" className="absolute left-[27px] top-[18px] flex h-10 items-center gap-2 rounded-full bg-black/25 px-4 text-[14px] font-semibold text-white backdrop-blur-sm">
+      <div data-testid="storeel-preview-moment-count" className="absolute right-[27px] top-[18px] flex h-10 items-center gap-2 rounded-full bg-black/25 px-4 text-[14px] font-semibold text-white backdrop-blur-sm">
         <Clock className="h-[18px] w-[18px]" aria-hidden="true" />{momentCount}
       </div>
-      <div className="pointer-events-auto absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: 0 }}>
+      <div className="pointer-events-auto absolute inset-x-0 bottom-0 px-4 text-white" style={{ paddingBottom: 69 }}>
         <div className="flex h-[35px] items-center gap-[5px]">
           {topLeft}
           <span className="pointer-events-auto ml-auto flex flex-shrink-0 items-center gap-2 text-[13px]">
@@ -105,7 +105,7 @@ export function StoreelCoverLayout({
         ) : null}
         {author}
         {/* The app's Continue: full width, the label on the right, down to the timeline. */}
-        <div className="relative z-30 mt-[17px] flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? 'none' : 'auto' }}>
+        <div className="absolute bottom-0 left-4 right-4 z-30 flex" style={{ opacity: continueOpacity, pointerEvents: continueOpacity < 0.05 ? 'none' : 'auto' }}>
           {interactive ? (
             <button type="button" onClick={onContinue} data-testid="storeel-preview-continue" style={continueStyle}
               className={`${continueClass} hover:opacity-90 focus:outline-none focus-visible:ring-4 focus-visible:ring-white/70`}>

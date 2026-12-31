@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, GitBranch, IdCard, Plus, Sparkles, Trash2, X } from
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  ASK_DETAILS_CHOICES, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, STEP_TYPES, askDetailsOf, branchFor,
+  ASK_DETAILS_CHOICES, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, REMOVE_CONTACT_LABEL, STEP_TYPES, askDetailsOf, branchFor,
   canMoveMainItem, contactSummary, hasContactNode, isChoiceType, laterInSegment, newId, stepFieldErrors, triggerPagesProblem, withAskDetails,
   type AskDetails, type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
@@ -43,6 +43,8 @@ interface Props {
   onPatchStep(patch: Partial<FlowStep>): void;
   onMove(delta: -1 | 1): void;
   onDelete(): void;
+  /** Remove the Contact details card (ask_details 'never'; Chris, 29 Dec 2026). */
+  onRemoveContact?(): void;
   /** "Add branch" / "Edit branch" on an answer (Chris's prototype). */
   onBranch(optionId: string): void;
   onRenameOption(optionId: string, label: string): void;
@@ -52,13 +54,14 @@ interface Props {
 }
 
 export default function StepSettingsPanel({
-  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, domains = [], otherPages = [], onTriggerChange, onPatchFlow, onPatchStep, onMove, onDelete, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
+  flow, teams = null, teamsFailed = false, propertyError = false, checkFields = false, selectedId, domains = [], otherPages = [], onTriggerChange, onPatchFlow, onPatchStep, onMove, onDelete, onRemoveContact, onBranch, onRenameOption, onRemoveOption, canAddBranch = true,
 }: Props) {
   if (selectedId === TRIGGER_ID) {
     return <TriggerSettings flow={flow} domains={domains} otherPages={otherPages} checkFields={checkFields} onTriggerChange={onTriggerChange} onPatchFlow={onPatchFlow} />;
   }
   if (selectedId === CONTACT_ID && hasContactNode(flow)) {
-    // The Contact details node (Chris, 11 Dec 2026): it can be moved, never deleted.
+    // The Contact details node (Chris, 11 Dec 2026): it can be moved, and removed (Chris, 29 Dec 2026: ask_details
+    // 'never'; the Add step menu's "Contact form" brings it back).
     return (
       <>
         <div className="flex items-center justify-between">
@@ -66,6 +69,7 @@ export default function StepSettingsPanel({
           <div className="flex">
             <DarkGhostButton aria-label="Move contact details up" disabled={!canMoveMainItem(flow, CONTACT_ID, -1)} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
             <DarkGhostButton aria-label="Move contact details down" disabled={!canMoveMainItem(flow, CONTACT_ID, 1)} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
+            {onRemoveContact && <DarkGhostButton aria-label={REMOVE_CONTACT_LABEL} data-contact-remove onClick={onRemoveContact} className="w-11 p-0 text-rose-300"><Trash2 className={ICON} /></DarkGhostButton>}
           </div>
         </div>
         <div className="flex items-center gap-3">
