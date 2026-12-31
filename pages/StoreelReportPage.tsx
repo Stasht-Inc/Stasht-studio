@@ -6,6 +6,9 @@ import { dashboardAPI } from '../utils/authUtils';
 import {
   normalizeAskReport, isAskReportEmpty, askReportTiles, activeAskSurfaces, ASK_REPORT_EMPTY_TEXT, type AskReport,
 } from '../components/widgets/askUsReport';
+import {
+  normalizeEngagementReport, isEngagementEmpty, engagementReportTiles, ENGAGEMENT_EMPTY_TEXT, type FrontDeskEngagement,
+} from '../components/widgets/frontDeskEngagement';
 
 // Hover/tap target explaining a stat — Chris couldn't tell what "Median Depth" or
 // "Median Response" meant at a glance (2026-09-22).
@@ -208,9 +211,45 @@ export default function StoreelReportPage({ property: suppliedProperty, onBack }
     fetchAskReport();
   }, [fetchAskReport]);
 
+  // "Engagement" section (Chris 31 Dec 2026): Front Desk's visitors who opened the chat, who chatted, and leads, with the
+  // drop between them. Its own request, like Ask us: same scope and From / To. Before the web API's SQL has run (`ready`
+  // false) there are no numbers yet, and the section isn't shown.
+  const [engagement, setEngagement] = useState<FrontDeskEngagement | null>(null);
+  const [engagementLoading, setEngagementLoading] = useState(true);
+  const [engagementError, setEngagementError] = useState(false);
+  const [engagementHidden, setEngagementHidden] = useState(false);
+  const latestEngagementRequest = useRef(0);
+  const fetchEngagement = useCallback(async () => {
+    const requestId = ++latestEngagementRequest.current;
+    setEngagementLoading(true);
+    setEngagementError(false);
+    try {
+      const res: any = await dashboardAPI.getFrontDeskEngagementReport({ propertyId: selectedPropertyId, from, to });
+      if (requestId !== latestEngagementRequest.current) return;
+      const failed = !res || res.success === false;
+      const notReady = !failed && (res.ready === false || res.data?.ready === false);
+      const report = failed || notReady ? null : normalizeEngagementReport(res);
+      setEngagement(report);
+      setEngagementHidden(notReady);
+      setEngagementError(!notReady && report === null);
+    } catch {
+      if (requestId === latestEngagementRequest.current) {
+        setEngagement(null);
+        setEngagementError(true);
+      }
+    } finally {
+      if (requestId === latestEngagementRequest.current) setEngagementLoading(false);
+    }
+  }, [selectedPropertyId, from, to]);
+
+  useEffect(() => {
+    fetchEngagement();
+  }, [fetchEngagement]);
+
   const refreshAll = () => {
     fetchReport();
     fetchAskReport();
+    fetchEngagement();
   };
 
   const hintByColumn = Object.fromEntries(COLUMNS.map((c) => [c.key, c.hint])) as Record<string, string>;
@@ -455,6 +494,34 @@ export default function StoreelReportPage({ property: suppliedProperty, onBack }
           </>
         ) : null}
       </section>
+
+      {!engagementHidden && (
+        <section className="mt-8" aria-labelledby="engagement-report-heading" data-testid="engagement-report">
+          <h2 id="engagement-report-heading" className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
+            Engagement
+            <InfoHint>Front Desk on your website: visitors who opened the chat, visitors who chatted, and the leads they became.</InfoHint>
+          </h2>
+          {engagementLoading && !engagement ? (
+            <div className="bg-white border border-gray-100 rounded-xl px-4 py-8 text-center text-sm text-gray-400">Loading…</div>
+          ) : engagementError ? (
+            <div className="p-3 rounded-lg bg-red-50 text-red-700 text-sm">Could not load engagement numbers.</div>
+          ) : isEngagementEmpty(engagement) ? (
+            <div className="bg-white border border-gray-100 rounded-xl px-4 py-8 text-center text-sm text-gray-400">{ENGAGEMENT_EMPTY_TEXT}</div>
+          ) : engagement ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {engagementReportTiles(engagement).map((stat) => (
+                <div key={stat.label} className="bg-white border border-gray-100 rounded-xl p-3">
+                  <p className="text-xs text-gray-500 flex items-center">
+                    {stat.label}
+                    <InfoHint>{stat.hint}</InfoHint>
+                  </p>
+                  <p className="text-lg font-semibold text-gray-900">{stat.value}</p>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      )}
     </div>
   );
 }

@@ -108,6 +108,9 @@ export interface ContactWidget {
   // Ask us… on product cards (Chris, 9 Dec 2026): on/off, label, variant, whether Storefront is ready and why not, the
   // product count and the last 30 days. Absent from older API builds (shown as not available).
   ask_us?: AskUsInfo | null;
+  // Front Desk engagement numbers (Chris, 31 Dec 2026): visitors who opened the chat, who chatted, and leads, over the last
+  // `days` days. null before the web API's SQL has run; absent from older API builds (both: nothing shown).
+  engagement?: { days: number; opened: number; chatted: number; leads: number } | null;
 }
 
 // A dealership a widget's leads can go to (GET /widgets team_options).
