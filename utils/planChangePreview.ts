@@ -36,6 +36,21 @@ export function startsOnLabel(preview: PlanChangePreview | null | undefined): st
   return at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+/**
+ * The web API takes a preview's proration time for an hour (older: 409 preview_expired). A preview older than this is
+ * asked again before paying, so the charge is never different from the Pay button.
+ */
+export const PREVIEW_FRESH_MS = 55 * 60 * 1000;
+
+export function previewIsStale(fetchedAt: number | null | undefined, now: number = Date.now()): boolean {
+  return !fetchedAt || now - fetchedAt > PREVIEW_FRESH_MS;
+}
+
+/** A fresh preview charges something other than what the Pay button shows. */
+export function dueTodayChanged(shown: PlanChangePreview | null | undefined, fresh: PlanChangePreview | null | undefined): boolean {
+  return dueTodayLabel(shown) !== dueTodayLabel(fresh);
+}
+
 /** The proration time to send back with the purchase, so the charge is exactly the amount shown. */
 export function prorationDateOf(preview: PlanChangePreview | null | undefined): number | undefined {
   if (!usable(preview) || preview.change !== 'upgrade') return undefined;

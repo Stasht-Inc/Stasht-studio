@@ -206,6 +206,7 @@ export const stripeApi = {
       console.error('Error creating subscription:', error);
       return {
         success: false,
+        code: error.response?.data?.code,
         error: error.response?.data?.error || error.message || 'Failed to create subscription',
       };
     }

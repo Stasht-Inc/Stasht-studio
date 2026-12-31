@@ -17,6 +17,8 @@ interface StripePaymentFormProps {
   dueToday?: string | null;
   /** A downgrade: when the new plan starts ("Jan 31, 2027"). */
   startsOn?: string | null;
+  /** Changes when the parent stopped a purchase the customer can make again (the amount was updated). */
+  retrySignal?: number;
 }
 
 export interface BillingData {
@@ -60,6 +62,7 @@ export function StripePaymentForm({
   mode = 'setup',
   dueToday = null,
   startsOn = null,
+  retrySignal = 0,
 }: StripePaymentFormProps) {
   const stripe = useStripe();
   const elements = useElements();
@@ -85,6 +88,15 @@ export function StripePaymentForm({
   const [isLoadingPaymentMethods, setIsLoadingPaymentMethods] = useState(true);
   const [paymentOption, setPaymentOption] = useState<'saved' | 'new'>('new');
   const [selectedSavedCard, setSelectedSavedCard] = useState<string>('');
+
+  // A card already set up by this form: paying again (after the amount was updated) reuses it, as Stripe won't set up
+  // the same card twice on one SetupIntent.
+  const [confirmedPaymentMethod, setConfirmedPaymentMethod] = useState('');
+
+  // The parent stopped the purchase so the customer can check a new amount: the Pay button comes back.
+  useEffect(() => {
+    if (retrySignal) setIsProcessing(false);
+  }, [retrySignal]);
 
   // Fetch saved payment methods on mount
   useEffect(() => {
@@ -239,6 +251,11 @@ export function StripePaymentForm({
         return;
       }
 
+      if (confirmedPaymentMethod) {
+        onPaymentSuccess(confirmedPaymentMethod);
+        return;
+      }
+
       const cardElement = elements.getElement(CardElement);
       if (!cardElement) throw new Error('Card element not found');
 
@@ -254,6 +271,7 @@ export function StripePaymentForm({
       }
 
       if (setupIntent.status === 'succeeded' && setupIntent.payment_method) {
+        setConfirmedPaymentMethod(setupIntent.payment_method as string);
         onPaymentSuccess(setupIntent.payment_method as string);
       }
     } catch (error: any) {
@@ -478,6 +496,7 @@ export function StripePaymentForm({
                         if (!e.empty) {
                           setPaymentOption('new');
                           setSelectedSavedCard(''); // Deselect saved card when typing
+                          setConfirmedPaymentMethod(''); // a different card
                         }
                         setCardComplete(e.complete);
                         if (e.error) {
