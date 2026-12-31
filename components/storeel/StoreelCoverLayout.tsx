@@ -36,6 +36,8 @@ export interface StoreelCoverLayoutProps {
   coverKind?: string;
   /** Optional: makes the comment count a button (the published page opens the comments). */
   onComments?: () => void;
+  /** False hides the comment count altogether (the published cover, until comments are built there). */
+  showComments?: boolean;
   /** Optional: makes the share count a button; the menu it opens is passed as shareMenu. */
   onShare?: () => void;
   shareMenu?: ReactNode;
@@ -45,7 +47,7 @@ export interface StoreelCoverLayoutProps {
 export function StoreelCoverLayout({
   height, background, topLeft, momentCount, commentCount = 0, shareCount = 0, title, location, dateRange, author,
   avatarUrl, primaryColor = null, interactive = false, onContinue, continueOpacity = 1, coverKind,
-  onComments, onShare, shareMenu = null, shareRef,
+  onComments, showComments = true, onShare, shareMenu = null, shareRef,
 }: StoreelCoverLayoutProps) {
   // The Continue button takes the avatar's main colour; until it is read (or if it can't be), the brand colour.
   const [accent, setAccent] = useState<string>(BRAND_ACCENT);
@@ -76,11 +78,11 @@ export function StoreelCoverLayout({
         <div className="flex h-[35px] items-center gap-[5px]">
           {topLeft}
           <span className="pointer-events-auto ml-auto flex flex-shrink-0 items-center gap-2 text-[13px]">
-            {onComments ? (
+            {showComments ? (onComments ? (
               <button type="button" onClick={onComments} className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />{commentCount}</button>
             ) : (
               <span aria-hidden="true" className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />{commentCount}</span>
-            )}
+            )) : null}
             <div className="relative" ref={shareRef}>
               {onShare ? (
                 <button type="button" onClick={onShare} className="flex h-9 items-center gap-1.5 rounded-full bg-black/40 px-3 text-[13px] backdrop-blur-sm"><Share2 className="h-[18px] w-[18px]" aria-hidden="true" />{shareCount}</button>
