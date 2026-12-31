@@ -80,6 +80,40 @@ const chatStore = (() => {
   }
 })() || { getItem: () => null, setItem() {}, removeItem() {} };
 
+// Front Desk engagement numbers (Chris, 31 Dec 2026): at most one anonymous 'open' and one 'chat' beacon a page view (the
+// server counts a visitor once a day per kind, and whoever chatted as opened too). 'open': the visitor opened the chat
+// (launcher, greeting card, a page flow's pop-up, Ask us…); 'chat': they sent a message or tapped a flow choice. The id is
+// random, kept in this iframe's localStorage (a new one per page view when storage is blocked). Through `core` with
+// typeof guards: a cached older widget-core.js lacks the helpers, and then nothing is sent. Never on a page marked as a
+// Studio preview (Studio's own previews and test chat are React and never load this file). Best effort, never in the way.
+const ENGAGEMENT_ON = typeof core.engagementBody === 'function' && typeof core.engagementToSend === 'function'
+  && typeof core.anonVisitorId === 'function' && typeof core.engagementUrl === 'function'
+  && typeof core.engagementCounted === 'function' && core.engagementCounted({ surface: PAGE_SURFACE });
+const engagementSent = new Set();
+let anonVisitor = null;
+
+function randomBytes16() {
+  try {
+    return crypto.getRandomValues(new Uint8Array(16));
+  } catch {
+    return null; // no Web Crypto: no id, nothing sent
+  }
+}
+
+function engaged(kind) {
+  if (!ENGAGEMENT_ON) return;
+  for (const k of core.engagementToSend(engagementSent, kind)) {
+    anonVisitor = anonVisitor || core.anonVisitorId(chatStore, randomBytes16);
+    const body = core.engagementBody(k, anonVisitor, HOST_PAGE);
+    if (!body) return;
+    fetch(core.engagementUrl(API, widgetId), {
+      method: 'POST', keepalive: true,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => { /* offline: not counted */ });
+  }
+}
+
 const state = {
   config: null,
   open: false,
@@ -545,8 +579,11 @@ setInterval(() => {
   render();
 }, 15000);
 
-function openPanel() {
+// `how.auto`: opened for the visitor (a reply with the Genie style), not by them: not an 'open' for the numbers. Also an
+// onclick handler (the greeting card), so `how` may be the click event.
+function openPanel(how) {
   state.open = true;
+  if (how?.auto !== true) engaged('open');
   // Opened once, the visitor knows the chat is there: the greeting card doesn't pop up again (Chris, 17 Dec 2026).
   rememberCalloutDismissed();
   refreshConfig();
@@ -1098,6 +1135,7 @@ function firstChoices(s, first, m) {
     chosen: s.ticks,
     onPick: (ids) => {
       if (!ids.length || s.answers.length) return;
+      engaged('chat');
       s.answers = [core.pageFlowAnswer(first, ids)];
       s.messages = [core.pageFlowAnswerMessage(first, ids, '', s.nextId--)];
       s.ticks = [];
@@ -1576,6 +1614,7 @@ function startAskSession(flow, ask) {
 // Ask after answers (and Only for pricing): the pop-up's chip answers the first question (if it is still the one
 // waiting). Ask first: the chip is sent with the form as the first answer, shown under the question meanwhile.
 function chipAnswer(flow, optionId) {
+  engaged('chat'); // a flow choice tapped in the pop-up
   const s = state.flowSession;
   const first = flow.steps[0];
   if (asksLater(flow)) {
@@ -1624,6 +1663,7 @@ function walkOptions(flow) {
 function answerSession(step, optionIds = [], text = '') {
   const s = state.flowSession;
   if (!s || s.waitingId !== step.id) return;
+  engaged('chat');
   s.answers.push(core.pageFlowAnswer(step, optionIds, text));
   s.messages.push(core.pageFlowAnswerMessage(step, optionIds, text, s.nextId--));
   // The Contact details node right after this step (details_after): the form now (an older core: the plain walk).
@@ -1773,6 +1813,7 @@ async function flowChatSend() {
     render();
     return;
   }
+  engaged('chat');
   // A flow without a contact form (Chris, 30 Dec 2026): the visitor's first typed message starts the conversation.
   // Until it has started: a failed …/flow/start (c.startPending) leaves the conversation to the next typed message.
   const starts = typeof core.flowStartsConversation === 'function' && typeof core.flowStartUrl === 'function'
@@ -2035,6 +2076,8 @@ async function sendChat(options) {
     render();
     return;
   }
+  // Quiet sends are the intake form's files (its /submit counted) and an Ask us… opener (the tap: an 'open').
+  if (!quiet) engaged('chat');
 
   const body = new FormData();
   const text = state.draft.trim();
@@ -2107,6 +2150,7 @@ async function sendChat(options) {
 async function sendFlowAnswer(step, optionIds) {
   if (typeof core.flowAnswerUrl !== 'function') return;
   if (state.flowSending || state.chatSending || state.provisional || state.phase !== 'chat' || !state.token) return;
+  engaged('chat');
   const key = core.flowStepKey(step);
   state.flowSending = { key, optionIds };
   state.chatError = '';
@@ -2287,7 +2331,7 @@ function applyIncoming(list, redraw = false) {
   } else {
     if (fresh.some((m) => m.from === 'team' && !m.event)) {
       // Genie has no launcher to carry the unread dot: a reply from the team opens the chat.
-      if (launcherStyle() === 'genie') { openPanel(); return true; }
+      if (launcherStyle() === 'genie') { openPanel({ auto: true }); return true; }
       state.unread = true;
     }
     render();
@@ -2344,6 +2388,7 @@ async function submit(ev) {
     focusFirstError();
     return;
   }
+  engaged('chat'); // the form sent: the visitor's first message (or their details)
   if (chatDetailsFormNow()) {
     await submitChatDetails(all, v, phone);
     return;
@@ -2773,6 +2818,7 @@ function askChooseIntent(turn, intentId) {
   if (!c || turn.choice.chosen || turn.choice.locked) return;
   const intent = core.ASK_INTENTS.find((i) => i.id === intentId);
   if (!intent) return;
+  engaged('chat');
   turn.choice.chosen = intent.id;
   askPush(c, 'visitor', intent.label);
   stick = true;
@@ -2831,6 +2877,7 @@ async function askSend() {
     render();
     return;
   }
+  engaged('chat');
   state.draft = '';
   const turn = askPush(c, 'visitor', text);
   const gen = c.gen;
@@ -2953,6 +3000,7 @@ function askCard(p, turn) {
 // Before the form went out: choose the product here. In the chat it became (the cards stay in its thread): the same as an
 // Ask us… tap with a chat running, the opener goes into the chat with that product.
 function askPickCard(p, turn) {
+  engaged('chat');
   const c = askNow();
   if (c) {
     askChooseCard(c, p);
