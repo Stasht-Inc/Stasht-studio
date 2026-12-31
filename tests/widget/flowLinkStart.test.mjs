@@ -107,3 +107,14 @@ test('switching to or from a website button flow clears a default trigger, keeps
   assert.equal(withStartsFrom(page, 'ask').trigger_instruction, PAGE_TRIGGER);
   assert.equal(withStartsFrom({ ...page, trigger_instruction: ASK_TRIGGER, starts_from: 'ask' }, 'launcher').trigger_instruction, ASK_TRIGGER);
 });
+
+test("a brand-new flow's own trigger wording is cleared when it becomes a website button flow (31 Dec QA)", () => {
+  const fresh = newFlow('Get a quote');
+  assert.equal(fresh.trigger_instruction, 'When a visitor starts a conversation');
+  const asLink = withStartsFrom(fresh, 'link');
+  assert.equal(asLink.trigger_instruction, '');
+  assert.equal(triggerSummary(asLink), LINK_TRIGGER);
+  // Typed wording is kept.
+  const typed = withStartsFrom({ ...fresh, trigger_instruction: 'When someone wants a price' }, 'link');
+  assert.equal(typed.trigger_instruction, 'When someone wants a price');
+});
