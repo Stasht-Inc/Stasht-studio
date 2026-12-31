@@ -2578,6 +2578,53 @@ export function flowReplyBody({ flowId, answers = [], turns, path = '', hostOrig
   };
 }
 
+/** True when this no-form flow's conversation has not begun: the visitor's first typed message starts it (POST …/flow/start). */
+export function flowStartsConversation(flow, chat) {
+  const turns = chat && Array.isArray(chat.turns) ? chat.turns : [];
+  return flow?.askDetails === 'never' && !turns.some((t) => t && t.from === 'visitor');
+}
+
+/** POST /widgets/{publicId}/flow/start: opens the conversation (and its lead) at the visitor's first typed message. */
+export function flowStartUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/flow/start`;
+}
+
+/** …/flow/start's body: …/flow/reply's shape, but its turns never carry the seed (flowReplySeed): the server replays that answer from flow_answers, as for /submit. */
+export function flowStartBody(opts) {
+  return flowReplyBody(opts);
+}
+
+/** What …/flow/start's response means: { kind: 'started', data } (it has a conversation_token), { kind: 'busy' } (429), else { kind: 'failed' }. */
+export function flowStartOutcome(status, json) {
+  if (status === 429) return { kind: 'busy' };
+  if (status === 200 && json && json.success && json.data && json.data.conversation_token) return { kind: 'started', data: json.data };
+  return { kind: 'failed' };
+}
+
+/** POST /widgets/{publicId}/chat/details: contact details sent onto the conversation's existing lead. */
+export function chatDetailsUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/chat/details`;
+}
+
+/** …/chat/details' body: { conversation_token, name?, mobile?, email?, company? }, empty fields dropped. */
+export function chatDetailsBody({ token, fields = {} } = {}) {
+  const out = { conversation_token: token };
+  for (const [k, v] of Object.entries(fields || {})) if (v !== '' && v != null) out[k] = v;
+  return out;
+}
+
+/** The in-chat details form's fields: the widget's own contact fields, never the message box (/chat/details takes none). */
+const CHAT_DETAILS_KEYS = ['name', 'mobile', 'email', 'company'];
+export function chatDetailsFields(fields) {
+  return (Array.isArray(fields) ? fields : []).filter((f) => f && CHAT_DETAILS_KEYS.includes(f.key));
+}
+
+/** A chat response's `details_needed`: true / false, or null when it doesn't say (an older API). */
+export function detailsNeededFrom(data) {
+  const v = data && typeof data === 'object' ? data.details_needed : undefined;
+  return typeof v === 'boolean' ? v : null;
+}
+
 /**
  * What …/flow/reply's response means: { kind: 'answer', reply, products } (an AI bubble, cards as productsFrom draws
  * them), { kind: 'quote', teamClosed } (the visitor asked for pricing: the pricing form), { kind: 'busy' } (429), else
