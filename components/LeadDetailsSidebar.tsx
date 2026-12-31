@@ -12,6 +12,7 @@ import LeadBusinessTag from './leads/LeadBusinessTag';
 import WantsMoreTag from './leads/WantsMoreTag';
 import TextsOffTag from './leads/TextsOffTag';
 import { leadAvatarStyle } from '../utils/leadAvatar';
+import { NO_CONTACT_DETAILS, leadRawEmail, leadRawPhone } from '../utils/leadDisplay';
 
 export type LeadStatus = 'hot' | 'warm' | 'cold' | 'visited' | 'sold';
 
@@ -197,8 +198,8 @@ export default function LeadDetailsSidebar({
 }: LeadDetailsSidebarProps) {
   // Anyone who can open and answer the lead (owner, admins, partial admins, its salesperson); not a Stasht user's own name.
   const canEditName = !lead.user?.id && !lead.is_rollup && lead.can_message !== false && !isArchived;
-  const email = lead.user?.email;
-  const phone = lead.user?.phone_number || lead.user?.phone;
+  const email = leadRawEmail(lead);
+  const phone = leadRawPhone(lead);
   const location = lead.user?.location || [lead.user?.city, lead.user?.country].filter(Boolean).join(', ');
 
   return (
@@ -232,6 +233,8 @@ export default function LeadDetailsSidebar({
               <a href={`tel:${phone}`} className="hover:text-gray-900 hover:underline">{phone}</a>
             </Field>
           )}
+          {/* A website chat that hasn't given a phone or email yet (no-form flow, 30 Dec 2026). */}
+          {!email && !phone && <Field label="Contact">{NO_CONTACT_DETAILS}</Field>}
           {location && <Field label="Location">{location}</Field>}
           <Field label="Last engaged">{lastEngaged}</Field>
           <Field label="Assigned to">

@@ -29,6 +29,7 @@ import { leadAvatarStyle } from '../utils/leadAvatar';
 import AskAlvinLink from './alvin/AskAlvinLink';
 import { flowStartedNote } from '../utils/flowStarted';
 import { widgetAiBarAction, widgetAiBarVisible } from '../utils/widgetAiBar';
+import { leadDisplayName, leadHasContact, leadPersonName } from '../utils/leadDisplay';
 import { ASK_ALVIN_SUGGESTIONS } from './alvin/askAlvinSuggestions';
 import { ALVIN_FILL_LEAD_EVENT, clearAlvinContext, clearAlvinPageItem, isAlvinPanelOpen, openAlvin, setAlvinPageItem, takePendingLeadFill, type AlvinLeadFill } from './alvin/useAlvinEnabled';
 
@@ -52,6 +53,8 @@ const CHAT_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'appli
 const CHAT_MAX_FILES = 3;
 const CHAT_MAX_BODY = 1000;
 const CHAT_OFFLINE_HINT = "They've left your site — reply by text or email";
+// The same, for a website chat with no contact details yet: there is no text or email to reply by.
+const CHAT_LEFT_NO_CONTACT = "They've left your site";
 /** http(s) links only (a product page on the business's website). */
 function safeProductUrl(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -451,7 +454,9 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       const lastChannel = lead.latest_message?.channel;
       const startVia: Via = lastChannel === 'sms' && hasPhone ? 'sms'
         : lastChannel === 'email' && hasEmail ? 'email'
-        : hasEmail ? 'email' : hasPhone ? 'sms' : 'email';
+        : hasEmail ? 'email' : hasPhone ? 'sms'
+        // A website chat with no contact details yet (no-form flow, 30 Dec 2026): only the chat can answer it.
+        : lead.source === 'widget' ? 'chat' : 'email';
       setVia(startVia);
       // Opened for Alvin's "Use this reply": that reply goes in the box now.
       const fill = takePendingLeadFill(lead.id);
@@ -470,7 +475,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   // Alvin v3: while this conversation shows, it is the item on screen (Alvin's "Use this reply" fills this box instead
   // of opening the lead again), and the box takes Alvin's reply for this lead only. Closing it (or opening another
   // lead) also stops Alvin "Working on" this lead, as leaving a campaign page does.
-  const alvinLeadName = lead ? (lead.user?.name || lead.user?.email || lead.user?.phone_number || 'Guest') : '';
+  const alvinLeadName = lead ? leadDisplayName(lead) : '';
   useEffect(() => {
     if (!open || !lead) return undefined;
     const item = { type: 'lead' as const, id: lead.id, name: alvinLeadName };
@@ -663,9 +668,13 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   // (:~1174-1176) — covers guest leads too, since the backend nests guest
   // contact info straight into `user` (F5). A lead with neither is not
   // reachable over any channel, so the whole composer gets replaced by a note.
-  const hasAnyContact = !!lead?.user?.email || !!(lead?.user?.phone_number || lead?.user?.phone);
+  const hasAnyContact = !!lead && leadHasContact(lead);
   // Website chat is offered only on leads that came from the Contact Us widget (spec 2026-09-29).
   const isWidgetLead = lead?.source === 'widget';
+  // A website chat with no contact details yet (no-form flow, 30 Dec 2026) is answered in the chat only, so its
+  // composer stays, offering just Website chat; any other lead with no contact is still unreachable.
+  const chatOnly = isWidgetLead && !hasAnyContact;
+  const canCompose = hasAnyContact || chatOnly;
   const leadHasPhone = !!(lead?.user?.phone_number || lead?.user?.phone);
 
   // "Chip is answering this chat · Take over" (ClickUp wdy2xh2upu): widget leads with the AI on, for
@@ -715,12 +724,12 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   // Both channels may carry attachments (texts go as MMS), so a bare attachment
   // with no words can be sent either way.
   const hasAttachments = attachments.length > 0;
-  const canSend = (!!message.trim() || hasAttachments) && hasAnyContact;
+  const canSend = (!!message.trim() || hasAttachments) && canCompose && (!chatOnly || visitorOnline);
 
   const handleSend = async () => {
     if (isSending) return; // handler-level guard against double-send races
     if (!canSend) return;
-    if (!hasAnyContact) return; // no contact info — composer is hidden, this is a backstop
+    if (!canCompose) return; // no contact info — composer is hidden, this is a backstop
     if (lead?.is_rollup) return; // read-only — composer is hidden, this is a backstop
     setIsSending(true);
     try {
@@ -948,6 +957,8 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   // the channel from here (Website chat stays available, just not auto-selected).
   const leaveChat = () => {
     autoChatBlockedRef.current = true;
+    if (chatOnly) return; // nothing else to move to: Website chat stays, with "They've left your site" below
+
     if (leadHasPhone) switchToSms();
     setVia(leadHasPhone ? 'sms' : 'email');
     setChatNotice(`${CHAT_OFFLINE_HINT}.`);
@@ -1037,10 +1048,11 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
   if (!lead) return null;
 
   // Website-widget forms can hide the Name field, so fall back to how the lead can be reached.
-  const leadName = lead.user?.name || lead.user?.email || lead.user?.phone_number || 'Guest';
+  const leadName = leadDisplayName(lead);
   // Ask Alvin (Alvin v3): Alvin opens over this conversation, working on this lead, with the lead suggestions.
   const askAlvinAboutLead = () => openAlvin({ context: { type: 'lead', id: lead.id, name: leadName }, suggestions: ASK_ALVIN_SUGGESTIONS.lead });
-  const firstName = leadName.split(' ')[0];
+  // A first name only when there is a real name ("Website visitor" / a phone number stay whole).
+  const firstName = leadPersonName(lead) ? leadName.split(' ')[0] : leadName;
   const daysAsLead = getDaysAsLead(lead.first_seen_at);
   const unreadCount = lead.unread_count ?? 0;
 
@@ -1767,12 +1779,12 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
           <div className="border-t border-gray-200 px-4 py-3 bg-gray-50 text-center text-sm text-gray-600">
             This lead is archived. Unarchive to send messages.
           </div>
-        ) : !hasAnyContact && (
+        ) : !canCompose && (
           <div className="border-t border-gray-200 px-4 py-3 bg-gray-50 text-center text-sm text-gray-600">
             No contact info on file for this lead.
           </div>
         )}
-        <div className={`px-4 sm:px-6 xl:px-8 pt-4 pb-5 bg-white border-t border-gray-200 ${(isArchived || lead.is_rollup || !hasAnyContact) ? 'hidden' : ''}`}>
+        <div className={`px-4 sm:px-6 xl:px-8 pt-4 pb-5 bg-white border-t border-gray-200 ${(isArchived || lead.is_rollup || !canCompose) ? 'hidden' : ''}`}>
           {showWidgetAiBar && widgetAi && (
             <WidgetAiBar
               state={widgetAi}
@@ -1848,6 +1860,9 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
             {/* After the visitor left the site: the chat draft moved to text/email (spec 2026-09-29 §3). */}
             {chatNotice && via !== 'chat' && (
               <p className="text-sm text-amber-700 mt-1.5" role="status">{chatNotice}</p>
+            )}
+            {chatOnly && !visitorOnline && (
+              <p className="text-sm text-amber-700 mt-1.5" role="status">{CHAT_LEFT_NO_CONTACT}</p>
             )}
 
             {/* Hidden file input — images & PDF, ≤2 MB each (texts: JPG/PNG/GIF/PDF; chat: + WebP, 3 files) */}
@@ -1927,7 +1942,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                 </button>
                 {showViaDropdown && (
                   <div className={`absolute bottom-10 left-0 bg-white border border-gray-200 rounded-lg shadow-lg overflow-hidden z-10 ${isWidgetLead ? 'w-64' : 'w-28'}`}>
-                    {((isWidgetLead ? ['chat', 'sms', 'email'] : ['email', 'sms']) as Via[]).map((option) => {
+                    {((chatOnly ? ['chat'] : isWidgetLead ? ['chat', 'sms', 'email'] : ['email', 'sms']) as Via[]).map((option) => {
                       const isDisabled = option === 'chat'
                         ? !visitorOnline
                         : option === 'email'
@@ -1952,7 +1967,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                         >
                           {VIA_LABELS[option]}
                           {option === 'chat' && isDisabled && (
-                            <span className="block text-xs text-gray-500 mt-0.5">{CHAT_OFFLINE_HINT}</span>
+                            <span className="block text-xs text-gray-500 mt-0.5">{chatOnly ? CHAT_LEFT_NO_CONTACT : CHAT_OFFLINE_HINT}</span>
                           )}
                         </button>
                       );

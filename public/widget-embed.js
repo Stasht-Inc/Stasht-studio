@@ -117,6 +117,9 @@ const state = {
   autoReplyOff: false, // /submit came back with replies (the AI or its notice): no static auto-reply
   confirmEnd: false, // ✕ with a conversation: "Would you like to end this chat?" shows over the panel
   ended: false, // the chat ended (inactivity, Chris 11 Nov 2026) while open: "This chat has ended." + Start a new one
+  // A no-form conversation's hand-over (Chris, 30 Dec 2026): the server said details_needed, so the hand-over's form
+  // (core.flowPricingFormFor('rep')) shows in the chat for /chat/details. Null otherwise.
+  detailsForm: null,
   // Front Desk context flows (Dec 2026)
   flowSending: null, // { key, optionIds }: a tapped answer on its way to /flow-answer (key: core.flowStepKey)
   flowTicks: {}, // flowStepKey → the option ids ticked on an open checklist, kept across redraws
@@ -142,7 +145,9 @@ const state = {
 // The Ask us… conversation while it is still anonymous (no chat yet), else null.
 const askNow = () => (state.phase === 'form' && !state.token ? state.askConvo : null);
 // Its inline form (askFormFor) while it is open, else null; or the inline form of a pricing flow's chat (flowChatNow).
-const askFormNow = () => askNow()?.form || flowChatNow()?.form || null;
+const askFormNow = () => askNow()?.form || flowChatNow()?.form || chatDetailsFormNow() || null;
+// A no-form conversation's hand-over (details_needed, Chris 30 Dec 2026): the hand-over's form in the live chat, open, else null.
+const chatDetailsFormNow = () => (state.phase === 'chat' && state.token && !state.ended ? state.detailsForm : null);
 
 // Page flows dismissed this visit when sessionStorage is blocked.
 const dismissedFlows = new Set();
@@ -165,7 +170,11 @@ const fields = () => {
   const all = formFieldsFrom(state.config);
   // The Ask us… form inside the thread: the widget's own fields, the message box with the kind's placeholder.
   const askForm = askFormNow();
-  if (askForm) return core.askFormFields(all, askForm);
+  if (askForm) {
+    // In the live chat the details go onto the conversation's lead (/chat/details): the contact fields, no message box.
+    if (askForm === chatDetailsFormNow() && typeof core.chatDetailsFields === 'function') return core.chatDetailsFields(all);
+    return core.askFormFields(all, askForm);
+  }
   const s = activeSession();
   return s && typeof core.pageFlowFormFields === 'function' ? core.pageFlowFormFields(all, s.flow.askDetails) : all;
 };
@@ -613,7 +622,7 @@ function forgetChat() {
   state.pending?.files?.forEach(releaseFile);
   state.intakeFiles.forEach(releaseFile);
   Object.assign(state, {
-    token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false,
+    token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false, detailsForm: null,
     unread: false, pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, lastActivity: 0, ended: false,
     sending: false, errors: {}, visitorName: '', values: { name: '', mobile: '', email: '', company: '', message: '' },
     flowSending: null, flowTicks: {}, flowDone: new Set(), intakeFiles: [], intakeError: '', ask: null, askOpener: '',
@@ -680,6 +689,30 @@ function applyChatPresence(data) {
   if (offline === null || offline === state.chatAiOffline) return false;
   state.chatAiOffline = offline;
   return true;
+}
+
+// A chat response's details_needed (a no-form conversation reached a hand-over): opens the hand-over's form in the chat
+// (once), or folds it away when the details are in (another tab sent them). True when that changed what shows.
+function applyDetailsNeeded(data) {
+  const needed = typeof core.detailsNeededFrom === 'function' ? core.detailsNeededFrom(data) : null;
+  if (needed === true && !state.detailsForm) {
+    state.detailsForm = core.flowPricingFormFor('rep', { question: '' });
+    state.errors = {};
+    stick = true;
+    // A keyboard user: the focus goes into the form once it is drawn (every caller redraws right after), so it's announced.
+    if (usingKeyboard) {
+      setTimeout(() => {
+        if (chatDetailsFormNow()) focusId(fields().some((f) => f.key === 'name') ? 'f-name' : firstFieldId());
+      }, 0);
+    }
+    return true;
+  }
+  if (needed === false && state.detailsForm && !state.sending) {
+    state.detailsForm = null;
+    state.errors = {};
+    return true;
+  }
+  return false;
 }
 
 // The header's title: the business's name, else the agent's, else "Chat with us".
@@ -833,7 +866,7 @@ function panel() {
   const local = !inChat && s && asksLater(s.flow) && !s.details;
   const cls = ['panel', (inChat || ask || (local && s.chat)) && 'chat', isLeft() && 'left'].filter(Boolean).join(' ');
   let body;
-  if (inChat) body = [chatLog(), composer()];
+  if (inChat) body = chatDetailsFormNow() ? [chatLog(), h('div', { class: 'scroll askform' }, form())] : [chatLog(), composer()];
   else if (ask) body = askBody(ask);
   else if (local) body = s.chat ? flowChatBody(s) : pageFlowBody(s);
   else body = h('div', { class: 'scroll' }, form());
@@ -980,7 +1013,7 @@ function form() {
   const choice = hasContactChoice(all);
   const shown = fieldsForMethod(all, state.contactMethod);
   // Attach on the form (decision 6), through `core`: a cached older widget-core.js has no queue helper, and no paperclip.
-  const canAttach = typeof core.queueIntakeFiles === 'function';
+  const canAttach = typeof core.queueIntakeFiles === 'function' && !chatDetailsFormNow();
   const controls = shown.map((f) => {
     const error = e[f.key] && h('p', { class: 'err', id: `f-${f.key}-err` }, e[f.key]);
     if (choice && f.key === state.contactMethod) {
@@ -1121,7 +1154,8 @@ function threadTall() {
 }
 
 function chatLog() {
-  return h('div', { id: 'c-log', class: threadTall() ? 'thread log tall' : 'thread log', 'aria-live': 'polite', onscroll: onLogScroll }, logRows());
+  const cls = chatDetailsFormNow() ? 'thread log withform' : (threadTall() ? 'thread log tall' : 'thread log');
+  return h('div', { id: 'c-log', class: cls, 'aria-live': 'polite', onscroll: onLogScroll }, logRows());
 }
 
 function onLogScroll(ev) {
@@ -1486,6 +1520,10 @@ function openForPageFlow(flow, optionId = null) {
   if (state.flowSession) scrollPanelToEnd();
 }
 
+// Ids for a flow's rows (and a chat's turns) carried into the live chat as shown, when the server's copies aren't in the
+// response: below the session's local ids (nextId -1000 / the chat's -100000), never a real server id (those are > 0).
+const FLOW_SHOWN_ID_BASE = -200000;
+
 function startSession(flow) {
   if (state.flowSession?.flow.id === flow.id) return;
   state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000 };
@@ -1517,7 +1555,8 @@ function advanceSession(stepId, walked = null) {
   s.details = walk.details;
   s.ticks = [];
   if (walk.ai && !s.chat) {
-    s.chat = { turns: [], nextId: -100000, form: null, replying: false, typing: false, error: '', gen: 0, seed: null };
+    // startPending: a 'never' flow whose …/flow/start failed (500, offline): every later typed message tries again.
+    s.chat = { turns: [], nextId: -100000, form: null, replying: false, typing: false, error: '', gen: 0, seed: null, startPending: false };
     stick = true;
     flowChatStart(s);
   }
@@ -1689,13 +1728,77 @@ async function flowChatSend() {
     render();
     return;
   }
+  // A flow without a contact form (Chris, 30 Dec 2026): the visitor's first typed message starts the conversation.
+  // Until it has started: a failed …/flow/start (c.startPending) leaves the conversation to the next typed message.
+  const starts = typeof core.flowStartsConversation === 'function' && typeof core.flowStartUrl === 'function'
+    && (c.startPending === true || core.flowStartsConversation(s.flow, c));
   state.draft = '';
   const turn = askPush(c, 'visitor', text);
   c.replying = true;
   c.error = '';
   stick = true;
   render();
-  await flowChatReply(s, c, { turn, text });
+  if (starts) await flowStartConversation(s, c, { turn, text });
+  else await flowChatReply(s, c, { turn, text });
+}
+
+// Too many messages: a typed one goes back into the typing box, before anything typed meanwhile (as Ask us…).
+function flowChatBusy(c, turn, text) {
+  if (turn) {
+    c.turns = c.turns.filter((t) => t !== turn);
+    state.draft = [text, state.draft.trim()].filter(Boolean).join('\n');
+  }
+  c.error = "You're sending messages quickly. Please wait a moment and try again.";
+  render();
+}
+
+// …/flow/start: the conversation (and its lead) opens at the visitor's first typed message, and the widget becomes its
+// live chat, the flow's rows and the opener (data.earlier) above the message. Failing: …/flow/reply answers as before.
+async function flowStartConversation(s, c, { turn, text }) {
+  const typingTimer = setTimeout(() => {
+    if (s.chat !== c || !c.replying) return;
+    c.typing = true;
+    render();
+  }, TYPING_DELAY_MS);
+  let status = 0;
+  let json = null;
+  try {
+    // c.turns only, never the seed: the server replays the flow's last answer from flow_answers already (as /submit).
+    const body = core.flowStartBody({ flowId: s.flow.id, answers: s.answers, turns: c.turns, path: state.hostPath, hostOrigin: HOST_PAGE });
+    if (body) {
+      const res = await fetch(core.flowStartUrl(API, widgetId), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
+      });
+      status = res.status;
+      json = await res.json().catch(() => null);
+    }
+  } catch { status = 0; /* offline: …/flow/reply's answer (or a person), below */ }
+  clearTimeout(typingTimer);
+  if (state.flowSession !== s || s.chat !== c) return; // dropped meanwhile (another page, kiosk reset, end)
+  const outcome = core.flowStartOutcome(status, json);
+  if (outcome.kind === 'failed') {
+    // Still answered (…/flow/reply), nothing lost; the conversation isn't started yet, so the visitor's next typed
+    // message tries …/flow/start again with all the turns so far.
+    c.startPending = true;
+    await flowChatReply(s, c, { turn, text });
+    return;
+  }
+  c.replying = false;
+  c.typing = false;
+  if (outcome.kind === 'busy') {
+    flowChatBusy(c, turn, text);
+    return;
+  }
+  const data = outcome.data;
+  // An older API without `earlier`: what is on screen stays on top (ids below the server's; a reload shows its copies).
+  const shown = Array.isArray(data.earlier) && data.earlier.length ? []
+    : [...s.messages.map((m, i) => ({ ...m, id: FLOW_SHOWN_ID_BASE + i })), ...c.turns.filter((t) => t !== turn).map(askMessage)];
+  state.flowSession = null; // the server's conversation carries on in the chat
+  state.pageCalloutId = null;
+  startChat(data, text);
+  if (shown.length) state.messages = mergeMessages(shown, state.messages);
+  render();
+  if (usingKeyboard) focusId('c-input');
 }
 
 // …/flow/reply for the chat's turns (the seed first when there is one) and what its answer means. `turn` = the visitor's
@@ -1725,13 +1828,7 @@ async function flowChatReply(s, c, { turn, text }) {
   c.typing = false;
   const outcome = core.flowReplyOutcome(status, json);
   if (outcome.kind === 'busy') {
-    // Too many messages: a typed one goes back into the typing box, before anything typed meanwhile (as Ask us…).
-    if (turn) {
-      c.turns = c.turns.filter((t) => t !== turn);
-      state.draft = [text, state.draft.trim()].filter(Boolean).join('\n');
-    }
-    c.error = "You're sending messages quickly. Please wait a moment and try again.";
-    render();
+    flowChatBusy(c, turn, text);
     return;
   }
   if (outcome.kind === 'answer') {
@@ -1835,10 +1932,14 @@ function startChat(data, sentText = '') {
     sender: null,
   };
   const replies = (Array.isArray(data.replies) ? data.replies : []).map(chatMessageFrom).filter(Boolean);
+  // …/flow/start: the flow's rows and the chat before the visitor's message, oldest first (/submit has none).
+  const earlier = (Array.isArray(data.earlier) ? data.earlier : []).map(chatMessageFrom).filter(Boolean);
   state.token = data.conversation_token;
   state.phase = 'chat';
+  state.detailsForm = null;
   applyChatPresence(data);
-  state.messages = mergeMessages([], [ownMessage, ...replies]);
+  applyDetailsNeeded(data);
+  state.messages = mergeMessages([], [...earlier, ownMessage, ...replies]);
   state.submittedId = ownMessage.id;
   // The server answered at once (the AI, or its fallback notice): no static auto-reply.
   state.autoReplyOff = replies.length > 0;
@@ -1872,7 +1973,7 @@ function conversationGone() {
   if (state.draft.trim()) state.values.message = state.draft.trim().slice(0, MESSAGE_MAX);
   state.files.forEach(releaseFile);
   Object.assign(state, {
-    token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false, unread: false,
+    token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false, detailsForm: null, unread: false,
     pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, ended: false,
     flowSending: null, flowTicks: {}, flowDone: new Set(), chatAiOffline: false,
   });
@@ -1927,6 +2028,7 @@ async function sendChat(options) {
       state.chatError = 'Something went wrong. Please try again.';
     } else {
       applyChatPresence(json.data);
+      applyDetailsNeeded(json.data);
       incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
       state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
       state.pending.files.forEach(releaseFile);
@@ -1990,6 +2092,7 @@ async function sendFlowAnswer(step, optionIds) {
       state.chatError = 'Something went wrong. Please try again.';
     } else {
       applyChatPresence(json.data);
+      applyDetailsNeeded(json.data);
       incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
       state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
       delete state.flowTicks[key];
@@ -2104,8 +2207,9 @@ async function poll() {
       const json = await res.json();
       pollFailures = 0;
       const presence = applyChatPresence(json?.data);
-      const added = applyIncoming(json?.data?.messages);
-      if (presence && !added) render(); // only the AI's dot changed (a new day, a hand-back)
+      const details = applyDetailsNeeded(json?.data);
+      const added = applyIncoming(json?.data?.messages, details);
+      if ((presence || details) && !added) render(); // only the AI's dot (a new day, a hand-back) or the details form changed
       if (!added || json?.data?.has_more !== true) return;
     }
   } catch {
@@ -2116,8 +2220,9 @@ async function poll() {
   }
 }
 
-// Messages from a check: new team messages while the panel is closed light the unread dot.
-function applyIncoming(list) {
+// Messages from a check: new team messages while the panel is closed light the unread dot. `redraw`: the whole panel
+// changed too (the details form opened or closed), not only the log.
+function applyIncoming(list, redraw = false) {
   const known = new Set(state.messages.map((m) => m.id));
   const fresh = (Array.isArray(list) ? list : []).map(chatMessageFrom).filter((m) => m && !known.has(m.id));
   if (!fresh.length) return false;
@@ -2132,7 +2237,8 @@ function applyIncoming(list) {
   state.lastActivity = Date.now();
   if (state.open) {
     markSeen();
-    refreshChat();
+    if (redraw) render();
+    else refreshChat();
   } else {
     if (fresh.some((m) => m.from === 'team' && !m.event)) {
       // Genie has no launcher to carry the unread dot: a reply from the team opens the chat.
@@ -2162,6 +2268,7 @@ async function resumeChat() {
       if (!res.ok) break; // keep the chat: polling fills it in
       const json = await res.json();
       applyChatPresence(json?.data);
+      applyDetailsNeeded(json?.data);
       const page = (Array.isArray(json?.data?.messages) ? json.data.messages : []).map(chatMessageFrom).filter(Boolean);
       state.messages = mergeMessages(state.messages, page);
       if (!page.length || json?.data?.has_more !== true) break;
@@ -2190,6 +2297,10 @@ async function submit(ev) {
   if (Object.keys(errors).length) {
     render();
     focusFirstError();
+    return;
+  }
+  if (chatDetailsFormNow()) {
+    await submitChatDetails(all, v, phone);
     return;
   }
 
@@ -2275,7 +2386,7 @@ async function submit(ev) {
         // the ones shown here stay on top, in order (ids below the turns'; a reload shows the server's copies).
         if (flowForm) {
           const shownTurns = typeof core.askSplitAtRepeatedQuestion === 'function' ? core.askSplitAtRepeatedQuestion(flowChat.turns, sentText).before : flowChat.turns;
-          const asked = flowAsked.map((m, i) => ({ ...m, id: -200000 + i }));
+          const asked = flowAsked.map((m, i) => ({ ...m, id: FLOW_SHOWN_ID_BASE + i }));
           state.messages = mergeMessages([...asked, ...shownTurns.map(askMessage)], state.messages);
         }
         focusTarget = 'chat';
@@ -2302,6 +2413,61 @@ async function submit(ev) {
       sendHeldOpener();
     }
   }
+}
+
+// The details form in a no-form conversation's chat (details_needed): POST …/chat/details onto the same lead. 422 shows
+// the field errors as the main form's; 200 folds the form away and shows the server's confirmation.
+async function submitChatDetails(all, v, phone) {
+  const sentToken = state.token;
+  state.sending = true;
+  render();
+  let focusTarget = 'send'; // 'errors' | 'send' | 'chat'
+  try {
+    const res = await fetch(core.chatDetailsUrl(API, widgetId), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(core.chatDetailsBody({ token: sentToken, fields: submissionValues(all, v, state.contactMethod, phone) })),
+    });
+    if (state.token !== sentToken) return; // ended meanwhile
+    const body = (await res.json().catch(() => null)) || {};
+    if (res.status === 404) {
+      state.sending = false;
+      conversationGone();
+      return;
+    }
+    if (res.status === 422) {
+      state.errors = Object.fromEntries(
+        Object.entries(body.errors || {}).map(([k, msgs]) => [k, Array.isArray(msgs) ? msgs[0] : String(msgs)]),
+      );
+      if (!all.some((f) => state.errors[f.key])) state.errors = { form: 'Please check your details and try again.' };
+      focusTarget = 'errors';
+    } else if (res.status === 429) {
+      state.errors = { form: 'Too many attempts. Please wait a minute and try again.' };
+    } else if (!res.ok || !body.data) {
+      state.errors = { form: 'Something went wrong. Please try again.' };
+    } else {
+      state.errors = {};
+      state.detailsForm = null;
+      if (v.name.trim()) state.visitorName = v.name.trim();
+      // Their "Left their details" line, then the hand-over form's confirmation (replies); none when nothing new was saved.
+      const incoming = [body.data.message, ...(Array.isArray(body.data.replies) ? body.data.replies : [])].map(chatMessageFrom).filter(Boolean);
+      if (incoming.length) state.messages = mergeMessages(state.messages, incoming);
+      state.lastActivity = Date.now();
+      stick = true;
+      markSeen();
+      focusTarget = 'chat';
+    }
+  } catch {
+    state.errors = { form: 'Could not reach the server. Check your connection and try again.' };
+  } finally {
+    state.sending = false;
+  }
+  if (state.phase !== 'chat') return;
+  render();
+  if (focusTarget === 'errors') focusFirstError();
+  else if (focusTarget === 'send') focusId('f-send');
+  else if (usingKeyboard) focusId('c-input');
+  schedulePoll();
 }
 
 // --- Ask us… on product cards (Chris, 9 Dec 2026; plan decision 7) ---------------------------------------------------

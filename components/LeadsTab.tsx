@@ -1,5 +1,6 @@
 ﻿import React, { useState, useEffect, useRef } from 'react';
 import { groupMemberName, initialsOf } from '../utils/leadNames';
+import { NO_CONTACT_DETAILS, WEBSITE_VISITOR, leadDisplayName as leadDisplayNameOf, leadHasContact } from '../utils/leadDisplay';
 import { ArchiveRestore, Ban, Search, X, MoreHorizontal, MessageSquare, Clock, RefreshCw, Trash2, Archive, Check, CheckCheck, Loader2, Send, Users, ChevronLeft, Sparkles, Heart, Gift, Calendar, MessageCircle, ThumbsUp, TrendingUp, Lightbulb, UserRound, MapPin, CheckCircle2, SlidersHorizontal } from 'lucide-react';
 import { useMemoryLimit, recheckMemoryLimit } from '../hooks/useMemoryLimit';
 import { useDialogBehavior } from '../hooks/useDialogBehavior';
@@ -60,8 +61,9 @@ const getInitials = initialsOf;
 // `user` block with name/email/phone but a null `id`. Malformed rows can
 // have no `user` at all — fall back to an em-dash placeholder for those.
 function leadDisplayName(lead: Lead): string {
-  // Website-widget forms can hide the Name field, so fall back to how the lead can be reached.
-  return lead.user?.name || lead.user?.email || lead.user?.phone_number || '—';
+  // Website-widget forms can hide the Name field, so fall back to how the lead can be reached; nothing at all (a
+  // no-form website chat) reads "Website visitor".
+  return leadDisplayNameOf(lead);
 }
 function leadDisplayEmail(lead: Lead): string {
   return lead.user?.email || '—';
@@ -1764,7 +1766,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
                                 {leadDisplayName(lead)}
                                 {!lead.user?.id && <GuestBadge />}
                               </div>
-                              <div className="text-xs text-gray-600 truncate">{leadDisplayEmail(lead)}</div>
+                              <div className="text-xs text-gray-600 truncate">{leadHasContact(lead) ? leadDisplayEmail(lead) : NO_CONTACT_DETAILS}</div>
                             </div>
                             {lead.status && (
                               <span
@@ -1878,7 +1880,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
 
       <LeadConfirmDialog
         kind={confirming?.kind ?? null}
-        leadName={confirming ? (confirming.lead.user?.name?.trim() || confirming.lead.user?.phone_number || confirming.lead.user?.email || 'This lead') : ''}
+        leadName={confirming ? (confirming.lead.user?.name?.trim() || confirming.lead.user?.phone_number || confirming.lead.user?.email || WEBSITE_VISITOR) : ''}
         onCancel={() => setConfirming(null)}
         onConfirm={runConfirmed}
       />
