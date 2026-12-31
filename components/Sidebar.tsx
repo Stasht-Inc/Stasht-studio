@@ -644,6 +644,8 @@ export default function Sidebar({
           subtitle: 'Browse People'
         };
       case 'leads':
+      // The Leads Report (/leads-report, opened from Leads or a property row) belongs to Leads, not Stats (31 Dec QA).
+      case 'storeel-report':
         return {
           icon: <Target className="w-5 h-5 text-white" />,
           title: 'Leads',
