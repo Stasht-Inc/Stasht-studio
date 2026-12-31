@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { ArrowRight, Check, ChevronRight, RotateCcw } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Textarea } from '../../ui/textarea';
-import { answerRoute, CONTACT_TITLE, contactBefore, contactSummary, handedToNote, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowTeam, type Route } from './flowModel';
+import { answerRoute, CONTACT_TITLE, contactBefore, contactSummary, handedToNote, handoffPropertyName, isChoiceType, routeTarget, startsFromOf, type ContextFlow, type FlowTeam, type Route } from './flowModel';
 import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
 
 interface Exchange { prompt: string; answer: string; note?: string | null }
@@ -62,8 +62,8 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
         <DarkGhostButton aria-label="Restart test" onClick={restart}><RotateCcw className={ICON} /></DarkGhostButton>
       </div>
       <div className="flex-1 space-y-5 overflow-y-auto p-5" aria-live="polite">
-        <div className="flex items-center gap-2 text-xs text-slate-300">
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />Flow started
+        <div data-flow-started className="flex items-center gap-2 text-xs text-slate-300">
+          <span className="h-2 w-2 rounded-full bg-emerald-400" />{startsFromOf(flow) === 'ask' ? 'Flow started · Ask us button' : 'Flow started'}
         </div>
         {history.map((h, i) => (
           <div key={i} className="space-y-3">

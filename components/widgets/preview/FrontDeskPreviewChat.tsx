@@ -10,9 +10,9 @@ import {
 } from '../widgetHelpers';
 import type { HomepageChatSlot } from './FrontDeskHomepagePreview';
 import {
-  answer, askChatItems, canSendForm, canSendPageForm, formMessage, needsAi, needsFlowReply, openAskAfter, openNoContact, openPricing, PAGE_FLOW_DETAILS_PROMPT,
+  answer, askChatItems, askFirstChoices, canSendForm, canSendPageForm, formMessage, needsAi, needsFlowReply, openAskAfter, openNoContact, openPricing, PAGE_FLOW_DETAILS_PROMPT,
   PAGE_FLOW_POPUP_DELAY_MS, pageFlowFields, pageFlowPopup, pageFlowTitle, start, startFromAsk, startPageFlow, withAiError, withAiReply, withDetails,
-  withFlowReply, withPricingForm, type ChatState,
+  withFlowReply, withPricingForm, type AskStart, type ChatState,
 } from './previewChat';
 import {
   ASK_OPEN_DELAY_MS, ASK_STEP_DELAY_MS, askBranch, askCardsFrom, askChooseCard, askChooseIntent, askChosenReply, askConfirmationText,
@@ -41,9 +41,11 @@ const FAILED = 'Something went wrong. Please try again.';
 type Method = 'mobile' | 'email';
 interface Field { key: FormFieldKey; label: string; required: boolean }
 
-export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null, ask = null, edgeLayer = null }: HomepageChatSlot & {
+export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = null, askFlow = null, ask = null, edgeLayer = null }: HomepageChatSlot & {
   // This page's context flow (Chris, 9 Dec 2026): it pops up 5 s after the page opens, and runs as on the live widget.
   pageFlow?: ContextFlow | null;
+  // This page's Ask us flow (Chris, 29 Dec 2026): an Ask us… tap runs it instead of Ask us…'s own conversation.
+  askFlow?: ContextFlow | null;
   // Ask us… tapped on a product (Studio's Products page; surface 'preview'): opens as the live widget does (plan
   // decision 7). A new `nonce` is a new tap. Nothing is sent or saved, as for the rest of the preview.
   ask?: { name: string; nonce: number; productId?: number } | null;
@@ -51,8 +53,9 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   const [open, setOpen] = useState(false);
   const [popped, setPopped] = useState(false); // the page flow's pop-up is showing (after its delay)
   const [dismissed, setDismissed] = useState(false); // × on the pop-up (or the greeting): neither for this visit
-  // The page flow the panel was opened for, with the pop-up chip tapped (if any). null = the ordinary chat.
-  const [active, setActive] = useState<{ chipIds: string[] } | null>(null);
+  // The flow the panel was opened for (the page flow, or an Ask us flow with its tap), with the pop-up chip tapped (if
+  // any). null = the ordinary chat.
+  const [active, setActive] = useState<{ chipIds: string[]; flow?: ContextFlow; ask?: AskStart } | null>(null);
   const [teams, setTeams] = useState<FlowTeam[] | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [method, setMethod] = useState<Method>('mobile'); // Phone / Email when the form shows both
@@ -91,7 +94,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     label: settings[key].label.trim() || DEFAULT_FORM_FIELD_SETTINGS[key].label,
     required: settings[key].required && !(choice && (key === 'mobile' || key === 'email')),
   }));
-  const flow = active ? pageFlow : null;
+  const flow = active ? (active.flow ?? pageFlow) : null;
   // Ask us…'s form inside the thread, or an "Only for pricing" flow's (its chat's pricing / hand-over form).
   const pricingForm = phase === 'chat' ? chat?.pricingChat?.form ?? null : null;
   const askForm = askConvo?.form ?? pricingForm;
@@ -108,13 +111,13 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
 
   // flow-targets names a Team handoff's property in its note; if it fails the plain note shows.
   useEffect(() => {
-    if (!pageFlow || !publicId) return;
+    if ((!pageFlow && !askFlow) || !publicId) return;
     let live = true;
     widgetsAPI.flowTargets(publicId).then((res) => {
       if (live && res.ok && Array.isArray(res.data?.teams)) setTeams(res.data.teams);
     });
     return () => { live = false; };
-  }, [pageFlow, publicId]);
+  }, [pageFlow, askFlow, publicId]);
 
   // Whenever the conversation waits for the AI, ask test-chat/reply (one request at a time).
   useEffect(() => {
@@ -174,6 +177,11 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     if (!ask) return;
     setDismissed(true);
     setOpen(true);
+    // An Ask us flow on this page, with no test chat running: it runs, with the product (29 Dec 2026).
+    if (askFlow && phase !== 'chat') {
+      openForFlow(askFlow, [], { productId: ask.productId, opener, name: ask.name });
+      return;
+    }
     if (!opener) return;
     if (phase === 'chat' && chat && !chat.details) {
       // While the AI is still replying, the tap waits its turn (answer() ignores input then).
@@ -294,26 +302,30 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     else close();
   };
 
-  // Opens the panel for the page flow (widget-embed.js openForPageFlow): Ask after answers starts on its questions,
-  // Ask first on the form with the flow's opening line.
-  const openForPageFlow = (chipIds: string[] = []) => {
-    if (!pageFlow) return;
+  // Opens the panel for a flow (widget-embed.js openForPageFlow / startAskSession): Ask after answers starts on its
+  // questions, Ask first on the form with the flow's opening line (an Ask us flow: the opener in the message box).
+  const openForFlow = (target: ContextFlow | null, chipIds: string[] = [], ask?: AskStart) => {
+    if (!target) return;
     discard();
-    setActive({ chipIds });
-    if (askDetailsOf(pageFlow) === 'after') {
-      setChat(openAskAfter(pageFlow, teams, chipIds));
+    setActive({ chipIds, flow: target, ...(ask ? { ask } : {}) });
+    const mode = askDetailsOf(target);
+    if (mode === 'after') {
+      setChat(openAskAfter(target, teams, chipIds, ask));
       setPhase('chat');
-    } else if (askDetailsOf(pageFlow) === 'pricing') {
+    } else if (mode === 'pricing') {
       // Only for pricing: its questions as Ask after answers, then the chat at its AI step (no form).
-      setChat(openPricing(pageFlow, teams, chipIds));
+      setChat(openPricing(target, teams, chipIds, ask));
       setPhase('chat');
-    } else if (askDetailsOf(pageFlow) === 'never') {
+    } else if (mode === 'never') {
       // No contact form (Chris, 29 Dec 2026): as Only for pricing, the form only at a handoff or when the AI hands over.
-      setChat(openNoContact(pageFlow, teams, chipIds));
+      setChat(openNoContact(target, teams, chipIds, ask));
       setPhase('chat');
+    } else if (ask?.opener) {
+      setValues((v) => ({ ...v, message: ask.opener }));
     }
     setOpen(true);
   };
+  const openForPageFlow = (chipIds: string[] = []) => openForFlow(pageFlow, chipIds);
 
   // The launcher: with this page's flow still offered (not dismissed, no conversation yet) it opens that flow.
   const toggle = () => {
@@ -351,7 +363,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
     const form = { ...values };
     if (flow) {
       // Ask after answers: the details were the last thing the flow needed. Ask first: the flow starts now.
-      setChat((c) => (c?.details ? withDetails(c, path) : startPageFlow(form, flow, path, teams, active?.chipIds)));
+      setChat((c) => (c?.details ? withDetails(c, path) : startPageFlow(form, flow, path, teams, active?.chipIds, active?.ask)));
       setPhase('chat');
       return;
     }
@@ -382,6 +394,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   // Ask after answers: no message box while its questions run (a text question has its own), none with the form (nor
   // with an Only for pricing chat's form inside the thread).
   const composer = !chat?.details && !(chat?.askAfter && waiting?.type !== 'text') && !pricingForm;
+  const firstChoices = askFirstChoices(flow, active?.chipIds ?? []);
   const chipLabels = flow && active?.chipIds.length
     ? (flow.steps[0]?.options ?? []).filter((o) => active.chipIds.includes(o.id)).map((o) => o.label).join(', ') : '';
   // Genie (Chris, 12 Dec 2026): no pop-ups of any kind; the chat opens from Ask us… only.
@@ -549,6 +562,22 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
           <div className="intro">
             <PromptRow text={(flow && pageFlowTitle(flow)) || look.welcomeSubtext.trim() || DEFAULT_WELCOME} avatarUrl={stack.logoUrl} />
             {chipLabels && <div className="thread-rows"><div className="msg me"><div className="bubble">{chipLabels}</div></div></div>}
+            {/* Opened with no chip (the launcher, an Ask us tap): the first question's answers here, as live formIntro(). */}
+            {firstChoices.length > 0 && (
+              <div className="thread-rows">
+                <div className="msg bot first-q">
+                  <div className="flow" role="group" aria-label={pageFlowTitle(flow)}>
+                    {firstChoices.map((o) => (
+                      <button key={o.id} className={flow?.steps[0]?.type === 'radio' ? 'fchip radio' : 'fchip'} type="button" aria-pressed="false"
+                        onClick={() => setActive((a) => (a ? { ...a, chipIds: [o.id] } : a))}>
+                        {flow?.steps[0]?.type === 'radio' && <span className="fdot" />}
+                        <span>{o.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           {controls}
           {actions}

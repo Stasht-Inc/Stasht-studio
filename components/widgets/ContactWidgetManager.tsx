@@ -20,6 +20,7 @@ import { launcherIconFrom, launcherStyleFrom } from './preview/frontDeskLook';
 import type { WidgetPreviewValues } from './WidgetPreview';
 import FrontDeskHomepagePreview from './preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from './preview/FrontDeskPreviewChat';
+import { builderAskForVisit } from './preview/previewChat';
 import AllowedDomainRow from './preview/AllowedDomainRow';
 import AskUsSettings from './AskUsSettings';
 import { ASK_LABEL_DEFAULT, askLabelProblem, askVariantOf, type AskVariant } from './askUs';
@@ -31,7 +32,7 @@ import type { AfterHoursValue } from './AfterHoursSettings';
 import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 import { LeadRecipientsPanel } from './LeadRecipientsPanel';
 import ContextFlowsSection from './flows/ContextFlowsSection';
-import type { ContextFlow } from './flows/flowModel';
+import { askFlowForPage, launcherFlowForPage, type ContextFlow, type StartsFrom } from './flows/flowModel';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
 import {
   DEFAULT_BRAND, DEFAULT_CALLOUT, DEFAULT_WELCOME, DEFAULT_FORM_FIELD_SETTINGS, FORM_FIELD_KEYS, FORM_FIELD_LABEL_MAX, FORM_FIELD_NAMES, WELCOME_MAX, copyText,
@@ -337,16 +338,19 @@ function WidgetBuilder({
   // nothing unsaved is lost, and Back returns focus to that row's Preview button.
   const [previewDomain, setPreviewDomain] = useState<string | null>(null);
   const lastPreviewRef = useRef<string | null>(null);
-  const closePreview = useCallback(() => setPreviewDomain(null), []);
+  // The builder's Preview of an Ask us flow: the preview opens as if Ask us… was tapped (no product named).
+  const [previewAsk, setPreviewAsk] = useState<{ name: string; nonce: number } | null>(null);
+  const closePreview = useCallback(() => { setPreviewDomain(null); setPreviewAsk(null); }, []);
   // Context flows in the preview (Chris, 9 Dec 2026: show prospects the flow working): the saved flows, the page the
   // preview opens on, and the shown flows' pages for its address bar.
   const [savedFlows, setSavedFlows] = useState<ContextFlow[]>([]);
   const [previewPath, setPreviewPath] = useState('/');
-  const shownFlows = savedFlows.filter((f) => f.is_enabled && (f.trigger_pages?.length ?? 0) > 0);
-  const flowPages = Array.from(new Set(shownFlows.flatMap((f) => f.trigger_pages ?? [])));
-  const flowForPage = (path: string) => shownFlows.find((f) => (f.trigger_pages ?? []).includes(path)) ?? null;
-  const previewFlowPage = useCallback((path: string) => {
+  // Launcher flows pop up on their pages; Ask us flows run on an Ask us… tap (29 Dec 2026). Each only for its own starting point.
+  const flowPages = Array.from(new Set(savedFlows.filter((f) => f.is_enabled).flatMap((f) => f.trigger_pages ?? [])));
+  const flowForPage = (path: string) => launcherFlowForPage(savedFlows, path);
+  const previewFlowPage = useCallback((path: string, from: StartsFrom = 'launcher') => {
     if (!form.domains[0]) return;
+    setPreviewAsk(from === 'ask' ? { name: '', nonce: Date.now() } : null);
     setPreviewPath(path);
     setPreviewDomain(form.domains[0]);
   }, [form.domains]);
@@ -790,7 +794,7 @@ function WidgetBuilder({
         onBack={closePreview}
         pages={flowPages}
         initialPath={previewPath}
-        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} />}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={flowForPage(slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={builderAskForVisit(previewAsk, slot.visit)} />}
       />
     )}
     <div className={previewDomain ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>
@@ -1125,7 +1129,7 @@ function WidgetBuilder({
               <FieldError id={id('launcher-err')} message={errors['theme.launcher_style'] || errors['theme.launcher_icon'] || errors['theme.greeting_pages']} />
             </div>
 
-            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} />
+            <ContextFlowsSection publicId={saved?.id ?? null} ensurePublicId={saved ? undefined : ensureSavedForKnowledge} domains={form.domains} onFlowsChange={setSavedFlows} onPreview={previewFlowPage} askUsOn={saved?.ask_us?.enabled === true && form.askEnabled} />
 
             <div>
               <label htmlFor={id('domain')} className="block text-sm font-medium text-gray-800 mb-1.5">Allowed domains</label>

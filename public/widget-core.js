@@ -2025,9 +2025,77 @@ export function pageFlowsFrom(config) {
   return flows;
 }
 
-/** The first page flow whose pages match this host-page path (pathMatchesAny), or null. */
+/**
+ * A flow's pages match this host-page path: pathMatchesAny, and a flow on the home page runs on every address of it
+ * ("/", "/index.html", …: isHomePath; bug pass 29 Dec 2026, the loader passes location.pathname as it is).
+ */
+export function flowPagesMatch(path, pages) {
+  return pathMatchesAny(path, pages) || homePageAlias(path, pages);
+}
+
+function homePageAlias(path, pages) {
+  return isHomePath(path) && Array.isArray(pages) && pages.some((p) => typeof p === 'string' && isHomePath(p.trim()));
+}
+
+// The first flow whose pages match `path` exactly (pathMatchesAny), else the first by the home-page alias only: a flow on
+// "/index.html" wins on /index.html over an earlier one on "/" (final review S4, as before the alias).
+function firstPageMatch(flows, path, pagesOf) {
+  return flows.find((f) => pathMatchesAny(path, pagesOf(f))) || flows.find((f) => homePageAlias(path, pagesOf(f))) || null;
+}
+
+/** The first page flow whose pages match this host-page path (flowPagesMatch; an exact match first), or null. */
 export function pageFlowFor(path, config) {
-  return pageFlowsFrom(config).find((f) => pathMatchesAny(path, f.pages)) || null;
+  return firstPageMatch(pageFlowsFrom(config), path, (f) => f.pages);
+}
+
+// ---- Ask us flows (Chris, 29 Dec 2026: "From: Ask us button") ------------------------------------------------------
+// The config's `ask_flows` (same shape as page_flows, present only while Ask us… is on): flows only an Ask us… tap
+// starts, on their pages ('/*' = all pages). The launcher, the pop-up and a message never start them, and an Ask us…
+// tap never starts a launcher flow. With none for the page, Ask us…'s own conversation runs as before.
+export const ALL_PAGES = '/*';
+
+export function askFlowsFrom(config) {
+  return pageFlowsFrom({ page_flows: Array.isArray(config?.ask_flows) ? config.ask_flows : [] });
+}
+
+/** The page's Ask us flow: the first whose own pages match, else the first set to all pages; or null. */
+export function askFlowFor(path, config) {
+  const flows = askFlowsFrom(config);
+  return firstPageMatch(flows, path, (f) => f.pages.filter((p) => p.trim() !== ALL_PAGES))
+    || flows.find((f) => f.pages.some((p) => p.trim() === ALL_PAGES) && pathMatchesAny(path, [ALL_PAGES]))
+    || null;
+}
+
+/** The visitor's opener ("I want to know more about …") as the first local bubble of an Ask us flow (negative id). */
+export function askFlowOpenerMessage(opener, id) {
+  return {
+    id, from: 'visitor', body: typeof opener === 'string' ? opener : '', sentAt: null, attachments: [], sender: null,
+    isAi: false, autoReply: false, campaign: null, products: [], event: null,
+  };
+}
+
+/**
+ * Ask first (an Ask us flow): the form's message box after a tap. The opener goes in only when the box is empty or still
+ * holds the opener an earlier tap put there; a message the visitor typed is kept (final review S5, as the older form path).
+ */
+export function askFlowMessage(typed, opener, lastOpener) {
+  const now = typeof typed === 'string' ? typed.trim() : '';
+  const last = typeof lastOpener === 'string' ? lastOpener.trim() : '';
+  return !now || (last !== '' && now === last) ? (typeof opener === 'string' ? opener : '') : typed;
+}
+
+/** An Ask us flow's form sent with no message: the web API stores this (WidgetSubmissionController::ASK_FLOW_BODY). */
+export function askFlowStartedText(name) {
+  const clean = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : '';
+  return clean ? `Asked about ${clean}` : '';
+}
+
+/** …/flow/reply's first visitor turn for an Ask us flow: the last flow answer (flowReplySeed), else the opener. */
+export function askFlowSeed(steps, answers, opener) {
+  const seed = flowReplySeed(steps, answers);
+  if (seed) return seed;
+  const text = typeof opener === 'string' ? opener.trim() : '';
+  return text ? { from: 'visitor', body: text } : null;
 }
 
 /**
@@ -2210,10 +2278,11 @@ export function flowStartedNote(body) {
 }
 
 /** /submit's extra keys for a page flow: flow_id, flow_answers (max 25) and page_path (max 200 characters). */
-export function pageFlowSubmitFields({ flowId, answers = [], path = '' } = {}) {
+export function pageFlowSubmitFields({ flowId, answers = [], path = '', ask = null } = {}) {
   const fields = { flow_id: flowId, flow_answers: (Array.isArray(answers) ? answers : []).slice(0, PAGE_FLOW_ANSWERS_MAX) };
   if (typeof path === 'string' && path.startsWith('/')) fields.page_path = path.slice(0, SHOWN_PATH_LENGTH_MAX);
-  return fields;
+  // An Ask us flow (29 Dec 2026): the tapped product, as Ask us…'s own /submit sends it.
+  return ask ? { ...fields, ...askSendFields(ask) } : fields;
 }
 
 /** sessionStorage key: this page flow's pop-up was dismissed (×) for this visit. */
@@ -2566,15 +2635,17 @@ export function flowReplyUrl(api, widgetId) {
  * …/flow/reply's body: { flow_id, flow_answers (≤ 25), turns (≤ 16, the last the visitor's), page_path?, host_origin? };
  * null when it can't be asked (no flow, no turns, or the visitor didn't speak last).
  */
-export function flowReplyBody({ flowId, answers = [], turns, path = '', hostOrigin = null } = {}) {
+export function flowReplyBody({ flowId, answers = [], turns, path = '', hostOrigin = null, ask = null } = {}) {
   if (!Number.isInteger(flowId) || flowId <= 0) return null;
   const list = askTurnsFrom(turns, ASK_REPLY_TURNS_MAX);
   if (!list.length || list[list.length - 1].from !== 'visitor') return null;
   const { flow_answers: flowAnswers, page_path: pagePath } = pageFlowSubmitFields({ flowId, answers, path });
+  const productId = ask ? askProductId(ask.productId) : null;
   return {
     flow_id: flowId, flow_answers: flowAnswers, turns: list,
     ...(pagePath ? { page_path: pagePath } : {}),
     ...(typeof hostOrigin === 'string' && hostOrigin ? { host_origin: hostOrigin } : {}),
+    ...(productId !== null ? { product_id: productId } : {}),
   };
 }
 

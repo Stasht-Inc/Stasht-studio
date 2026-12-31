@@ -157,7 +157,7 @@ const dismissedFlows = new Set();
 const activeSession = () => {
   const s = state.phase === 'form' && !state.token ? state.flowSession : null;
   if (!s || typeof core.pageFlowFor !== 'function') return null;
-  return core.pageFlowFor(state.hostPath, state.config)?.id === s.flow.id ? s : null;
+  return sessionFlowOnPage(s)?.id === s.flow.id ? s : null;
 };
 
 // An "Only for pricing" page flow (Chris, 28 Dec 2026) whose walk reached its AI step: the anonymous chat there, in Ask
@@ -1474,14 +1474,21 @@ function removeFile(index) {
 // through `core.` with typeof guards (popupFlow() is null with a cached older widget-core.js), and a widget whose config
 // has no page_flows never gets past popupFlow(): it behaves exactly as before.
 
+// The flow that may run on this page for a session's starting point (Chris, 29 Dec 2026): an Ask us flow for a session an
+// Ask us… tap started (s.ask), else the launcher's page flow. A cached older widget-core.js has no askFlowFor: none.
+function sessionFlowOnPage(s) {
+  if (s.ask) return typeof core.askFlowFor === 'function' ? core.askFlowFor(state.hostPath, state.config) : null;
+  return core.pageFlowFor(state.hostPath, state.config);
+}
+
 function pageFlowDismissed(id) {
   if (dismissedFlows.has(id)) return true;
   try { return sessionStorage.getItem(core.pageFlowDismissKey(widgetId, id)) === '1'; } catch { return false; }
 }
 
-// The page flow for the host page now: none during a chat (a chat in progress always wins).
+// The page flow for the host page now: none during a chat (a chat in progress always wins) or an Ask us flow.
 function pageFlowNow() {
-  if (typeof core.pageFlowFor !== 'function' || !state.config || state.phase === 'chat' || state.token || state.askConvo) return null;
+  if (typeof core.pageFlowFor !== 'function' || !state.config || state.phase === 'chat' || state.token || state.askConvo || state.flowSession?.ask) return null;
   return core.pageFlowFor(state.hostPath, state.config) || null;
 }
 
@@ -1534,6 +1541,36 @@ function startSession(flow) {
   if (state.flowSession?.flow.id === flow.id) return;
   state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000 };
   if (asksLater(flow)) advanceSession(flow.steps[0].id);
+}
+
+// An Ask us… tap with an Ask us flow on this page (Chris, 29 Dec 2026): that flow runs as a page flow does, with the tapped
+// product (`ask`), which goes with /submit and …/flow/reply so the flow's AI step knows it. The walk-first modes (Ask
+// after answers, Only for pricing, 'never'): the visitor's opener, then the questions. Ask first: the form, the opener in
+// its message box.
+let askFlowOpener = ''; // the opener an Ask first tap last wrote into the message box (askFlowMessage)
+function startAskSession(flow, ask) {
+  state.flowSession = { flow, answers: [], messages: [], waitingId: null, details: false, ticks: [], text: '', nextId: -1000, ask };
+  const s = state.flowSession;
+  const walkFirst = asksLater(flow);
+  if (walkFirst) {
+    if (ask.opener) s.messages.push(core.askFlowOpenerMessage(ask.opener, s.nextId--));
+    advanceSession(flow.steps[0].id);
+  } else {
+    // A message the visitor already typed stays (an empty box, or an earlier tap's opener, gets this opener).
+    const opener = (ask.opener || '').slice(0, MESSAGE_MAX);
+    const next = typeof core.askFlowMessage === 'function'
+      ? core.askFlowMessage(state.values.message, opener, askFlowOpener) : opener;
+    if (next !== state.values.message) {
+      state.values.message = next;
+      if (state.errors.message) clearFieldError('message');
+    }
+    askFlowOpener = next === opener ? opener : '';
+  }
+  stick = true;
+  if (state.open) render();
+  else openPanel();
+  scrollPanelToEnd();
+  if (!walkFirst) focusId(firstFieldId());
 }
 
 // Ask after answers (and Only for pricing): the pop-up's chip answers the first question (if it is still the one
@@ -1707,7 +1744,9 @@ function flowChatBody(s) {
 // waits for the visitor to type.
 function flowChatStart(s) {
   const c = s.chat;
-  c.seed = typeof core.flowReplySeed === 'function' ? core.flowReplySeed(s.flow.steps, s.answers) : null;
+  c.seed = s.ask && typeof core.askFlowSeed === 'function'
+    ? core.askFlowSeed(s.flow.steps, s.answers, s.ask.opener)
+    : (typeof core.flowReplySeed === 'function' ? core.flowReplySeed(s.flow.steps, s.answers) : null);
   if (!c.seed) return;
   // A choice (e.g. "Explore products"): ask what they're after, no AI call (Chris, 29 Dec 2026).
   const opener = typeof core.flowChatOpener === 'function' ? core.flowChatOpener(s.flow.steps, s.answers) : null;
@@ -1819,7 +1858,7 @@ async function flowChatReply(s, c, { turn, text }) {
   let json = null;
   try {
     const turns = c.seed ? [c.seed, ...c.turns] : c.turns;
-    const body = core.flowReplyBody({ flowId: s.flow.id, answers: s.answers, turns, path: state.hostPath, hostOrigin: HOST_PAGE });
+    const body = core.flowReplyBody({ flowId: s.flow.id, answers: s.answers, turns, path: state.hostPath, hostOrigin: HOST_PAGE, ask: s.ask || null });
     if (body) {
       const res = await fetch(core.flowReplyUrl(API, widgetId), {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
@@ -1857,7 +1896,7 @@ async function flowChatReply(s, c, { turn, text }) {
 function pageFlowFields() {
   const s = activeSession();
   if (!s || typeof core.pageFlowSubmitFields !== 'function') return {};
-  return core.pageFlowSubmitFields({ flowId: s.flow.id, answers: s.answers, path: state.hostPath });
+  return core.pageFlowSubmitFields({ flowId: s.flow.id, answers: s.answers, path: state.hostPath, ask: s.ask || null });
 }
 
 // The pop-up for the page's flow, PAGE_FLOW_POPUP_DELAY_MS (5 s) after the page (or an SPA navigation to it). Leaving
@@ -1894,7 +1933,7 @@ function schedulePageCallout() {
 // them drops it, open panel or not (the panel then shows the normal form), so /submit never carries it elsewhere.
 function onPageFlowPath() {
   const s = state.flowSession;
-  if (s && !state.sending && core.pageFlowFor(state.hostPath, state.config)?.id !== s.flow.id) {
+  if (s && !state.sending && sessionFlowOnPage(s)?.id !== s.flow.id) {
     state.flowSession = null;
     state.errors = {};
     if (state.open) render();
@@ -2316,7 +2355,8 @@ async function submit(ev) {
   state.visitorName = v.name.trim();
   // Only a message box the visitor can see counts: an Ask after answers form has none, and an old draft typed in the
   // normal form must never show as sent. A page flow sent without a message shows what the server writes for it.
-  const flowPath = activeSession() ? state.hostPath : null;
+  const flowSession = activeSession();
+  const flowPath = flowSession ? state.hostPath : null;
   // The Ask us… form inside the thread (Chris, 12 Dec 2026): /submit carries the product, the intent and the turns.
   const askConvo = askNow();
   const askForm = askConvo?.form || null;
@@ -2325,7 +2365,8 @@ async function submit(ev) {
   const flowForm = flowChat?.form || null;
   const flowAsked = flowForm ? activeSession().messages : []; // the flow's questions and answers shown above the chat
   const typed = shown.some((f) => f.key === 'message') ? v.message.trim() : '';
-  const shownText = typed || (flowPath !== null && typeof core.pageFlowStartedText === 'function' ? core.pageFlowStartedText(flowPath) : '');
+  const startedText = flowSession?.ask && typeof core.askFlowStartedText === 'function' ? core.askFlowStartedText(flowSession.ask.name) : '';
+  const shownText = typed || startedText || (flowPath !== null && typeof core.pageFlowStartedText === 'function' ? core.pageFlowStartedText(flowPath) : '');
   state.pending = { text: shownText, files: [] };
   render();
   startTyping();
@@ -2558,8 +2599,19 @@ async function performAsk({ product, surface }) {
   pageCalloutTimer = null;
   if (state.pageCalloutId !== null) dismissedFlows.add(state.pageCalloutId);
   state.pageCalloutId = null;
+  // Ask us again on the SAME product while its Ask us flow is still waiting (closed, then reopened: genie has no
+  // launcher, so this is the normal way back): just open it, answers and typed text kept. Another product restarts.
+  if (state.phase === 'form' && !state.token && state.flowSession?.ask
+    && String(state.flowSession.ask.productId) === String(product.id) && typeof core.askFlowFor === 'function') {
+    const same = core.askFlowFor(state.hostPath, state.config);
+    if (same && same.id === state.flowSession.flow.id) {
+      if (!state.open) openPanel();
+      scrollPanelToEnd();
+      return;
+    }
+  }
   if (state.phase === 'form' && !state.token && state.flowSession) {
-    dismissedFlows.add(state.flowSession.flow.id);
+    if (!state.flowSession.ask) dismissedFlows.add(state.flowSession.flow.id);
     state.flowSession = null;
     state.errors = {};
   }
@@ -2574,6 +2626,17 @@ async function performAsk({ product, surface }) {
   if (action === 'chat') {
     if (!state.open) openPanel();
     await sendOpener(opener, ask);
+    return;
+  }
+  // An Ask us flow for this page (Chris, 29 Dec 2026, "From: Ask us button"): it runs instead of Ask us…'s own
+  // conversation, with the tapped product. None (or a cached older widget-core.js): the conversation below, as before.
+  const askFlow = typeof core.askFlowFor === 'function' && typeof core.pageFlowWalk === 'function'
+    ? core.askFlowFor(state.hostPath, state.config) : null;
+  if (askFlow) {
+    state.ask = null;
+    state.askOpener = '';
+    state.askConvo = null;
+    startAskSession(askFlow, { productId: product.id, name, surface, opener });
     return;
   }
   // No conversation running (Chris, 12 Dec 2026): the conversation opens, not the form; the form comes only for a quote
@@ -3047,7 +3110,15 @@ function applyFreshConfig(next) {
   applyTheme();
   const s = state.flowSession;
   if (s && typeof core.pageFlowFor === 'function') {
-    const now = core.pageFlowFor(state.hostPath, next);
+    // An Ask us session is checked against the Ask us flows (it never turns into a launcher session): kept while its
+    // flow is still this page's, else dropped.
+    const now = sessionFlowOnPage(s);
+    if (s.ask) {
+      if (now?.id !== s.flow.id) state.flowSession = null;
+      schedulePageCallout();
+      render();
+      return;
+    }
     // A pricing flow's chat with messages in it is kept like answers are (its AI step may be the flow's first step).
     const unanswered = s.answers.length === 0 && !s.details && !(s.chat && s.chat.turns.length);
     if (!now) state.flowSession = null;

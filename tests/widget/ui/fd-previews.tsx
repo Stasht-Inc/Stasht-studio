@@ -2,16 +2,25 @@
 // Not part of the app build (Vite builds index.html only). Open /tests/widget/ui/fd-previews.html with:
 //   ?view=setup&brand=%231F5742&pos=bottom-right&mode=open|closed&choice=1   the builder's live preview
 //   ?view=home&brand=…&pos=…&flow=none|first|after|pricing&saved=1             the homepage preview + test chat
+//   ?view=home&flow=ask-after|ask-pricing|ask-first&tap=1                       an Ask us flow; a test button taps Ask us (c29dec)
 //   &launcher=circle|tab|bookmark&icon=support|chat|message                     either view: the closed launcher (c11dec)
+//   ?view=builder&ask=1                                                          the Context Flows section + builder, Ask us on (c29dec)
+//   ?view=home&flow=…&pages=/shop,/x/*&path=/shop&hidden=1                       the flow's pages, the page opened, a hidden flow (bug pass)
+//   ?view=home&flow=ask-after&builder=1&launcherpage=/shop                        the builder's Preview of an Ask us flow (one tap, visit 0),
+//                                                                                  plus a launcher flow on /shop (final review S2)
 // The homepage frame and the test-chat API are answered by the Playwright script (nothing real is called).
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Toaster } from 'sonner';
 import '../../../styles/globals.css';
 import { WidgetPreview, type WidgetPreviewValues } from '../../../components/widgets/WidgetPreview';
 import FrontDeskHomepagePreview from '../../../components/widgets/preview/FrontDeskHomepagePreview';
 import FrontDeskPreviewChat from '../../../components/widgets/preview/FrontDeskPreviewChat';
 import { resolveFormFields } from '../../../components/widgets/widgetHelpers';
-import type { ContextFlow } from '../../../components/widgets/flows/flowModel';
+import { builderAskForVisit } from '../../../components/widgets/preview/previewChat';
+import { askFlowForPage, launcherFlowForPage, type ContextFlow } from '../../../components/widgets/flows/flowModel';
 import { launcherIconFrom, launcherStyleFrom } from '../../../components/widgets/preview/frontDeskLook';
+import ContextFlowsSection from '../../../components/widgets/flows/ContextFlowsSection';
 
 const q = new URLSearchParams(location.search);
 const fields = resolveFormFields(null);
@@ -32,12 +41,58 @@ const step = (id: string, type: ContextFlow['steps'][number]['type'], prompt: st
   id, type, title: prompt, prompt, next: 'next', options: options.map((label, i) => ({ id: `${id}o${i}`, label, next: 'next' })),
 });
 const flowKind = q.get('flow') || 'none';
-const pageFlow: ContextFlow | null = flowKind === 'none' ? null : {
-  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: true, trigger_pages: ['/'], ask_details: flowKind === 'after' || flowKind === 'pricing' || flowKind === 'never' ? flowKind : 'first',
+// flow=ask-…: the same flow as an Ask us flow (starts_from 'ask', all pages), run by an Ask us tap, not the launcher.
+const isAsk = flowKind.startsWith('ask-');
+const askMode = isAsk ? flowKind.slice(4) : flowKind;
+const flowDef: ContextFlow | null = flowKind === 'none' ? null : {
+  id: 7, name: 'Shopping', trigger_instruction: '', is_enabled: q.get('hidden') !== '1',
+  trigger_pages: q.get('pages') ? q.get('pages')!.split(',') : isAsk ? ['/*'] : ['/'],
+  ask_details: askMode === 'after' || askMode === 'pricing' || askMode === 'never' ? askMode : 'first',
+  ...(isAsk ? { starts_from: 'ask' as const } : {}),
   steps: [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring', 'Sheet goods', 'Veneer']), step('s2', 'ai', 'Recommend products.')],
 };
+// As ContactWidgetManager: the page's flow by the live widget's page matching (launcherFlowForPage / askFlowForPage).
+const launcherPage = q.get('launcherpage');
+const launcherDef: ContextFlow | null = launcherPage ? {
+  id: 8, name: 'Shop pop-up', trigger_instruction: '', is_enabled: true, trigger_pages: [launcherPage], ask_details: 'after', starts_from: 'launcher',
+  steps: [step('l1', 'radio', 'Which room are you working on?', ['Kitchen', 'Bath']), step('l2', 'ai', 'Help.')],
+} : null;
+const savedFlows = [flowDef, launcherDef].filter((f): f is ContextFlow => !!f);
+// builder=1: as ContactWidgetManager's previewFlowPage(…, 'ask'): one Ask us tap (no product) for the first visit only.
+const builderAsk = q.get('builder') === '1';
+
+function HomeView() {
+  const [ask, setAsk] = useState<{ name: string; nonce: number; productId?: number } | null>(builderAsk ? { name: '', nonce: 1 } : null);
+  return (
+    <div className="flex h-screen flex-col">
+      {q.get('tap') === '1' && <button type="button" data-test-ask onClick={() => setAsk({ name: 'Baltic Birch 4x8', productId: 55, nonce: Date.now() })}>Tap Ask us (test)</button>}
+      <FrontDeskHomepagePreview
+        domain="floor.example.test"
+        initialPath={q.get('path') || '/'}
+        pages={Array.from(new Set(savedFlows.flatMap((f) => f.trigger_pages ?? [])))}
+        look={look}
+        publicId={q.get('saved') === '1' ? 'w_abcdefghij' : null}
+        onBack={() => {}}
+        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={launcherFlowForPage(savedFlows, slot.path)} askFlow={askFlowForPage(savedFlows, slot.path)} ask={builderAsk ? builderAskForVisit(ask, slot.visit) : ask} />}
+      />
+    </div>
+  );
+}
 
 function App() {
+  // ?view=builder&ask=1   the Context Flows section and its builder (c29dec): the API is answered by the Playwright script.
+  if (q.get('view') === 'builder') {
+    return (
+      <main className="min-h-screen bg-white p-6">
+        {/* As App.tsx: the builder's and the section's toasts ("Flow hidden", "Save the flow to preview it.") show. */}
+        <Toaster position="top-right" richColors />
+        <div className="mx-auto max-w-[520px]">
+          <ContextFlowsSection publicId="w_abcdefghij" domains={['floor.example.test']} askUsOn={q.get('ask') === '1'}
+            onPreview={(path, from) => { document.body.dataset.previewed = `${path} ${from ?? ''}`; }} />
+        </div>
+      </main>
+    );
+  }
   if (q.get('view') === 'setup') {
     // As the builder lays it out (ContactWidgetManager "Live preview"): a grey page band, the widget in the corner.
     return (
@@ -54,17 +109,7 @@ function App() {
       </main>
     );
   }
-  return (
-    <div className="flex h-screen flex-col">
-      <FrontDeskHomepagePreview
-        domain="floor.example.test"
-        look={look}
-        publicId={q.get('saved') === '1' ? 'w_abcdefghij' : null}
-        onBack={() => {}}
-        renderChat={(slot) => <FrontDeskPreviewChat key={`${slot.path} ${slot.visit}`} {...slot} pageFlow={pageFlow} />}
-      />
-    </div>
-  );
+  return <HomeView />;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

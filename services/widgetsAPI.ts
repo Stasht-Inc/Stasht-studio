@@ -415,7 +415,7 @@ function flowBody(flow: ContextFlow) {
   const f = normalizeFlow(flow);
   return {
     name: f.name, trigger_instruction: f.trigger_instruction, steps: f.steps, is_enabled: f.is_enabled,
-    trigger_pages: f.trigger_pages ?? [], ask_details: f.ask_details ?? 'first',
+    trigger_pages: f.trigger_pages ?? [], ask_details: f.ask_details ?? 'first', starts_from: f.starts_from ?? 'launcher',
   };
 }
 
@@ -553,7 +553,7 @@ export const widgetsAPI = {
   // products, team_closed}), but the flow may be hidden and nothing is charged or counted. The HTTP status and raw body
   // for flowReplyOutcome; `error` as testChatAskReply's.
   testChatFlowReply: async (publicId: string, body: {
-    flow_id: number; flow_answers: unknown[]; turns: { from: 'visitor' | 'ai'; body: string }[]; page_path?: string;
+    flow_id: number; flow_answers: unknown[]; turns: { from: 'visitor' | 'ai'; body: string }[]; page_path?: string; product_id?: number;
   }): Promise<{ status: number; body: unknown; error?: string }> => {
     try {
       const r = await apiRequest(`/widgets/${encodeURIComponent(publicId)}/test-chat/flow-reply`, {
