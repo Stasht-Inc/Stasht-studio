@@ -369,7 +369,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
             ))}
           </div>
           {tab === 'test' ? (
-            <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto"><FlowTestPanel key={testRun} flow={flow} teams={teams} /></div>
+            <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto"><FlowTestPanel key={testRun} flow={flow} teams={teams} publicId={publicId} /></div>
           ) : (
             <div role="tabpanel" className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
               <StepSettingsPanel

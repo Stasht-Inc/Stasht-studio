@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as core from '../../public/widget-core.js';
+import { start, openNoContact, openAskAfter, answer as previewAnswer, needsAi, withAiReply, continueQuestion } from '../../components/widgets/preview/previewChat.ts';
+import { newFlow } from '../../components/widgets/flows/flowModel.ts';
 
 function h(tag, props = {}, ...children) {
   const el = { tag, attrs: {}, listeners: {}, children: [], disabled: false };
@@ -127,4 +129,58 @@ test('the embed opens the question chat, continues locally, and keeps a failed s
   assert.match(src, /walk\.question && !s\.chat/);
   assert.match(src, /function continueSession\(stepId\)/);
   assert.match(src, /if \(c\.question\) \{/);
+});
+
+// ---- the Studio preview mirror ------------------------------------------------------------------------------------
+
+
+const pflow = (askDetails, steps) => ({ ...newFlow('Home'), id: 9, trigger_pages: ['/'], ask_details: askDetails, steps });
+const pq = (next = 'next') => ({ id: 'q1', type: 'visitor_question', title: 'Questions', prompt: 'Ask us anything.', next, options: [], ai_instructions: 'Only oak.', continue_label: 'Next' });
+const pm = { id: 'm2', type: 'message', title: 'Bye', prompt: 'Thanks for asking!', next: 'next', options: [] };
+const pradio = { id: 's1', type: 'radio', title: 'Topic', prompt: 'How can we help?', next: 'next', options: [{ id: 's1-o1', label: 'Ask a question', next: 'next' }] };
+
+test('preview: the prompt with Continue; a question asks test-chat/reply with the step instructions and stays', () => {
+  let s = start({ message: 'Hi' }, { ...newFlow(), steps: [pq(), pm] });
+  const bubble = s.items.find((it) => it.kind === 'agent' && it.step);
+  assert.equal(bubble.step.continueLabel, 'Next');
+  s = previewAnswer(s, { text: 'Do you have oak?' });
+  const need = needsAi(s);
+  assert.equal(need.flow.instructions, 'Only oak.');
+  assert.equal(need.transcript[need.transcript.length - 1].body, 'Do you have oak?');
+  s = withAiReply(s, { reply: 'Yes, oak.', products: [], ai: true });
+  assert.equal(s.stepIndex, 0, 'still on the step');
+  assert.equal(s.items[s.items.length - 1].body, 'Yes, oak.');
+  s = previewAnswer(s, { text: 'Delivery?' });
+  s = withAiReply(s, { reply: 'off words', products: [], ai: false });
+  assert.equal(s.items[s.items.length - 1].body, 'Thanks, the team will reply here.');
+  s = previewAnswer(s, { text: 'Again?' });
+  const before = s.items.length;
+  s = withAiReply(s, { reply: 'off words', products: [], ai: false });
+  assert.equal(s.items.length, before, 'the line once per step, as live');
+  s = continueQuestion(s);
+  assert.equal(s.items[s.items.length - 1].body, 'Thanks for asking!');
+  assert.equal(s.items.find((it) => it.step?.stepId === 'q1').step.answered, true);
+});
+
+test('preview: no Continue on the last step; never flow asks it before any form; after flow asks the form first', () => {
+  const last = start({ message: 'Hi' }, { ...newFlow(), steps: [pq('end')] });
+  assert.equal(last.items.find((it) => it.step).step.continueLabel, null);
+  const never = previewAnswer(openNoContact(pflow('never', [pradio, pq(), pm])), { optionIds: ['s1-o1'] });
+  assert.equal(never.details, undefined);
+  assert.equal(never.items[never.items.length - 1].body, 'Ask us anything.');
+  const after = previewAnswer(openAskAfter(pflow('after', [pradio, pq(), pm])), { optionIds: ['s1-o1'] });
+  assert.equal(after.details, true);
+});
+
+test('preview: an AI step right after Continue follows its own instructions (questions_answered)', () => {
+  const pai = { id: 'a2', type: 'ai', title: 'AI', prompt: 'Offer a sample.', next: 'end', options: [] };
+  let s = start({ message: 'Hi' }, { ...newFlow(), steps: [pq(), pai] });
+  s = previewAnswer(s, { text: 'Do you have oak?' });
+  s = withAiReply(s, { reply: 'Yes, oak.', products: [], ai: true });
+  s = continueQuestion(s);
+  assert.equal(needsAi(s).flow.instructions, 'Offer a sample.');
+  assert.equal(needsAi(s).flow.questions_answered, true);
+  let none = start({ message: 'Hi' }, { ...newFlow(), steps: [pq(), pai] });
+  none = continueQuestion(none);
+  assert.equal(needsAi(none).flow.questions_answered, undefined, 'no question asked: as today');
 });

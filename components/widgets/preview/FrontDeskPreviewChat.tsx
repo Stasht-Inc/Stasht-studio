@@ -406,9 +406,9 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
   };
 
   const waiting = chat && chat.stepIndex !== null ? chat.flow?.steps[chat.stepIndex] : undefined;
-  // Ask after answers: no message box while its questions run (a text question has its own), none with the form (nor
-  // with an Only for pricing chat's form inside the thread).
-  const composer = !chat?.details && !(chat?.askAfter && waiting?.type !== 'text') && !pricingForm;
+  // Ask after answers: no message box while its questions run (a text question and a Visitor question have it: the
+  // visitor types there), none with the form (nor with an Only for pricing chat's form inside the thread).
+  const composer = !chat?.details && !(chat?.askAfter && waiting?.type !== 'text' && waiting?.type !== 'visitor_question') && !pricingForm;
   const firstChoices = askFirstChoices(flow, active?.chipIds ?? []);
   const chipLabels = flow && active?.chipIds.length
     ? (flow.steps[0]?.options ?? []).filter((o) => active.chipIds.includes(o.id)).map((o) => o.label).join(', ') : '';
