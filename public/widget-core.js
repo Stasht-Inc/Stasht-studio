@@ -1807,6 +1807,7 @@ export function widgetShownOn(path, config) {
 // as chips under the bubble, a checkbox question a checklist with "Continue"; tapping posts
 // /widgets/{id}/flow-answer. A text question has no chips: the visitor's next typed message is its answer.
 // Typing instead of tapping a choice ends the flow on the server (D4), so the typing box always works.
+// A Visitor question (Chris, 31 Dec 2026) shows its Continue button; the typing box asks its questions.
 //
 // The embed reaches all of these through `import * as core` (never a named import), guarded: with an older
 // cached widget-core.js, messages have no `flowStep` and the questions read as plain bubbles.
@@ -1814,6 +1815,10 @@ export function widgetShownOn(path, config) {
 export const FLOW_STEP_TYPES = ['radio', 'buttons', 'checkbox', 'text'];
 export const FLOW_CHOICE_TYPES = ['radio', 'buttons', 'checkbox'];
 export const FLOW_CONTINUE = 'Continue';
+// The Visitor question step (Chris, 31 Dec 2026): the visitor types their own questions (the typing box), the AI answers
+// each one, and a Continue button (its own label; none on the last step of its path) moves the flow on.
+export const FLOW_QUESTION_TYPE = 'visitor_question';
+export const FLOW_DEFAULT_CONTINUE = 'Continue';
 // How the server writes a choice answer into the visitor's bubble: the chosen labels, in the step's order.
 export const FLOW_ANSWER_JOIN = ', ';
 
@@ -1822,6 +1827,10 @@ export function flowStepFrom(raw) {
   if (!raw || typeof raw !== 'object') return null;
   if (!Number.isInteger(raw.run_id) || raw.run_id <= 0) return null;
   if (typeof raw.step_id !== 'string' || raw.step_id === '') return null;
+  if (raw.type === FLOW_QUESTION_TYPE) {
+    const label = typeof raw.continue_label === 'string' && raw.continue_label.trim() !== '' ? raw.continue_label.trim() : null;
+    return { runId: raw.run_id, stepId: raw.step_id, type: FLOW_QUESTION_TYPE, options: [], continueLabel: label, answered: raw.answered === true };
+  }
   if (!FLOW_STEP_TYPES.includes(raw.type)) return null;
   const options = (Array.isArray(raw.options) ? raw.options : [])
     .filter((o) => o && typeof o.id === 'string' && o.id !== '' && typeof o.label === 'string' && o.label.trim() !== '')
@@ -1862,12 +1871,25 @@ function visitorMessageAfter(messages, index) {
 /**
  * Has the question at messages[index] been answered? The server says so (`answered`), or the visitor has
  * written since (tapped, or typed: D4 ends the flow), or this page marked it (`done`, flowStepKey()s: a 409 said it's no
- * longer the current question).
+ * longer the current question). A Visitor question stays open while the visitor asks; it closes once a person is in
+ * the chat (their join or reply: the flow stopped on the server) or the run moved on to another of its steps.
  */
 export function flowStepAnswered(messages, index, done = null) {
   const step = messages[index]?.flowStep;
   if (!step) return false;
-  return step.answered || (done ? done.has(flowStepKey(step)) : false) || visitorMessageAfter(messages, index) !== null;
+  if (step.answered || (done ? done.has(flowStepKey(step)) : false)) return true;
+  if (step.type === FLOW_QUESTION_TYPE) return personOrNextStepAfter(messages, index, step);
+  return visitorMessageAfter(messages, index) !== null;
+}
+
+/** A person's message or join after messages[index] (never a hand back or a leave), or a later step of the same run. */
+function personOrNextStepAfter(messages, index, step) {
+  for (let i = index + 1; i < messages.length; i += 1) {
+    const m = messages[i];
+    if (m.from === 'team' && !m.isAi && m.event !== 'handback' && m.event !== 'left') return true;
+    if (m.flowStep && m.flowStep.runId === step.runId && m.flowStep.stepId !== step.stepId) return true;
+  }
+  return false;
 }
 
 /**
@@ -1927,6 +1949,12 @@ export function flowStepView(h, message, {
   answered: answeredHere = false, chosen = [], sending = null, onPick = () => {}, onToggle = () => {},
 } = {}) {
   const step = message?.flowStep;
+  // A Visitor question: only its Continue (the typing box asks the questions); nothing once closed or on the last step.
+  if (step?.type === FLOW_QUESTION_TYPE) {
+    if (answeredHere || step.answered || !step.continueLabel) return null;
+    return h('div', { class: 'flow', 'data-flow-step': flowStepKey(step) },
+      h('button', { class: 'send fcontinue', type: 'button', disabled: Array.isArray(sending), onclick: () => onPick([]) }, step.continueLabel));
+  }
   if (!step || !FLOW_CHOICE_TYPES.includes(step.type)) return null;
   const answered = answeredHere || step.answered;
   const locked = answered || Array.isArray(sending);

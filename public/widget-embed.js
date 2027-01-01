@@ -2148,7 +2148,8 @@ async function sendChat(options) {
 // A chip tapped (or a checklist's Continue): POST /flow-answer with the chat token, like a send. The answer and
 // the scripted (or AI) replies after it come back together; a poll may bring the same ids, and mergeMessages
 // keeps one copy of each. 409: it's no longer the current question (answered in another tab, or the flow
-// moved on), so it locks here and a check fetches whatever came after.
+// moved on), so it locks here and a check fetches whatever came after. A Visitor question's Continue posts no option
+// ids; its answer has no message.
 async function sendFlowAnswer(step, optionIds) {
   if (typeof core.flowAnswerUrl !== 'function') return;
   if (state.flowSending || state.chatSending || state.provisional || state.phase !== 'chat' || !state.token) return;
@@ -2179,14 +2180,16 @@ async function sendFlowAnswer(step, optionIds) {
       state.chatError = firstServerError(json, 'Something went wrong. Please try again.');
     } else if (res.status === 429) {
       state.chatError = "You're sending messages quickly. Please wait a moment and try again.";
-    } else if (!res.ok || !json?.data?.message) {
+    } else if (!res.ok || (!json?.data?.message && step.type !== 'visitor_question')) {
       state.chatError = 'Something went wrong. Please try again.';
     } else {
       applyChatPresence(json.data);
       applyDetailsNeeded(json.data);
-      incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
+      // A Visitor question's Continue has no message of the visitor's (null): only the flow's next bubbles.
+      incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])].filter(Boolean);
       state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
       delete state.flowTicks[key];
+      if (step.type === 'visitor_question') state.flowDone.add(key); // its button goes at once
       state.lastActivity = Date.now();
       stick = true;
       markSeen();

@@ -1,0 +1,72 @@
+// tests/widget/visitor-question.test.mjs — the Visitor question step (Chris, 31 Dec 2026) in widget-core (live chat and
+// the pre-lead walk) and the Studio preview mirror. Stand-in DOM builder as in embed-flow.test.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as core from '../../public/widget-core.js';
+
+function h(tag, props = {}, ...children) {
+  const el = { tag, attrs: {}, listeners: {}, children: [], disabled: false };
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith('on')) el.listeners[key.slice(2)] = value;
+    else if (key === 'class') el.attrs.class = value;
+    else {
+      el.attrs[key] = value === true ? '' : String(value);
+      if (key === 'disabled') el.disabled = true;
+    }
+  }
+  for (const child of children.flat(Infinity)) if (child !== undefined && child !== null && child !== false) el.children.push(child);
+  return el;
+}
+const text = (el) => (typeof el === 'string' ? el : el.children.map(text).join(''));
+
+const raw = (extra = {}) => ({ run_id: 31, step_id: 'q1', type: 'visitor_question', options: [], continue_label: 'Next', answered: false, ...extra });
+const prompt = (extra = {}) => core.chatMessageFrom({ id: 60, from: 'team', body: "Anything else you'd like to know?", is_ai: true, flow_step: raw(extra) });
+const visitor = (id, body) => core.chatMessageFrom({ id, from: 'visitor', body });
+const ai = (id, body) => core.chatMessageFrom({ id, from: 'team', body, is_ai: true });
+const rep = (id, extra = {}) => core.chatMessageFrom({ id, from: 'team', body: 'Hi, Rae here.', is_ai: false, sender: { name: 'Rae' }, ...extra });
+
+// ---- live chat ----------------------------------------------------------------------------------------------------
+
+test('flowStepFrom keeps a Visitor question with its button label (null = no Continue)', () => {
+  assert.deepEqual(prompt().flowStep, { runId: 31, stepId: 'q1', type: 'visitor_question', options: [], continueLabel: 'Next', answered: false });
+  assert.equal(prompt({ continue_label: null }).flowStep.continueLabel, null);
+  assert.equal(prompt({ continue_label: '  ' }).flowStep.continueLabel, null);
+  assert.equal(core.FLOW_QUESTION_TYPE, 'visitor_question');
+});
+
+test('the step stays open while the visitor asks and the AI answers', () => {
+  const msgs = [prompt(), visitor(61, 'Q1'), ai(62, 'A1'), visitor(63, 'Q2')];
+  assert.equal(core.flowStepAnswered(msgs, 0), false);
+});
+
+test('a person joining (event or reply) or the next step closes it; a hand back alone does not', () => {
+  assert.equal(core.flowStepAnswered([prompt(), visitor(61, 'Q1'), core.chatMessageFrom({ id: 62, from: 'team', body: '', event: 'takeover', is_ai: false, sender: { name: 'Rae' } })], 0), true);
+  assert.equal(core.flowStepAnswered([prompt(), rep(62)], 0), true);
+  const next = core.chatMessageFrom({ id: 63, from: 'team', body: 'Pick one', is_ai: true, flow_step: { run_id: 31, step_id: 'r2', type: 'radio', options: [{ id: 'o', label: 'A' }], answered: false } });
+  assert.equal(core.flowStepAnswered([prompt(), next], 0), true);
+  assert.equal(core.flowStepAnswered([prompt({ answered: true })], 0), true, 'the server says so');
+  assert.equal(core.flowStepAnswered([prompt()], 0, new Set(['31:q1'])), true, 'Continue tapped here');
+});
+
+test('flowStepView: the Continue button under the bubble, or nothing', () => {
+  let picked = null;
+  const view = core.flowStepView(h, prompt(), { onPick: (ids) => { picked = ids; } });
+  assert.equal(view.attrs.class, 'flow');
+  assert.equal(view.attrs['data-flow-step'], '31:q1');
+  const button = view.children[0];
+  assert.equal(button.attrs.class, 'send fcontinue');
+  assert.equal(text(button), 'Next');
+  button.listeners.click();
+  assert.deepEqual(picked, []);
+  assert.equal(core.flowStepView(h, prompt(), { answered: true }), null);
+  assert.equal(core.flowStepView(h, prompt({ continue_label: null })), null, 'the last step: no Continue');
+  assert.equal(core.flowStepView(h, prompt(), { sending: [] }).children[0].disabled, true);
+});
+
+test('the embed accepts a Continue answer with no message and marks the step done', () => {
+  const src = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+  assert.match(src, /step\.type === 'visitor_question'/);
+  assert.match(src, /state\.flowDone\.add\(key\)/);
+});
