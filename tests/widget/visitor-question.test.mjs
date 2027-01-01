@@ -70,3 +70,61 @@ test('the embed accepts a Continue answer with no message and marks the step don
   assert.match(src, /step\.type === 'visitor_question'/);
   assert.match(src, /state\.flowDone\.add\(key\)/);
 });
+
+// ---- before any lead (Only for pricing, no contact form) ----------------------------------------------------------
+
+const vqStep = (next = 'next') => ({ id: 'q1', type: 'visitor_question', prompt: 'Ask us anything.', next, options: [], continue_label: 'Next' });
+const config = (askDetails, steps) => ({ page_flows: [{ id: 9, pages: ['/'], ask_details: askDetails, steps }] });
+const radio = { id: 's1', type: 'radio', prompt: 'How can we help?', next: 'next', options: [{ id: 's1-o1', label: 'Ask a question', next: 'next' }] };
+const handoff = { id: 'h1', type: 'handoff', prompt: '', next: 'end', options: [] };
+
+test('the config keeps a Visitor question with its prompt, label and whether it is last', () => {
+  const [flow] = core.pageFlowsFrom(config('never', [radio, vqStep(), handoff]));
+  const q = flow.steps.find((s) => s.id === 'q1');
+  assert.equal(q.prompt, 'Ask us anything.');
+  assert.equal(q.continue_label, 'Next');
+  assert.equal(q.last, false);
+  assert.equal(core.pageFlowsFrom(config('never', [radio, vqStep('end'), handoff]))[0].steps[1].last, true);
+  assert.equal(core.pageFlowsFrom(config('never', [radio, vqStep()]))[0].steps[1].last, true);
+});
+
+test('pricing / never: the walk stops on it (no form); Ask after answers: the form first', () => {
+  const [flow] = core.pageFlowsFrom(config('never', [radio, vqStep(), handoff]));
+  const walk = core.pageFlowAfterAnswer(flow.steps, flow.steps[0], ['s1-o1'], { chatAtAi: true, noForm: true });
+  assert.equal(walk.question.id, 'q1');
+  assert.equal(walk.details, false);
+  assert.deepEqual(walk.shown.map((s) => s.id), ['q1']);
+  const after = core.pageFlowAfterAnswer(flow.steps, flow.steps[0], ['s1-o1'], {});
+  assert.equal(after.details, true);
+  assert.equal(after.question, undefined);
+});
+
+test('Continue is the flow answer {step_id, option_ids: []} and the walk goes on to the handoff (its form)', () => {
+  const [flow] = core.pageFlowsFrom(config('never', [radio, vqStep(), handoff]));
+  const q = flow.steps[1];
+  assert.deepEqual(core.pageFlowAnswer(q), { step_id: 'q1', option_ids: [] });
+  const next = core.pageFlowAfterAnswer(flow.steps, q, [], { chatAtAi: true, noForm: true });
+  assert.equal(next.details, true, 'a handoff brings the form');
+});
+
+test('its local bubble carries Continue, none when last', () => {
+  const [flow] = core.pageFlowsFrom(config('never', [radio, vqStep(), handoff]));
+  const m = core.pageFlowStepMessage(flow.steps[1], -5, 9);
+  assert.deepEqual(m.flowStep, { runId: 'page-9', stepId: 'q1', type: 'visitor_question', options: [], continueLabel: 'Next', answered: false });
+  const [last] = core.pageFlowsFrom(config('never', [radio, vqStep('end')]));
+  assert.equal(core.pageFlowStepMessage(last.steps[1], -6, 9).flowStep.continueLabel, null);
+});
+
+test('the first typed question starts the conversation on pricing and never alike', () => {
+  const chat = { turns: [], question: { id: 'q1' } };
+  assert.equal(core.flowStartsConversation({ askDetails: 'pricing' }, chat), true);
+  assert.equal(core.flowStartsConversation({ askDetails: 'pricing' }, { ...chat, turns: [{ from: 'visitor', body: 'Q' }] }), false);
+  assert.equal(core.flowStartsConversation({ askDetails: 'pricing' }, { turns: [] }), false, 'an AI step chat on pricing: /flow/reply as before');
+});
+
+test('the embed opens the question chat, continues locally, and keeps a failed start in the typing box', () => {
+  const src = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+  assert.match(src, /walk\.question && !s\.chat/);
+  assert.match(src, /function continueSession\(stepId\)/);
+  assert.match(src, /if \(c\.question\) \{/);
+});
