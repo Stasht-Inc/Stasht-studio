@@ -238,10 +238,10 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     await tapAsk(w.frame);
     await ask(w.frame, 'Do you have oak?');
     expect(await waitFor(async () => (await bubbleCount(w.frame, /Thanks, the team will reply here/)) === 1), `${tag} C1: the can't-answer line`);
-    await ask(w.frame, 'Hello?');
-    await wait(3000);
-    expect(await bubbleCount(w.frame, /Thanks, the team will reply here/) === 1, `${tag} C1: only once`);
-    expect(await w.frame.locator('.send.fcontinue', { hasText: 'Next' }).count() === 1, `${tag} C1: Next stays`);
+    // An anonymous visitor the AI can't answer is asked for their details (review, 1 Jan 2027), as no-form chats are.
+    expect(await waitFor(async () => (await w.frame.locator('#f-name').count()) === 1), `${tag} C1: the details form comes (anonymous visitor)`);
+    await wait(1500);
+    expect(await bubbleCount(w.frame, /Thanks, the team will reply here/) === 1, `${tag} C1: the line only once`);
     await shot(w.page, 'C1');
     await w.context.close();
   }
