@@ -5,6 +5,7 @@ import {
   newFlow, newStep, moveStep, validateFlow, normalizeFlow, STEP_TYPES, CHOICE_TYPES, FLOW_LIMITS,
   firstInvalidStepIndex, forceHandoffEnd, answerRoute, routeTarget,
   firstPropertyErrorIndex, handoffPropertyName, handedToNote, handedToValue, builderToastPosition, BUILDER_TOAST_WIDE, PROPERTY_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE,
+  QUESTION_TYPE, DEFAULT_CONTINUE_LABEL, isLastOnPath, continueLabelOf, questionsText, flowAnswerLabel, questionTestTranscript, maxContactSlot, contactSlot, mainOrder, withAskDetails, CONTACT_ID,
 } from '../../components/widgets/flows/flowModel.ts';
 
 const FLOW_MSG = 'Add a flow name, trigger, and at least one step.';
@@ -22,7 +23,7 @@ test('newFlow is a radio then an AI step with the default options', () => {
 });
 
 test('newStep gives every type its catalogue title and prompt; only choice types get options', () => {
-  assert.deepEqual(STEP_TYPES.map((s) => s.label), ['Message', 'Radio buttons', 'Checkboxes', 'Buttons', 'Text input', 'AI response', 'Team handoff']);
+  assert.deepEqual(STEP_TYPES.map((s) => s.label), ['Message', 'Radio buttons', 'Checkboxes', 'Buttons', 'Text input', 'AI response', 'Visitor question', 'Team handoff']);
   for (const { type, label } of STEP_TYPES) {
     const s = newStep(type);
     assert.equal(s.title, label);
@@ -213,4 +214,83 @@ test('builder toasts go bottom-right on wide screens (clear of Test flow / Save 
 import { FLOW_NAME_REQUIRED_MESSAGE } from '../../components/widgets/flows/flowModel.ts';
 test('flow name field error text', () => {
   assert.equal(FLOW_NAME_REQUIRED_MESSAGE, 'Add a flow name.');
+});
+
+// ---- Visitor question (Chris, 31 Dec 2026) --------------------------------------------------------------------------
+
+test('the palette lists Visitor question after AI response and before Team handoff', () => {
+  const at = STEP_TYPES.findIndex((t) => t.type === 'visitor_question');
+  assert.deepEqual(STEP_TYPES[at], { type: 'visitor_question', label: 'Visitor question', detail: 'Visitor asks, AI answers' });
+  assert.equal(STEP_TYPES[at - 1].type, 'ai');
+  assert.equal(STEP_TYPES[at + 1].type, 'handoff');
+});
+
+test('a new Visitor question has its defaults and no options', () => {
+  const s = newStep(QUESTION_TYPE);
+  assert.equal(s.title, 'Visitor question');
+  assert.equal(s.prompt, "Anything else you'd like to know?");
+  assert.equal(s.ai_instructions, '');
+  assert.equal(s.continue_label, DEFAULT_CONTINUE_LABEL);
+  assert.deepEqual(s.options, []);
+  assert.equal('ai_instructions' in newStep('ai'), false);
+});
+
+test('validation: prompt required, limits refused', () => {
+  const ok = { ...newFlow(), steps: [{ ...newStep(QUESTION_TYPE), id: 'q1' }] };
+  assert.equal(validateFlow(ok), null);
+  assert.equal(validateFlow({ ...ok, steps: [{ ...ok.steps[0], prompt: '  ' }] }), STEP_MSG);
+  assert.equal(validateFlow({ ...ok, steps: [{ ...ok.steps[0], ai_instructions: 'a'.repeat(FLOW_LIMITS.aiInstructions + 1) }] }), STEP_MSG);
+  assert.equal(validateFlow({ ...ok, steps: [{ ...ok.steps[0], continue_label: 'a'.repeat(FLOW_LIMITS.continueLabel + 1) }] }), STEP_MSG);
+  assert.equal(validateFlow({ ...ok, steps: [{ ...ok.steps[0], ai_instructions: 'a'.repeat(FLOW_LIMITS.aiInstructions), continue_label: 'a'.repeat(30) }] }), null);
+  assert.equal(FLOW_LIMITS.continueLabel, 30);
+});
+
+test('normalizeFlow trims the fields, defaults a blank label and strips them from other types', () => {
+  const q = { ...newStep(QUESTION_TYPE), id: 'q1', ai_instructions: '  Be brief.  ', continue_label: '   ' };
+  const ai = { ...newStep('ai'), id: 'a1', ai_instructions: 'x', continue_label: 'Go' };
+  const out = normalizeFlow({ ...newFlow(), steps: [q, ai] });
+  assert.equal(out.steps[0].ai_instructions, 'Be brief.');
+  assert.equal(out.steps[0].continue_label, 'Continue');
+  assert.equal('ai_instructions' in out.steps[1], false);
+  assert.equal('continue_label' in out.steps[1], false);
+});
+
+test('the Contact details node can never sit below a Visitor question', () => {
+  const r1 = { ...newStep('radio'), id: 'r1' };
+  const q = { ...newStep(QUESTION_TYPE), id: 'q2' };
+  const m = { ...newStep('message'), id: 'm3' };
+  const f = withAskDetails({ ...newFlow('Home'), page_url: 'https://royalwood.example/', steps: [r1, q, m] }, 'after');
+  assert.equal(maxContactSlot(f), 1);
+  assert.deepEqual(mainOrder(f), ['r1', CONTACT_ID, 'q2', 'm3']);
+  assert.equal(contactSlot({ ...f, steps: [r1, q, { ...m, details_after: true }] }), 1, 'a marker below it is clamped');
+});
+
+test('isLastOnPath: End or no step after it hides Continue', () => {
+  const q = { ...newStep(QUESTION_TYPE), id: 'q1' };
+  const m = { ...newStep('message'), id: 'm2' };
+  assert.equal(isLastOnPath({ ...newFlow(), steps: [q, m] }, 'q1'), false);
+  assert.equal(isLastOnPath({ ...newFlow(), steps: [{ ...q, next: 'end' }, m] }, 'q1'), true);
+  assert.equal(isLastOnPath({ ...newFlow(), steps: [m, q] }, 'q1'), true);
+  assert.equal(continueLabelOf({ ...q, continue_label: '  Next ' }), 'Next');
+  assert.equal(continueLabelOf({ ...q, continue_label: '' }), 'Continue');
+});
+
+test('Leads rows: questions text and the label column', () => {
+  assert.equal(questionsText(0), 'No questions');
+  assert.equal(questionsText(1), '1 question asked');
+  assert.equal(questionsText(4), '4 questions asked');
+  assert.equal(flowAnswerLabel({ kind: 'questions', title: 'Questions', prompt: 'Anything else?' }), 'Questions');
+  assert.equal(flowAnswerLabel({ kind: 'handoff', title: 'Team', prompt: 'Passing you on.' }), 'Handed to');
+  assert.equal(flowAnswerLabel({ title: 'Topic', prompt: 'What can we help with?' }), 'What can we help with?');
+});
+
+test('the Test panel transcript: the prompt, then the questions and answers, the visitor last, at most 20', () => {
+  const thread = [{ from: 'visitor', body: 'Q1' }, { from: 'agent', body: 'A1' }, { from: 'system', body: 'gray' }, { from: 'visitor', body: 'Q2' }];
+  assert.deepEqual(questionTestTranscript('Ask us', thread), [
+    { from: 'agent', body: 'Ask us' }, { from: 'visitor', body: 'Q1' }, { from: 'agent', body: 'A1' }, { from: 'visitor', body: 'Q2' },
+  ]);
+  const long = Array.from({ length: 30 }, (_, i) => ({ from: i % 2 ? 'agent' : 'visitor', body: String(i) })).concat([{ from: 'visitor', body: 'last' }]);
+  const t = questionTestTranscript('Ask us', long);
+  assert.equal(t.length, 20);
+  assert.equal(t[t.length - 1].body, 'last');
 });

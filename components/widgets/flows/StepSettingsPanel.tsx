@@ -19,6 +19,7 @@ export const TRIGGER_ID = 'trigger';
 const CONTEXT_HINT = 'This response becomes conversation context, so the AI can pick up where your script ends.';
 const HINTS: Record<FlowStep['type'], string> = {
   ai: 'The AI receives your instructions and all answers collected in this flow.',
+  visitor_question: 'The AI answers each question with your instructions. Your team is alerted and can join.',
   handoff: 'Your team is notified and AI replies pause at this step.',
   text: CONTEXT_HINT,
   message: CONTEXT_HINT,

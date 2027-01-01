@@ -1,6 +1,6 @@
 // Shared look of the dark Context flow builder (Chris's prototype classes, verbatim).
 import { forwardRef, type ComponentProps, type ReactNode } from 'react';
-import { ChevronDown, CircleDot, IdCard, MessageCircle, MousePointer2, Sparkles, SquareCheckBig, Type, Users, type LucideIcon } from 'lucide-react';
+import { ChevronDown, CircleDot, IdCard, MessageCircle, MessageCircleQuestion, MousePointer2, Sparkles, SquareCheckBig, Type, Users, type LucideIcon } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../ui/dropdown-menu';
 import { ADD_CONTACT_DETAIL, ADD_CONTACT_LABEL, STEP_TYPES, type Route, type StepType } from './flowModel';
@@ -15,6 +15,7 @@ export const STEP_ICONS: Record<StepType, LucideIcon> = {
   buttons: MousePointer2,
   text: Type,
   ai: Sparkles,
+  visitor_question: MessageCircleQuestion,
   handoff: Users,
 };
 
