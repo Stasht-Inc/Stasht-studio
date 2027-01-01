@@ -2,7 +2,7 @@
 // Server: stasht-database ApiKeyController (GET/POST /api-keys, DELETE /api-keys/{id}). The full key arrives once,
 // in the create response, and is never stored here.
 
-export type ApiKeyScope = 'read' | 'edit' | 'delete';
+export type ApiKeyScope = 'read' | 'edit' | 'delete' | 'send';
 
 export interface ApiKeyRow {
   id: number;
@@ -27,8 +27,14 @@ export const DEFAULT_EXPIRY_DAYS = 90;
 export const KEY_NAME_MAX = 60;
 export const GENERIC_ERROR = 'Something went wrong. Please try again.';
 
-const SCOPES: ApiKeyScope[] = ['read', 'edit', 'delete'];
-const SCOPE_LABELS: Record<ApiKeyScope, string> = { read: 'Read', edit: 'Edit', delete: 'Delete' };
+const SCOPES: ApiKeyScope[] = ['read', 'edit', 'delete', 'send'];
+const SCOPE_LABELS: Record<ApiKeyScope, string> = { read: 'Read', edit: 'Edit', delete: 'Delete', send: 'Send' };
+
+/** Under the Send checkbox (spec stasht-database 2027-01-01, Part 1). */
+export const SEND_HINT = 'Send texts, emails, newsletters and Storeels. Asks for a code first.';
+
+/** "What is this key for?" → the AI assistant choice: the areas Claude can work in. */
+export const AI_ASSISTANT_DESC = 'Let Claude work in Front Desk, Newsletters, Leads, Campaigns, Storeels and Products.';
 
 export function keyNameProblem(name: string): string | null {
   const trimmed = name.trim();
@@ -37,8 +43,8 @@ export function keyNameProblem(name: string): string | null {
   return null;
 }
 
-export function scopesFor(edit: boolean, del: boolean): ApiKeyScope[] {
-  return SCOPES.filter((s) => s === 'read' || (s === 'edit' && edit) || (s === 'delete' && del));
+export function scopesFor(edit: boolean, del: boolean, send = false): ApiKeyScope[] {
+  return SCOPES.filter((s) => s === 'read' || (s === 'edit' && edit) || (s === 'delete' && del) || (s === 'send' && send));
 }
 
 export function scopesLabel(scopes: ApiKeyScope[]): string {
