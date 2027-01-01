@@ -130,16 +130,17 @@ export function showAddCardNotice(banner: TrialBanner | null | undefined, cardOn
 
 
 // ---- The custom-plan invoice to pay (Chris 16 Dec 2026: "link the invoice so they can pay it") ----------------------
-// GET /properties data.open_invoice: the newest open Enterprise invoice with Stripe's pay page (web API AccountPlanTrial).
+// GET /properties data.open_invoice: the open Enterprise invoice due first, with Stripe's pay page, and more_open = how many
+// other open invoices the account has (web API AccountPlanTrial; Chris 1 Jan 2027: it used to be the newest one).
 
 export interface OpenInvoice {
   url: string;
-  /** "Invoice RWS-0002 for CA$4,120.32 is due 16 Jan 2027." */
+  /** "Invoice RWS-0002 for CA$4,120.32 is due 16 Jan 2027." / "… was due 31 Dec 2026. 1 more invoice unpaid." */
   text: string;
 }
 
-/** The open invoice to link, or null (none, or a link that isn't https). */
-export function openInvoiceFrom(propertiesData: any, locale?: string): OpenInvoice | null {
+/** The open invoice to link, or null (none, or a link that isn't https). $now: today, for "was due" (local date). */
+export function openInvoiceFrom(propertiesData: any, locale?: string, now: Date = new Date()): OpenInvoice | null {
   const inv = propertiesData?.open_invoice;
   if (!inv || typeof inv.url !== 'string' || !/^https:\/\/[^\s"<>]+$/i.test(inv.url)) return null;
   const cents = Number(inv.amount_cents);
@@ -150,7 +151,11 @@ export function openInvoiceFrom(propertiesData: any, locale?: string): OpenInvoi
   const due = typeof inv.due_on === 'string' ? trialEndDate({ trial_ends_on: inv.due_on }) : null;
   const dueText = due ? due.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : null;
   const number = typeof inv.number === 'string' && inv.number.trim() ? ` ${inv.number.trim()}` : '';
-  const text = `Invoice${number}${amount ? ` for ${amount}` : ''} is ${dueText ? `due ${dueText}` : 'ready to pay'}.`;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const overdue = due !== null && due.getTime() < today.getTime();
+  const more = Math.floor(Number(inv.more_open));
+  const moreText = Number.isFinite(more) && more >= 1 ? ` ${more} more invoice${more === 1 ? '' : 's'} unpaid.` : '';
+  const text = `Invoice${number}${amount ? ` for ${amount}` : ''} ${dueText ? `${overdue ? 'was' : 'is'} due ${dueText}` : 'is ready to pay'}.${moreText}`;
   return { url: inv.url, text };
 }
 
