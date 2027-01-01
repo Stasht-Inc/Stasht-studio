@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { X, AlertCircle, Copy, CheckCircle2, Globe, Sparkles, ChevronRight } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import {
-  EXPIRY_OPTIONS, DEFAULT_EXPIRY_DAYS, KEY_NAME_MAX, keyNameProblem, scopesFor, type ApiKeyScope,
+  EXPIRY_OPTIONS, DEFAULT_EXPIRY_DAYS, KEY_NAME_MAX, keyNameProblem, scopesFor, SEND_HINT, AI_ASSISTANT_DESC, type ApiKeyScope,
 } from '../utils/apiKeys';
 
 export interface AccessKeyInput { name: string; scopes: ApiKeyScope[]; expiresInDays: number }
@@ -28,6 +28,7 @@ const AccessKeyForm: React.FC<{
   const [name, setName] = useState('');
   const [edit, setEdit] = useState(false);
   const [del, setDel] = useState(false);
+  const [send, setSend] = useState(false);
   const [days, setDays] = useState<number>(DEFAULT_EXPIRY_DAYS);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -56,7 +57,7 @@ const AccessKeyForm: React.FC<{
     if (problem) { setError(problem); return; }
     setSaving(true);
     setError(null);
-    const result = await onCreate({ name: name.trim(), scopes: scopesFor(edit, del), expiresInDays: days });
+    const result = await onCreate({ name: name.trim(), scopes: scopesFor(edit, del, send), expiresInDays: days });
     setSaving(false);
     if (result.ok === false) setError(result.error);
     else setCreated(result.key);
@@ -136,7 +137,12 @@ const AccessKeyForm: React.FC<{
                     <input data-testid="api-key-delete" type="checkbox" checked={del} onChange={(e) => setDel(e.target.checked)} className="accent-[#6C60FF]" />
                     Delete
                   </label>
+                  <label className="flex items-center gap-2">
+                    <input data-testid="api-key-send" type="checkbox" checked={send} onChange={(e) => setSend(e.target.checked)} className="accent-[#6C60FF]" />
+                    Send
+                  </label>
                 </div>
+                <p data-testid="api-key-send-hint" className="text-xs text-gray-500 mt-2">{SEND_HINT}</p>
               </fieldset>
 
               <div>
@@ -179,7 +185,7 @@ const AccessKeyForm: React.FC<{
 const KeyKindChooser: React.FC<{ onClose: () => void; onPick: (kind: 'app' | 'ai') => void }> = ({ onClose, onPick }) => {
   const choices = [
     { kind: 'app' as const, label: 'An app or website', desc: 'Client ID and secret', icon: <Globe className="w-5 h-5 text-[#6C60FF]" /> },
-    { kind: 'ai' as const, label: 'Claude or another AI assistant', desc: 'Let Claude work on your Front Desk flows.', icon: <Sparkles className="w-5 h-5 text-[#6C60FF]" /> },
+    { kind: 'ai' as const, label: 'Claude or another AI assistant', desc: AI_ASSISTANT_DESC, icon: <Sparkles className="w-5 h-5 text-[#6C60FF]" /> },
   ];
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">

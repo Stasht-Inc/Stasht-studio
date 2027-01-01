@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   EXPIRY_OPTIONS, DEFAULT_EXPIRY_DAYS, KEY_NAME_MAX, GENERIC_ERROR,
   keyNameProblem, scopesFor, scopesLabel, typeLabel, maskedKey, formatWhen, lastUsedLabel, expiryLabel,
-  keyRowFromApi, keysFromResponse, createdFromResponse, errorFrom, mcpUrlFrom, claudeCodeCommand,
+  keyRowFromApi, keysFromResponse, createdFromResponse, errorFrom, mcpUrlFrom, claudeCodeCommand, SEND_HINT, AI_ASSISTANT_DESC,
 } from '../../utils/apiKeys.ts';
 
 const RAW = {
@@ -31,6 +31,17 @@ test('read is always on; edit and delete are added in order', () => {
   assert.deepEqual(scopesFor(true, true), ['read', 'edit', 'delete']);
   assert.equal(scopesLabel(['read', 'edit']), 'Read, Edit');
   assert.equal(scopesLabel(['read', 'edit', 'delete']), 'Read, Edit, Delete');
+});
+
+test('send is the fourth permission, last in order, with a short hint (spec 2027-01-01)', () => {
+  assert.deepEqual(scopesFor(false, false, true), ['read', 'send']);
+  assert.deepEqual(scopesFor(true, true, true), ['read', 'edit', 'delete', 'send']);
+  assert.deepEqual(scopesFor(true, false), ['read', 'edit']);
+  assert.equal(scopesLabel(['send', 'read']), 'Read, Send');
+  assert.equal(scopesLabel(['read', 'edit', 'delete', 'send']), 'Read, Edit, Delete, Send');
+  assert.equal(SEND_HINT, 'Send texts, emails, newsletters and Storeels. Asks for a code first.');
+  assert.deepEqual(keyRowFromApi({ ...RAW, scopes: ['read', 'send'] }).scopes, ['read', 'send']);
+  assert.equal(AI_ASSISTANT_DESC, 'Let Claude work in Front Desk, Newsletters, Leads, Campaigns, Storeels and Products.');
 });
 
 test('labels are short', () => {
