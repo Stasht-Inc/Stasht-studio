@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, BUILDER_TOAST_WIDE, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LINK_ATTRIBUTE_LABEL, LINK_HANDLE_HELP, LINK_HANDLE_LABEL, LINK_HANDLE_MAX, LINK_HOOK_HELP, LINK_HOOK_LABEL,
+  AI_INSTRUCTIONS_LABEL, ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, CONTINUE_LABEL_LABEL, DEFAULT_CONTINUE_LABEL, QUESTION_TYPE, isLastOnPath, BUILDER_TOAST_WIDE, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LINK_ATTRIBUTE_LABEL, LINK_HANDLE_HELP, LINK_HANDLE_LABEL, LINK_HANDLE_MAX, LINK_HOOK_HELP, LINK_HOOK_LABEL,
   PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, REMOVE_CONTACT_LABEL, STEP_TYPES, FROM_LABEL, askDetailsOf, branchFor, builderToastPosition,
   canMoveMainItem, contactSummary, fromChoicesFor, hasContactNode, isChoiceType, laterInSegment, linkHandleInput, linkHandleOf, linkHandleValue, linkSnippets, newId, startsFromOf, stepFieldErrors, triggerPagesProblem, withAskDetails, withStartsFrom,
   type AskDetails, type StartsFrom, type ContextFlow, type FlowStep, type FlowTeam, type Route,
@@ -129,6 +129,7 @@ export default function StepSettingsPanel({
   const canDown = step.segment_id ? segmentPos < segmentSteps.length - 1 : canMoveMainItem(flow, step.id, 1);
   const choice = isChoiceType(step.type);
   const isHandoff = step.type === 'handoff';
+  const isQuestion = step.type === QUESTION_TYPE;
   const hint = HINTS[step.type];
   const fieldErrors = checkFields ? stepFieldErrors(step) : { option: {} as Record<string, string> };
   const errorText = (fieldId: string, message?: string) =>
@@ -172,6 +173,33 @@ export default function StepSettingsPanel({
         />
         {errorText('cfb-step-prompt-error', fieldErrors.prompt)}
       </label>
+      {isQuestion && (
+        <label className="block">
+          <FieldLabel>{AI_INSTRUCTIONS_LABEL}</FieldLabel>
+          <Textarea
+            aria-label={AI_INSTRUCTIONS_LABEL}
+            className={`${DARK_FIELD} min-h-32`}
+            value={step.ai_instructions ?? ''}
+            maxLength={FLOW_LIMITS.aiInstructions}
+            onChange={(e) => onPatchStep({ ai_instructions: e.target.value })}
+          />
+          <span className="mt-2 block text-xs leading-5 text-slate-300">Private. Leave empty for the AI's normal knowledge.</span>
+        </label>
+      )}
+      {/* No Continue when nothing follows on its path (the chat stays open), so no label to set. */}
+      {isQuestion && !isLastOnPath(flow, step.id) && (
+        <label className="block">
+          <FieldLabel>{CONTINUE_LABEL_LABEL}</FieldLabel>
+          <Input
+            aria-label={CONTINUE_LABEL_LABEL}
+            className={DARK_FIELD}
+            value={step.continue_label ?? ''}
+            placeholder={DEFAULT_CONTINUE_LABEL}
+            maxLength={FLOW_LIMITS.continueLabel}
+            onChange={(e) => onPatchStep({ continue_label: e.target.value })}
+          />
+        </label>
+      )}
       {isHandoff && (
         <label className="block">
           <FieldLabel>Property</FieldLabel>

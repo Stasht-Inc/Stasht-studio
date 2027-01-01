@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { FlowRun, FlowRunStatus } from '../../services/leadsAPI';
-import { handedToValue } from '../widgets/flows/flowModel';
+import { flowAnswerLabel, handedToValue } from '../widgets/flows/flowModel';
 
 // Badge text per run status (1-2 words). "running" is our own pick: the server contract has no label for it.
 export const FLOW_STATUS_LABELS: Record<FlowRunStatus, string> = {
@@ -42,11 +42,12 @@ function RunCard({ run, defaultOpen }: { run: FlowRun; defaultOpen: boolean }) {
         <dl className="px-3.5 pb-3 space-y-2 border-t border-gray-100 pt-2.5">
           {answers.length === 0 && <p className="text-sm text-gray-600">No answers yet</p>}
           {answers.map((a, i) => {
-            // A Team handoff's entry: "Handed to" → the property (the API records "Handed to {name}").
+            // A Team handoff's entry: "Handed to" → the property (the API records "Handed to {name}"); a Visitor
+            // question's: its title → "{n} questions asked".
             const handoff = a.kind === 'handoff';
             return (
               <div key={i} data-flow-answer>
-                <dt className="text-sm text-gray-600 [overflow-wrap:anywhere]">{handoff ? 'Handed to' : a.prompt}</dt>
+                <dt className="text-sm text-gray-600 [overflow-wrap:anywhere]">{flowAnswerLabel(a)}</dt>
                 <dd className="text-base text-gray-900 [overflow-wrap:anywhere] whitespace-pre-line">{handoff ? handedToValue(a.answer ?? '') : a.answer}</dd>
               </div>
             );

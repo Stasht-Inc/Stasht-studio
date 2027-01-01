@@ -6,7 +6,7 @@
 // not deleted, and main-path cards (and that card) drag up / down by their grip (mouse and touch: pointer events; arrow
 // keys on the focused grip).
 import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { ArrowDown, Building2, Check, GitBranch, GripVertical, IdCard, MessageCircle, Plus, Sparkles } from 'lucide-react';
+import { ArrowDown, Building2, Check, GitBranch, GripVertical, IdCard, MessageCircle, MessageCircleQuestion, Plus, Sparkles } from 'lucide-react';
 import {
   CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, arrangeMain, contactSummary, handoffPropertyName, isChoiceType, isPinnedStep, mainEndsInBranches,
   mainOrder, segmentsUnder, triggerPageLabel, triggerSummary,
@@ -160,6 +160,11 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
           {step.type === 'ai' && (
             <span className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
               <Sparkles className="h-3 w-3 shrink-0" />Uses all previous answers
+            </span>
+          )}
+          {step.type === 'visitor_question' && (
+            <span data-question-mark className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
+              <MessageCircleQuestion className="h-3 w-3 shrink-0" />Visitor question
             </span>
           )}
           {/* Hidden with no properties (the select says "No properties") and, for a chosen one, until the list loads. */}
