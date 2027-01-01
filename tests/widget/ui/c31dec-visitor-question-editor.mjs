@@ -48,6 +48,7 @@ async function open(vp, path, api) {
       }
       if (p === `/widgets/${WIDGET}/test-chat/reply`) {
         api.replies.push(JSON.parse(req.postData() || '{}'));
+        if (api.failNext) { api.failNext = false; return route.abort('failed'); }
         return json({ success: true, data: { reply: REPLY, products: [], ai: true } });
       }
       if (p === `/widgets/${WIDGET}/flow-targets`) return json({ success: true, data: { teams: [] } });
@@ -142,14 +143,24 @@ for (const vp of [{ width: 1440, height: 900, tag: '1440' }, { width: 390, heigh
   assert.equal(api.replies[0].flow.instructions, 'Only oak.');
   assert.deepEqual(api.replies[0].transcript.at(-1), { from: 'visitor', body: 'Do you have oak?' });
   assert.equal(api.replies[0].transcript[0].body, 'Anything else?', 'the prompt opens the transcript');
+  // A request that fails: a gray line, and the question box works again (review, 1 Jan 2027).
+  api.failNext = true;
+  await box.fill('And maple?');
+  await tp.getByRole('button', { name: /^Send/ }).click();
+  await wait(1500);
+  assert.equal(await tp.getByText('Typing…').count(), 0, 'no stuck "Typing…"');
+  await box.fill('And walnut?');
+  assert.equal(await tp.getByRole('button', { name: /^Send/ }).isEnabled(), true, 'Send works again after a failed request');
+  await box.fill('');
+  ok(`${vp.tag}: a failed test-chat request leaves the Test panel usable`);
   const next = tp.getByRole('button', { name: /^Next/ });
   await next.waitFor();
   await noSideScroll(page, vp.tag, 'test');
   await page.screenshot({ path: `${OUT}/vq-${vp.tag}-test.png` });
   await next.click();
   await tp.getByText('Passing you on.').waitFor();
-  await tp.locator('[data-flow-answer]', { hasText: '1 question asked' }).waitFor();
-  ok(`${vp.tag}: Test flow asks test-chat/reply with the step's instructions; Next moves on; "1 question asked"`);
+  await tp.locator('[data-flow-answer]', { hasText: '2 questions asked' }).waitFor();
+  ok(`${vp.tag}: Test flow asks test-chat/reply with the step's instructions; Next moves on; "2 questions asked"`);
   await context.close();
 }
 

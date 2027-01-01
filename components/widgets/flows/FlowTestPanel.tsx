@@ -73,15 +73,21 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
     if (!publicId) { setThread([...next, { from: 'system', body: QUESTION_TEST_OFFLINE }]); return; }
     setAsking(true);
     const mine = gen.current;
-    const res = await widgetsAPI.testChatReply(publicId, questionTestTranscript(step.prompt, next), {
-      // The answers so far, as live: a Visitor question's count and the Contact details row are not answers.
-      instructions: step.ai_instructions ?? '', answers: history.filter((h) => !h.thread && h.prompt !== CONTACT_TITLE).map((h) => ({ prompt: h.prompt, answer: h.answer })),
-    });
-    if (mine !== gen.current) return;
-    setThread((cur) => [...cur, res.ok && res.data
-      ? { from: 'agent' as const, body: res.data.ai === false ? QUESTION_CANT_ANSWER : res.data.reply }
-      : { from: 'system' as const, body: res.error || 'Could not reach the AI. Try again.' }]);
-    setAsking(false);
+    try {
+      const res = await widgetsAPI.testChatReply(publicId, questionTestTranscript(step.prompt, next), {
+        // The answers so far, as live: a Visitor question's count and the Contact details row are not answers.
+        instructions: step.ai_instructions ?? '', answers: history.filter((h) => !h.thread && h.prompt !== CONTACT_TITLE).map((h) => ({ prompt: h.prompt, answer: h.answer })),
+      });
+      if (mine !== gen.current) return;
+      setThread((cur) => [...cur, res.ok && res.data
+        ? { from: 'agent' as const, body: res.data.ai === false ? QUESTION_CANT_ANSWER : res.data.reply }
+        : { from: 'system' as const, body: res.error || 'Could not reach the AI. Try again.' }]);
+    } catch {
+      // A request that threw: a gray line, and Send works again (finally).
+      if (mine === gen.current) setThread((cur) => [...cur, { from: 'system' as const, body: 'Could not reach the AI. Try again.' }]);
+    } finally {
+      if (mine === gen.current) setAsking(false);
+    }
   };
   const continueQuestion = () => {
     if (!step) return;
