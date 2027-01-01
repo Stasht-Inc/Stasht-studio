@@ -1,5 +1,5 @@
 // Apps page API keys (stasht-database spec 2026-12-29, Part 1 + owner's 29 Dec UI fixes): ONE "Create API Key" button
-// that first asks what the key is for (app / AI assistant); AI keys: Read fixed, Edit/Delete off by default, expiry
+// that first asks what the key is for (app / AI assistant); AI keys: Read fixed, Edit/Delete/Send off by default, expiry
 // 30/90/365 in Studio's dropdown, key shown once with Copy; ONE "Your API Keys" list with an App / AI assistant tag;
 // cards and the sidebar's Apps badge count both kinds; revoke and delete.
 // node tests/apps/ui/api-keys-mcp.mjs   (PLAYWRIGHT_CORE = playwright-core index.js; dev server: APIKEYS_BASE, default http://127.0.0.1:5624; APIKEYS_SHOTS = dir)
@@ -133,6 +133,7 @@ try {
   await page.getByText('What is this key for?', { exact: true }).waitFor({ state: 'visible' });
   expect(await page.getByTestId('api-key-kind-app').isVisible() && await page.getByTestId('api-key-kind-ai').isVisible(), '1440: chooser offers both kinds');
   expect((await page.getByTestId('api-key-kind-app').innerText()).includes('An app or website') && (await page.getByTestId('api-key-kind-ai').innerText()).includes('Claude or another AI assistant'), '1440: chooser labels');
+  expect((await page.getByTestId('api-key-kind-ai').innerText()).includes('Front Desk, Newsletters, Leads, Campaigns, Storeels and Products'), '1440: AI assistant lists every area');
   await shot(page, '1440-chooser');
   await page.getByTestId('api-key-kind-close').click();
   expect((await page.getByText('What is this key for?').count()) === 0, '1440: chooser Close closes');
@@ -146,6 +147,8 @@ try {
   expect(await read.isChecked() && await read.isDisabled(), '1440: Read is on and fixed');
   expect(!(await page.getByTestId('api-key-edit').isChecked()), '1440: Edit off by default');
   expect(!(await page.getByTestId('api-key-delete').isChecked()), '1440: Delete off by default');
+  expect(!(await page.getByTestId('api-key-send').isChecked()), '1440: Send off by default');
+  expect((await page.getByTestId('api-key-send-hint').innerText()).trim() === 'Send texts, emails, newsletters and Storeels. Asks for a code first.', '1440: Send hint');
   const expiry = page.getByTestId('api-key-expiry');
   expect((await expiry.innerText()).trim() === '90 days', `1440: 90 days by default (got ${await expiry.innerText()})`);
   expect((await page.getByLabel('Expires').count()) >= 1, '1440: Expires label points at the dropdown');
