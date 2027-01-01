@@ -176,10 +176,29 @@ test('a plain plan trial keeps its Starter wording', () => {
 // Chris 16 Dec 2026: "link the invoice so they can pay it".
 test('the open custom-plan invoice is linked, with its number, amount and due date', async () => {
   const { openInvoiceFrom } = await import('../../utils/trialBanner.ts');
-  const inv = openInvoiceFrom({ open_invoice: { url: 'https://invoice.stripe.com/i/abc', number: 'RWS-0002', amount_cents: 412032, currency: 'CAD', due_on: '2027-01-16' } }, 'en-CA');
+  const inv = openInvoiceFrom({ open_invoice: { url: 'https://invoice.stripe.com/i/abc', number: 'RWS-0002', amount_cents: 412032, currency: 'CAD', due_on: '2027-01-16' } }, 'en-CA', new Date(2026, 11, 17, 10));
   assert.equal(inv.url, 'https://invoice.stripe.com/i/abc');
   assert.equal(inv.text, 'Invoice RWS-0002 for $4,120.32 is due Jan 16, 2027.');
   assert.equal(openInvoiceFrom({ open_invoice: { url: 'https://invoice.stripe.com/i/abc' } }, 'en-CA').text, 'Invoice is ready to pay.');
+});
+
+// Chris 1 Jan 2027 (Fabric Echoes): the overdue installment shows first, says "was due", and the others are counted.
+test('an invoice whose due date has passed says was due', async () => {
+  const { openInvoiceFrom } = await import('../../utils/trialBanner.ts');
+  const data = { open_invoice: { url: 'https://invoice.stripe.com/i/dec', number: 'FE-0001', amount_cents: 50000, currency: 'CAD', due_on: '2026-12-31', more_open: 0 } };
+  assert.equal(openInvoiceFrom(data, 'en-CA', new Date(2027, 0, 1, 9)).text, 'Invoice FE-0001 for $500.00 was due Dec 31, 2026.');
+  assert.equal(openInvoiceFrom(data, 'en-CA', new Date(2026, 11, 31, 23, 59)).text, 'Invoice FE-0001 for $500.00 is due Dec 31, 2026.', 'the due day itself is not overdue');
+});
+
+test('other open invoices are counted after the sentence', async () => {
+  const { openInvoiceFrom } = await import('../../utils/trialBanner.ts');
+  const inv = (more_open) => ({ open_invoice: { url: 'https://invoice.stripe.com/i/dec', number: 'FE-0001', amount_cents: 50000, currency: 'CAD', due_on: '2026-12-31', more_open } });
+  const now = new Date(2027, 0, 1, 9);
+  assert.equal(openInvoiceFrom(inv(1), 'en-CA', now).text, 'Invoice FE-0001 for $500.00 was due Dec 31, 2026. 1 more invoice unpaid.');
+  assert.equal(openInvoiceFrom(inv(2), 'en-CA', now).text, 'Invoice FE-0001 for $500.00 was due Dec 31, 2026. 2 more invoices unpaid.');
+  assert.equal(openInvoiceFrom(inv(0), 'en-CA', now).text, 'Invoice FE-0001 for $500.00 was due Dec 31, 2026.');
+  assert.equal(openInvoiceFrom(inv(undefined), 'en-CA', now).text, 'Invoice FE-0001 for $500.00 was due Dec 31, 2026.', 'an older API without more_open');
+  assert.equal(openInvoiceFrom({ open_invoice: { url: 'https://invoice.stripe.com/i/x', more_open: 1 } }, 'en-CA', now).text, 'Invoice is ready to pay. 1 more invoice unpaid.');
 });
 
 test('no invoice, or a link that is not https, shows nothing', async () => {
