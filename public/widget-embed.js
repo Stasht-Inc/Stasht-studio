@@ -1735,7 +1735,7 @@ function advanceSession(stepId, walked = null) {
   const s = state.flowSession;
   const walk = walked || core.pageFlowWalk(s.flow.steps, stepId, walkOptions(s.flow));
   for (const step of walk.shown) {
-    const m = core.pageFlowStepMessage(step, s.nextId--, s.flow.id);
+    const m = core.pageFlowStepMessage(step, s.nextId--, s.flow.id, s.ask?.name || null);
     // A Product card (Ask us flows, 2 Jan 2027): the tapped product and its variants, chosen by a tap (askPickCard). No
     // cards (an unknown product, an older core): its message alone, or nothing at all.
     if (m.flowProduct) {
@@ -1801,6 +1801,11 @@ function continueSession(stepId) {
   if (!s || !step || s.chat?.question?.id !== stepId || s.chat.replying) return;
   engaged('chat');
   s.answers.push(core.pageFlowAnswer(step));
+  // An Ask us flow's questions (asked with no lead): they stay in the thread and go with the handoff's form as ask_turns.
+  if (s.ask && s.chat?.turns?.length) {
+    s.askTurns = [...(s.askTurns || []), ...s.chat.turns];
+    for (const t of s.chat.turns) s.messages.push({ ...askMessage(t), id: s.nextId-- });
+  }
   s.chat = null;
   advanceSession(null, core.pageFlowAfterAnswer(s.flow.steps, step, [], walkOptions(s.flow)));
   afterLocalAnswer();
@@ -2010,7 +2015,9 @@ async function flowChatSend() {
   engaged('chat');
   // A flow without a contact form (Chris, 30 Dec 2026): the visitor's first typed message starts the conversation.
   // Until it has started: a failed …/flow/start (c.startPending) leaves the conversation to the next typed message.
-  const starts = typeof core.flowStartsConversation === 'function' && typeof core.flowStartUrl === 'function'
+  // An Ask us flow never starts one on a question (Deepak, 2 Jan 2027): …/flow/reply answers with no lead, as Ask us…'s
+  // own; the lead comes with the rep or quote form.
+  const starts = !s.ask && typeof core.flowStartsConversation === 'function' && typeof core.flowStartUrl === 'function'
     && (c.startPending === true || core.flowStartsConversation(s.flow, c));
   state.draft = '';
   const turn = askPush(c, 'visitor', text);
@@ -2143,7 +2150,10 @@ async function flowChatReply(s, c, { turn, text }) {
 function pageFlowFields() {
   const s = activeSession();
   if (!s || typeof core.pageFlowSubmitFields !== 'function') return {};
-  return core.pageFlowSubmitFields({ flowId: s.flow.id, answers: s.answers, path: state.hostPath, ask: s.ask || null });
+  const fields = core.pageFlowSubmitFields({ flowId: s.flow.id, answers: s.answers, path: state.hostPath, ask: s.ask || null });
+  // An Ask us flow's questions asked before "Send to a rep" (2 Jan 2027): on the lead with the handoff's form.
+  return s.ask && s.askTurns?.length && typeof core.askTurnsFrom === 'function'
+    ? { ...fields, ask_turns: core.askTurnsFrom(s.askTurns, core.ASK_TURNS_MAX) } : fields;
 }
 
 // The pop-up for the page's flow, PAGE_FLOW_POPUP_DELAY_MS (5 s) after the page (or an SPA navigation to it). Leaving

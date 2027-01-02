@@ -20,6 +20,11 @@ export const STEP_ICONS: Record<StepType, LucideIcon> = {
   handoff: Users,
 };
 
+/** A step's icon; a type this Studio doesn't know yet (a newer API) gets the Message icon instead of crashing. */
+export function stepIcon(type: string): LucideIcon {
+  return (STEP_ICONS as Record<string, LucideIcon>)[type] ?? MessageCircle;
+}
+
 export const DarkGhostButton = forwardRef<HTMLButtonElement, ComponentProps<typeof Button>>(({ className = '', ...props }, ref) => {
   return (
     <Button

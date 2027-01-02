@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  AI_INSTRUCTIONS_LABEL, LEAD_TAG_CHOICES, LEAD_TAG_HELP, LEAD_TAG_LABEL, PRODUCT_HINT, PRODUCT_MESSAGE_LABEL, canTagLead, leadTagOf, ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, CONTINUE_LABEL_LABEL, DEFAULT_CONTINUE_LABEL, QUESTION_TYPE, isLastOnPath, BUILDER_TOAST_WIDE, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LINK_ATTRIBUTE_LABEL, LINK_HANDLE_HELP, LINK_HANDLE_LABEL, LINK_HANDLE_MAX, LINK_HOOK_HELP, LINK_HOOK_LABEL,
+  AI_INSTRUCTIONS_LABEL, DEFAULT_TEAM_LABEL, PRODUCT_PLACEHOLDER_HELP, LEAD_TAG_CHOICES, LEAD_TAG_HELP, LEAD_TAG_LABEL, PRODUCT_HINT, PRODUCT_MESSAGE_LABEL, canTagLead, leadTagOf, ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, CONTINUE_LABEL_LABEL, DEFAULT_CONTINUE_LABEL, QUESTION_TYPE, isLastOnPath, BUILDER_TOAST_WIDE, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LINK_ATTRIBUTE_LABEL, LINK_HANDLE_HELP, LINK_HANDLE_LABEL, LINK_HANDLE_MAX, LINK_HOOK_HELP, LINK_HOOK_LABEL,
   PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, REMOVE_CONTACT_LABEL, STEP_TYPES, FROM_LABEL, askDetailsOf, branchFor, builderToastPosition,
   canMoveMainItem, contactSummary, fromChoicesFor, hasContactNode, isChoiceType, laterInSegment, linkHandleInput, linkHandleOf, linkHandleValue, linkSnippets, newId, startsFromOf, stepFieldErrors, triggerPagesProblem, withAskDetails, withStartsFrom,
   type AskDetails, type LeadTag, type StartsFrom, type ContextFlow, type FlowStep, type FlowTeam, type Route,
@@ -133,7 +133,7 @@ export default function StepSettingsPanel({
   const choice = isChoiceType(step.type);
   const isHandoff = step.type === 'handoff';
   const isQuestion = step.type === QUESTION_TYPE;
-  const hint = step.type === 'text' && isFormStep(step) ? FORM_HINT : HINTS[step.type];
+  const hint = step.type === 'text' && isFormStep(step) ? FORM_HINT : (HINTS[step.type] ?? '');
   const fieldErrors = checkFields ? stepFieldErrors(step) : { option: {} as Record<string, string> };
   const errorText = (fieldId: string, message?: string) =>
     message ? <span id={fieldId} role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{message}</span> : null;
@@ -144,7 +144,8 @@ export default function StepSettingsPanel({
   return (
     <>
       <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wider text-[#C4BEFF]">{STEP_TYPES.find((t) => t.type === step.type)?.label}</span>
+        {/* A step type this Studio doesn't know yet (a newer API): its raw name, never a crash. */}
+        <span className="text-xs font-semibold uppercase tracking-wider text-[#C4BEFF]">{STEP_TYPES.find((t) => t.type === step.type)?.label ?? step.type}</span>
         <div className="flex">
           <DarkGhostButton aria-label="Move step up" disabled={!canUp} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
           <DarkGhostButton aria-label="Move step down" disabled={!canDown} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
@@ -176,6 +177,7 @@ export default function StepSettingsPanel({
           onChange={(e) => onPatchStep({ prompt: e.target.value })}
         />
         {errorText('cfb-step-prompt-error', fieldErrors.prompt)}
+        {startsFromOf(flow) === 'ask' && step.type !== 'ai' && <span className="mt-2 block text-xs leading-5 text-slate-300">{PRODUCT_PLACEHOLDER_HELP}</span>}
       </label>
       {isQuestion && (
         <label className="block">
@@ -219,7 +221,7 @@ export default function StepSettingsPanel({
               value={step.property_id != null && teams?.some((t) => t.property_id === Number(step.property_id)) ? String(step.property_id) : ''}
               onChange={(e) => onPatchStep({ property_id: e.target.value ? Number(e.target.value) : null })}
             >
-              <option value="" disabled>Select a property</option>
+              <option value="">{DEFAULT_TEAM_LABEL}</option>
               {(teams ?? []).map((t) => <option key={t.property_id} value={String(t.property_id)}>{t.name}</option>)}
             </DarkSelect>
           )}

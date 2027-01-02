@@ -114,7 +114,9 @@ test('Save segment checks only that branch', () => {
   assert.equal(validateSegment(f, b.segment_id, null), 'Give every step in this segment a title, prompt, and non-empty choices.');
   const h = addStepTo(f, 'handoff', b).flow;
   const fixed = { ...h, steps: h.steps.map((s) => (s.id === b.id ? { ...s, prompt: 'Hi' } : s)) };
-  assert.equal(validateSegment(fixed, b.segment_id, [{ property_id: 1, name: 'New Cars' }]), 'Choose a property for every Team handoff step in this segment.');
+  assert.equal(validateSegment(fixed, b.segment_id, [{ property_id: 1, name: 'New Cars' }]), null, 'no property: the widget\'s team (default)');
+  const gone = { ...fixed, steps: fixed.steps.map((s) => (s.type === 'handoff' ? { ...s, property_id: 7 } : s)) };
+  assert.equal(validateSegment(gone, b.segment_id, [{ property_id: 1, name: 'New Cars' }]), 'Choose a property for every Team handoff step in this segment.');
 });
 
 test('deleting a step points whatever led to it at "Next step"', () => {

@@ -78,3 +78,24 @@ test('the Test panel notes a tagged step', async () => {
   assert.equal(leadTagNote({ ...newStep('radio'), lead_tag: 'rep' }), null);
   assert.equal(leadTagNote(newStep('handoff')), null);
 });
+
+test('{product}: ‹product› in the builder, the tapped product (else "this product") at run time', async () => {
+  const { productChipText, fillProductText, DEFAULT_TEAM_LABEL } = await import('../../components/widgets/flows/flowModel.ts');
+  assert.equal(productChipText('What would you like to know about the {product}?'), 'What would you like to know about the ‹product›?');
+  assert.equal(fillProductText('About the {product}?', '4x8 White Oak.'), 'About the 4x8 White Oak?');
+  assert.equal(fillProductText('About the {product}?', null), 'About this product?');
+  assert.equal(DEFAULT_TEAM_LABEL, "Widget's team (default)");
+  const { openNoContact } = await import('../../components/widgets/preview/previewChat.ts');
+  const q = { ...newStep('visitor_question'), prompt: 'What would you like to know about the {product}?' };
+  const s = openNoContact({ ...askFlow([newStep('product'), q]), ask_details: 'never' }, null, [], { productId: 1, opener: 'Hi', name: '4x8 Walnut' });
+  assert.ok(s.items.some((it) => it.body === 'What would you like to know about the 4x8 Walnut?'));
+});
+
+test('an unknown (newer) step type never breaks the model', () => {
+  const odd = { id: 'x1', type: 'carousel', title: 'Later', prompt: 'Hi', next: 'next', options: [] };
+  const flow = askFlow([odd, newStep('handoff')]);
+  assert.doesNotThrow(() => normalizeFlow(flow));
+  assert.doesNotThrow(() => validateFlow(flow));
+  assert.doesNotThrow(() => stepFieldErrors(odd));
+  assert.equal(stepTypesFor(flow).some((t) => t.type === 'carousel'), false, 'never offered in the library');
+});

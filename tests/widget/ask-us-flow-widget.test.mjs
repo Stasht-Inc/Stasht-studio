@@ -41,9 +41,23 @@ test('…/flow/start and …/flow/reply carry the tapped product and where it wa
   assert.equal(none.ask_surface, undefined);
 });
 
+test('{product} in a step: the tapped product, else "this product"', () => {
+  assert.equal(core.fillProduct('What would you like to know about the {product}?', '4x8 White Oak'), 'What would you like to know about the 4x8 White Oak?');
+  assert.equal(core.fillProduct('What would you like to know about the {product}?', null), 'What would you like to know about this product?');
+  const q = { id: 'q1', type: 'visitor_question', prompt: 'About the {product}?', next: 'end', options: [], continue_label: 'Send to a rep' };
+  assert.equal(core.pageFlowStepMessage(q, -1, 7, '4x8 Walnut').body, 'About the 4x8 Walnut?');
+});
+
+test('an Ask us flow\'s questions go to …/flow/reply (no lead), and their turns go with the handoff\'s form', () => {
+  const embed = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+  assert.match(embed, /const starts = !s\.ask && /);
+  assert.match(embed, /s\.askTurns = \[/);
+  assert.match(embed, /ask_turns: core\.askTurnsFrom\(s\.askTurns/);
+  assert.match(embed, /pageFlowStepMessage\(step, s\.nextId--, s\.flow\.id, s\.ask\?\.name \|\| null\)/);
+});
+
 test('the embed sends the tap with …/flow/start, gives Product card messages the tap\'s cards, and a tapped variant becomes the product', () => {
   const embed = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
-  assert.match(embed, /core\.flowStartBody\(\{[^}]*ask: s\.ask \|\| null/);
   assert.match(embed, /startAskSession\(askFlow, \{ productId: product\.id, name, surface, opener, cards \}\)/);
   assert.match(embed, /m\.flowProduct/);
   assert.match(embed, /turn\?\.flowProduct/);

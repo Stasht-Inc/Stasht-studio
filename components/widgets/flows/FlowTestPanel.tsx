@@ -8,7 +8,7 @@ import { Button } from '../../ui/button';
 import { Textarea } from '../../ui/textarea';
 import {
   answerRoute, CONTACT_TITLE, contactBefore, contactSummary, continueLabelOf, handedToNote, handoffPropertyName, isChoiceType, isLastOnPath,
-  QUESTION_CANT_ANSWER, QUESTION_TEST_OFFLINE, QUESTION_TYPE, questionsText, questionTestTranscript, routeTarget, startsFromOf, leadTagNote, sampleProductCard,
+  QUESTION_CANT_ANSWER, QUESTION_TEST_OFFLINE, QUESTION_TYPE, questionsText, questionTestTranscript, routeTarget, startsFromOf, leadTagNote, sampleProductCard, productChipText,
   type ContextFlow, type FlowTeam, type Route,
 } from './flowModel';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, ICON } from './builderUi';
@@ -167,7 +167,7 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
         </div>
         {history.map((h, i) => (
           <div key={i} className="space-y-3">
-            {h.prompt.trim() && <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{h.prompt}</p>}
+            {h.prompt.trim() && <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{productChipText(h.prompt)}</p>}
             {h.product && <TestProductCard />}
             {h.note && <p data-handed-to className={NOTE}>{h.note}</p>}
             {/* A Visitor question: its questions and answers, then "{n} questions asked" as a gray line (not something said). */}
@@ -207,7 +207,7 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
           </>
         ) : (
           <>
-            {(step.type !== 'product' || step.prompt.trim()) && <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-4 text-sm leading-6 text-white">{step.prompt}</p>}
+            {(step.type !== 'product' || step.prompt.trim()) && <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-4 text-sm leading-6 text-white">{productChipText(step.prompt)}</p>}
             {step.type === 'product' && <TestProductCard />}
             {noteFor(step) && <p data-handed-to className={NOTE}>{noteFor(step)}</p>}
             {choice && (

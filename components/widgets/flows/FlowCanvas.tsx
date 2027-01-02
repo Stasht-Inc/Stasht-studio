@@ -8,11 +8,11 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ArrowDown, Building2, Check, GitBranch, GripVertical, IdCard, MessageCircle, MessageCircleQuestion, Plus, ShoppingBag, Sparkles, Tag } from 'lucide-react';
 import {
-  CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LEAD_TAG_CHOICES, SAMPLE_PRODUCT, arrangeMain, leadTagOf, stepTypesFor, contactSummary, handoffPropertyName, isChoiceType, isPinnedStep, mainEndsInBranches,
+  CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LEAD_TAG_CHOICES, SAMPLE_PRODUCT, DEFAULT_TEAM_LABEL, productChipText, arrangeMain, leadTagOf, stepTypesFor, contactSummary, handoffPropertyName, isChoiceType, isPinnedStep, mainEndsInBranches,
   mainOrder, segmentsUnder, triggerPageLabel, triggerSummary,
   type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
-import { DarkGhostButton, ICON, STEP_ICONS, StepTypeMenu } from './builderUi';
+import { DarkGhostButton, ICON, StepTypeMenu, stepIcon } from './builderUi';
 import { canvasFieldLabels, isFormStep } from './flowFields';
 import { TRIGGER_ID } from './StepSettingsPanel';
 
@@ -126,7 +126,7 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
   );
 
   const card = (step: FlowStep, n: number, inBranch = false, draggable = false) => {
-    const Icon = STEP_ICONS[step.type];
+    const Icon = stepIcon(step.type);
     const selected = selectedId === step.id;
     const formLabels = step.type === 'text' && isFormStep(step) ? canvasFieldLabels(step.fields) : null;
     return (
@@ -144,7 +144,7 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
           <span data-step-number className="text-xs text-slate-300">{inBranch ? `B${n + 1}` : String(n + 1).padStart(2, '0')}</span>
         </span>
         <span className="block px-5 py-4">
-          <span className="block whitespace-pre-wrap break-words text-sm leading-6 text-slate-300">{step.prompt}</span>
+          <span className="block whitespace-pre-wrap break-words text-sm leading-6 text-slate-300">{productChipText(step.prompt)}</span>
           {step.type === 'product' && (
             // The Product card (2 Jan 2027): a stand-in for the product the visitor taps Ask us on.
             <span data-product-card className={`${step.prompt.trim() ? 'mt-3 ' : ''}flex items-center gap-3 rounded-lg border border-[#42424E] bg-[#26262F] px-3 py-2`}>
@@ -194,7 +194,7 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
           {/* Hidden with no properties (the select says "No properties") and, for a chosen one, until the list loads. */}
           {step.type === 'handoff' && !(teams && !teams.length) && (teams || step.property_id == null) && (
             <span data-handoff-property className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
-              <Building2 className="h-3 w-3 shrink-0" />{handoffPropertyName(step, teams) || 'Choose a property'}
+              <Building2 className="h-3 w-3 shrink-0" />{handoffPropertyName(step, teams) || (step.property_id == null ? DEFAULT_TEAM_LABEL : 'Choose a property')}
             </span>
           )}
         </span>

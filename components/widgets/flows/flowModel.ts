@@ -464,6 +464,28 @@ export function sampleProductCard(name?: string | null): { id: number; title: st
     : { id: 0, title: SAMPLE_PRODUCT.title, url: null, image: null, sku: null, spec: SAMPLE_PRODUCT.spec, price: SAMPLE_PRODUCT.price };
 }
 
+/** "{product}" in step text (= widget-core FLOW_PRODUCT_PLACEHOLDER / FlowDefinition::PRODUCT_PLACEHOLDER). */
+export const PRODUCT_PLACEHOLDER = '{product}';
+/** How the builder, its canvas and the Test panel show the placeholder. */
+export const PRODUCT_CHIP = '‹product›';
+export const PRODUCT_PLACEHOLDER_HELP = 'Type {product} for the product the visitor tapped.';
+
+/** The builder's view of step text: {product} shown as ‹product›. */
+export function productChipText(text: string): string {
+  return text.split(PRODUCT_PLACEHOLDER).join(PRODUCT_CHIP);
+}
+
+/**
+ * {product} at run time (the Preview): the tapped product's name, else "this product" (a leading "the " goes with it) —
+ * widget-core fillProduct()'s rule.
+ */
+export function fillProductText(text: string, name?: string | null): string {
+  if (!text.includes(PRODUCT_PLACEHOLDER)) return text;
+  const clean = (name ?? '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  if (clean) return text.split(PRODUCT_PLACEHOLDER).join(clean);
+  return text.replace(/\b[Tt]he \{product\}/g, 'this product').split(PRODUCT_PLACEHOLDER).join('this product');
+}
+
 /** The Test panel's gray line after a tagged step: "Tagged Quote" / "Tagged Rep", or null. */
 export function leadTagNote(step: FlowStep): string | null {
   const tag = canTagLead(step) ? leadTagOf(step) : '';
@@ -748,12 +770,18 @@ export function handoffPropertyName(step: FlowStep, teams: FlowTeam[] | null): s
 }
 
 /**
- * Index of the first Team handoff whose property is missing or not in the owner's list, or -1. With no properties
- * ([]) the property can't be chosen, so saving is allowed; when the list failed to load (null) only the server checks.
+ * "Widget's team (default)" (2 Jan 2027, the Ask us flow template): a handoff with no property keeps the widget's own lead
+ * routing (the server's null), so it can be saved as it is. Studio shows it as the Property select's first choice.
+ */
+export const DEFAULT_TEAM_LABEL = "Widget's team (default)";
+
+/**
+ * Index of the first Team handoff whose property is no longer in the owner's list, or -1. None chosen is the widget's own
+ * team (DEFAULT_TEAM_LABEL) and saves. With no properties ([]), or when the list failed to load (null), only the server checks.
  */
 export function firstPropertyErrorIndex(flow: ContextFlow, teams: FlowTeam[] | null): number {
   if (!teams || !teams.length) return -1;
-  return flow.steps.findIndex((s) => s.type === 'handoff' && handoffPropertyName(s, teams) === null);
+  return flow.steps.findIndex((s) => s.type === 'handoff' && s.property_id != null && handoffPropertyName(s, teams) === null);
 }
 
 /**
@@ -1187,6 +1215,6 @@ export function orderSteps(steps: FlowStep[]): FlowStep[] {
 export function validateSegment(flow: ContextFlow, segmentId: string, teams: FlowTeam[] | null): string | null {
   const steps = flow.steps.filter((s) => s.segment_id === segmentId);
   if (steps.some(isStepInvalid)) return SEGMENT_STEP_MESSAGE;
-  if (teams && teams.length && steps.some((s) => s.type === 'handoff' && handoffPropertyName(s, teams) === null)) return SEGMENT_PROPERTY_MESSAGE;
+  if (teams && teams.length && steps.some((s) => s.type === 'handoff' && s.property_id != null && handoffPropertyName(s, teams) === null)) return SEGMENT_PROPERTY_MESSAGE;
   return null;
 }

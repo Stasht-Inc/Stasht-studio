@@ -2633,9 +2633,9 @@ export function pageFlowAnswer(step, optionIds = [], text = '', form = null) {
  * A step shown locally, in chatMessageFrom()'s shape so the chat's bubbles and chips draw it. `id` is negative (never
  * a server id); a question carries `flowStep` with runId 'page-{flowId}' (so flowStepKey()s never meet a real run's).
  */
-export function pageFlowStepMessage(step, id, flowId) {
+export function pageFlowStepMessage(step, id, flowId, productName = null) {
   const message = {
-    id, from: 'team', body: step.prompt, sentAt: null, attachments: [], sender: null,
+    id, from: 'team', body: fillProduct(step.prompt, productName), sentAt: null, attachments: [], sender: null,
     isAi: false, autoReply: false, campaign: null, products: [], event: null,
   };
   if (FLOW_STEP_TYPES.includes(step.type)) {
@@ -2654,6 +2654,19 @@ export function pageFlowStepMessage(step, id, flowId) {
     };
   }
   return message;
+}
+
+/**
+ * "{product}" in a step's text (Ask us as an editable flow, 2 Jan 2027): the tapped product's name, else "this product" (a
+ * leading "the " goes with it). The web API's FlowDefinition::fillProduct() is the same rule.
+ */
+export const FLOW_PRODUCT_PLACEHOLDER = '{product}';
+export function fillProduct(text, name) {
+  const t = typeof text === 'string' ? text : '';
+  if (!t.includes(FLOW_PRODUCT_PLACEHOLDER)) return t;
+  const clean = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '') : '';
+  if (clean) return t.split(FLOW_PRODUCT_PLACEHOLDER).join(clean);
+  return t.replace(/\b[Tt]he \{product\}/g, 'this product').split(FLOW_PRODUCT_PLACEHOLDER).join('this product');
 }
 
 /** The visitor's local answer bubble, in chatMessageFrom()'s shape (negative id). */

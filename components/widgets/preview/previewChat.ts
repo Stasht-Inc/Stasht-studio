@@ -2,7 +2,7 @@
 // flow's steps the way the server's FlowRunner does (shared routing from flowModel: answerRoute / routeTarget) and
 // says what to send to POST /widgets/{id}/test-chat/reply next. Nothing here talks to the network or persists.
 import {
-  answerRoute, askDetailsOf, continueLabelOf, handoffPropertyName, isChoiceType, QUESTION_CANT_ANSWER, routeTarget, sampleProductCard, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
+  answerRoute, askDetailsOf, continueLabelOf, handoffPropertyName, isChoiceType, QUESTION_CANT_ANSWER, routeTarget, sampleProductCard, fillProductText, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
 import {
   askHandoverText, askSplitAtRepeatedQuestion, askTurnsFrom, ASK_REPLY_TURNS_MAX, FLOW_OPENER_GENERAL, FLOW_OPENER_PRODUCTS, FLOW_PRICING_LEAD, flowPricingFormFor,
@@ -153,7 +153,7 @@ function advance(state: ChatState, index: number | null): ChatState {
     if (step.type === 'visitor_question') {
       if (s.askAfter && !s.pricing) return askForDetails(s, i);
       const last = routeTarget(steps, i, step.next) === null;
-      s = push(s, { kind: 'agent', body: step.prompt, step: { stepId: step.id, type: step.type, options: [], answered: false, chosen: [], continueLabel: last ? null : continueLabelOf(step) } });
+      s = push(s, { kind: 'agent', body: fillProductText(step.prompt, s.askName), step: { stepId: step.id, type: step.type, options: [], answered: false, chosen: [], continueLabel: last ? null : continueLabelOf(step) } });
       return { ...s, running: true, stepIndex: i };
     }
     // Ask after answers: an AI step or a team handoff needs the visitor's details first (widget-core pageFlowWalk).
@@ -165,23 +165,23 @@ function advance(state: ChatState, index: number | null): ChatState {
       };
     }
     if (step.type === 'handoff') {
-      s = push(push(s, { kind: 'agent', body: step.prompt }), { kind: 'system', body: handoffNote(handoffPropertyName(step, s.teams ?? null)) });
+      s = push(push(s, { kind: 'agent', body: fillProductText(step.prompt, s.askName) }), { kind: 'system', body: handoffNote(handoffPropertyName(step, s.teams ?? null)) });
       return { ...s, running: false, stepIndex: null, handedOff: true };
     }
     // A Product card (Ask us flows, 2 Jan 2027): its message (if any) and the tapped product's card (the sample one in the
     // preview), then on by itself as the live widget's walk.
     if (step.type === 'product') {
-      s = push(s, { kind: 'agent', body: step.prompt.trim(), askCards: [sampleProductCard(s.askName)] });
+      s = push(s, { kind: 'agent', body: fillProductText(step.prompt, s.askName).trim(), askCards: [sampleProductCard(s.askName)] });
       continue;
     }
     if (isChoiceType(step.type)) {
-      s = push(s, { kind: 'agent', body: step.prompt, step: { stepId: step.id, type: step.type, options: step.options, answered: false, chosen: [] } });
+      s = push(s, { kind: 'agent', body: fillProductText(step.prompt, s.askName), step: { stepId: step.id, type: step.type, options: step.options, answered: false, chosen: [] } });
       return { ...s, running: true, stepIndex: i };
     }
     // A quote form (2 Jan 2027): its card waits with the fields.
     s = push(s, isFormStep(step)
-      ? { kind: 'agent', body: step.prompt, step: { stepId: step.id, type: step.type, options: [], answered: false, chosen: [], fields: step.fields } }
-      : { kind: 'agent', body: step.prompt });
+      ? { kind: 'agent', body: fillProductText(step.prompt, s.askName), step: { stepId: step.id, type: step.type, options: [], answered: false, chosen: [], fields: step.fields } }
+      : { kind: 'agent', body: fillProductText(step.prompt, s.askName) });
     if (step.type === 'text') return { ...s, running: true, stepIndex: i };
     // The Contact details node right after this message step (widget-core pageFlowWalk): the form now.
     if (s.askAfter && markedForDetails(step)) return askForDetails(s, routeTarget(steps, i, step.next));
