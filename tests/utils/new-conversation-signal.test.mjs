@@ -2,7 +2,30 @@
 // title. newLeadAlertIds picks only unread, lead-type alerts not seen before; titleWithCount adds/replaces/clears "(n) ".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newLeadAlertIds, titleWithCount, LEAD_ALERT_TYPES, isUnreadLeadAlert, alertSoundFor, PERSON_REQUEST_TYPE } from '../../utils/newConversationSignal.js';
+import { newLeadAlertIds, titleWithCount, LEAD_ALERT_TYPES, isUnreadLeadAlert, alertSoundFor, PERSON_REQUEST_TYPE, newPersonAlertIds, claimRing, RUNG_ALERTS_KEY } from '../../utils/newConversationSignal.js';
+
+function memoryStorage() {
+  const data = new Map();
+  return { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, String(v)), data };
+}
+
+test('one ring per alert across tabs: the first tab claims it, the others stay quiet', () => {
+  const shared = memoryStorage();
+  assert.equal(claimRing(shared, ['7'], 1000), true, 'tab A rings');
+  assert.equal(claimRing(shared, ['7'], 2000), false, 'tab B, same alert: quiet');
+  assert.equal(claimRing(shared, ['8'], 3000), true, 'a new alert rings again');
+  assert.equal(claimRing(shared, [], 3000), false);
+  assert.equal(claimRing(null, ['9']), true, 'no storage: every tab rings, as before');
+  assert.equal(claimRing(shared, ['7'], 1000 + 25 * 60 * 60 * 1000), true, 'forgotten after a day');
+  shared.setItem(RUNG_ALERTS_KEY, 'garbage');
+  assert.equal(claimRing(shared, ['10'], 5000), true, 'a broken entry is replaced');
+});
+
+test('newPersonAlertIds picks only new unread person alerts', () => {
+  const list = [{ id: 1, type: 'lead_reply', is_read: false }, { id: 2, type: 'lead_person_request', is_read: false }, { id: 3, type: 'lead_person_request', is_read: true }];
+  assert.deepEqual(newPersonAlertIds(new Set(), list), ['2']);
+  assert.deepEqual(newPersonAlertIds(new Set(['2']), list), []);
+});
 
 test('lead alert types are exactly the five lead types', () => {
   assert.deepEqual([...LEAD_ALERT_TYPES].sort(), ['lead_assigned', 'lead_message', 'lead_person_request', 'lead_reply', 'lead_unassigned']);
