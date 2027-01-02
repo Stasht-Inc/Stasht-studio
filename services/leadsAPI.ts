@@ -804,6 +804,14 @@ export const leadsAPI = {
     });
   },
 
+  // Delete the chosen Closed leads for good (Chris 2 Jan 2027). Open leads and ones this person may not delete are skipped.
+  deleteBulk: async (leadIds: number[]) => {
+    return apiRequest<{ lead_ids: number[]; deleted: number; skipped: number }>(`/leads/bulk/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ lead_ids: leadIds, ...partialAdminBody() }),
+    });
+  },
+
   markCommentsRead: async (leadId: number) => {
     return apiRequest<{ marked_read: number }>(`/leads/${leadId}/comments/mark-read`, {
       method: 'POST',
