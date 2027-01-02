@@ -10,6 +10,7 @@
 //                                                                                  plus a launcher flow on /shop (final review S2)
 //   ?view=home&flow=link-after|link-first|link-pricing&builder=1                  the builder's Preview of a website button flow (one click,
 //                                                                                  visit 0; c31dec)
+//   ?view=home&flow=never|after&question=1&saved=1                             a Visitor question then a Team handoff (c31dec)
 // The homepage frame and the test-chat API are answered by the Playwright script (nothing real is called).
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -54,7 +55,12 @@ const flowDef: ContextFlow | null = flowKind === 'none' ? null : {
   ask_details: askMode === 'after' || askMode === 'pricing' || askMode === 'never' ? askMode : 'first',
   ...(isAsk ? { starts_from: 'ask' as const } : {}),
   ...(isLink ? { starts_from: 'link' as const, link_handle: 'quote' } : {}),
-  steps: [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring', 'Sheet goods', 'Veneer']), step('s2', 'ai', 'Recommend products.')],
+  // &question=1 (c31dec): a radio, then a Visitor question (Continue "Next"), then a Team handoff.
+  steps: q.get('question') === '1'
+    ? [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring']),
+      { ...step('s2', 'visitor_question', 'Anything else you\'d like to know?'), ai_instructions: 'Only oak.', continue_label: 'Next' },
+      { ...step('s3', 'handoff', 'Passing you to the team.'), next: 'end', property_id: null }]
+    : [step('s1', 'radio', 'What are you shopping for today?', ['Hardwood flooring', 'Sheet goods', 'Veneer']), step('s2', 'ai', 'Recommend products.')],
 };
 // As ContactWidgetManager: the page's flow by the live widget's page matching (launcherFlowForPage / askFlowForPage).
 const launcherPage = q.get('launcherpage');

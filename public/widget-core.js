@@ -1807,6 +1807,7 @@ export function widgetShownOn(path, config) {
 // as chips under the bubble, a checkbox question a checklist with "Continue"; tapping posts
 // /widgets/{id}/flow-answer. A text question has no chips: the visitor's next typed message is its answer.
 // Typing instead of tapping a choice ends the flow on the server (D4), so the typing box always works.
+// A Visitor question (Chris, 31 Dec 2026) shows its Continue button; the typing box asks its questions.
 //
 // The embed reaches all of these through `import * as core` (never a named import), guarded: with an older
 // cached widget-core.js, messages have no `flowStep` and the questions read as plain bubbles.
@@ -1814,6 +1815,10 @@ export function widgetShownOn(path, config) {
 export const FLOW_STEP_TYPES = ['radio', 'buttons', 'checkbox', 'text'];
 export const FLOW_CHOICE_TYPES = ['radio', 'buttons', 'checkbox'];
 export const FLOW_CONTINUE = 'Continue';
+// The Visitor question step (Chris, 31 Dec 2026): the visitor types their own questions (the typing box), the AI answers
+// each one, and a Continue button (its own label; none on the last step of its path) moves the flow on.
+export const FLOW_QUESTION_TYPE = 'visitor_question';
+export const FLOW_DEFAULT_CONTINUE = 'Continue';
 // How the server writes a choice answer into the visitor's bubble: the chosen labels, in the step's order.
 export const FLOW_ANSWER_JOIN = ', ';
 
@@ -1822,6 +1827,10 @@ export function flowStepFrom(raw) {
   if (!raw || typeof raw !== 'object') return null;
   if (!Number.isInteger(raw.run_id) || raw.run_id <= 0) return null;
   if (typeof raw.step_id !== 'string' || raw.step_id === '') return null;
+  if (raw.type === FLOW_QUESTION_TYPE) {
+    const label = typeof raw.continue_label === 'string' && raw.continue_label.trim() !== '' ? raw.continue_label.trim() : null;
+    return { runId: raw.run_id, stepId: raw.step_id, type: FLOW_QUESTION_TYPE, options: [], continueLabel: label, answered: raw.answered === true };
+  }
   if (!FLOW_STEP_TYPES.includes(raw.type)) return null;
   const options = (Array.isArray(raw.options) ? raw.options : [])
     .filter((o) => o && typeof o.id === 'string' && o.id !== '' && typeof o.label === 'string' && o.label.trim() !== '')
@@ -1862,12 +1871,25 @@ function visitorMessageAfter(messages, index) {
 /**
  * Has the question at messages[index] been answered? The server says so (`answered`), or the visitor has
  * written since (tapped, or typed: D4 ends the flow), or this page marked it (`done`, flowStepKey()s: a 409 said it's no
- * longer the current question).
+ * longer the current question). A Visitor question stays open while the visitor asks; it closes once a person is in
+ * the chat (their join or reply: the flow stopped on the server) or the run moved on to another of its steps.
  */
 export function flowStepAnswered(messages, index, done = null) {
   const step = messages[index]?.flowStep;
   if (!step) return false;
-  return step.answered || (done ? done.has(flowStepKey(step)) : false) || visitorMessageAfter(messages, index) !== null;
+  if (step.answered || (done ? done.has(flowStepKey(step)) : false)) return true;
+  if (step.type === FLOW_QUESTION_TYPE) return personOrNextStepAfter(messages, index, step);
+  return visitorMessageAfter(messages, index) !== null;
+}
+
+/** A person's message or join after messages[index] (never a hand back or a leave), or a later step of the same run. */
+function personOrNextStepAfter(messages, index, step) {
+  for (let i = index + 1; i < messages.length; i += 1) {
+    const m = messages[i];
+    if (m.from === 'team' && !m.isAi && m.event !== 'handback' && m.event !== 'left') return true;
+    if (m.flowStep && m.flowStep.runId === step.runId && m.flowStep.stepId !== step.stepId) return true;
+  }
+  return false;
 }
 
 /**
@@ -1927,6 +1949,12 @@ export function flowStepView(h, message, {
   answered: answeredHere = false, chosen = [], sending = null, onPick = () => {}, onToggle = () => {},
 } = {}) {
   const step = message?.flowStep;
+  // A Visitor question: only its Continue (the typing box asks the questions); nothing once closed or on the last step.
+  if (step?.type === FLOW_QUESTION_TYPE) {
+    if (answeredHere || step.answered || !step.continueLabel) return null;
+    return h('div', { class: 'flow', 'data-flow-step': flowStepKey(step) },
+      h('button', { class: 'send fcontinue', type: 'button', disabled: Array.isArray(sending), onclick: () => onPick([]) }, step.continueLabel));
+  }
   if (!step || !FLOW_CHOICE_TYPES.includes(step.type)) return null;
   const answered = answeredHere || step.answered;
   const locked = answered || Array.isArray(sending);
@@ -1975,8 +2003,10 @@ export const PAGE_FLOWS_MAX = 10;
 export const PAGE_FLOW_CHIPS_MAX = 4;
 export const PAGE_FLOW_ANSWERS_MAX = 25;
 export const PAGE_FLOW_DETAILS_PROMPT = 'Almost done. How can we reach you?';
-const PAGE_FLOW_STEP_TYPES = ['message', 'radio', 'checkbox', 'buttons', 'text', 'ai', 'handoff'];
+const PAGE_FLOW_STEP_TYPES = ['message', 'radio', 'checkbox', 'buttons', 'text', 'ai', 'visitor_question', 'handoff'];
 const PAGE_FLOW_SERVER_TYPES = ['ai', 'handoff'];
+// Steps the visitor's details must come before on Ask after answers (a Visitor question needs a conversation to answer in).
+const PAGE_FLOW_DETAILS_TYPES = ['ai', 'handoff', 'visitor_question'];
 
 function pageFlowStepFrom(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || raw.id === '') return null;
@@ -1993,6 +2023,10 @@ function pageFlowStepFrom(raw) {
     next: typeof raw.next === 'string' && raw.next !== '' ? raw.next : 'next',
     options,
   };
+  // A Visitor question's button (its prompt is public; its AI instructions never reach the embed).
+  if (raw.type === FLOW_QUESTION_TYPE) {
+    step.continue_label = typeof raw.continue_label === 'string' && raw.continue_label.trim() !== '' ? raw.continue_label.trim() : FLOW_DEFAULT_CONTINUE;
+  }
   if (typeof raw.segment_id === 'string' && raw.segment_id !== '') step.segment_id = raw.segment_id;
   // The Contact details node sits after this main-path step (Chris, 11 Dec 2026): the form comes once it's answered.
   else if (raw.details_after === true) step.details_after = true;
@@ -2013,6 +2047,8 @@ export function pageFlowsFrom(config) {
     if (!raw || !Number.isInteger(raw.id) || raw.id <= 0) continue;
     const pages = (Array.isArray(raw.pages) ? raw.pages : []).filter((p) => typeof p === 'string' && p.trim() !== '');
     const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(pageFlowStepFrom).filter(Boolean);
+    // A Visitor question with nothing after it on its path shows no Continue (the chat stays open).
+    for (const s of steps) if (s.type === FLOW_QUESTION_TYPE) s.last = flowNextStepId(steps, s.id, s.next) === null;
     // A choice question without answers can't be shown: such a flow is left out rather than half-asked.
     if (!pages.length || !steps.length || steps.some((s) => FLOW_CHOICE_TYPES.includes(s.type) && !s.options.length)) continue;
     const askDetails = ['after', 'pricing', 'never'].includes(raw.ask_details) ? raw.ask_details : 'first';
@@ -2220,9 +2256,9 @@ export function flowRouteFor(step, optionIds = []) {
   return stepRoute;
 }
 
-/** True when the visitor's details are needed before this step: an AI step, a team handoff, or the end (no step). */
+/** True when the visitor's details are needed before this step: an AI step, a Visitor question, a team handoff, or the end (no step). */
 export function pageFlowNeedsDetails(step) {
-  return !step || PAGE_FLOW_SERVER_TYPES.includes(step.type);
+  return !step || PAGE_FLOW_DETAILS_TYPES.includes(step.type);
 }
 
 /**
@@ -2231,6 +2267,8 @@ export function pageFlowNeedsDetails(step) {
  * step carrying the Contact details marker (details_after) shows, then the form comes. `chatAtAi` ("Only for pricing"):
  * an AI step brings no form; the walk stops there with `ai` = that step (the visitor chats; /flow/reply answers).
  * `noForm` ('never', no contact form): the end brings no form either (`done`: nothing more to show); only a handoff does.
+ * `question` (with `chatAtAi`: Only for pricing and 'never'): a Visitor question the visitor asks at, shown with no form;
+ * the first typed question starts the conversation (…/flow/start).
  */
 export function pageFlowWalk(steps, startId, { chatAtAi = false, noForm = false } = {}) {
   const list = Array.isArray(steps) ? steps : [];
@@ -2239,6 +2277,9 @@ export function pageFlowWalk(steps, startId, { chatAtAi = false, noForm = false 
   for (let guard = 0; guard <= list.length; guard += 1) {
     const step = id == null ? null : list.find((s) => s.id === id) || null;
     if (chatAtAi && step && step.type === 'ai') return { shown, waiting: null, details: false, ai: step };
+    // A Visitor question (Chris, 31 Dec 2026): Only for pricing and 'never' ask it here (no form; the first question starts
+    // the conversation through …/flow/start); Ask after answers brings the form before it (pageFlowNeedsDetails).
+    if (chatAtAi && step && step.type === FLOW_QUESTION_TYPE) return { shown: [...shown, step], waiting: null, details: false, question: step };
     if (noForm && !step) return { shown, waiting: null, details: false, done: true };
     if (pageFlowNeedsDetails(step)) return { shown, waiting: null, details: true };
     shown.push(step);
@@ -2273,6 +2314,7 @@ export function pageFlowAnswerText(step, optionIds = [], text = '') {
 
 /** One collected answer for /submit's flow_answers: {step_id, option_ids} or {step_id, text}. */
 export function pageFlowAnswer(step, optionIds = [], text = '') {
+  if (step?.type === FLOW_QUESTION_TYPE) return { step_id: step.id, option_ids: [] }; // Continue
   if (step?.type === 'text') return { step_id: step.id, text: String(text || '').trim().slice(0, 1000) };
   return { step_id: step.id, option_ids: (Array.isArray(optionIds) ? optionIds : []).slice(0, 8) };
 }
@@ -2290,6 +2332,12 @@ export function pageFlowStepMessage(step, id, flowId) {
     message.flowStep = {
       runId: `page-${flowId}`, stepId: step.id, type: step.type,
       options: step.options.map((o) => ({ id: o.id, label: o.label })), answered: false,
+    };
+  }
+  if (step.type === FLOW_QUESTION_TYPE) {
+    message.flowStep = {
+      runId: `page-${flowId}`, stepId: step.id, type: FLOW_QUESTION_TYPE, options: [],
+      continueLabel: step.last ? null : (step.continue_label || FLOW_DEFAULT_CONTINUE), answered: false,
     };
   }
   return message;
@@ -2737,10 +2785,13 @@ export function flowReplyBody({ flowId, answers = [], turns, path = '', hostOrig
   };
 }
 
-/** True when this no-form flow's conversation has not begun: the visitor's first typed message starts it (POST …/flow/start). */
+/**
+ * True when this no-form flow's conversation has not begun: the visitor's first typed message starts it (POST
+ * …/flow/start). A 'never' flow at its AI step, or any Visitor question (pricing or never: Chris, 31 Dec 2026).
+ */
 export function flowStartsConversation(flow, chat) {
   const turns = chat && Array.isArray(chat.turns) ? chat.turns : [];
-  return flow?.askDetails === 'never' && !turns.some((t) => t && t.from === 'visitor');
+  return (flow?.askDetails === 'never' || (chat != null && chat.question != null)) && !turns.some((t) => t && t.from === 'visitor');
 }
 
 /** POST /widgets/{publicId}/flow/start: opens the conversation (and its lead) at the visitor's first typed message. */

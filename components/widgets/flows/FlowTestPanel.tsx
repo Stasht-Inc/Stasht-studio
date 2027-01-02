@@ -1,23 +1,34 @@
 // "Test flow" tab of the Context flow builder: a client-only script simulation (port of the prototype's test
 // panel). Same routing as the runtime: an option's route wins over the step's, 'end' finishes, a later step id
-// jumps, an unknown or backward one ends.
-import { useState } from 'react';
+// jumps, an unknown or backward one ends. A Visitor question (Chris, 31 Dec 2026) is the one live part: each typed
+// question gets a real AI answer from test-chat/reply (nothing saved, no lead, no alert).
+import { useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronRight, RotateCcw } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Textarea } from '../../ui/textarea';
-import { answerRoute, CONTACT_TITLE, contactBefore, contactSummary, handedToNote, handoffPropertyName, isChoiceType, routeTarget, startsFromOf, type ContextFlow, type FlowTeam, type Route } from './flowModel';
+import {
+  answerRoute, CONTACT_TITLE, contactBefore, contactSummary, continueLabelOf, handedToNote, handoffPropertyName, isChoiceType, isLastOnPath,
+  QUESTION_CANT_ANSWER, QUESTION_TEST_OFFLINE, QUESTION_TYPE, questionsText, questionTestTranscript, routeTarget, startsFromOf,
+  type ContextFlow, type FlowTeam, type Route,
+} from './flowModel';
 import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
+import { widgetsAPI } from '../../../services/widgetsAPI';
 
-interface Exchange { prompt: string; answer: string; note?: string | null }
+type Turn = { from: 'visitor' | 'agent' | 'system'; body: string };
+// thread: a Visitor question's questions and answers, shown under its prompt; its `answer` is then "{n} questions asked".
+interface Exchange { prompt: string; answer: string; note?: string | null; thread?: Turn[] }
 
 const NOTE = 'text-xs text-slate-300'; // gray 12px, like "Flow started"
 
-export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlow; teams?: FlowTeam[] | null }) {
+export default function FlowTestPanel({ flow, teams = null, publicId = null }: { flow: ContextFlow; teams?: FlowTeam[] | null; publicId?: string | null }) {
   const [index, setIndex] = useState(0);
   const [history, setHistory] = useState<Exchange[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [typed, setTyped] = useState('');
   const [contactDone, setContactDone] = useState(false);
+  const [thread, setThread] = useState<Turn[]>([]);
+  const [asking, setAsking] = useState(false);
+  const gen = useRef(0); // a reply that arrives after Restart is dropped
   const step = flow.steps[index];
   // The Contact details node (Chris 11 Dec 2026) is asked here where the website asks it (staging test FD-17).
   const contactNow = !contactDone && contactBefore(flow, step ? step.id : null);
@@ -31,7 +42,7 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
     return name ? handedToNote(name) : null;
   };
 
-  const restart = () => { setIndex(0); setHistory([]); setPicked([]); setTyped(''); setContactDone(false); };
+  const restart = () => { gen.current += 1; setIndex(0); setHistory([]); setPicked([]); setTyped(''); setContactDone(false); setThread([]); setAsking(false); };
 
   const answer = (text: string, route: Route = step.next) => {
     setHistory((h) => [...h, { prompt: step.prompt, answer: text, note: noteFor(step) }]);
@@ -49,6 +60,48 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
     answer(text, answerRoute(step, chosen.map((o) => o.id)));
   };
 
+  const isQuestion = step?.type === QUESTION_TYPE;
+  const asked = thread.filter((t) => t.from === 'visitor').length;
+  // A Visitor question (Chris, 31 Dec 2026): each typed question gets a live AI answer from test-chat/reply (the step's
+  // instructions, the answers so far), nothing saved; Continue (its own label) moves on.
+  const ask = async () => {
+    const q = typed.trim();
+    if (!q || asking || !step) return;
+    const next: Turn[] = [...thread, { from: 'visitor', body: q }];
+    setThread(next);
+    setTyped('');
+    if (!publicId) { setThread([...next, { from: 'system', body: QUESTION_TEST_OFFLINE }]); return; }
+    setAsking(true);
+    const mine = gen.current;
+    try {
+      const res = await widgetsAPI.testChatReply(publicId, questionTestTranscript(step.prompt, next), {
+        // The answers so far, as live: a Visitor question's count and the Contact details row are not answers.
+        instructions: step.ai_instructions ?? '', answers: history.filter((h) => !h.thread && h.prompt !== CONTACT_TITLE).map((h) => ({ prompt: h.prompt, answer: h.answer })),
+      });
+      if (mine !== gen.current) return;
+      setThread((cur) => [...cur, res.ok && res.data
+        ? { from: 'agent' as const, body: res.data.ai === false ? QUESTION_CANT_ANSWER : res.data.reply }
+        : { from: 'system' as const, body: res.error || 'Could not reach the AI. Try again.' }]);
+    } catch {
+      // A request that threw: a gray line, and Send works again (finally).
+      if (mine === gen.current) setThread((cur) => [...cur, { from: 'system' as const, body: 'Could not reach the AI. Try again.' }]);
+    } finally {
+      if (mine === gen.current) setAsking(false);
+    }
+  };
+  const continueQuestion = () => {
+    if (!step) return;
+    setHistory((h) => [...h, { prompt: step.prompt, answer: questionsText(asked), thread }]);
+    setIndex(routeTarget(flow.steps, index, step.next) ?? flow.steps.length);
+    setThread([]);
+    setTyped('');
+  };
+  const turnRow = (t: Turn, i: number) => (t.from === 'visitor'
+    ? <p key={i} data-question-turn className="ml-8 whitespace-pre-wrap break-words rounded-xl rounded-tr-sm border border-[#6C60FF]/40 bg-[#6C60FF]/20 p-3 text-sm leading-6 text-white">{t.body}</p>
+    : t.from === 'agent'
+      ? <p key={i} data-question-turn className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{t.body}</p>
+      : <p key={i} data-question-turn className={NOTE}>{t.body}</p>);
+
   const choice = step ? isChoiceType(step.type) : false;
   const canContinue = !step ? false : choice ? picked.length > 0 : step.type === 'text' ? typed.trim().length > 0 : true;
 
@@ -57,7 +110,7 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
       <div className="flex items-center justify-between border-b border-[#303039] p-5">
         <div>
           <h3 className="text-sm font-semibold text-white">Test conversation</h3>
-          <p className="mt-1 text-xs text-slate-300">Script simulation · no live AI</p>
+          <p className="mt-1 text-xs text-slate-300">{flow.steps.some((s) => s.type === QUESTION_TYPE) ? 'Script simulation' : 'Script simulation · no live AI'}</p>
         </div>
         <DarkGhostButton aria-label="Restart test" onClick={restart}><RotateCcw className={ICON} /></DarkGhostButton>
       </div>
@@ -69,8 +122,16 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
           <div key={i} className="space-y-3">
             <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{h.prompt}</p>
             {h.note && <p data-handed-to className={NOTE}>{h.note}</p>}
-            {/* The visitor's answer: a purple tint, not solid purple, so it doesn't read as a button (Chris 9 Dec 2026). */}
-            <p data-flow-answer className="ml-8 whitespace-pre-wrap break-words rounded-xl rounded-tr-sm border border-[#6C60FF]/40 bg-[#6C60FF]/20 p-3 text-sm leading-6 text-white">{h.answer}</p>
+            {/* A Visitor question: its questions and answers, then "{n} questions asked" as a gray line (not something said). */}
+            {h.thread ? (
+              <>
+                {h.thread.map(turnRow)}
+                <p data-flow-answer className={NOTE}>{h.answer}</p>
+              </>
+            ) : (
+              /* The visitor's answer: a purple tint, not solid purple, so it doesn't read as a button (Chris 9 Dec 2026). */
+              <p data-flow-answer className="ml-8 whitespace-pre-wrap break-words rounded-xl rounded-tr-sm border border-[#6C60FF]/40 bg-[#6C60FF]/20 p-3 text-sm leading-6 text-white">{h.answer}</p>
+            )}
           </div>
         ))}
         {contactNow ? (
@@ -132,7 +193,22 @@ export default function FlowTestPanel({ flow, teams = null }: { flow: ContextFlo
                 AI would respond here using these instructions and the answers collected above. This test does not call an AI service.
               </p>
             )}
-            {step.type !== 'buttons' && (
+            {isQuestion && (
+              <div className="space-y-3">
+                {thread.map(turnRow)}
+                {asking && <p className={NOTE}>Typing…</p>}
+                <Textarea aria-label="Test question" className={`${DARK_FIELD} min-h-24`} placeholder="Type a question…" value={typed} onChange={(e) => setTyped(e.target.value)} />
+                <Button className="min-h-11 w-full bg-[#6C60FF] text-white hover:bg-[#5A4FE5]" disabled={!typed.trim() || asking} onClick={() => { void ask(); }}>
+                  Send<ArrowRight className={ICON} />
+                </Button>
+                {!isLastOnPath(flow, step.id) && (
+                  <Button className="min-h-11 w-full border border-[#6C60FF] bg-transparent text-white hover:bg-[#30303A]" disabled={asking} onClick={continueQuestion}>
+                    {continueLabelOf(step)}<ArrowRight className={ICON} />
+                  </Button>
+                )}
+              </div>
+            )}
+            {step.type !== 'buttons' && !isQuestion && (
               <Button className="min-h-11 w-full bg-[#6C60FF] text-white hover:bg-[#5A4FE5]" disabled={!canContinue} onClick={continueStep}>
                 Continue<ArrowRight className={ICON} />
               </Button>

@@ -45,7 +45,7 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
   locked?: boolean;
   ticks?: Record<string, string[]>;
   onTick?: (stepId: string, ids: string[]) => void;
-  onAnswer?: (input: { optionIds?: string[]; text?: string }) => void;
+  onAnswer?: (input: { optionIds?: string[]; text?: string; continue?: boolean }) => void;
   timeOf: (id: number) => string;
 }) {
   const avatar = avatarUrl && /^https:\/\//i.test(avatarUrl) ? avatarUrl : null;
@@ -74,7 +74,7 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
             {it.body.trim() !== '' && <div className="bubble">{it.body}</div>}
             {it.step && (
               <Choices item={it} locked={locked} ticks={ticks[it.step.stepId] ?? []}
-                onTick={(ids) => onTick?.(it.step!.stepId, ids)} onPick={(ids) => onAnswer?.({ optionIds: ids })} />
+                onTick={(ids) => onTick?.(it.step!.stepId, ids)} onPick={(ids) => onAnswer?.(it.step!.type === 'visitor_question' ? { continue: true } : { optionIds: ids })} />
             )}
             {it.choice && <AskChoice choice={it.choice} onChoose={onChoose ? (intent) => onChoose(it.id, intent) : undefined} />}
             {products.length > 0 && (
@@ -118,7 +118,7 @@ export default function PreviewChatThread({
   pendingMessage: string | null; // the form message while pick-flow runs (before the chat state exists)
   chat: ChatState | null;
   typing: boolean;
-  onAnswer: (input: { optionIds?: string[]; text?: string }) => void;
+  onAnswer: (input: { optionIds?: string[]; text?: string; continue?: boolean }) => void;
   // false = no message box: a page flow's questions before its contact form (Ask after answers), as on the live widget.
   composer?: boolean;
   agentName?: string;
@@ -209,6 +209,16 @@ function Choices({ item, locked: busy, ticks, onTick, onPick }: {
   const answered = step.answered;
   const locked = answered || busy;
   const on = new Set(answered ? step.chosen : ticks);
+
+  // A Visitor question: only its Continue (widget-core flowStepView); nothing once answered or on the last step.
+  if (step.type === 'visitor_question') {
+    if (answered || !step.continueLabel) return null;
+    return (
+      <div className="flow" data-flow-step={step.stepId}>
+        <button className="send fcontinue" type="button" disabled={busy} onClick={() => onPick([])}>{step.continueLabel}</button>
+      </div>
+    );
+  }
 
   if (step.type === 'checkbox') {
     return (

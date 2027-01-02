@@ -3,13 +3,17 @@
 // C = validation). Free of browser/React imports so `npx tsx --test` can import it directly.
 import { hidePathFromInput } from '../widgetHelpers';
 
-export type StepType = 'message' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'handoff';
+export type StepType = 'message' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'visitor_question' | 'handoff';
 export type Route = 'next' | 'end' | string;
 export interface FlowOption { id: string; label: string; next: Route }
 export interface FlowStep {
   id: string; type: StepType; title: string; prompt: string; next: Route; options: FlowOption[];
   // Team handoff only: the property whose team gets the conversation (null = the widget's own team). Other types never carry it.
   property_id?: number | null;
+  // Visitor question only (Chris, 31 Dec 2026): the AI's private instructions ('' = its normal knowledge only) and the
+  // Continue button's words. Other types never carry them (normalizeFlow strips them).
+  ai_instructions?: string;
+  continue_label?: string;
   // Branch segments (Chris's prototype, 6 Dec 2026): the steps an answer's "Add branch" made. Main-path steps have none.
   segment_id?: string;
   segment_label?: string;
@@ -70,6 +74,7 @@ export const FLOW_LIMITS = {
   aiInstructions: 2000,
   option: 60,
   trigger: 500,
+  continueLabel: 30, // a Visitor question's Continue button
 } as const;
 
 export const MAX_FLOWS_PER_WIDGET = FLOW_LIMITS.flowsPerWidget;
@@ -81,6 +86,17 @@ export const MAX_MESSAGE = FLOW_LIMITS.message;
 export const MAX_AI_INSTRUCTIONS = FLOW_LIMITS.aiInstructions;
 export const MAX_OPTION = FLOW_LIMITS.option;
 export const MAX_TRIGGER = FLOW_LIMITS.trigger;
+export const MAX_CONTINUE_LABEL = FLOW_LIMITS.continueLabel;
+
+/** The Visitor question step (= FlowDefinition::QUESTION) and its copy. */
+export const QUESTION_TYPE = 'visitor_question' as const;
+export const DEFAULT_CONTINUE_LABEL = 'Continue'; // = FlowDefinition::DEFAULT_CONTINUE_LABEL
+/** What the visitor sees when the AI can't answer a question (= FlowRunner::CANT_ANSWER). */
+export const QUESTION_CANT_ANSWER = 'Thanks, the team will reply here.';
+export const AI_INSTRUCTIONS_LABEL = 'AI instructions';
+export const CONTINUE_LABEL_LABEL = 'Continue button label';
+/** The Test panel's gray line for a question when the widget isn't saved yet (no test-chat to ask). */
+export const QUESTION_TEST_OFFLINE = 'Save the widget to test AI answers.';
 
 export const DEFAULT_FLOW_NAME = 'New conversation flow';
 export const DEFAULT_TRIGGER = 'When a visitor starts a conversation';
@@ -381,6 +397,7 @@ export const STEP_TYPES: { type: StepType; label: string; detail: string }[] = [
   { type: 'buttons', label: 'Buttons', detail: 'Offer quick replies' },
   { type: 'text', label: 'Text input', detail: 'Collect a response' },
   { type: 'ai', label: 'AI response', detail: 'Give AI instructions' },
+  { type: 'visitor_question', label: 'Visitor question', detail: 'Visitor asks, AI answers' },
   { type: 'handoff', label: 'Team handoff', detail: 'Let a person take over' },
 ];
 
@@ -393,6 +410,7 @@ const DEFAULT_PROMPTS: Record<StepType, string> = {
   buttons: 'What would you like to do next?',
   text: 'Is there anything else we should know?',
   ai: "Use the visitor's answers to recommend the best next step. Be helpful and concise.",
+  visitor_question: "Anything else you'd like to know?",
   handoff: "Thanks! I'll pass your answers to our team so they can help.",
 };
 
@@ -429,7 +447,8 @@ export function newStep(type: StepType): FlowStep {
     next: 'next',
     options: isChoiceType(type) ? DEFAULT_OPTION_LABELS.map((l) => ({ id: newId(), label: l, next: 'next' as Route })) : [],
   };
-  return type === 'handoff' ? { ...step, property_id: null } : step;
+  if (type === 'handoff') return { ...step, property_id: null };
+  return type === QUESTION_TYPE ? { ...step, ai_instructions: '', continue_label: DEFAULT_CONTINUE_LABEL } : step;
 }
 
 // A handoff's property_id as the server wants it (a positive int or null); every other step loses the key.
@@ -438,6 +457,13 @@ function withPropertyShape(step: FlowStep): FlowStep {
   if (step.type !== 'handoff') return rest;
   const id = Number(raw ?? 0); // '' and null become 0, so null
   return { ...rest, property_id: Number.isInteger(id) && id > 0 ? id : null };
+}
+
+// A Visitor question's fields as the server wants them (trimmed; a blank label is the default); every other step loses them.
+function withQuestionShape(step: FlowStep): FlowStep {
+  const { ai_instructions: ai, continue_label: label, ...rest } = step;
+  if (step.type !== QUESTION_TYPE) return rest;
+  return { ...rest, ai_instructions: (ai ?? '').trim(), continue_label: (label ?? '').trim() || DEFAULT_CONTINUE_LABEL };
 }
 
 export function newFlow(name: string = DEFAULT_FLOW_NAME): ContextFlow {
@@ -487,12 +513,12 @@ export function hasContactNode(flow: ContextFlow): boolean {
 }
 
 /**
- * The lowest slot the node may take: right before the first main-path AI or Team handoff step (they need the visitor's
- * details), else the bottom (the number of main-path steps).
+ * The lowest slot the node may take: right before the first main-path AI, Visitor question or Team handoff step (they
+ * need the visitor's details), else the bottom (the number of main-path steps).
  */
 export function maxContactSlot(flow: ContextFlow): number {
   const main = mainSteps(flow);
-  const at = main.findIndex((s) => s.type === 'ai' || s.type === 'handoff');
+  const at = main.findIndex((s) => s.type === 'ai' || s.type === QUESTION_TYPE || s.type === 'handoff');
   return at >= 0 ? at : main.length;
 }
 
@@ -643,7 +669,7 @@ export function normalizeFlow(flow: ContextFlow, domains: string[] = []): Contex
     // A website button flow's short name (the server checks it again); any other flow sends none.
     ...(link ? { link_handle: linkHandleOf(flow).trim().toLowerCase() } : {}),
     steps: orderSteps(placed.steps).map((s) => ({
-      ...withPropertyShape(s),
+      ...withQuestionShape(withPropertyShape(s)),
       options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
     })),
   };
@@ -698,6 +724,8 @@ function isStepInvalid(s: FlowStep): boolean {
   const title = s.title.trim();
   const prompt = s.prompt.trim();
   if (!title || !prompt || title.length > FLOW_LIMITS.stepTitle || prompt.length > promptLimit(s.type)) return true;
+  if (s.type === QUESTION_TYPE && ((s.ai_instructions ?? '').trim().length > FLOW_LIMITS.aiInstructions
+    || (s.continue_label ?? '').trim().length > FLOW_LIMITS.continueLabel)) return true;
   if (s.options.length > FLOW_LIMITS.options) return true;
   if (isChoiceType(s.type)) {
     return !s.options.length || s.options.some((o) => !o.label.trim() || o.label.trim().length > FLOW_LIMITS.option);
@@ -777,6 +805,39 @@ export function routeTarget(steps: FlowStep[], from: number, route: Route): numb
   }
   const to = steps.findIndex((s) => s.id === route);
   return to > from ? to : null;
+}
+
+/** No step follows this one on its path (End, or nothing after it): a Visitor question then shows no Continue. */
+export function isLastOnPath(flow: ContextFlow, stepId: string): boolean {
+  const at = flow.steps.findIndex((s) => s.id === stepId);
+  return at < 0 || routeTarget(flow.steps, at, flow.steps[at].next) === null;
+}
+
+/** A Visitor question's button words. */
+export function continueLabelOf(step: FlowStep): string {
+  return (step.continue_label ?? '').trim() || DEFAULT_CONTINUE_LABEL;
+}
+
+/** Leads' row for a Visitor question (= FlowRunner::questionsText). */
+export function questionsText(count: number): string {
+  if (count <= 0) return 'No questions';
+  return count === 1 ? '1 question asked' : `${count} questions asked`;
+}
+
+/** The Flow answers card's label column: "Handed to" for a handoff, the step title for a Visitor question, else the prompt. */
+export function flowAnswerLabel(a: { kind?: string; title?: string | null; prompt?: string | null }): string {
+  if (a.kind === 'handoff') return 'Handed to';
+  if (a.kind === 'questions') return a.title ?? '';
+  return a.prompt ?? '';
+}
+
+/**
+ * test-chat/reply's transcript for a Visitor question in the Test panel: the step's prompt as the assistant, then the
+ * questions and answers (gray lines left out), the latest 20 (the server's limit; the visitor's question stays last).
+ */
+export function questionTestTranscript(prompt: string, thread: { from: 'visitor' | 'agent' | 'system'; body: string }[]): { from: 'visitor' | 'agent'; body: string }[] {
+  const turns = [{ from: 'agent' as const, body: prompt }, ...thread.filter((t) => t.from !== 'system').map((t) => ({ from: t.from as 'visitor' | 'agent', body: t.body.slice(0, 2000) }))];
+  return turns.slice(-20);
 }
 
 
