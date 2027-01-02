@@ -2,7 +2,7 @@
 // (BD_API_URL, default 127.0.0.1:8109, test DB stasht_testing_p8) through this checkout's Vite dev server (BD_BASE,
 // default localhost:5189, /api proxy). Nothing is mocked; every non-local request is aborted. At 1440 and 390: the Open
 // tab has no Delete; on the Closed tab choose 2 of 3 closed leads → Delete → confirm → gone from the list and from the DB
-// (messages, attachments, flow runs, per-person state); the third closed lead and the open one stay.
+// (messages, attachments, flow runs, per-person state, bell notifications); the third closed lead and the open one stay.
 //   BD_E2E_DIR=<dir> BD_SHOTS=<dir> BD_API=<API worktree> node tests/leads/ui/c2jan-bulk-delete-live.mjs
 import { readFileSync, mkdirSync } from 'fs';
 import { execSync } from 'child_process';
@@ -106,10 +106,13 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
       const left = count('leads', 'id', l.id) + count('lead_messages', 'id', l.msg) + count('lead_message_attachments', 'id', l.att)
         + count('widget_flow_runs', 'id', l.run) + count('lead_user_states', 'lead_id', l.id);
       expect(left === 0, `${tag}: DB: lead ${k} (${l.id}) and its messages, attachments, flow runs, states are gone (${left} rows left)`);
+      const bells = count('notifications', 'lead_id', l.id);
+      expect(bells === 0, `${tag}: DB: lead ${k}'s bell notifications are gone (${bells} left)`);
     }
     for (const [k, l] of [['C', C], ['D', D]]) {
       const kept = count('leads', 'id', l.id) + count('lead_messages', 'id', l.msg) + count('widget_flow_runs', 'id', l.run);
       expect(kept === 3, `${tag}: DB: lead ${k} untouched (${kept}/3)`);
+      expect(l.note ? count('notifications', 'id', l.note) === 1 : true, `${tag}: DB: lead ${k}'s bell notification stays`);
     }
   } catch (e) {
     failures += 1;
