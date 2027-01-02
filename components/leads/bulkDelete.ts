@@ -33,3 +33,12 @@ export function bulkDeleteResult(deleted: number, skipped: number): { ok: boolea
   const left = skipped > 0 ? ` · ${skipped} skipped — you can’t delete ${skipped === 1 ? 'that one' : 'these'}` : '';
   return { ok: true, message: `${deleted} deleted${left}` };
 }
+
+/**
+ * After a bulk delete empties the page in view: the page to load (the same one, or the last one left), or null when
+ * rows remain on the page or nothing is left at all.
+ */
+export function pageAfterDelete(page: number, leftOnPage: number, totalLeft: number, perPage: number): number | null {
+  if (leftOnPage > 0 || totalLeft <= 0) return null;
+  return Math.min(page, Math.max(1, Math.ceil(totalLeft / perPage)));
+}

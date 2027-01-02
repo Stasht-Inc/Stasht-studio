@@ -2,7 +2,7 @@
 // the option to delete"). Closed tab only, only when a chosen lead may be deleted; the confirmation and the toast.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deletableChosen, showBulkDelete, bulkDeleteCopy, bulkDeleteResult } from '../../components/leads/bulkDelete.ts';
+import { deletableChosen, showBulkDelete, bulkDeleteCopy, bulkDeleteResult, pageAfterDelete } from '../../components/leads/bulkDelete.ts';
 
 const leads = [{ id: 1, can_delete: true }, { id: 2, can_delete: false }, { id: 3, can_delete: true }, { id: 4 }];
 
@@ -34,4 +34,12 @@ test('the toast after', () => {
   assert.deepEqual(bulkDeleteResult(2, 3), { ok: true, message: '2 deleted · 3 skipped — you can’t delete these' });
   assert.deepEqual(bulkDeleteResult(1, 1), { ok: true, message: '1 deleted · 1 skipped — you can’t delete that one' });
   assert.deepEqual(bulkDeleteResult(0, 2), { ok: false, message: 'You can’t delete these' });
+});
+
+test('a page left empty loads again, or the last page left', () => {
+  assert.equal(pageAfterDelete(1, 3, 53, 50), null, 'rows remain: no reload');
+  assert.equal(pageAfterDelete(1, 0, 0, 50), null, 'nothing left at all');
+  assert.equal(pageAfterDelete(1, 0, 20, 50), 1, 'page 1 emptied: the next rows move up');
+  assert.equal(pageAfterDelete(3, 0, 100, 50), 2, 'the last page emptied: go back one');
+  assert.equal(pageAfterDelete(2, 0, 120, 50), 2, 'a middle page: reload it');
 });

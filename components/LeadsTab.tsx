@@ -19,7 +19,7 @@ import { switchAccount, switchIntoAccountForLead } from './AccountChoiceModal';
 import LeadsInboxTable, { choosableLeadIds } from './leads/LeadsInboxTable';
 import CampaignDeletedTag from './leads/CampaignDeletedTag';
 import LeadConfirmDialog, { type LeadConfirmKind } from './leads/LeadConfirmDialog';
-import { bulkDeleteResult, deletableChosen, showBulkDelete } from './leads/bulkDelete';
+import { bulkDeleteResult, deletableChosen, pageAfterDelete, showBulkDelete } from './leads/bulkDelete';
 import LeadsFilterSheet from './leads/LeadsFilterSheet';
 import LeadsStaffSwitch from './leads/LeadsStaffSwitch';
 import type { StaffAccount } from '../services/leadsAPI';
@@ -1043,11 +1043,12 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
     }
   };
 
-  // Delete the chosen leads for good (Closed tab only, Chris 2 Jan 2027). Every chosen id is sent; the server skips the
-  // open ones and the ones this person may not delete (the row's own Delete rule) and the toast says how many.
+  // Delete the chosen leads for good (Closed tab only, Chris 2 Jan 2027). The server skips any lead reopened meanwhile
+  // or no longer deletable and the toast says how many. A page left empty loads again (or the last page left).
   // Returns whether it worked, so the confirmation stays open on failure.
   const handleBulkDelete = async (): Promise<boolean> => {
-    const ids = [...chosen];
+    // Only the chosen leads this person may delete (what the dialog counted); the server still checks each one.
+    const ids = deletableChosen(displayLeads, chosen);
     if (!ids.length) return false;
     try {
       const res = await leadsAPI.deleteBulk(ids);
@@ -1065,6 +1066,11 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
         if (selectedLead && gone.has(selectedLead.id)) onLeadSelect(null);
         window.dispatchEvent(new CustomEvent('leads-unread-count-refresh'));
         window.dispatchEvent(new CustomEvent('notifications-count-refresh'));
+        const next = pageAfterDelete(page, leads.filter((l) => !gone.has(l.id)).length, total - n, perPage);
+        if (next !== null) {
+          setPage(next);
+          fetchLeads(searchQuery, statusFilter, sortField, sortDirection, next, undefined, undefined, { silent: true });
+        }
       }
       setChosen(new Set());
       const result = bulkDeleteResult(n, skipped);
