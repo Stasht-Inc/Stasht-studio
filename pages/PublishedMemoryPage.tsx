@@ -2615,10 +2615,16 @@ export default function PublishedMemoryPage() {
                       <Heart className="w-5 h-5" />
                       <span>{memoryData.likes_count || 0}</span>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllComments(true)}
+                      disabled={memoryData.published !== 1}
+                      aria-label="Show all comments"
+                      className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors disabled:hover:text-gray-500"
+                    >
                       <MessageSquare className="w-5 h-5" />
                       <span>{memoryData.comments_count || 0}</span>
-                    </div>
+                    </button>
                   </div>
                 </div>
 
@@ -4129,8 +4135,15 @@ export default function PublishedMemoryPage() {
 
 /** Every comment in the campaign, newest first, styled like the Flutter comments sheet. View only: no input. */
 function AllCommentsPanel({ posts, onClose }: { posts: any[]; onClose: () => void }) {
+  // The whole campaign's comments. Each moment with comments has a circle; tapping one shows only its comments.
+  // No circle selected means every comment.
+  const [selected, setSelected] = useState<number | null>(null);
+  const momentCircles = posts
+    .map((post: any, index: number) => ({ post, index }))
+    .filter(({ post }) => (post.comments || []).length > 0);
   const items = posts
-    .flatMap((post: any) => (post.comments || []).map((c: any) => ({ c, post })))
+    .flatMap((post: any, index: number) => (post.comments || []).map((c: any) => ({ c, post, index })))
+    .filter(({ index }) => selected === null || index === selected)
     .sort((a: any, b: any) => new Date(b.c.created_at || 0).getTime() - new Date(a.c.created_at || 0).getTime());
 
   return (
@@ -4149,6 +4162,26 @@ function AllCommentsPanel({ posts, onClose }: { posts: any[]; onClose: () => voi
             <X className="h-5 w-5" />
           </button>
         </div>
+        {momentCircles.length > 0 && (
+          <div className="flex gap-3 overflow-x-auto border-b border-[#E5E7EB] px-5 py-3">
+            {momentCircles.map(({ post, index }) => (
+              <button
+                key={index}
+                type="button"
+                onClick={() => setSelected(selected === index ? null : index)}
+                aria-label={`Comments on moment ${index + 1}`}
+                aria-pressed={selected === index}
+                className={`h-12 w-12 shrink-0 overflow-hidden rounded-full border-2 ${selected === index ? 'border-[#6C60FF]' : 'border-transparent'}`}
+              >
+                {post.image_link ? (
+                  <img src={post.image_link} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <span className="flex h-full w-full items-center justify-center bg-[#F3F4F6] text-xs text-[#6B7280]">{index + 1}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {items.length === 0 && <p className="py-10 text-center text-sm text-[#9CA3AF]">No comments yet</p>}
           <div className="space-y-5">
