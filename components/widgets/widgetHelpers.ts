@@ -185,9 +185,69 @@ export function hoursOnlyFromTheme(theme: unknown): boolean {
   return !!theme && typeof theme === 'object' && (theme as { hours_only?: unknown }).hours_only === true;
 }
 
-/** What to save: the switch only counts while the widget has business hours. */
-export function hoursOnlyToSave(hoursOn: boolean, hoursOnly: boolean): boolean {
-  return hoursOn && hoursOnly;
+/**
+ * What to save: the switch only counts while the widget has business hours or closed dates (review, 2 Jan 2027: a closed
+ * date shows everyone offline that day even with the weekly hours off).
+ */
+export function hoursOnlyToSave(hoursOn: boolean, hoursOnly: boolean, hasClosedDates = false): boolean {
+  return (hoursOn || hasClosedDates) && hoursOnly;
+}
+
+// --- Closed dates (Chris, 2 Jan 2027; top-level closed_dates, kept in the theme JSON by the API) ---
+// Each date is closed all day in the widget's timezone, business hours or not. Same limits as the API
+// (WidgetBusinessHours::normalizeClosedDates).
+
+export interface ClosedDate {
+  date: string; // YYYY-MM-DD ('' while a new row is being filled in)
+  name: string; // optional, e.g. "New Year's Day"
+}
+
+export const CLOSED_DATES_MAX = 60;
+export const CLOSED_NAME_MAX = 60;
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** A real calendar date as YYYY-MM-DD. */
+export function isClosedDateValue(value: string): boolean {
+  const m = ISO_DATE.exec(value);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+}
+
+/** The API's closed_dates as builder rows, by date; anything unusable is left out (an older API: none). */
+export function closedDatesFromApi(raw: unknown): ClosedDate[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((e): e is { date: string; name?: unknown } => !!e && typeof e === 'object' && typeof (e as { date?: unknown }).date === 'string' && isClosedDateValue((e as { date: string }).date))
+    .map((e) => ({ date: e.date, name: typeof e.name === 'string' ? e.name : '' }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** What to save: rows with a date, names trimmed (blank → null), sorted, one per date. */
+export function closedDatesToApi(rows: ClosedDate[]): { date: string; name: string | null }[] {
+  const seen = new Set<string>();
+  const out: { date: string; name: string | null }[] = [];
+  for (const r of [...rows].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (!r.date || seen.has(r.date)) continue;
+    seen.add(r.date);
+    const name = r.name.replace(/\s+/g, ' ').trim();
+    out.push({ date: r.date, name: name || null });
+  }
+  return out;
+}
+
+/** Why the rows can't be saved, else null: a row without a real date, a date twice, a long name, too many. */
+export function closedDatesProblem(rows: ClosedDate[]): string | null {
+  if (rows.length > CLOSED_DATES_MAX) return `You can list up to ${CLOSED_DATES_MAX} closed dates.`;
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (!isClosedDateValue(r.date)) return 'Choose a date for each closed day, or remove it.';
+    if (seen.has(r.date)) return 'Each date can only be listed once.';
+    seen.add(r.date);
+    if (r.name.trim().length > CLOSED_NAME_MAX) return `Names can be up to ${CLOSED_NAME_MAX} characters.`;
+  }
+  return null;
 }
 
 /** Days without a page load after which an install is shown as possibly removed. */

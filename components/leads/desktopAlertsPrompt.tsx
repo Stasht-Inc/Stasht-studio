@@ -8,7 +8,7 @@ import { isSnoozed, snooze } from '../../utils/desktopAlertsSnooze.js';
 // 30 Dec 2026). "Not now" hides the offer for 7 days, per user per browser, shared with the Leads page bar
 // (DesktopAlertsBar). The old one-time "asked" key is no longer read, so an earlier "Not now" doesn't hide it for good.
 
-const LEAD_TYPES = ['lead_message', 'lead_unassigned', 'lead_assigned', 'lead_reply'];
+const LEAD_TYPES = ['lead_message', 'lead_unassigned', 'lead_assigned', 'lead_reply', 'lead_person_request'];
 let askedThisSession = false;
 
 // The signed-in user's id for the per-browser snooze (same lookup the OneSignal login uses).
