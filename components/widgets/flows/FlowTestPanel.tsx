@@ -11,7 +11,11 @@ import {
   QUESTION_CANT_ANSWER, QUESTION_TEST_OFFLINE, QUESTION_TYPE, questionsText, questionTestTranscript, routeTarget, startsFromOf,
   type ContextFlow, type FlowTeam, type Route,
 } from './flowModel';
-import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
+import { DarkGhostButton, DarkSelect, DARK_FIELD, ICON } from './builderUi';
+import { Input } from '../../ui/input';
+import {
+  FIELD_VALUE_MAX, FORM_FILE_TYPES, formAnswerText, formFilesAccept, formValueErrors, isFormStep, type FlowField,
+} from './flowFields';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import type { Product } from '../preview/previewChat';
 import {
@@ -226,7 +230,11 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
                 )))}
               </div>
             )}
-            {step.type === 'text' && (
+            {/* A quote form (2 Jan 2027): its fields and Send, checked as live; files by name only (nothing uploaded). */}
+            {isFormStep(step) && (
+              <TestForm key={`${index}-${step.id}`} fields={step.fields ?? []} onSend={(text) => answer(text)} />
+            )}
+            {step.type === 'text' && !isFormStep(step) && (
               <Textarea aria-label="Test response" className={`${DARK_FIELD} min-h-24`} placeholder="Type your response…" value={typed} onChange={(e) => setTyped(e.target.value)} />
             )}
             {step.type === 'ai' && (
@@ -249,7 +257,7 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
                 )}
               </div>
             )}
-            {step.type !== 'buttons' && !isQuestion && (
+            {step.type !== 'buttons' && !isQuestion && !isFormStep(step) && (
               <Button className="min-h-11 w-full bg-[#6C60FF] text-white hover:bg-[#5A4FE5]" disabled={!canContinue} onClick={continueStep}>
                 Continue<ArrowRight className={ICON} />
               </Button>
@@ -257,6 +265,75 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// The Test tab's quote form: each field in the dark-panel style, its error under it, Send in place of Continue.
+function TestForm({ fields, onSend }: { fields: FlowField[]; onSend(text: string): void }) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [fileNames, setFileNames] = useState<Record<string, string[]>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const idOf = (f: FlowField) => `cfb-test-field-${f.id}`;
+  const send = () => {
+    const found = formValueErrors(fields, values, fileNames);
+    setErrors(found);
+    const bad = fields.find((f) => found[f.id]) ?? (found[''] ? fields[0] : undefined);
+    if (bad) { document.getElementById(idOf(bad))?.focus(); return; }
+    onSend(formAnswerText(fields, values, fileNames));
+  };
+  return (
+    <div data-test-form className="space-y-3">
+      {fields.map((f) => {
+        const id = idOf(f);
+        const error = errors[f.id];
+        const common = {
+          id, 'aria-invalid': error ? true : undefined, 'aria-describedby': error ? `${id}-err` : undefined,
+          className: `${DARK_FIELD} ${error ? 'border-rose-400 focus-visible:ring-rose-400' : ''}`,
+        };
+        const set = (v: string) => setValues((x) => ({ ...x, [f.id]: v }));
+        return (
+          <div key={f.id} className="space-y-1.5">
+            <label htmlFor={id} className="block text-sm font-medium text-white">{f.label}{f.required && <span className="text-rose-300" aria-hidden="true"> *</span>}</label>
+            {f.type === 'long_text' ? (
+              <Textarea {...common} className={`${common.className} min-h-20`} maxLength={FIELD_VALUE_MAX.long_text} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)} />
+            ) : f.type === 'dropdown' ? (
+              <DarkSelect {...common} className={error ? 'border-rose-400' : ''} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)}>
+                <option value="">Choose…</option>
+                {(f.options ?? []).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </DarkSelect>
+            ) : f.type === 'upload' ? (
+              <>
+                <input
+                  {...common} type="file" multiple accept={FORM_FILE_TYPES.join(',')}
+                  className="block w-full min-w-0 text-sm text-slate-300 file:mr-3 file:min-h-11 file:rounded-lg file:border-0 file:bg-[#30303A] file:px-3 file:text-white"
+                  onChange={(e) => {
+                    const r = formFilesAccept(fileNames, f.id, Array.from(e.target.files ?? []).map((x) => ({ name: x.name, type: x.type, size: x.size })));
+                    setFileNames(r.fileNames);
+                    setErrors((x) => ({ ...x, [f.id]: r.error ?? '' }));
+                    e.target.value = '';
+                  }}
+                />
+                {(fileNames[f.id] ?? []).map((n, i) => <p key={`${n}-${i}`} className={`${NOTE} break-words`}>{n}</p>)}
+              </>
+            ) : (
+              <Input
+                {...common}
+                type={f.type === 'email' ? 'email' : f.type === 'phone' ? 'tel' : f.type === 'date' ? 'date' : 'text'}
+                inputMode={f.type === 'number' ? 'decimal' : undefined}
+                maxLength={f.type === 'date' ? undefined : FIELD_VALUE_MAX[f.type as keyof typeof FIELD_VALUE_MAX]}
+                value={values[f.id] ?? ''}
+                onChange={(e) => set(e.target.value)}
+              />
+            )}
+            {error && <p id={`${id}-err`} className="text-xs leading-5 text-rose-300">{error}</p>}
+          </div>
+        );
+      })}
+      {errors[''] && <p role="alert" className="text-xs leading-5 text-rose-300">{errors['']}</p>}
+      <Button className="min-h-11 w-full bg-[#6C60FF] text-white hover:bg-[#5A4FE5]" onClick={send}>
+        Send<ArrowRight className={ICON} />
+      </Button>
     </div>
   );
 }

@@ -172,3 +172,24 @@ export function formAnswerPayload(stepId: string, fields: FlowField[], values: R
   }
   return { step_id: stepId, fields: out };
 }
+
+/** The chat's file limits (widget-core CHAT_FILE_TYPES / acceptChatFiles): JPG, PNG, GIF, WebP and PDF, 5 MB each. */
+export const FORM_FILE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'] as const;
+export const FORM_FILE_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Files picked on one upload field of the Preview / Test panel's form, kept by name only (nothing is uploaded there), with
+ * widget-core flowFormFilesAccept's rules: 3 in total across the form, the chat's types and sizes, its messages.
+ */
+export function formFilesAccept(fileNames: Record<string, string[]>, fieldId: string, picked: { name: string; type: string; size: number }[]): { fileNames: Record<string, string[]>; error: string | null } {
+  let queued = Object.values(fileNames).reduce((n, list) => n + list.length, 0);
+  const added: string[] = [];
+  let error: string | null = null;
+  for (const f of picked) {
+    if (!(FORM_FILE_TYPES as readonly string[]).includes(String(f.type || '').toLowerCase())) error = error || 'You can attach JPG, PNG, GIF or WebP photos and PDF files.';
+    else if (f.size > FORM_FILE_MAX_BYTES) error = error || `${f.name} is over 5 MB.`;
+    else if (queued >= FIELD_LIMITS.files) error = error || FORM_MESSAGES.files;
+    else { added.push(f.name); queued += 1; }
+  }
+  return { fileNames: { ...fileNames, [fieldId]: [...(fileNames[fieldId] ?? []), ...added] }, error };
+}

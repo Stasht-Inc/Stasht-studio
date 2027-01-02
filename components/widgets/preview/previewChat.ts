@@ -8,6 +8,7 @@ import {
   askHandoverText, askSplitAtRepeatedQuestion, askTurnsFrom, ASK_REPLY_TURNS_MAX, FLOW_OPENER_GENERAL, FLOW_OPENER_PRODUCTS, FLOW_PRICING_LEAD, flowPricingFormFor,
   type AskCard, type AskForm, type AskIntentId, type FlowReplyOutcome,
 } from './askConversation.ts';
+import { formAnswerPayload, formAnswerText, formValueErrors, isFormStep, type FlowField } from '../flows/flowFields.ts';
 
 // sku / spec / price (a display string such as "$148") when the reply carries them, as on the live widget's cards.
 export interface Product { title: string; url: string; image: string | null; sku?: string | null; spec?: string | null; price?: string | null }
@@ -19,7 +20,8 @@ export type ChatItem =
     id: number; kind: 'agent'; body: string; products?: Product[];
     // A scripted choice question: its chips. `answered` disables them; `chosen` shows the picked ones pressed.
     // continueLabel: a Visitor question's button; null = none (the last step on its path).
-    step?: { stepId: string; type: StepType; options: FlowOption[]; answered: boolean; chosen: string[]; continueLabel?: string | null };
+    // fields: a quote form (2 Jan 2027), filled in on its card and sent as one answer.
+    step?: { stepId: string; type: StepType; options: FlowOption[]; answered: boolean; chosen: string[]; continueLabel?: string | null; fields?: FlowField[] };
     // Ask us… (Chris, 12 Dec 2026): the intent pills inside this message, and the chosen product's card(s) as a picker.
     choice?: { chosen: AskIntentId | null; locked: boolean };
     askCards?: AskCard[];
@@ -64,7 +66,10 @@ export interface ChatState {
 }
 
 /** One answer as …/flow/reply and /submit take them (widget-core pageFlowAnswer). */
-export type PageFlowAnswer = { step_id: string; option_ids: string[] } | { step_id: string; text: string };
+export type PageFlowAnswer = { step_id: string; option_ids: string[] } | { step_id: string; text: string } | { step_id: string; fields: Record<string, string | string[]> };
+
+/** A quote form's values on its card: field id → text (a dropdown: the option id); upload fields by picked file names. */
+export interface PreviewForm { values: Record<string, string>; fileNames: Record<string, string[]> }
 
 /** An Ask us… tap that starts an Ask us flow (Chris, 29 Dec 2026): the visitor's opener and the tapped product. */
 export interface AskStart { productId?: number; opener: string; name?: string }
@@ -167,7 +172,10 @@ function advance(state: ChatState, index: number | null): ChatState {
       s = push(s, { kind: 'agent', body: step.prompt, step: { stepId: step.id, type: step.type, options: step.options, answered: false, chosen: [] } });
       return { ...s, running: true, stepIndex: i };
     }
-    s = push(s, { kind: 'agent', body: step.prompt });
+    // A quote form (2 Jan 2027): its card waits with the fields.
+    s = push(s, isFormStep(step)
+      ? { kind: 'agent', body: step.prompt, step: { stepId: step.id, type: step.type, options: [], answered: false, chosen: [], fields: step.fields } }
+      : { kind: 'agent', body: step.prompt });
     if (step.type === 'text') return { ...s, running: true, stepIndex: i };
     // The Contact details node right after this message step (widget-core pageFlowWalk): the form now.
     if (s.askAfter && markedForDetails(step)) return askForDetails(s, routeTarget(steps, i, step.next));
@@ -375,7 +383,7 @@ export function startFromAsk(turns: Parameters<typeof askChatItems>[0], message:
 }
 
 /** The visitor tapped chips (optionIds) or typed (text). Ignored while an AI reply is pending. */
-export function answer(state: ChatState, input: { optionIds?: string[]; text?: string; productId?: number; continue?: boolean }): ChatState {
+export function answer(state: ChatState, input: { optionIds?: string[]; text?: string; productId?: number; continue?: boolean; form?: PreviewForm }): ChatState {
   if (state.pending || state.details) return state;
   const step = state.running && state.stepIndex !== null ? state.flow?.steps[state.stepIndex] : undefined;
   const text = clip((input.text ?? '').trim());
@@ -395,6 +403,16 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
     return { ...s, pending: { fromStep: state.stepIndex, stay: true, flowPayload: { instructions: clip(step.ai_instructions ?? ''), answers: answersPayload(s.answers) } } };
   }
 
+  // A quote form's Send: checked as the live widget (the card shows the errors), then the answer in words, as the server.
+  if (step && isFormStep(step) && input.form) {
+    const fields = step.fields ?? [];
+    if (Object.keys(formValueErrors(fields, input.form.values, input.form.fileNames)).length) return state;
+    const body = formAnswerText(fields, input.form.values, input.form.fileNames);
+    let s = push(closeChips(state, step.id, []), { kind: 'visitor', body });
+    s = { ...s, answers: [...s.answers, { prompt: step.prompt, answer: body }], ...withFlowAnswer(s, formAnswerPayload(step.id, fields, input.form.values, input.form.fileNames)) };
+    return advanceAfter(s, step, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step)));
+  }
+
   if (step && isChoiceType(step.type) && input.optionIds?.length) {
     const ids = step.type === 'checkbox' ? input.optionIds : input.optionIds.slice(0, 1);
     const chosen = step.options.filter((o) => ids.includes(o.id)); // the step's order, like the server
@@ -406,7 +424,7 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
   }
   if (!text) return state;
 
-  if (step && step.type === 'text') {
+  if (step && step.type === 'text' && !isFormStep(step)) {
     const s = push(state, { kind: 'visitor', body: text });
     return advanceAfter({ ...s, answers: [...s.answers, { prompt: step.prompt, answer: text }], ...withFlowAnswer(s, { step_id: step.id, text: text.slice(0, 1000) }) }, step, routeTarget(s.flow!.steps, state.stepIndex!, answerRoute(step)));
   }
@@ -415,7 +433,8 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
   if (state.handedOff) return push(state, { kind: 'visitor', body: text });
 
   // D4: typing during a choice step ends the flow; then (and after any flow, or with none) the AI answers.
-  let s = step && isChoiceType(step.type) ? closeChips(state, step.id, []) : state;
+  // A quote form too: typing instead of filling it in ends the flow, as live.
+  let s = step && (isChoiceType(step.type) || isFormStep(step)) ? closeChips(state, step.id, []) : state;
   s = push({ ...s, running: false, stepIndex: null }, { kind: 'visitor', body: text });
   return { ...s, pending: { fromStep: null, flowPayload: afterFlowPayload(s), ...(input.productId ? { productId: input.productId } : {}) } };
 }

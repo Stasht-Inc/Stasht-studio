@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import type { ChatItem, ChatState, Product } from './previewChat';
+import type { ChatItem, ChatState, PreviewForm, Product } from './previewChat';
+import PreviewFormCard from './PreviewFormCard';
 import { TEXT_MAX } from './previewChat';
 import { flowStartedNote } from '../../../utils/flowStarted';
 import {
@@ -57,7 +58,7 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
   locked?: boolean;
   ticks?: Record<string, string[]>;
   onTick?: (stepId: string, ids: string[]) => void;
-  onAnswer?: (input: { optionIds?: string[]; text?: string; continue?: boolean }) => void;
+  onAnswer?: (input: { optionIds?: string[]; text?: string; continue?: boolean; form?: PreviewForm }) => void;
   timeOf: (id: number) => string;
 }) {
   const avatar = avatarUrl && /^https:\/\//i.test(avatarUrl) ? avatarUrl : null;
@@ -87,7 +88,10 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
           <div key={it.id} className={`${products.length > 0 || askCards.length > 0 ? 'msg bot wide' : 'msg bot'}${assistantSpeaks && avatar ? ' has-av' : ''}`}>
             {assistantSpeaks && avatar && <span className="mav" aria-hidden="true"><img src={avatar} alt="" /></span>}
             {body.trim() !== '' && <div className="bubble">{body}</div>}
-            {it.step && (
+            {/* A quote form (2 Jan 2027): its card until answered (then the visitor's bubble says it). */}
+            {it.step?.fields?.length ? (!it.step.answered && !locked && (
+              <PreviewFormCard key={`form-${it.id}`} stepId={it.step.stepId} fields={it.step.fields} onSend={(form) => onAnswer?.({ form })} />
+            )) : it.step && (
               <Choices item={it} locked={locked} ticks={ticks[it.step.stepId] ?? []}
                 onTick={(ids) => onTick?.(it.step!.stepId, ids)} onPick={(ids) => onAnswer?.(it.step!.type === 'visitor_question' ? { continue: true } : { optionIds: ids })} />
             )}
@@ -136,7 +140,7 @@ export default function PreviewChatThread({
   pendingMessage: string | null; // the form message while pick-flow runs (before the chat state exists)
   chat: ChatState | null;
   typing: boolean;
-  onAnswer: (input: { optionIds?: string[]; text?: string; continue?: boolean }) => void;
+  onAnswer: (input: { optionIds?: string[]; text?: string; continue?: boolean; form?: PreviewForm }) => void;
   // false = no message box: a page flow's questions before its contact form (Ask after answers), as on the live widget.
   composer?: boolean;
   agentName?: string;
