@@ -171,12 +171,13 @@ test('productsFrom reads the newer sku, spec and price keys, and renders gracefu
     { title: 'Baltic Birch', url: BIRCH, sku: { bad: 1 }, spec: ['x'], price: '   ' },
     { title: 'Walnut', url: WALNUT, sku: 'VNR-BW-10' },
   ]);
-  assert.equal(cards.length, PRODUCT_CARDS_MAX);
+  assert.equal(cards.length, 4, 'up to 9 since 2 Jan 2027; 3 show at first');
   assert.equal(PRODUCT_CARDS_MAX, 3);
   assert.deepEqual(cards.map((c) => [c.sku, c.spec, c.price]), [
     ['WVF-WO-4X8', '3/4 in · A-1 face', '$148'],
     [null, null, '132'],
     [null, null, null],
+    ['VNR-BW-10', null, null],
   ]);
 });
 
