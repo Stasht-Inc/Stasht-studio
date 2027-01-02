@@ -1066,6 +1066,9 @@ export function bodyWithoutLink(body, linkText) {
 export const PRODUCT_CARDS_MAX = 3;
 export const PRODUCT_CARDS_LIMIT = 9;
 export const PRODUCT_SHOW_MORE = 'Show more';
+// The question the web API ends such a reply with (WidgetAiReplyWriter::SHOW_MORE_QUESTION); only after it is a "yes"
+// taken as "show more" (review 2 Jan 2027: after any other question the "yes" is for the AI).
+export const SHOW_MORE_QUESTION = 'Want me to show more?';
 export const PRODUCT_CARD_TEXT = 'View product';
 export const PRODUCT_CARDS_LABEL = 'From the stock list';
 const PRODUCT_SKU_MAX = 40;
@@ -1176,14 +1179,21 @@ export function isShowMoreReply(text) {
   return words.length <= 6 && words.every((w) => SHOW_MORE_WORDS.has(w)) && words.some((w) => SHOW_MORE_KEY.has(w));
 }
 
+/** The reply's text (without its card pages) ends with exactly SHOW_MORE_QUESTION, as its own last sentence. */
+export function endsWithShowMoreQuestion(text) {
+  const t = String(text ?? '').trim();
+  return t === SHOW_MORE_QUESTION || (t.endsWith(SHOW_MORE_QUESTION) && /[.!?]\s$/.test(t.slice(0, -SHOW_MORE_QUESTION.length).slice(-2)));
+}
+
 /**
  * The reply a short "yes" shows more of: the thread's last message, when it is a team reply whose cards are not all
- * showing (`shownOf(message)` = productCardsShown's `shown` for it); else null. Only that one: after any later message
- * the "yes" is for the chat.
+ * showing (`shownOf(message)` = productCardsShown's `shown` for it) and whose text ends with SHOW_MORE_QUESTION; else
+ * null. Only that one: after any later message, or another question, the "yes" is for the chat.
  */
 export function showMoreTarget(messages, shownOf) {
   const last = Array.isArray(messages) && messages.length ? messages[messages.length - 1] : null;
   if (!last || last.from === 'visitor' || last.event || !Array.isArray(last.products)) return null;
+  if (!endsWithShowMoreQuestion(bodyWithoutProducts(last.body, last.products))) return null;
   const shown = productCardsShown(last.products.length, typeof shownOf === 'function' ? shownOf(last) : undefined);
   return shown < productCardsShown(last.products.length, PRODUCT_CARDS_LIMIT) ? last : null;
 }

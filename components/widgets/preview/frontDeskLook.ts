@@ -135,6 +135,7 @@ export const PRODUCT_CARDS_LABEL = 'From the stock list';
 export const PRODUCT_CARDS_MAX = 3; // cards shown at first, and how many more each "Show more" shows (2 Jan 2027)
 export const PRODUCT_CARDS_LIMIT = 9;
 export const PRODUCT_SHOW_MORE = 'Show more';
+export const SHOW_MORE_QUESTION = 'Want me to show more?';
 export const CONTACT_CHOICE_LEGEND = 'How should we contact you?';
 export const ONLINE_NOW = 'Online now';
 export const REPLY_SOON = "We'll reply soon";
@@ -208,6 +209,12 @@ export function isShowMoreReply(text: unknown): boolean {
   if (!clean || clean.length > 40) return false;
   const words = clean.split(/\s+/);
   return words.length <= 6 && words.every((w) => SHOW_MORE_WORDS.has(w)) && words.some((w) => SHOW_MORE_KEY.has(w));
+}
+
+/** The text ends with exactly SHOW_MORE_QUESTION as its own sentence (endsWithShowMoreQuestion): only then is a "yes" "show more". */
+export function endsWithShowMoreQuestion(text: unknown): boolean {
+  const t = String(text ?? '').trim();
+  return t === SHOW_MORE_QUESTION || (t.endsWith(SHOW_MORE_QUESTION) && /[.!?]\s$/.test(t.slice(0, -SHOW_MORE_QUESTION.length).slice(-2)));
 }
 
 /** The reply's text without the pages its cards carry, at its very end (bodyWithoutProducts). */
