@@ -34,7 +34,7 @@ const FLOW_RUNS = [
   { id: 502, flow_name: 'Quote request', status: 'completed', started_at: '2027-01-02T10:20:00+00:00', answers: [] },
   { id: 501, flow_name: 'RWS - Website (Main)', status: 'completed', started_at: '2027-01-02T10:05:00+00:00', answers: [
     { title: 'Topic', prompt: 'What can we help you with?', answer: 'Flooring' },
-    { title: 'Questions', prompt: 'Ask us anything', answer: '2 questions asked', kind: 'questions' },
+    { title: 'Team', prompt: 'Passing you on', answer: 'Handed to Royal Wood Oakville', kind: 'handoff' },
   ] },
 ];
 
@@ -137,7 +137,7 @@ try {
     expect(await head.getAttribute('aria-expanded') === 'true', `${tag}: expands on tap`);
     const open1 = await run.innerText();
     expect(open1.includes('What can we help you with?') && open1.includes('Flooring'), `${tag}: question → answer`);
-    expect(open1.includes('Questions') && open1.includes('2 questions asked'), `${tag}: visitor-question row "Questions" / "2 questions asked"`);
+    expect(open1.includes('Handed to') && open1.includes('Royal Wood Oakville') && !open1.includes('Handed to Royal'), `${tag}: handoff row "Handed to" / "Royal Wood Oakville"`);
     await run.scrollIntoViewIfNeeded();
     await shot(page, `flow-answers-${tag}-expanded`);
     await head.click();
