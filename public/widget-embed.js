@@ -3406,36 +3406,48 @@ function sendAskEvent(event, surface, ids) {
   }).catch(() => { /* offline: not counted */ });
 }
 
-// Files attached on the intake form (plan decision 6) go out as the visitor's first chat message, through the chat's
-// own upload (sendChat), right after /submit made the conversation. If that fails, the chat's own error shows and the
-// files wait in the typing box (restorePending); the lead exists either way.
 // A quote form answered before the lead existed kept its files here (2 Jan 2027); now the conversation exists they go on
-// the replayed answer (…/flow-files). Quiet: a failure leaves the answer's text, as a failed intake file would.
+// the replayed answer (…/flow-files). Busy (503) or offline: tried again after 2 s, 5 s and 10 s; 409 = already sent.
+// Anything else (or the tries used up): the files go into the typing box with the chat's error, to send as a message.
 async function sendFlowFormFiles(queued) {
-  if (!queued?.length || !formHelpersReady() || !state.token) return;
+  if (!queued?.length || !formHelpersReady() || typeof core.flowFilesOutcome !== 'function' || !state.token) return;
   const token = state.token;
   for (const { stepId, items } of queued) {
-    // 503 (the conversation was busy, nothing attached) or no network: tried again after 2 s, 5 s and 10 s. 409 = already sent.
-    for (let attempt = 0; attempt <= FLOW_FILES_RETRY_MS.length; attempt += 1) {
-      if (attempt > 0) await new Promise((done) => setTimeout(done, FLOW_FILES_RETRY_MS[attempt - 1]));
-      if (state.token !== token) return; // the chat ended meanwhile
-      let retry = false;
+    for (let attempt = 0; ; attempt += 1) {
+      let status = 0;
+      let json = null;
       try {
         const res = await fetch(core.flowFilesUrl(API, widgetId), core.flowFilesRequest(chatHeaders(true), { stepId, items }));
-        const json = await res.json().catch(() => null);
-        if (res.ok && json?.data?.message) {
-          const message = chatMessageFrom(json.data.message);
-          if (message) state.messages = mergeMessages(state.messages, [message]);
+        status = res.status;
+        json = await res.json().catch(() => null);
+      } catch { status = 0; /* offline */ }
+      if (state.token !== token) return; // the chat ended meanwhile
+      const outcome = core.flowFilesOutcome(status, attempt);
+      if (outcome === 'done') {
+        const message = json?.data?.message ? chatMessageFrom(json.data.message) : null;
+        if (message) {
+          state.messages = mergeMessages(state.messages, [message]);
           refreshChat();
         }
-        retry = res.status === 503;
-      } catch { retry = true; /* offline */ }
-      if (!retry) break;
+        break;
+      }
+      if (outcome === 'failed') {
+        const back = core.flowFilesBack(items, state.files.length);
+        state.files = state.files.concat(back.map((file) => ({
+          file, previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+        })));
+        state.chatError = core.FLOW_FILES_FAILED;
+        render();
+        break;
+      }
+      await new Promise((done) => setTimeout(done, core.FLOW_FILES_RETRY_MS[attempt]));
     }
   }
 }
-const FLOW_FILES_RETRY_MS = [2000, 5000, 10000];
 
+// Files attached on the intake form (plan decision 6) go out as the visitor's first chat message, through the chat's
+// own upload (sendChat), right after /submit made the conversation. If that fails, the chat's own error shows and the
+// files wait in the typing box (restorePending); the lead exists either way.
 function sendIntakeFiles() {
   const toSend = typeof core.intakeFilesToSend === 'function' ? core.intakeFilesToSend(state.intakeFiles, state.token) : null;
   if (!toSend) return;

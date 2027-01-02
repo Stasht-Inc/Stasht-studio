@@ -2075,6 +2075,43 @@ export const FLOW_FORM_MESSAGES = {
 };
 const FORM_ID = /^[A-Za-z0-9-]{1,36}$/;
 
+/**
+ * A quote form's email, checked as the server's FILTER_VALIDATE_EMAIL decides the common cases: an ASCII local part
+ * (no leading, trailing or doubled dot, at most 64), a domain of labels (letters, digits, inner hyphens, at most 63
+ * each) ending in a TLD that isn't all digits. Stricter than the server only for quoted local parts and [IP] domains.
+ * The contact form keeps isPlausibleEmail. Studio's flowFields.ts formEmailOk is the same rule.
+ */
+export function flowFormEmailOk(raw) {
+  const v = String(raw ?? '').trim();
+  const at = v.lastIndexOf('@');
+  if (at < 1 || v.length > 254) return false;
+  const local = v.slice(0, at);
+  const labels = v.slice(at + 1).split('.');
+  if (local.length > 64 || !/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/.test(local)) return false;
+  if (labels.length < 2 || labels.some((l) => !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(l))) return false;
+  return !/^\d+$/.test(labels[labels.length - 1]);
+}
+
+/** A quote form's phone as the server's PhoneCanonicalizer::toE164: its E.164 form, or null when it isn't usable. */
+export function flowFormPhoneE164(raw) {
+  const v = String(raw ?? '').trim();
+  if (v === '') return null;
+  const digits = v.replace(/\D+/g, '');
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits[0] === '1') return `+${digits}`;
+  if (v.startsWith('+')) return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
+  return null;
+}
+
+/** A picked file's name as the walk records it: at most 255 characters (the server's cap), its extension kept. */
+export function flowFormFileName(name) {
+  const n = String(name ?? '').trim();
+  if (n.length <= 255) return n;
+  const dot = n.lastIndexOf('.');
+  const ext = dot > 0 && n.length - dot <= 16 ? n.slice(dot) : '';
+  return n.slice(0, 255 - ext.length) + ext;
+}
+
 /** A step's fields from the API, checked (bad ones left out), or null when none is usable. */
 export function flowFormFieldsFrom(raw) {
   if (!Array.isArray(raw)) return null;
@@ -2116,8 +2153,8 @@ export function flowFormErrors(fields, values = {}, files = {}) {
     answered += 1;
     if (v.length > FLOW_FORM_VALUE_MAX[f.type]) errors[f.id] = FLOW_FORM_MESSAGES.tooLong;
     else if (f.type === 'number' && !/^-?\d+(?:[.,]\d+)?$/.test(v)) errors[f.id] = FLOW_FORM_MESSAGES.number;
-    else if (f.type === 'email' && !isPlausibleEmail(v)) errors[f.id] = FLOW_FORM_MESSAGES.email;
-    else if (f.type === 'phone' && !isPlausiblePhone(v)) errors[f.id] = FLOW_FORM_MESSAGES.phone;
+    else if (f.type === 'email' && !flowFormEmailOk(v)) errors[f.id] = FLOW_FORM_MESSAGES.email;
+    else if (f.type === 'phone' && !flowFormPhoneE164(v)) errors[f.id] = FLOW_FORM_MESSAGES.phone;
     else if (f.type === 'date' && !formDate(v)) errors[f.id] = FLOW_FORM_MESSAGES.date;
     else if (f.type === 'dropdown' && !(f.options || []).some((o) => o.id === v)) errors[f.id] = FLOW_FORM_MESSAGES.choice;
   }
@@ -2142,7 +2179,7 @@ export function flowFormText(fields, values = {}, fileNames = {}) {
 export function flowFormPayload(fields, values = {}, fileNames = null) {
   const out = {};
   for (const f of fields || []) {
-    if (f.type === 'upload') { const names = fileNames?.[f.id] || []; if (names.length) out[f.id] = names.slice(0, CHAT_MAX_FILES); continue; }
+    if (f.type === 'upload') { const names = fileNames?.[f.id] || []; if (names.length) out[f.id] = names.slice(0, CHAT_MAX_FILES).map(flowFormFileName); continue; }
     const v = String(values[f.id] ?? '').trim();
     if (v) out[f.id] = v.slice(0, FLOW_FORM_VALUE_MAX[f.type]);
   }
@@ -2193,7 +2230,7 @@ export function flowFormView(h, message, {
       });
       control = [
         h('button', {
-          id, class: error ? 'attach fadd is-err' : 'attach fadd', type: 'button', 'aria-label': `Add files: ${f.label}`,
+          id, class: error ? 'attach fadd is-err' : 'attach fadd', type: 'button', 'aria-label': `Add files: ${f.label}`, 'aria-required': f.required ? 'true' : false,
           'aria-invalid': error ? 'true' : false, 'aria-describedby': error ? `${id}-err` : false,
           onclick: () => picker.click?.(),
         }, 'Add files'),
@@ -2251,6 +2288,23 @@ export function flowFilesRequest(headers, { stepId, items }) {
   for (const { fieldId, file } of (items || []).slice(0, CHAT_MAX_FILES)) { body.append('files[]', file); body.append('file_fields[]', fieldId); }
   const { 'Content-Type': _json, ...rest } = headers || {};
   return { method: 'POST', headers: rest, body };
+}
+
+// The walk's files after the lead (…/flow-files): tried again on a 503 (busy, nothing attached) or no network after these
+// waits; a 409 means they were already sent. Anything else, or the waits used up, puts them back in the typing box.
+export const FLOW_FILES_RETRY_MS = [2000, 5000, 10000];
+export const FLOW_FILES_FAILED = "Your files couldn't be sent. Please attach them here.";
+
+/** What to do after a …/flow-files try: 'done', 'retry' or 'failed'. status 0 = no network; attempt counts from 0. */
+export function flowFilesOutcome(status, attempt) {
+  if ((status >= 200 && status < 300) || status === 409) return 'done';
+  if ((status === 503 || status === 0) && attempt < FLOW_FILES_RETRY_MS.length) return 'retry';
+  return 'failed';
+}
+
+/** Files that couldn't go on the answer, for the typing box: at most 3 with what is already there (`queued` count). */
+export function flowFilesBack(items, queued = 0) {
+  return (items || []).map((i) => i.file).filter(Boolean).slice(0, Math.max(0, CHAT_MAX_FILES - queued));
 }
 
 /** A 422's errors by field id ('' for the whole form; `files` on the form's last upload field). */

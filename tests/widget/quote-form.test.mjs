@@ -105,7 +105,32 @@ test('the embed reaches the form helpers through core with guards, never named i
   assert.match(embed, /sendFlowFormFiles\(/);
 });
 
-test('walk files: retried on 503 or no network (2 s, 5 s, 10 s), never on 409', () => {
-  assert.match(embed, /FLOW_FILES_RETRY_MS = \[2000, 5000, 10000\]/);
-  assert.match(embed, /retry = res\.status === 503/);
+test('walk files: done on 2xx or 409; retried on 503 or no network after 2 s, 5 s, 10 s; otherwise back to the typing box', () => {
+  assert.deepEqual(core.FLOW_FILES_RETRY_MS, [2000, 5000, 10000]);
+  assert.equal(core.flowFilesOutcome(201, 0), 'done');
+  assert.equal(core.flowFilesOutcome(409, 0), 'done');
+  assert.deepEqual([0, 1, 2, 3].map((a) => core.flowFilesOutcome(503, a)), ['retry', 'retry', 'retry', 'failed']);
+  assert.deepEqual([0, 3].map((a) => core.flowFilesOutcome(0, a)), ['retry', 'failed']);
+  for (const status of [404, 422, 500]) assert.equal(core.flowFilesOutcome(status, 0), 'failed');
+  assert.equal(core.FLOW_FILES_FAILED, "Your files couldn't be sent. Please attach them here.");
+  const items = [{ fieldId: 'p', file: file('a.png') }, { fieldId: 'p', file: file('b.pdf', 'application/pdf') }];
+  assert.deepEqual(core.flowFilesBack(items, 0).map((f) => f.name), ['a.png', 'b.pdf']);
+  assert.deepEqual(core.flowFilesBack(items, 2).map((f) => f.name), ['a.png'], 'never past 3 in the typing box');
+});
+
+test('the walk shortens a file name over 255 characters, keeping its extension', () => {
+  const long = `${'a'.repeat(300)}.jpeg`;
+  assert.equal(core.flowFormFileName(long).length, 255);
+  assert.ok(core.flowFormFileName(long).endsWith('.jpeg'));
+  assert.equal(core.flowFormFileName('plan.pdf'), 'plan.pdf');
+  const step = core.pageFlowsFrom({ page_flows: [{ id: 1, pages: ['/q'], steps: [{ id: 't1', type: 'text', prompt: 'Hi', fields: FIELDS }] }] })[0].steps[0];
+  const payload = core.pageFlowAnswer(step, [], '', { values: { 'f-type': 'o-a' }, fileNames: { 'f-pics': [long] } });
+  assert.equal(payload.fields['f-pics'][0].length, 255);
+});
+
+test('a required upload field says so to screen readers', () => {
+  const fields = [{ id: 'up', label: 'Plans', type: 'upload', required: true }];
+  const m = core.chatMessageFrom({ id: 7, from: 'team', body: 'x', is_ai: true, flow_step: raw({ fields }) });
+  const btn = find(core.flowFormView(h, m, {}), (e) => e.tag === 'button' && e.attrs.id === 'ff-t1-up')[0];
+  assert.equal(btn.attrs['aria-required'], 'true');
 });
