@@ -61,7 +61,8 @@ import { CatalogueSyncWatcher } from './components/CatalogueSyncWatcher';
 import { Toaster, toast } from 'sonner';
 import { maybeAskForDesktopAlerts } from './components/leads/desktopAlertsPrompt';
 import { playNewChatSound } from './components/leads/newChatSound';
-import { newLeadAlertIds, titleWithCount, isUnreadLeadAlert } from './utils/newConversationSignal.js';
+import { playPersonRequestRing } from './components/leads/personRequestRing';
+import { alertSoundFor, titleWithCount, isUnreadLeadAlert } from './utils/newConversationSignal.js';
 import { UploadProgressProvider } from './contexts/UploadProgressContext';
 import { SyncProgressProvider } from './contexts/SyncProgressContext';
 import { GoogleOAuthProvider } from '@react-oauth/google';
@@ -1867,7 +1868,10 @@ function MainApp() {
               if (seen === null) {
                 seenLeadAlertIdsRef.current = new Set(leadIds);
               } else {
-                if (newLeadAlertIds(seen, notificationsData).length > 0) playNewChatSound();
+                // A visitor asking for a person rings once (Chris, 2 Jan 2027); any other new lead alert, the two-beep.
+                const sound = alertSoundFor(seen, notificationsData);
+                if (sound === 'ring') playPersonRequestRing();
+                else if (sound === 'chime') playNewChatSound();
                 leadIds.forEach(id => seen.add(id));
               }
               leadAlertCountRef.current = leadIds.length;
