@@ -1902,7 +1902,9 @@ export function flowStepFrom(raw) {
     .filter((o) => o && typeof o.id === 'string' && o.id !== '' && typeof o.label === 'string' && o.label.trim() !== '')
     .map((o) => ({ id: o.id, label: o.label }));
   if (FLOW_CHOICE_TYPES.includes(raw.type) && options.length === 0) return null;
-  return { runId: raw.run_id, stepId: raw.step_id, type: raw.type, options, answered: raw.answered === true };
+  // A quote form (2 Jan 2027): a text question with usable fields keeps them (an older API sends none).
+  const fields = raw.type === 'text' ? flowFormFieldsFrom(raw.fields) : null;
+  return { runId: raw.run_id, stepId: raw.step_id, type: raw.type, options, answered: raw.answered === true, ...(fields ? { fields } : {}) };
 }
 
 /**
@@ -2056,6 +2058,214 @@ export function flowStepView(h, message, {
     }, radio && h('span', { class: 'fdot' }), h('span', {}, o.label))));
 }
 
+// ---- Quote form fields (Chris, 2 Jan 2027) ----------------------------------------------------------------------------
+// A text question with `fields` is a form: the visitor fills in every field, then Send posts them at once (live chat:
+// /flow-answer; the start-page walk: kept as the step's flow answer, its files uploaded once the lead exists, /flow-files).
+// The web API's FlowForm and Studio's flowFields.ts have the same limits and messages. The embed reaches these through
+// `core.` with typeof guards: an older widget-core.js shows a form step as a text question.
+
+export const FLOW_FORM_TYPES = ['short_text', 'long_text', 'number', 'email', 'phone', 'date', 'dropdown', 'upload'];
+export const FLOW_FORM_VALUE_MAX = { short_text: 200, long_text: 1000, number: 20, email: 200, phone: 40, date: 10, dropdown: 36 };
+export const FLOW_FORM_MAX_FIELDS = 12;
+export const FLOW_FORM_TEXT_MAX = 4000;
+export const FLOW_FORM_SEND = 'Send';
+export const FLOW_FORM_MESSAGES = {
+  required: 'This field is required.', email: BAD_EMAIL, phone: BAD_MOBILE, number: 'Enter a number.', date: 'Enter a date.',
+  choice: 'Choose an option.', tooLong: 'This is too long.', empty: 'Fill in at least one field.', files: 'You can attach up to 3 files per message.',
+};
+const FORM_ID = /^[A-Za-z0-9-]{1,36}$/;
+
+/** A step's fields from the API, checked (bad ones left out), or null when none is usable. */
+export function flowFormFieldsFrom(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const f of raw.slice(0, FLOW_FORM_MAX_FIELDS)) {
+    if (!f || typeof f.id !== 'string' || !FORM_ID.test(f.id) || typeof f.label !== 'string' || !f.label.trim() || !FLOW_FORM_TYPES.includes(f.type)) continue;
+    const field = { id: f.id, label: f.label.trim(), type: f.type, required: f.required === true };
+    if (f.type === 'dropdown') {
+      field.options = (Array.isArray(f.options) ? f.options : []).filter((o) => o && typeof o.id === 'string' && typeof o.label === 'string' && o.label.trim()).map((o) => ({ id: o.id, label: o.label.trim() }));
+      if (!field.options.length) continue;
+    }
+    out.push(field);
+  }
+  return out.length ? out : null;
+}
+
+const formDate = (v) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v; // 2027-02-30 is refused, as the server's
+};
+// The form's last upload field's id ('' with none): where a whole-form file error shows.
+const lastUploadId = (fields) => { const ups = (fields || []).filter((f) => f.type === 'upload'); return ups.length ? ups[ups.length - 1].id : ''; };
+
+/** Errors by field id (the server's FlowForm::resolve rules; '' = nothing filled in). `files`: { fieldId: File[] }. */
+export function flowFormErrors(fields, values = {}, files = {}) {
+  const errors = {};
+  let count = 0;
+  let answered = 0;
+  for (const f of fields || []) {
+    if (f.type === 'upload') {
+      const n = (files[f.id] || []).length;
+      count += n;
+      if (n) answered += 1; else if (f.required) errors[f.id] = FLOW_FORM_MESSAGES.required;
+      continue;
+    }
+    const v = String(values[f.id] ?? '').trim();
+    if (!v) { if (f.required) errors[f.id] = FLOW_FORM_MESSAGES.required; continue; }
+    answered += 1;
+    if (v.length > FLOW_FORM_VALUE_MAX[f.type]) errors[f.id] = FLOW_FORM_MESSAGES.tooLong;
+    else if (f.type === 'number' && !/^-?\d+(?:[.,]\d+)?$/.test(v)) errors[f.id] = FLOW_FORM_MESSAGES.number;
+    else if (f.type === 'email' && !isPlausibleEmail(v)) errors[f.id] = FLOW_FORM_MESSAGES.email;
+    else if (f.type === 'phone' && !isPlausiblePhone(v)) errors[f.id] = FLOW_FORM_MESSAGES.phone;
+    else if (f.type === 'date' && !formDate(v)) errors[f.id] = FLOW_FORM_MESSAGES.date;
+    else if (f.type === 'dropdown' && !(f.options || []).some((o) => o.id === v)) errors[f.id] = FLOW_FORM_MESSAGES.choice;
+  }
+  if (count > CHAT_MAX_FILES) errors[lastUploadId(fields)] = FLOW_FORM_MESSAGES.files;
+  if (!answered && !Object.keys(errors).length) errors[''] = FLOW_FORM_MESSAGES.empty;
+  return errors;
+}
+
+/** "Label: value" lines, as the server writes the visitor's message. */
+export function flowFormText(fields, values = {}, fileNames = {}) {
+  const lines = [];
+  for (const f of fields || []) {
+    if (f.type === 'upload') { const n = (fileNames[f.id] || []).length; if (n) lines.push(`${f.label}: ${n === 1 ? '1 file' : `${n} files`}`); continue; }
+    const v = String(values[f.id] ?? '').trim();
+    if (!v) continue;
+    lines.push(`${f.label}: ${f.type === 'dropdown' ? ((f.options || []).find((o) => o.id === v)?.label ?? v) : v}`);
+  }
+  return lines.join('\n').slice(0, FLOW_FORM_TEXT_MAX);
+}
+
+/** The `fields` object for /flow-answer (no upload values) or the walk's flow_answers (uploads as file names). */
+export function flowFormPayload(fields, values = {}, fileNames = null) {
+  const out = {};
+  for (const f of fields || []) {
+    if (f.type === 'upload') { const names = fileNames?.[f.id] || []; if (names.length) out[f.id] = names.slice(0, CHAT_MAX_FILES); continue; }
+    const v = String(values[f.id] ?? '').trim();
+    if (v) out[f.id] = v.slice(0, FLOW_FORM_VALUE_MAX[f.type]);
+  }
+  return out;
+}
+
+/** Picked files for one upload field, with the chat's limits counted across the whole form. */
+export function flowFormFilesAccept(files, fieldId, picked) {
+  const all = { ...(files || {}) };
+  const queued = Object.values(all).reduce((n, list) => n + (list || []).length, 0);
+  const { accepted, error } = acceptChatFiles(queued, Array.from(picked || []));
+  all[fieldId] = [...(all[fieldId] || []), ...accepted];
+  return { files: all, error };
+}
+
+/**
+ * A quote form's card in the chat: each field's label (* when required), its control, its error under it, and Send. Null
+ * when the message isn't a form question or it is answered. `files`: { fieldId: File[] } (only their names show here).
+ * `icons` ({ file, close }) lets the embed draw its own icons; without them the chips use text.
+ */
+export function flowFormView(h, message, {
+  values = {}, errors = {}, files = {}, sending = false, answered = false,
+  onInput = () => {}, onPickFiles = () => {}, onRemoveFile = () => {}, onSend = () => {}, icons = {},
+} = {}) {
+  const step = message?.flowStep;
+  if (!step || step.type !== 'text' || !Array.isArray(step.fields) || !step.fields.length) return null;
+  if (answered || step.answered) return null;
+  const rows = step.fields.map((f) => {
+    const id = `ff-${step.stepId}-${f.id}`;
+    const error = errors?.[f.id];
+    const value = String(values?.[f.id] ?? '');
+    const common = {
+      id, name: f.id, class: error ? 'field is-err' : 'field', 'aria-required': f.required ? 'true' : false,
+      'aria-invalid': error ? 'true' : false, 'aria-describedby': error ? `${id}-err` : false,
+      oninput: (ev) => onInput(f.id, ev.target.value),
+    };
+    let control;
+    if (f.type === 'long_text') control = h('textarea', { ...common, rows: 3, maxlength: FLOW_FORM_VALUE_MAX.long_text }, value);
+    else if (f.type === 'dropdown') {
+      control = h('select', { ...common, onchange: (ev) => onInput(f.id, ev.target.value) },
+        h('option', { value: '', selected: value === '' }, 'Choose…'),
+        (f.options || []).map((o) => h('option', { value: o.id, selected: value === o.id }, o.label)));
+    } else if (f.type === 'upload') {
+      const list = (files?.[f.id] || []);
+      const picker = h('input', {
+        type: 'file', id: `${id}-file`, multiple: true, hidden: true, tabindex: '-1', accept: CHAT_FILE_TYPES.join(','),
+        onchange: (ev) => { onPickFiles(f.id, ev.target.files); ev.target.value = ''; },
+      });
+      control = [
+        h('button', {
+          id, class: error ? 'attach fadd is-err' : 'attach fadd', type: 'button', 'aria-label': `Add files: ${f.label}`,
+          'aria-invalid': error ? 'true' : false, 'aria-describedby': error ? `${id}-err` : false,
+          onclick: () => picker.click?.(),
+        }, 'Add files'),
+        picker,
+        list.length > 0 && h('div', { class: 'queue' }, list.map((file, i) => h('div', { class: 'chip' },
+          icons.file && h('span', { class: 'ficon' }, icons.file()),
+          h('span', { class: 'cname' }, file.name),
+          h('button', { class: 'x', type: 'button', 'aria-label': `Remove ${file.name}`, onclick: () => onRemoveFile(f.id, i) }, icons.close ? icons.close() : '×')))),
+      ];
+    } else {
+      const attrs = {
+        short_text: { type: 'text', maxlength: FLOW_FORM_VALUE_MAX.short_text },
+        number: { type: 'text', inputmode: 'decimal', maxlength: FLOW_FORM_VALUE_MAX.number },
+        email: { type: 'email', autocomplete: 'email', maxlength: FLOW_FORM_VALUE_MAX.email },
+        phone: { type: 'tel', autocomplete: 'tel', maxlength: FLOW_FORM_VALUE_MAX.phone },
+        date: { type: 'date' },
+      }[f.type] || { type: 'text' };
+      control = h('input', { ...common, ...attrs, value });
+    }
+    return h('div', { class: 'frow' },
+      h('label', { class: 'flabel', for: id }, f.label, f.required && h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')),
+      control,
+      error && h('p', { class: 'err', id: `${id}-err` }, error));
+  });
+  return h('form', { class: 'flow fform', novalidate: true, 'data-flow-step': flowStepKey(step), onsubmit: (ev) => ev.preventDefault() },
+    rows,
+    errors?.[''] && h('p', { class: 'err', role: 'alert' }, errors['']),
+    h('button', { class: 'send', type: 'button', disabled: !!sending, onclick: () => onSend() }, sending ? 'Sending…' : FLOW_FORM_SEND));
+}
+
+/** /flow-answer for a form: JSON, or multipart when it has files (the browser sets the boundary: no Content-Type). */
+export function flowFormRequest(headers, { runId, stepId, fields, values = {}, files = {} }) {
+  const payload = flowFormPayload(fields, values, null);
+  const items = Object.entries(files || {}).flatMap(([fieldId, list]) => (list || []).map((file) => ({ fieldId, file })));
+  if (!items.length) {
+    return { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ run_id: runId, step_id: stepId, fields: payload }) };
+  }
+  const body = new FormData();
+  body.append('run_id', String(runId));
+  body.append('step_id', stepId);
+  for (const [id, v] of Object.entries(payload)) body.append(`fields[${id}]`, v);
+  for (const { fieldId, file } of items.slice(0, CHAT_MAX_FILES)) { body.append('files[]', file); body.append('file_fields[]', fieldId); }
+  const { 'Content-Type': _json, ...rest } = headers || {};
+  return { method: 'POST', headers: rest, body };
+}
+
+export function flowFilesUrl(api, widgetId) {
+  return `${api}/widgets/${encodeURIComponent(widgetId)}/flow-files`;
+}
+
+/** POST …/flow-files: a walk's form files, once the conversation exists. */
+export function flowFilesRequest(headers, { stepId, items }) {
+  const body = new FormData();
+  body.append('step_id', stepId);
+  for (const { fieldId, file } of (items || []).slice(0, CHAT_MAX_FILES)) { body.append('files[]', file); body.append('file_fields[]', fieldId); }
+  const { 'Content-Type': _json, ...rest } = headers || {};
+  return { method: 'POST', headers: rest, body };
+}
+
+/** A 422's errors by field id ('' for the whole form; `files` on the form's last upload field). */
+export function flowFormServerErrors(json, fields = []) {
+  const src = json && typeof json.errors === 'object' && json.errors ? json.errors : {};
+  const out = {};
+  for (const [key, list] of Object.entries(src)) {
+    const text = Array.isArray(list) ? String(list[0] ?? '') : String(list ?? '');
+    if (key.startsWith('fields.')) out[key.slice(7)] = text;
+    else if (key === 'fields') out[''] = text;
+    else if (key === 'files' || key.startsWith('files.')) out[lastUploadId(fields)] = text;
+  }
+  return out;
+}
+
 // ---- Page-triggered context flows (Chris, 7 Dec 2026) ------------------------------------------------------------
 // A flow the owner set to start "On specific pages": the config's `page_flows` ({id, pages, ask_details, steps}).
 // On a matching page the greeting card pops up with the flow's first question instead. "Ask first": the form opens
@@ -2093,6 +2303,8 @@ function pageFlowStepFrom(raw) {
   if (raw.type === FLOW_QUESTION_TYPE) {
     step.continue_label = typeof raw.continue_label === 'string' && raw.continue_label.trim() !== '' ? raw.continue_label.trim() : FLOW_DEFAULT_CONTINUE;
   }
+  // A quote form's fields (2 Jan 2027).
+  if (raw.type === 'text') { const fields = flowFormFieldsFrom(raw.fields); if (fields) step.fields = fields; }
   if (typeof raw.segment_id === 'string' && raw.segment_id !== '') step.segment_id = raw.segment_id;
   // The Contact details node sits after this main-path step (Chris, 11 Dec 2026): the form comes once it's answered.
   else if (raw.details_after === true) step.details_after = true;
@@ -2372,15 +2584,19 @@ export function pageFlowAsksLater(flow) {
 }
 
 /** The visitor's answer as the server writes it: the chosen labels (in the step's order, joined ", ") or the text. */
-export function pageFlowAnswerText(step, optionIds = [], text = '') {
+export function pageFlowAnswerText(step, optionIds = [], text = '', form = null) {
+  // A quote form (2 Jan 2027): form = { values, fileNames }; "Label: value" lines as the server writes them.
+  if (step?.type === 'text' && step.fields?.length && form) return flowFormText(step.fields, form.values, form.fileNames);
   if (step?.type === 'text') return String(text || '').trim();
   const ids = new Set(Array.isArray(optionIds) ? optionIds : []);
   return (step?.options || []).filter((o) => ids.has(o.id)).map((o) => o.label).join(FLOW_ANSWER_JOIN);
 }
 
 /** One collected answer for /submit's flow_answers: {step_id, option_ids} or {step_id, text}. */
-export function pageFlowAnswer(step, optionIds = [], text = '') {
+export function pageFlowAnswer(step, optionIds = [], text = '', form = null) {
   if (step?.type === FLOW_QUESTION_TYPE) return { step_id: step.id, option_ids: [] }; // Continue
+  // A quote form: {step_id, fields}; an upload field's value is its picked file names (the files follow the lead).
+  if (step?.type === 'text' && step.fields?.length && form) return { step_id: step.id, fields: flowFormPayload(step.fields, form.values, form.fileNames) };
   if (step?.type === 'text') return { step_id: step.id, text: String(text || '').trim().slice(0, 1000) };
   return { step_id: step.id, option_ids: (Array.isArray(optionIds) ? optionIds : []).slice(0, 8) };
 }
@@ -2398,6 +2614,7 @@ export function pageFlowStepMessage(step, id, flowId) {
     message.flowStep = {
       runId: `page-${flowId}`, stepId: step.id, type: step.type,
       options: step.options.map((o) => ({ id: o.id, label: o.label })), answered: false,
+      ...(step.type === 'text' && step.fields?.length ? { fields: step.fields } : {}),
     };
   }
   if (step.type === FLOW_QUESTION_TYPE) {
@@ -2410,9 +2627,9 @@ export function pageFlowStepMessage(step, id, flowId) {
 }
 
 /** The visitor's local answer bubble, in chatMessageFrom()'s shape (negative id). */
-export function pageFlowAnswerMessage(step, optionIds, text, id) {
+export function pageFlowAnswerMessage(step, optionIds, text, id, form = null) {
   return {
-    id, from: 'visitor', body: pageFlowAnswerText(step, optionIds, text), sentAt: null, attachments: [], sender: null,
+    id, from: 'visitor', body: pageFlowAnswerText(step, optionIds, text, form), sentAt: null, attachments: [], sender: null,
     isAi: false, autoReply: false, campaign: null, products: [], event: null,
   };
 }

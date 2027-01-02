@@ -1,0 +1,95 @@
+// tests/widget/quote-form.test.mjs — quote form fields (Chris, 2 Jan 2027) in widget-core: parsing, checks, text, views, requests.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as core from '../../public/widget-core.js';
+import { formAnswerText, formValueErrors, FORM_MESSAGES } from '../../components/widgets/flows/flowFields.ts';
+
+function h(tag, props = {}, ...children) {
+  const el = { tag, attrs: {}, listeners: {}, children: [], disabled: false };
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith('on')) el.listeners[key.slice(2)] = value;
+    else { el.attrs[key] = value === true ? '' : String(value); if (key === 'disabled') el.disabled = true; }
+  }
+  for (const child of children.flat(Infinity)) if (child !== undefined && child !== null && child !== false) el.children.push(child);
+  return el;
+}
+const find = (el, pred, out = []) => { if (el && typeof el === 'object') { if (pred(el)) out.push(el); el.children.forEach((c) => find(c, pred, out)); } return out; };
+
+const FIELDS = [
+  { id: 'f-type', label: 'Project type', type: 'dropdown', required: true, options: [{ id: 'o-a', label: 'Supply only' }] },
+  { id: 'f-size', label: 'Measurements', type: 'short_text', required: false },
+  { id: 'f-mail', label: 'Email', type: 'email', required: false },
+  { id: 'f-pics', label: 'Photos', type: 'upload', required: false },
+];
+const raw = (extra = {}) => ({ run_id: 9, step_id: 't1', type: 'text', options: [], answered: false, fields: FIELDS, ...extra });
+const file = (name, type = 'image/png', size = 10) => ({ name, type, size });
+
+test('flowStepFrom keeps a form; an older API or junk keeps a text question', () => {
+  assert.deepEqual(core.flowStepFrom(raw()).fields.map((f) => f.id), ['f-type', 'f-size', 'f-mail', 'f-pics']);
+  assert.equal(core.flowStepFrom(raw({ fields: undefined })).fields, undefined);
+  assert.equal(core.flowStepFrom(raw({ fields: [{ id: '', label: 'x', type: 'short_text' }, { id: 'a', label: 'A', type: 'nope' }] })).fields, undefined);
+  assert.deepEqual(core.pageFlowsFrom({ page_flows: [{ id: 1, pages: ['/q'], steps: [{ id: 't1', type: 'text', prompt: 'Hi', fields: FIELDS }] }] })[0].steps[0].fields.length, 4);
+});
+
+test('the checks and the text match Studio and the server', () => {
+  const cases = [
+    [{}, {}],
+    [{ 'f-type': 'o-a', 'f-mail': 'x@' }, {}],
+    [{ 'f-type': 'o-a', 'f-size': 'a'.repeat(201) }, {}],
+    [{ 'f-type': 'o-a' }, { 'f-pics': ['a', 'b', 'c', 'd'] }],
+  ];
+  for (const [values, names] of cases) {
+    const files = Object.fromEntries(Object.entries(names).map(([k, v]) => [k, v.map((n) => file(n))]));
+    assert.deepEqual(core.flowFormErrors(FIELDS, values, files), formValueErrors(FIELDS, values, names));
+  }
+  assert.equal(core.flowFormText(FIELDS, { 'f-type': 'o-a', 'f-size': '3m' }, { 'f-pics': ['a.jpg'] }), formAnswerText(FIELDS, { 'f-type': 'o-a', 'f-size': '3m' }, { 'f-pics': ['a.jpg'] }));
+  assert.equal(core.FLOW_FORM_MESSAGES.required, FORM_MESSAGES.required);
+});
+
+test('files: 3 in total across the form, the chat types and sizes', () => {
+  let r = core.flowFormFilesAccept({}, 'f-pics', [file('a.png'), file('b.exe', 'application/x-msdownload')]);
+  assert.equal(r.files['f-pics'].length, 1);
+  assert.match(r.error, /JPG, PNG/);
+  r = core.flowFormFilesAccept({ 'f-pics': [file('a'), file('b'), file('c')] }, 'f-pics', [file('d')]);
+  assert.equal(r.files['f-pics'].length, 3);
+  assert.match(r.error, /up to 3/);
+});
+
+test('flowFormView: labels with *, inputs by type, errors under fields, Send', () => {
+  const m = core.chatMessageFrom({ id: 5, from: 'team', body: 'Tell us about it.', is_ai: true, flow_step: raw() });
+  const sent = [];
+  const view = core.flowFormView(h, m, { values: { 'f-size': '3m' }, errors: { 'f-type': 'This field is required.' }, files: {}, onSend: () => sent.push(1) });
+  const labels = find(view, (e) => e.tag === 'label').map((e) => JSON.stringify(e.children));
+  assert.ok(labels.some((l) => l.includes('Project type') && l.includes('*')));
+  assert.equal(find(view, (e) => e.tag === 'select').length, 1);
+  assert.equal(find(view, (e) => e.tag === 'input' && e.attrs.type === 'email').length, 1);
+  assert.equal(find(view, (e) => e.tag === 'input' && e.attrs.type === 'file').length, 1);
+  assert.equal(find(view, (e) => e.attrs.class === 'err' && JSON.stringify(e.children).includes('required')).length, 1);
+  const send = find(view, (e) => e.tag === 'button' && JSON.stringify(e.children).includes('Send'))[0];
+  send.listeners.click();
+  assert.deepEqual(sent, [1]);
+  assert.equal(core.flowFormView(h, m, { answered: true }), null);
+  assert.equal(core.flowFormView(h, core.chatMessageFrom({ id: 6, from: 'team', body: 'x', is_ai: true, flow_step: raw({ fields: undefined }) }), {}), null);
+});
+
+test('requests: JSON without files, multipart with them', () => {
+  const json = core.flowFormRequest({ 'X-Widget-Chat-Token': 't' }, { runId: 9, stepId: 't1', fields: FIELDS, values: { 'f-type': 'o-a', 'f-size': ' ' }, files: {} });
+  assert.deepEqual(JSON.parse(json.body), { run_id: 9, step_id: 't1', fields: { 'f-type': 'o-a' } });
+  const multi = core.flowFormRequest({ 'X-Widget-Chat-Token': 't', 'Content-Type': 'application/json' }, { runId: 9, stepId: 't1', fields: FIELDS, values: { 'f-type': 'o-a' }, files: { 'f-pics': [new Blob(['x'], { type: 'image/png' })] } });
+  assert.ok(multi.body instanceof FormData);
+  assert.equal(multi.headers['Content-Type'], undefined);
+  assert.deepEqual([...multi.body.getAll('file_fields[]')], ['f-pics']);
+  assert.equal(multi.body.get('fields[f-type]'), 'o-a');
+  assert.equal(core.flowFilesUrl('https://api', 'w_abc'), 'https://api/widgets/w_abc/flow-files');
+  assert.deepEqual(core.flowFormServerErrors({ errors: { 'fields.f-type': ['This field is required.'], fields: ['Fill in at least one field.'] } }), { 'f-type': 'This field is required.', '': 'Fill in at least one field.' });
+});
+
+test('the walk: payload, text and the local bubble', () => {
+  const step = core.pageFlowsFrom({ page_flows: [{ id: 1, pages: ['/q'], steps: [{ id: 't1', type: 'text', prompt: 'Hi', fields: FIELDS }] }] })[0].steps[0];
+  const form = { values: { 'f-type': 'o-a' }, fileNames: { 'f-pics': ['a.jpg'] } };
+  assert.deepEqual(core.pageFlowAnswer(step, [], '', form), { step_id: 't1', fields: { 'f-type': 'o-a', 'f-pics': ['a.jpg'] } });
+  assert.equal(core.pageFlowAnswerText(step, [], '', form), 'Project type: Supply only\nPhotos: 1 file');
+  assert.equal(core.pageFlowAnswerMessage(step, [], '', -3, form).body, 'Project type: Supply only\nPhotos: 1 file');
+  assert.deepEqual(core.pageFlowAnswer({ id: 't2', type: 'text' }, [], ' hi '), { step_id: 't2', text: 'hi' }); // unchanged
+});
