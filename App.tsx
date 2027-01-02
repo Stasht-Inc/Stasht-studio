@@ -62,7 +62,7 @@ import { Toaster, toast } from 'sonner';
 import { maybeAskForDesktopAlerts } from './components/leads/desktopAlertsPrompt';
 import { playNewChatSound } from './components/leads/newChatSound';
 import { playPersonRequestRing } from './components/leads/personRequestRing';
-import { alertSoundFor, claimRing, newPersonAlertIds, titleWithCount, isUnreadLeadAlert } from './utils/newConversationSignal.js';
+import { alertSoundFor, claimRing, newLeadAlertIds, newPersonAlertIds, titleWithCount, isUnreadLeadAlert } from './utils/newConversationSignal.js';
 import { UploadProgressProvider } from './contexts/UploadProgressContext';
 import { SyncProgressProvider } from './contexts/SyncProgressContext';
 import { GoogleOAuthProvider } from '@react-oauth/google';
@@ -1869,12 +1869,18 @@ function MainApp() {
                 seenLeadAlertIdsRef.current = new Set(leadIds);
               } else {
                 // A visitor asking for a person rings once (Chris, 2 Jan 2027); any other new lead alert, the two-beep.
-                // One ring per alert across every open Studio tab (the first tab to see it claims it).
+                // One ring per alert across every open Studio tab (claimRing). A tab that loses the claim still plays the
+                // two-beep when the poll brought other new lead alerts too.
                 const sound = alertSoundFor(seen, notificationsData);
                 if (sound === 'ring') {
+                  const personIds = newPersonAlertIds(seen, notificationsData);
+                  const others = newLeadAlertIds(seen, notificationsData).filter((id: string) => !personIds.includes(id));
                   let storage: Storage | null = null;
                   try { storage = window.localStorage; } catch { storage = null; }
-                  if (claimRing(storage, newPersonAlertIds(seen, notificationsData))) playPersonRequestRing();
+                  claimRing(storage, personIds).then((won: boolean) => {
+                    if (won) playPersonRequestRing();
+                    else if (others.length > 0) playNewChatSound();
+                  }, () => {});
                 } else if (sound === 'chime') playNewChatSound();
                 leadIds.forEach(id => seen.add(id));
               }

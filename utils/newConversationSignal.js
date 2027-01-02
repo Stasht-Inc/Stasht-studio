@@ -45,29 +45,46 @@ export function newPersonAlertIds(prevIds, notifications) {
   return notifications.filter((n) => n && n.type === PERSON_REQUEST_TYPE && ids.has(String(n.id))).map((n) => String(n.id));
 }
 
-// One ring per alert, not per open Studio tab (review, 2 Jan 2027): the tab that rings first records the alert ids in
-// localStorage (shared by every tab of this browser); another tab's poll finds them there and stays quiet.
+// One ring per alert, not per open Studio tab (review, 2 Jan 2027): tabs share localStorage. A tab claims the alert ids by
+// writing its own random token for them, waits a moment and reads them back: only the tab whose token is still there
+// rings, so two tabs polling at the same moment can't both ring (the last write wins, and both read the same result).
 export const RUNG_ALERTS_KEY = 'stasht_rung_person_alerts';
 const RUNG_KEEP_MS = 24 * 60 * 60 * 1000;
+export const CLAIM_SETTLE_MS = 250;
 
-/**
- * True when this tab should ring for ids (none of them rung by another tab yet), recording them as rung. storage: a
- * Storage (localStorage) or null; without one (blocked storage) every tab rings, as before. Entries older than a day
- * are dropped.
- */
-export function claimRing(storage, ids, now = Date.now()) {
-  if (!Array.isArray(ids) || ids.length === 0) return false;
-  if (!storage) return true;
+/** A random token for this tab (one per page load). */
+export const TAB_TOKEN = Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+function readRung(storage, now) {
   let rung = {};
   try {
     const parsed = JSON.parse(storage.getItem(RUNG_ALERTS_KEY) || '{}');
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) rung = parsed;
   } catch { rung = {}; }
-  for (const [id, at] of Object.entries(rung)) if (!(typeof at === 'number' && now - at < RUNG_KEEP_MS)) delete rung[id];
-  if (ids.some((id) => rung[String(id)] !== undefined)) return false;
-  for (const id of ids) rung[String(id)] = now;
-  try { storage.setItem(RUNG_ALERTS_KEY, JSON.stringify(rung)); } catch { /* blocked: ring anyway */ }
-  return true;
+  for (const [id, v] of Object.entries(rung)) {
+    if (!(v && typeof v === 'object' && typeof v.at === 'number' && now - v.at < RUNG_KEEP_MS)) delete rung[id];
+  }
+  return rung;
+}
+
+/**
+ * Resolves true when this tab should ring for ids, false when another tab has (or is about to). storage: a Storage or
+ * null (blocked storage: every tab rings, as before). options: { token, now, settleMs, sleep } for tests.
+ */
+export async function claimRing(storage, ids, options = {}) {
+  if (!Array.isArray(ids) || ids.length === 0) return false;
+  if (!storage) return true;
+  const token = options.token || TAB_TOKEN;
+  const now = options.now ?? Date.now();
+  const sleep = options.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const keys = ids.map(String);
+  const rung = readRung(storage, now);
+  if (keys.some((id) => rung[id] !== undefined && rung[id].by !== token)) return false;
+  for (const id of keys) rung[id] = { by: token, at: now };
+  try { storage.setItem(RUNG_ALERTS_KEY, JSON.stringify(rung)); } catch { return true; }
+  await sleep(options.settleMs ?? CLAIM_SETTLE_MS);
+  const after = readRung(storage, now);
+  return keys.every((id) => after[id] && after[id].by === token);
 }
 
 /** "(n) base" when count > 0, otherwise base; any existing "(n) " prefix is replaced, never stacked. */
