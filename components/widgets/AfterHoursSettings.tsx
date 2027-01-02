@@ -136,7 +136,7 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
           {value.closedDates.length > 0 && (
             <ul aria-labelledby={id('closed-title')} className="mb-2 rounded-xl border border-gray-200 divide-y divide-gray-100">
               {value.closedDates.map((d, i) => (
-                <li key={i} data-yearly={d.yearly ? 'true' : 'false'} className="grid grid-cols-[minmax(0,1fr)_2rem] sm:grid-cols-[11rem_minmax(0,1fr)_auto_2rem] gap-2 items-center px-3 py-2">
+                <li key={i} data-yearly={d.yearly ? 'true' : 'false'} className="grid grid-cols-[minmax(0,1fr)_2rem] sm:grid-cols-[11rem_minmax(0,1fr)_10rem_2rem] gap-2 items-center px-3 py-2">
                   <input
                     type="date"
                     value={d.date}
