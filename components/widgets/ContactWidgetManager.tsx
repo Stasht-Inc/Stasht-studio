@@ -40,6 +40,9 @@ import {
   AI_NOTES_MAX, DEFAULT_WEEK_HOURS, weekFromApi, weekProblem, weekToApi, shownPathFromInput, shownPathsProblem, withShownPath, SHOWN_PATHS_MAX, hidePathFromInput,
   hoursOnlyFromTheme,
   hoursOnlyToSave,
+  closedDatesFromApi,
+  closedDatesProblem,
+  closedDatesToApi,
 } from './widgetHelpers';
 
 const BRAND = '#6C60FF';
@@ -131,6 +134,7 @@ const emptyForm: FormState = {
   hoursOnly: false,
   hours: DEFAULT_WEEK_HOURS,
   timezone: '',
+  closedDates: [],
   // A new Front Desk starts with the AI on (Chris 28 Nov 2026: "it should always be active no matter what").
   aiEnabled: true,
   aiNotes: '',
@@ -174,6 +178,7 @@ function formFromWidget(w: ContactWidget): FormState {
     hoursOnly: hoursOnlyFromTheme(w.theme),
     hours: week ?? DEFAULT_WEEK_HOURS,
     timezone: w.timezone || '',
+    closedDates: closedDatesFromApi(w.closed_dates),
     aiEnabled: !!w.ai_enabled,
     aiNotes: w.faq_notes || '',
   };
@@ -210,6 +215,7 @@ function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hi
     // AI assistant + business hours (spec 2026-09-29 part 2 §2). The AI answers at any hour; hours only tell visitors when the team is in.
     business_hours: f.hoursOn ? weekToApi(f.hours) : null,
     timezone: f.timezone || null,
+    closed_dates: closedDatesToApi(f.closedDates),
     faq_notes: f.aiNotes.trim() || null,
     ai_enabled: f.aiEnabled,
     chat_timeout_minutes: f.chatTimeout,
@@ -452,6 +458,7 @@ function WidgetBuilder({
         excludedRecipients: 'excluded_recipients', chatTimeout: 'chat_timeout_minutes',
         askEnabled: 'ask_enabled', askPagesEnabled: 'ask_pages_enabled', askLabel: 'ask_label', askVariant: 'ask_variant',
         hoursOn: 'business_hours', hoursOnly: 'theme.hours_only', hours: 'business_hours', timezone: 'timezone', aiEnabled: 'ai_enabled', aiNotes: 'faq_notes',
+        closedDates: 'closed_dates',
       };
       if (!e[map[key]]) return e;
       const { [map[key]]: _drop, ...rest } = e;
@@ -572,6 +579,9 @@ function WidgetBuilder({
       if (hoursProblem) e.business_hours = hoursProblem;
       if (!form.timezone) e.timezone = 'Choose the timezone your business hours are in.';
     }
+    const closedProblem = closedDatesProblem(form.closedDates);
+    if (closedProblem) e.closed_dates = closedProblem;
+    if (form.closedDates.length > 0 && !form.timezone && !e.timezone) e.timezone = 'Choose the timezone your closed dates are in.';
     const pagesProblem = shownPathsProblem(shownPaths);
     if (pagesProblem) e.shown_paths = pagesProblem;
     if (form.aiNotes.length > AI_NOTES_MAX) e.faq_notes = 'Notes for the AI can be up to 2,000 characters.';
@@ -1380,7 +1390,7 @@ function WidgetBuilder({
 
             <AfterHoursSettings
               idPrefix={id('after-hours')}
-              value={{ hoursOn: form.hoursOn, hoursOnly: form.hoursOnly, hours: form.hours, timezone: form.timezone, aiEnabled: form.aiEnabled, aiNotes: form.aiNotes }}
+              value={{ hoursOn: form.hoursOn, hoursOnly: form.hoursOnly, hours: form.hours, timezone: form.timezone, closedDates: form.closedDates, aiEnabled: form.aiEnabled, aiNotes: form.aiNotes }}
               onChange={setAfterHours}
               errors={errors}
               publicId={saved?.id ?? null}
