@@ -2,7 +2,8 @@
 // Mirrors Chris's prototype (ky = catalogue, g9 = newStep, gq = newFlow, E = moveStep,
 // C = validation). Free of browser/React imports so `npx tsx --test` can import it directly.
 import { hidePathFromInput } from '../widgetHelpers';
-import { fieldDefinitionErrors, fieldsInvalid, fieldsShape, type FlowField } from './flowFields';
+import { newId } from './ids';
+import { FIELD_LIMITS, fieldDefinitionErrors, fieldsInvalid, fieldsShape, type FlowField } from './flowFields';
 
 export type StepType = 'message' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'visitor_question' | 'handoff';
 export type Route = 'next' | 'end' | string;
@@ -78,10 +79,10 @@ export const FLOW_LIMITS = {
   option: 60,
   trigger: 500,
   continueLabel: 30, // a Visitor question's Continue button
-  // A Text input step's quote form (2 Jan 2027): must match the web API's FlowForm.
-  fields: 12,
-  fieldLabel: 60,
-  dropdownOptions: 20,
+  // A Text input step's quote form (2 Jan 2027): flowFields.ts FIELD_LIMITS is the one source (= the web API's FlowForm).
+  fields: FIELD_LIMITS.fields,
+  fieldLabel: FIELD_LIMITS.label,
+  dropdownOptions: FIELD_LIMITS.dropdownOptions,
 } as const;
 
 export const MAX_FLOWS_PER_WIDGET = FLOW_LIMITS.flowsPerWidget;
@@ -432,13 +433,8 @@ export const PROPERTY_REQUIRED_MESSAGE = 'Choose a property.'; // the field erro
 // The save toast (Chris's prototype, verbatim).
 export const PROPERTY_SAVE_MESSAGE = 'Choose a property for every Team handoff step.';
 
-// Step and option ids are client UUIDs (server accepts ^[A-Za-z0-9-]{1,36}$).
-export function newId(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
-  const hex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-  return `${hex(8)}-${hex(4)}-4${hex(3)}-${(8 + Math.floor(Math.random() * 4)).toString(16)}${hex(3)}-${hex(12)}`;
-}
+// Step and option ids are client UUIDs (ids.ts; re-exported so nothing that imports it from here changes).
+export { newId } from './ids';
 
 export function isChoiceType(type: StepType): boolean {
   return CHOICE_TYPES.includes(type);

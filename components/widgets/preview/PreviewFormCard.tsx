@@ -3,7 +3,7 @@
 // name only: the preview uploads nothing.
 import { useEffect, useRef, useState } from 'react';
 import {
-  FIELD_VALUE_MAX, FORM_FILE_TYPES, formFilesAccept, formValueErrors, type FlowField,
+  FIELD_VALUE_MAX, FORM_FILE_TYPES, formFilesAccept, formValueErrors, removeFormFile, type FlowField,
 } from '../flows/flowFields';
 import type { PreviewForm } from './previewChat';
 
@@ -69,7 +69,7 @@ export default function PreviewFormCard({ stepId, fields, onSend }: { stepId: st
           control = (
             <>
               <button
-                id={id} type="button" className={error ? 'attach fadd is-err' : 'attach fadd'} aria-label={`Add files: ${f.label}`}
+                id={id} type="button" className={error ? 'attach fadd is-err' : 'attach fadd'} aria-label={`Add files: ${f.label}`} aria-required={f.required || undefined}
                 aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-err` : undefined}
                 onClick={() => (document.getElementById(`${id}-file`) as HTMLInputElement | null)?.click()}
               >
@@ -83,7 +83,7 @@ export default function PreviewFormCard({ stepId, fields, onSend }: { stepId: st
                     <div key={`${n}-${i}`} className="chip">
                       <span className="cname">{n}</span>
                       <button className="x" type="button" aria-label={`Remove ${n}`}
-                        onClick={() => setFileNames((x) => ({ ...x, [f.id]: (x[f.id] ?? []).filter((_, j) => j !== i) }))}>×</button>
+                        onClick={() => setFileNames((x) => removeFormFile(x, f.id, i))}>×</button>
                     </div>
                   ))}
                 </div>

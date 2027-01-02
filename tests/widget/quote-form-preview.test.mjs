@@ -51,3 +51,20 @@ test('Preview / Test panel files: by name, 3 in total, the chat types and messag
   assert.deepEqual(full.fileNames.q, ['c']);
   assert.equal(full.error, core.flowFormFilesAccept({ p: [f('a'), f('b')], q: [f('c')] }, 'q', [f('d.png')]).error);
 });
+
+test('Preview / Test panel: × takes one picked file off; long names are cut to 255 on the walk', async () => {
+  const { removeFormFile, formAnswerPayload } = await import('../../components/widgets/flows/flowFields.ts');
+  assert.deepEqual(removeFormFile({ p: ['a', 'b', 'c'], q: ['d'] }, 'p', 1), { p: ['a', 'c'], q: ['d'] });
+  const long = `${'b'.repeat(300)}.pdf`;
+  const names = formAnswerPayload('t1', FIELDS, { 'f-type': 'o-a' }, { 'f-pics': [long] }).fields['f-pics'];
+  assert.equal(names[0].length, 255);
+  assert.ok(names[0].endsWith('.pdf'));
+});
+
+test('the Preview card marks a required upload field aria-required', async () => {
+  const React = (await import('react')).default;
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { default: PreviewFormCard } = await import('../../components/widgets/preview/PreviewFormCard.tsx');
+  const html = renderToStaticMarkup(React.createElement(PreviewFormCard, { stepId: 't1', fields: [{ id: 'up', label: 'Plans', type: 'upload', required: true }], onSend: () => {} }));
+  assert.match(html, /<button id="pf-t1-up"[^>]*aria-required="true"/);
+});

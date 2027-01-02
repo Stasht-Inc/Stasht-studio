@@ -1,7 +1,7 @@
 // Quote form fields on a Text input step (Chris, 2 Jan 2027; spec 2027-01-02-quote-form-fields-design.md). The web API's
 // FlowForm has the same limits and messages, and widget-core.js's flowForm* helpers the same visitor checks: change all
 // three together. Free of React/browser imports so `npx tsx --test` loads it.
-import { newId } from './flowModel';
+import { newId } from './ids';
 
 export type FieldType = 'short_text' | 'long_text' | 'number' | 'email' | 'phone' | 'date' | 'dropdown' | 'upload';
 export interface FieldOption { id: string; label: string }
@@ -120,10 +120,41 @@ export function filesText(n: number): string {
   return n === 1 ? '1 file' : `${n} files`;
 }
 
-const validDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
-const digits = (v: string) => v.replace(/\D/g, '').length;
+/** widget-core flowFormEmailOk: the server's FILTER_VALIDATE_EMAIL for the common cases (see there). */
+export function formEmailOk(raw: string): boolean {
+  const v = String(raw ?? '').trim();
+  const at = v.lastIndexOf('@');
+  if (at < 1 || v.length > 254) return false;
+  const local = v.slice(0, at);
+  const labels = v.slice(at + 1).split('.');
+  if (local.length > 64 || !/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/.test(local)) return false;
+  if (labels.length < 2 || labels.some((l) => !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(l))) return false;
+  return !/^\d+$/.test(labels[labels.length - 1]);
+}
 
-/** The visitor's values checked as the server's FlowForm::resolve (phone: 7-15 digits here; the server decides). '' key = nothing filled in. */
+/** widget-core flowFormPhoneE164 = the server's PhoneCanonicalizer::toE164: the E.164 form, or null. */
+export function formPhoneE164(raw: string): string | null {
+  const v = String(raw ?? '').trim();
+  if (v === '') return null;
+  const digits = v.replace(/\D+/g, '');
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits[0] === '1') return `+${digits}`;
+  if (v.startsWith('+')) return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
+  return null;
+}
+
+/** widget-core flowFormFileName: at most 255 characters (the server's cap), the extension kept. */
+export function formFileName(name: string): string {
+  const n = String(name ?? '').trim();
+  if (n.length <= 255) return n;
+  const dot = n.lastIndexOf('.');
+  const ext = dot > 0 && n.length - dot <= 16 ? n.slice(dot) : '';
+  return n.slice(0, 255 - ext.length) + ext;
+}
+
+const validDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+
+/** The visitor's values checked as the server's FlowForm::resolve (email / phone: formEmailOk / formPhoneE164). '' key = nothing filled in. */
 export function formValueErrors(fields: FlowField[], values: Record<string, string>, fileNames: Record<string, string[]>): Record<string, string> {
   const errors: Record<string, string> = {};
   let files = 0;
@@ -140,8 +171,8 @@ export function formValueErrors(fields: FlowField[], values: Record<string, stri
     answered += 1;
     if (v.length > FIELD_VALUE_MAX[f.type]) errors[f.id] = FORM_MESSAGES.tooLong;
     else if (f.type === 'number' && !/^-?\d+(?:[.,]\d+)?$/.test(v)) errors[f.id] = FORM_MESSAGES.number;
-    else if (f.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) errors[f.id] = FORM_MESSAGES.email;
-    else if (f.type === 'phone' && (digits(v) < 7 || digits(v) > 15)) errors[f.id] = FORM_MESSAGES.phone;
+    else if (f.type === 'email' && !formEmailOk(v)) errors[f.id] = FORM_MESSAGES.email;
+    else if (f.type === 'phone' && !formPhoneE164(v)) errors[f.id] = FORM_MESSAGES.phone;
     else if (f.type === 'date' && !validDate(v)) errors[f.id] = FORM_MESSAGES.date;
     else if (f.type === 'dropdown' && !(f.options ?? []).some((o) => o.id === v)) errors[f.id] = FORM_MESSAGES.choice;
   }
@@ -166,7 +197,7 @@ export function formAnswerText(fields: FlowField[], values: Record<string, strin
 export function formAnswerPayload(stepId: string, fields: FlowField[], values: Record<string, string>, fileNames: Record<string, string[]>): { step_id: string; fields: Record<string, string | string[]> } {
   const out: Record<string, string | string[]> = {};
   for (const f of fields) {
-    if (f.type === 'upload') { const names = fileNames[f.id] ?? []; if (names.length) out[f.id] = names.slice(0, FIELD_LIMITS.files); continue; }
+    if (f.type === 'upload') { const names = fileNames[f.id] ?? []; if (names.length) out[f.id] = names.slice(0, FIELD_LIMITS.files).map(formFileName); continue; }
     const v = (values[f.id] ?? '').trim();
     if (v) out[f.id] = v.slice(0, FIELD_VALUE_MAX[f.type]);
   }
@@ -192,4 +223,9 @@ export function formFilesAccept(fileNames: Record<string, string[]>, fieldId: st
     else { added.push(f.name); queued += 1; }
   }
   return { fileNames: { ...fileNames, [fieldId]: [...(fileNames[fieldId] ?? []), ...added] }, error };
+}
+
+/** One picked file taken off an upload field (the Preview / Test panel's ×). */
+export function removeFormFile(fileNames: Record<string, string[]>, fieldId: string, index: number): Record<string, string[]> {
+  return { ...fileNames, [fieldId]: (fileNames[fieldId] ?? []).filter((_, j) => j !== index) };
 }

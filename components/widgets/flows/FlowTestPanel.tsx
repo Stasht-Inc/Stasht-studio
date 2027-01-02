@@ -3,7 +3,7 @@
 // jumps, an unknown or backward one ends. A Visitor question (Chris, 31 Dec 2026) is the one live part: each typed
 // question gets a real AI answer from test-chat/reply (nothing saved, no lead, no alert).
 import { useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronRight, RotateCcw } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, RotateCcw, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Textarea } from '../../ui/textarea';
 import {
@@ -14,7 +14,7 @@ import {
 import { DarkGhostButton, DarkSelect, DARK_FIELD, ICON } from './builderUi';
 import { Input } from '../../ui/input';
 import {
-  FIELD_VALUE_MAX, FORM_FILE_TYPES, formAnswerText, formFilesAccept, formValueErrors, isFormStep, type FlowField,
+  FIELD_VALUE_MAX, FORM_FILE_TYPES, formAnswerText, formFilesAccept, formValueErrors, isFormStep, removeFormFile, type FlowField,
 } from './flowFields';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import type { Product } from '../preview/previewChat';
@@ -314,7 +314,14 @@ function TestForm({ fields, onSend }: { fields: FlowField[]; onSend(text: string
                     e.target.value = '';
                   }}
                 />
-                {(fileNames[f.id] ?? []).map((n, i) => <p key={`${n}-${i}`} className={`${NOTE} break-words`}>{n}</p>)}
+                {(fileNames[f.id] ?? []).map((n, i) => (
+                  <div key={`${n}-${i}`} data-test-file className="flex min-w-0 items-center gap-1">
+                    <p className={`${NOTE} min-w-0 flex-1 break-words`}>{n}</p>
+                    <DarkGhostButton aria-label={`Remove ${n}`} className="w-11 shrink-0 p-0" onClick={() => setFileNames((x) => removeFormFile(x, f.id, i))}>
+                      <X className={ICON} />
+                    </DarkGhostButton>
+                  </div>
+                ))}
               </>
             ) : (
               <Input
