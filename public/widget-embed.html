@@ -377,6 +377,10 @@
         color: var(--brand-text); font-size: 13px; font-weight: 600; text-decoration: none; }
       .pc-view:hover { text-decoration: underline; text-underline-offset: 2px; }
       .pc-view:focus-visible { outline-offset: -3px; border-radius: 0 11px 11px 0; }
+      /* "Show more" under a reply's cards (Chris, 2 Jan 2027): the next 3, as a plain brand-coloured link. */
+      .cards-more { align-self: flex-start; min-height: 36px; margin: 0; padding: 4px 2px; border: 0; background: transparent;
+        color: var(--brand-text); font-size: 13px; font-weight: 600; }
+      .cards-more:hover { text-decoration: underline; text-underline-offset: 2px; }
 
       /* ---- Phones (host page below 620 px, html.narrow): 16 px fields so iOS Safari never zooms ---- */
       .narrow .field, .narrow .num, .narrow .cc, .narrow .bar textarea { font-size: 18px; }

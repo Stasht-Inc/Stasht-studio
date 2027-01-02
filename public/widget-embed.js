@@ -140,6 +140,9 @@ const state = {
   intakeFiles: [], // [{ file, previewUrl }]
   intakeError: '',
   tall: false, // a reply carried product cards: the thread stays at its taller height for the rest of the page view
+  // "Show more" (Chris, 2 Jan 2027): how many of a reply's cards show, by cardsKey(message); 3 until "Show more" / "yes".
+  productsShown: new Map(),
+  cardsFocus: null, // { key, index }: the card "Show more" moves the focus to, for one render
   chatError: '',
   chatSending: false,
   unread: false,
@@ -1221,7 +1224,7 @@ function logRows() {
       continue;
     }
     rows.push(messageRow(m));
-    if (m.id === anchor) rows.push(botRow(autoReplyText(state.visitorName), m.sentAt ? clock(m.sentAt) : null));
+    if (m.id === anchor) rows.push(botRow(autoReplyText(state.visitorName, state.config && state.config.team_online, state.config && state.config.team_back_at), m.sentAt ? clock(m.sentAt) : null));
   }
   if (state.pending) rows.push(pendingRow(state.pending));
   if (state.typing) rows.push(typingRow());
@@ -1252,6 +1255,9 @@ function messageRow(m, choices = flowChoices) {
   const products = Array.isArray(m.products) && typeof core.bodyWithoutProducts === 'function' ? m.products : [];
   let text = m.campaign ? bodyWithoutLink(m.body, m.campaign.linkText) : m.body;
   if (products.length > 0) text = core.bodyWithoutProducts(text, products);
+  // A cached older core (no PRODUCT_CARDS_LIMIT) keeps only 3 of a reply's up to 9 cards: the AI's reply then drops every
+  // page at its end itself, so none of the others is left as a link under the cards (2 Jan 2027).
+  if (m.isAi && products.length > 0 && typeof core.PRODUCT_CARDS_LIMIT !== 'number') text = withoutTrailingLinks(text);
   // A rep's products / vehicles sent from Studio (FD-44): their link lines go too. A cached older widget-core.js lacks
   // the helper (and sends a rep no products): the text is then tidied as above.
   if (!m.isAi && (products.length > 0 || m.campaign) && typeof core.repBodyWithoutCards === 'function') {
@@ -1277,7 +1283,7 @@ function messageRow(m, choices = flowChoices) {
     m.askTurn?.choice && askChoiceView(m.askTurn),
     // A rep's 4+ products (FD-44): the first products' cards, then the campaign card for the whole set ("View all 6").
     m.campaign && !wholeSet && h('div', { class: 'camps' }, campaignCard(m.campaign)),
-    products.length > 0 && productCards(products),
+    products.length > 0 && productCards(products, cardsKey(m)),
     wholeSet && h('div', { class: 'camps' }, campaignCard(m.campaign, core.repWholeSetText(m.campaign.products))),
     askCards.length > 0 && askCardList(askCards, m.askTurn),
     m.attachments.length > 0 && h('div', { class: 'atts' }, m.attachments.map(attachmentView)),
@@ -1340,17 +1346,59 @@ function campaignCard(c, cta = null) {
 // row each with the photo, the name, "SKU · spec" and the price when the API sends them. The whole row is the link to
 // the product's page on the business's website. On the site the widget is running on, that page replaces the
 // visitor's (and the chat opens again there); any other site opens in a new tab. Same rule as links in the text.
-function productCards(products) {
+//
+// Up to 9 since 2 Jan 2027 (Chris): 3 show, then "Show more" under them shows the next 3, and goes once all show. A
+// cached older core has no productCardsShown: it sends at most 3, all shown, no link.
+function productCards(products, key) {
+  const shown = typeof core.productCardsShown === 'function' ? core.productCardsShown(products.length, state.productsShown.get(key)) : products.length;
+  const focus = state.cardsFocus && state.cardsFocus.key === key ? state.cardsFocus.index : -1;
   return h('div', { class: 'cards' },
     h('span', { class: 'cards-label' }, typeof core.PRODUCT_CARDS_LABEL === 'string' ? core.PRODUCT_CARDS_LABEL : 'From the stock list'),
-    products.map(productCard));
+    products.slice(0, shown).map((p, i) => productCard(p, i === focus ? 'c-pc-new' : null)),
+    shown < products.length && h('button', { class: 'cards-more', type: 'button', onclick: () => showMoreCards(key, products.length, true) }, core.PRODUCT_SHOW_MORE));
 }
 
-function productCard(p) {
+// Which reply a count in state.productsShown belongs to: a chat message by its id; an anonymous chat's turn (Ask us…, a
+// pricing flow) by the turn itself, as its ids start again with each conversation.
+function cardsKey(m) {
+  return m.askTurn || `m${m.id}`;
+}
+
+// The next 3 cards of a reply. From the link: the first new card takes the focus (the link may be gone).
+function showMoreCards(key, total, fromLink) {
+  const before = core.productCardsShown(total, state.productsShown.get(key));
+  state.productsShown.set(key, core.productCardsMore(total, state.productsShown.get(key)));
+  state.cardsFocus = fromLink ? { key, index: before } : null;
+  render();
+  if (fromLink) focusId('c-pc-new');
+  state.cardsFocus = null;
+}
+
+// A short "yes" / "show more" typed while the thread's last message is a reply with hidden cards (its "Want me to show
+// more?"): the next 3 show here and nothing is sent: no message, no AI call, no credit. The "yes" isn't drawn (a bubble
+// only this browser would have). true when it was taken; false: send as usual. A cached older core: always false.
+function showMoreOnYes(messages, text) {
+  if (typeof core.isShowMoreReply !== 'function' || typeof core.showMoreTarget !== 'function' || !core.isShowMoreReply(text)) return false;
+  const target = core.showMoreTarget(messages, (m) => state.productsShown.get(cardsKey(m)));
+  if (!target) return false;
+  state.draft = '';
+  stick = true;
+  showMoreCards(cardsKey(target), target.products.length, false);
+  return true;
+}
+
+// An AI reply's text without the pages at its very end (the server's card pages), for a cached older core only.
+function withoutTrailingLinks(text) {
+  const words = String(text || '').trimEnd().split(/(\s+)/);
+  for (let i = words.length - 1; i >= 0 && /^https?:\/\/\S+$/i.test(words[i]); i -= 2) words[i] = '';
+  return words.join('').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
+}
+
+function productCard(p, id = null) {
   const how = linkTarget(p.url, HOST_PAGE);
   const spec = typeof core.productSpecLine === 'function' ? core.productSpecLine(p) : '';
   const price = typeof p.price === 'string' ? p.price : '';
-  return h('a', { class: 'pc', href: p.url, ...how, onclick: how.target === '_top' ? rememberReopen : undefined },
+  return h('a', { class: 'pc', id, href: p.url, ...how, onclick: how.target === '_top' ? rememberReopen : undefined },
     productThumb(p.image),
     h('span', { class: 'pc-main' },
       h('span', { class: 'pc-name' }, p.title),
@@ -1839,6 +1887,8 @@ async function flowChatSend() {
     render();
     return;
   }
+  // "yes" to "Want me to show more?": the next cards, here (nothing sent to …/flow/reply).
+  if (showMoreOnYes(c.turns.map(askMessage), text)) return;
   engaged('chat');
   // A flow without a contact form (Chris, 30 Dec 2026): the visitor's first typed message starts the conversation.
   // Until it has started: a failed …/flow/start (c.startPending) leaves the conversation to the next typed message.
@@ -2112,6 +2162,8 @@ async function sendChat(options) {
     render();
     return;
   }
+  // "yes" to "Want me to show more?": the next cards, here (no message, no AI call).
+  if (!quiet && state.files.length === 0 && showMoreOnYes(state.messages, state.draft)) return;
   // Quiet sends are the intake form's files (its /submit counted) and an Ask us… opener (the tap: an 'open').
   if (!quiet) engaged('chat');
 
