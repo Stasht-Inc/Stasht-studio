@@ -4,7 +4,7 @@ import type { ChatItem, ChatState, Product } from './previewChat';
 import { TEXT_MAX } from './previewChat';
 import { flowStartedNote } from '../../../utils/flowStarted';
 import {
-  AI_NOTICE, bodyWithoutProducts, COMPOSER_PLACEHOLDER, FLOW_CONTINUE, isShowMoreReply, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_LIMIT, PRODUCT_SHOW_MORE, productCardsMore,
+  AI_NOTICE, bodyWithoutProducts, COMPOSER_PLACEHOLDER, endsWithShowMoreQuestion, FLOW_CONTINUE, isShowMoreReply, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_LIMIT, PRODUCT_SHOW_MORE, productCardsMore,
   productCardsShown, productSpecLine,
 } from './frontDeskLook';
 import { BagIcon, ClipIcon, SendIcon } from './FrontDeskParts';
@@ -40,11 +40,14 @@ function useItemTimes(items: ChatItem[]): (id: number) => string {
  * The thread's rows. `assistantSpeaks` false while an "Ask after answers" flow runs before its form: those questions
  * are the widget's own, not yet the assistant's (live: no AI tag, no disclosure). `locked` disables every answer.
  */
-export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {}, onTick, onAnswer, timeOf, avatarUrl = null, onChoose, onPickCard, shown = {}, onShowMore }: {
+export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {}, onTick, onAnswer, timeOf, avatarUrl = null, onChoose, onPickCard, shown, onShowMore }: {
   items: ChatItem[];
-  /** "Show more" (Chris, 2 Jan 2027): how many cards show, by item id (3 when absent), and the link's action. None: 3, no link. */
-  shown?: Record<number, number>;
-  onShowMore?: (itemId: number, total: number) => void;
+  /**
+   * "Show more" (Chris, 2 Jan 2027): how many cards show, by the reply item itself (3 when absent), and the link's
+   * action. By the item, not its id: a restarted chat numbers its items again and must not inherit counts. None: 3, no link.
+   */
+  shown?: Map<ChatItem, number>;
+  onShowMore?: (item: ChatItem, total: number) => void;
   /** Ask us… (Chris, 12 Dec 2026): a pill chosen inside the AI's question; a product card tapped. None: shown, inert. */
   onChoose?: (itemId: number, intent: AskIntentId) => void;
   onPickCard?: (card: AskCard) => void;
@@ -75,7 +78,7 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
           );
         }
         const products = cardsOf(it);
-        const visible = products.slice(0, productCardsShown(products.length, shown[it.id]));
+        const visible = products.slice(0, productCardsShown(products.length, shown?.get(it)));
         // The live widget's bodyWithoutProducts: the reply's text without the pages its cards carry.
         const body = products.length > 0 ? bodyWithoutProducts(it.body, products) : it.body;
         const askCards = it.askCards ?? [];
@@ -94,7 +97,7 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
                 <span className="cards-label">{PRODUCT_CARDS_LABEL}</span>
                 {visible.map((p, i) => <ProductCard key={`${p.url}-${i}`} product={p} />)}
                 {onShowMore && visible.length < products.length && (
-                  <button className="cards-more" type="button" onClick={() => onShowMore(it.id, products.length)}>{PRODUCT_SHOW_MORE}</button>
+                  <button className="cards-more" type="button" onClick={() => onShowMore(it, products.length)}>{PRODUCT_SHOW_MORE}</button>
                 )}
               </div>
             )}
@@ -140,7 +143,7 @@ export default function PreviewChatThread({
 }) {
   const [draft, setDraft] = useState('');
   const [ticks, setTicks] = useState<Record<string, string[]>>({}); // an open checklist's ticks, by step id
-  const [shown, setShown] = useState<Record<number, number>>({}); // "Show more": cards showing, by item id
+  const [shown, setShown] = useState<Map<ChatItem, number>>(() => new Map()); // "Show more": cards showing, by reply item
   const [revealed, setRevealed] = useState(0); // a "yes" showed more: the thread scrolls to them
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -152,21 +155,17 @@ export default function PreviewChatThread({
   // The thread grows once a reply carries product cards, and stays tall for the session (live threadTall()).
   if (!tallRef.current && items.some((it) => it.kind === 'agent' && ((it.products ?? []).length > 0 || (it.askCards ?? []).length > 0))) tallRef.current = true;
   const assistantSpeaks = !(chat?.askAfter || chat?.details);
-  // A restarted chat numbers its items again: the counts start over.
-  const count = useRef(0);
-  useEffect(() => {
-    if (items.length < count.current) setShown({});
-    count.current = items.length;
-  }, [items.length]);
-  const showMore = (itemId: number, total: number) => setShown((s) => ({ ...s, [itemId]: productCardsMore(total, s[itemId]) }));
+  const showMore = (item: ChatItem, total: number) => setShown((s) => new Map(s).set(item, productCardsMore(total, s.get(item))));
   // The live widget's showMoreOnYes: a short "yes" while the last message is a reply with hidden cards shows the next 3
   // here; nothing goes to the AI (no test reply used).
   const yesShowsMore = (text: string) => {
     const last = items[items.length - 1];
     if (!last || last.kind !== 'agent' || !isShowMoreReply(text)) return false;
-    const total = cardsOf(last).length;
-    if (productCardsShown(total, shown[last.id]) >= productCardsShown(total, PRODUCT_CARDS_LIMIT)) return false;
-    showMore(last.id, total);
+    const cards = cardsOf(last);
+    // Only right after "Want me to show more?" (review 2 Jan 2027): after another question the "yes" goes to the AI.
+    if (!endsWithShowMoreQuestion(bodyWithoutProducts(last.body, cards))) return false;
+    if (productCardsShown(cards.length, shown.get(last)) >= productCardsShown(cards.length, PRODUCT_CARDS_LIMIT)) return false;
+    showMore(last, cards.length);
     setRevealed((n) => n + 1);
     return true;
   };
