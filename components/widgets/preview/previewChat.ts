@@ -2,7 +2,7 @@
 // flow's steps the way the server's FlowRunner does (shared routing from flowModel: answerRoute / routeTarget) and
 // says what to send to POST /widgets/{id}/test-chat/reply next. Nothing here talks to the network or persists.
 import {
-  answerRoute, askDetailsOf, continueLabelOf, handoffPropertyName, isChoiceType, QUESTION_CANT_ANSWER, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
+  answerRoute, askDetailsOf, continueLabelOf, handoffPropertyName, isChoiceType, QUESTION_CANT_ANSWER, routeTarget, sampleProductCard, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
 import {
   askHandoverText, askSplitAtRepeatedQuestion, askTurnsFrom, ASK_REPLY_TURNS_MAX, FLOW_OPENER_GENERAL, FLOW_OPENER_PRODUCTS, FLOW_PRICING_LEAD, flowPricingFormFor,
@@ -167,6 +167,12 @@ function advance(state: ChatState, index: number | null): ChatState {
     if (step.type === 'handoff') {
       s = push(push(s, { kind: 'agent', body: step.prompt }), { kind: 'system', body: handoffNote(handoffPropertyName(step, s.teams ?? null)) });
       return { ...s, running: false, stepIndex: null, handedOff: true };
+    }
+    // A Product card (Ask us flows, 2 Jan 2027): its message (if any) and the tapped product's card (the sample one in the
+    // preview), then on by itself as the live widget's walk.
+    if (step.type === 'product') {
+      s = push(s, { kind: 'agent', body: step.prompt.trim(), askCards: [sampleProductCard(s.askName)] });
+      continue;
     }
     if (isChoiceType(step.type)) {
       s = push(s, { kind: 'agent', body: step.prompt, step: { stepId: step.id, type: step.type, options: step.options, answered: false, chosen: [] } });

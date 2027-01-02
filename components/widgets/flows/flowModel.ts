@@ -453,6 +453,23 @@ export const PRODUCT_HINT = 'Shows the product the visitor tapped Ask us on, wit
 /** The Preview and the Test panel's stand-in for the tapped product. */
 export const SAMPLE_PRODUCT = { title: 'Sample product', spec: 'The product the visitor tapped', price: '$148' } as const;
 
+/**
+ * The Preview's and the Test panel's card for a Product card step: the tapped product's name when the preview knows it,
+ * else the sample product (the live widget shows the real product and its variants).
+ */
+export function sampleProductCard(name?: string | null): { id: number; title: string; url: null; image: null; sku: null; spec: string | null; price: string | null } {
+  const title = (name ?? '').trim();
+  return title
+    ? { id: 0, title, url: null, image: null, sku: null, spec: null, price: null }
+    : { id: 0, title: SAMPLE_PRODUCT.title, url: null, image: null, sku: null, spec: SAMPLE_PRODUCT.spec, price: SAMPLE_PRODUCT.price };
+}
+
+/** The Test panel's gray line after a tagged step: "Tagged Quote" / "Tagged Rep", or null. */
+export function leadTagNote(step: FlowStep): string | null {
+  const tag = canTagLead(step) ? leadTagOf(step) : '';
+  return tag ? `Tagged ${LEAD_TAG_CHOICES.find((c) => c.value === tag)?.label}` : null;
+}
+
 /** The step library for this flow: the Product card only on an Ask us flow (the server refuses it elsewhere). */
 export function stepTypesFor(flow: ContextFlow): typeof STEP_TYPES {
   return startsFromOf(flow) === 'ask' ? STEP_TYPES : STEP_TYPES.filter((t) => t.type !== PRODUCT_TYPE);

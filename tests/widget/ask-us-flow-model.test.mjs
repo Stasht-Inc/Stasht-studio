@@ -56,3 +56,25 @@ test('Tag the lead: None / Quote / Rep on Team handoff and Text input steps only
 test('Leads answers: a Product card\'s entry reads Product', () => {
   assert.equal(flowAnswerLabel({ kind: 'product', title: 'Product card', prompt: '' }), 'Product');
 });
+
+test('the Preview shows a Product card step as the tapped product\'s card and moves on', async () => {
+  const { openNoContact } = await import('../../components/widgets/preview/previewChat.ts');
+  const buttons = { ...newStep('buttons'), prompt: 'Happy to help. What are you inquiring about?' };
+  const flow = { ...askFlow([newStep('product'), buttons]), ask_details: 'never' };
+  const s = openNoContact(flow, null, [], { productId: 42, opener: 'I want to know more about 4x8 White Oak.', name: '4x8 White Oak' });
+  const agents = s.items.filter((it) => it.kind === 'agent');
+  assert.deepEqual(agents[0].askCards.map((c) => [c.id, c.title]), [[0, '4x8 White Oak']]);
+  assert.equal(agents[0].body, '');
+  assert.equal(agents[1].step.stepId, buttons.id, 'on to the Buttons step by itself');
+  // With no product name (the builder's Preview): the sample product.
+  const sample = openNoContact(flow).items.find((it) => it.askCards);
+  assert.deepEqual([sample.askCards[0].title, sample.askCards[0].price], ['Sample product', '$148']);
+});
+
+test('the Test panel notes a tagged step', async () => {
+  const { leadTagNote } = await import('../../components/widgets/flows/flowModel.ts');
+  assert.equal(leadTagNote({ ...newStep('text'), lead_tag: 'quote' }), 'Tagged Quote');
+  assert.equal(leadTagNote({ ...newStep('handoff'), lead_tag: 'rep' }), 'Tagged Rep');
+  assert.equal(leadTagNote({ ...newStep('radio'), lead_tag: 'rep' }), null);
+  assert.equal(leadTagNote(newStep('handoff')), null);
+});
