@@ -646,10 +646,16 @@ export function placeholderFor(field) {
   return field.required ? `${field.label} *` : `${field.label} (optional)`;
 }
 
-/** The instant reply shown under the visitor's message once it's sent. */
-export function autoReplyText(name) {
+/**
+ * The instant reply shown under the visitor's message once it's sent. Honest about who is there (review, 2 Jan 2027):
+ * "shortly" only with someone from the team online (team: the widget's team_online); closed with a known opening (backAt:
+ * team_back_at, "9:00 AM EST tomorrow") says when; otherwise "as soon as we can".
+ */
+export function autoReplyText(name, team = null, backAt = null) {
   const first = String(name || '').trim().split(/\s+/)[0];
-  return `Hi${first ? ` ${first}` : ''}! Thanks for reaching out. We've got your message and will reply shortly.`;
+  const back = typeof backAt === 'string' ? backAt.trim().slice(0, 60) : '';
+  const when = Array.isArray(team) && team.length > 0 ? 'shortly' : back ? `when we're back at ${back}` : 'as soon as we can';
+  return `Hi${first ? ` ${first}` : ''}! Thanks for reaching out. We've got your message and will reply ${when}.`;
 }
 
 /** "Christian Beckermann" -> "CB". */
