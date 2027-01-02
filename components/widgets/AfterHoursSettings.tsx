@@ -5,11 +5,12 @@
 // SelectField, labels and help text as the rest of the builder.
 import { useState } from 'react';
 import type { Ref } from 'react';
+import { Plus, X } from 'lucide-react';
 import { Switch } from '../ui/switch';
 import type { WeekdayKey } from '../../services/widgetsAPI';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
-import { AI_NOTES_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, browserTimeZone, timeLabel, timeZoneOptions } from './widgetHelpers';
-import type { DayHours, WeekHours } from './widgetHelpers';
+import { AI_NOTES_MAX, CLOSED_DATES_MAX, CLOSED_NAME_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, browserTimeZone, timeLabel, timeZoneOptions } from './widgetHelpers';
+import type { ClosedDate, DayHours, WeekHours } from './widgetHelpers';
 import { AiKnowledge } from './AiKnowledge';
 import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
 
@@ -18,6 +19,7 @@ export interface AfterHoursValue {
   hoursOnly: boolean; // "Business hours only" (theme.hours_only): off hours, everyone signed in shows as offline
   hours: WeekHours;
   timezone: string; // IANA name; '' until hours are first set
+  closedDates: ClosedDate[]; // Chris, 2 Jan 2027: closed all day in this timezone, hours or not
   aiEnabled: boolean;
   aiNotes: string;
 }
@@ -48,6 +50,13 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
   const toggleHours = (on: boolean) =>
     onChange(on && !value.timezone ? { hoursOn: true, timezone: browserTimeZone() } : { hoursOn: on });
   const zones = timeZoneOptions(value.timezone);
+  // Closed dates: a new row (the owner's timezone when none is set yet), a change, a removal.
+  const addClosedDate = () =>
+    onChange({ closedDates: [...value.closedDates, { date: '', name: '' }], ...(!value.timezone ? { timezone: browserTimeZone() } : {}) });
+  const setClosedDate = (index: number, patch: Partial<ClosedDate>) =>
+    onChange({ closedDates: value.closedDates.map((d, i) => (i === index ? { ...d, ...patch } : d)) });
+  const removeClosedDate = (index: number) => onChange({ closedDates: value.closedDates.filter((_, i) => i !== index) });
+  const showTimezone = value.hoursOn || value.closedDates.length > 0;
 
   return (
     <section data-section="after-hours" aria-labelledby={id('title')} className="space-y-5 border-t border-gray-100 pt-5">
@@ -118,22 +127,72 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
               })}
             </div>
             <FieldError id={id('hours-err')} message={errors.business_hours} />
-            <div className="mt-3">
-              <label htmlFor={id('tz')} className="block text-sm font-medium text-gray-800 mb-1.5">Timezone</label>
-              <SelectField
-                id={id('tz')}
-                value={value.timezone}
-                onChange={(e) => onChange({ timezone: e.target.value })}
-                aria-describedby={id('tz-help')}
-                wrapperClassName="sm:max-w-xs"
-              >
-                {!value.timezone && <option value="">Choose a timezone</option>}
-                {zones.map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}
-              </SelectField>
-              <p id={id('tz-help')} className="text-xs text-gray-400 mt-1">Your hours are in this timezone.</p>
-              <FieldError id={id('tz-err')} message={errors.timezone} />
-            </div>
           </>
+        )}
+
+        <div className="mt-4" data-section="closed-dates">
+          <p id={id('closed-title')} className="block text-sm font-medium text-gray-800 mb-1.5">Closed dates</p>
+          {value.closedDates.length > 0 && (
+            <ul aria-labelledby={id('closed-title')} className="mb-2 rounded-xl border border-gray-200 divide-y divide-gray-100">
+              {value.closedDates.map((d, i) => (
+                <li key={i} className="grid grid-cols-[minmax(0,1fr)_2rem] sm:grid-cols-[11rem_minmax(0,1fr)_2rem] gap-2 items-center px-3 py-2">
+                  <input
+                    type="date"
+                    value={d.date}
+                    onChange={(e) => setClosedDate(i, { date: e.target.value })}
+                    aria-label={`Closed date ${i + 1}`}
+                    className={inputClass + ' !py-1.5 col-start-1 row-start-1'}
+                  />
+                  <input
+                    type="text"
+                    value={d.name}
+                    maxLength={CLOSED_NAME_MAX}
+                    onChange={(e) => setClosedDate(i, { name: e.target.value })}
+                    placeholder="Name (optional)"
+                    aria-label={`Name for closed date ${i + 1}`}
+                    className={inputClass + ' !py-1.5 col-span-2 sm:col-span-1 sm:col-start-2 sm:row-start-1'}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeClosedDate(i)}
+                    aria-label={`Remove closed date ${i + 1}`}
+                    title="Remove"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 col-start-2 row-start-1 sm:col-start-3"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            type="button"
+            onClick={addClosedDate}
+            disabled={value.closedDates.length >= CLOSED_DATES_MAX}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" /> Add date
+          </button>
+          <p id={id('closed-help')} className="text-xs text-gray-400 mt-1">Closed all day, e.g. holidays. The AI tells visitors.</p>
+          <FieldError id={id('closed-err')} message={errors.closed_dates} />
+        </div>
+
+        {showTimezone && (
+          <div className="mt-3">
+            <label htmlFor={id('tz')} className="block text-sm font-medium text-gray-800 mb-1.5">Timezone</label>
+            <SelectField
+              id={id('tz')}
+              value={value.timezone}
+              onChange={(e) => onChange({ timezone: e.target.value })}
+              aria-describedby={id('tz-help')}
+              wrapperClassName="sm:max-w-xs"
+            >
+              {!value.timezone && <option value="">Choose a timezone</option>}
+              {zones.map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}
+            </SelectField>
+            <p id={id('tz-help')} className="text-xs text-gray-400 mt-1">{value.hoursOn ? 'Your hours are in this timezone.' : 'Your closed dates are in this timezone.'}</p>
+            <FieldError id={id('tz-err')} message={errors.timezone} />
+          </div>
         )}
       </fieldset>
 
