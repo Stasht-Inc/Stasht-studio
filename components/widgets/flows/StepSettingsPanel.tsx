@@ -13,6 +13,8 @@ import {
 } from './flowModel';
 import { copyText } from '../widgetHelpers';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
+import FormFieldsEditor from './FormFieldsEditor';
+import { FORM_HINT, isFormStep } from './flowFields';
 
 export const TRIGGER_ID = 'trigger';
 
@@ -130,7 +132,7 @@ export default function StepSettingsPanel({
   const choice = isChoiceType(step.type);
   const isHandoff = step.type === 'handoff';
   const isQuestion = step.type === QUESTION_TYPE;
-  const hint = HINTS[step.type];
+  const hint = step.type === 'text' && isFormStep(step) ? FORM_HINT : HINTS[step.type];
   const fieldErrors = checkFields ? stepFieldErrors(step) : { option: {} as Record<string, string> };
   const errorText = (fieldId: string, message?: string) =>
     message ? <span id={fieldId} role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{message}</span> : null;
@@ -271,6 +273,13 @@ export default function StepSettingsPanel({
             <Plus className={ICON} />Add option
           </DarkGhostButton>
         </div>
+      )}
+      {step.type === 'text' && (
+        <FormFieldsEditor
+          fields={step.fields ?? []}
+          errors={checkFields ? { field: fieldErrors.field ?? {}, fieldOption: fieldErrors.fieldOption ?? {}, fields: fieldErrors.fields } : null}
+          onChange={(fields) => onPatchStep({ fields })}
+        />
       )}
       <label className="block">
         <FieldLabel>After this step</FieldLabel>

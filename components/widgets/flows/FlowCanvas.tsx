@@ -13,6 +13,7 @@ import {
   type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
 import { DarkGhostButton, ICON, STEP_ICONS, StepTypeMenu } from './builderUi';
+import { canvasFieldLabels, isFormStep } from './flowFields';
 import { TRIGGER_ID } from './StepSettingsPanel';
 
 const SELECTED = 'border-[#9B93FF] ring-2 ring-[#6C60FF]/30';
@@ -127,6 +128,7 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
   const card = (step: FlowStep, n: number, inBranch = false, draggable = false) => {
     const Icon = STEP_ICONS[step.type];
     const selected = selectedId === step.id;
+    const formLabels = step.type === 'text' && isFormStep(step) ? canvasFieldLabels(step.fields) : null;
     return (
       <DarkGhostButton
         data-step-card
@@ -154,9 +156,15 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
               ))}
             </span>
           )}
-          {step.type === 'text' && (
+          {step.type === 'text' && (formLabels ? (
+            // A quote form (2 Jan 2027): its first field labels, then "+N more".
+            <span data-form-labels className="mt-3 block space-y-1 rounded-lg border border-[#42424E] px-3 py-2 text-sm text-slate-300">
+              {formLabels.shown.map((l, i) => <span key={i} className="block truncate">{l}</span>)}
+              {formLabels.more > 0 && <span className="block text-xs text-[#C4BEFF]">+{formLabels.more} more</span>}
+            </span>
+          ) : (
             <span className="mt-3 block rounded-lg border border-[#42424E] px-3 py-2 text-sm text-slate-300">Visitor types a response…</span>
-          )}
+          ))}
           {step.type === 'ai' && (
             <span className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
               <Sparkles className="h-3 w-3 shrink-0" />Uses all previous answers
