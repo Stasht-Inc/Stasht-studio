@@ -9,16 +9,30 @@ function memoryStorage() {
   return { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, String(v)), data };
 }
 
-test('one ring per alert across tabs: the first tab claims it, the others stay quiet', () => {
+const noWait = () => Promise.resolve();
+
+test('one ring per alert across tabs: the first tab claims it, the others stay quiet', async () => {
   const shared = memoryStorage();
-  assert.equal(claimRing(shared, ['7'], 1000), true, 'tab A rings');
-  assert.equal(claimRing(shared, ['7'], 2000), false, 'tab B, same alert: quiet');
-  assert.equal(claimRing(shared, ['8'], 3000), true, 'a new alert rings again');
-  assert.equal(claimRing(shared, [], 3000), false);
-  assert.equal(claimRing(null, ['9']), true, 'no storage: every tab rings, as before');
-  assert.equal(claimRing(shared, ['7'], 1000 + 25 * 60 * 60 * 1000), true, 'forgotten after a day');
+  assert.equal(await claimRing(shared, ['7'], { token: 'A', now: 1000, sleep: noWait }), true, 'tab A rings');
+  assert.equal(await claimRing(shared, ['7'], { token: 'B', now: 2000, sleep: noWait }), false, 'tab B, same alert: quiet');
+  assert.equal(await claimRing(shared, ['8'], { token: 'B', now: 3000, sleep: noWait }), true, 'a new alert rings again');
+  assert.equal(await claimRing(shared, [], { token: 'A', sleep: noWait }), false);
+  assert.equal(await claimRing(null, ['9']), true, 'no storage: every tab rings, as before');
+  assert.equal(await claimRing(shared, ['7'], { token: 'C', now: 1000 + 25 * 60 * 60 * 1000, sleep: noWait }), true, 'forgotten after a day');
   shared.setItem(RUNG_ALERTS_KEY, 'garbage');
-  assert.equal(claimRing(shared, ['10'], 5000), true, 'a broken entry is replaced');
+  assert.equal(await claimRing(shared, ['10'], { token: 'A', now: 5000, sleep: noWait }), true, 'a broken entry is replaced');
+});
+
+test('two tabs polling at the same moment: exactly one rings', async () => {
+  const shared = memoryStorage();
+  // Both read before either writes, then both write, then both read back after the settle delay.
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const a = claimRing(shared, ['42'], { token: 'A', now: 1000, sleep: () => gate });
+  const b = claimRing(shared, ['42'], { token: 'B', now: 1000, sleep: () => gate });
+  release();
+  const results = await Promise.all([a, b]);
+  assert.equal(results.filter(Boolean).length, 1, JSON.stringify(results));
 });
 
 test('newPersonAlertIds picks only new unread person alerts', () => {
