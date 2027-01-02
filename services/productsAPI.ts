@@ -10,7 +10,8 @@ import { loadCatalogueForBrowsing, type CatalogueItemSummary } from './catalogue
 export type ProductBadge = 'active' | 'draft' | 'out_of_stock' | 'archived';
 export type ProductStatus = 'draft' | 'active' | 'archived';
 export type StockStatus = 'in_stock' | 'out_of_stock';
-export type ProductSort = 'updated' | 'newest' | 'title' | 'price_asc' | 'price_desc';
+/** popular: most views first (the Products page's default, Chris 2 Jan 2027); no sort = the web API's 'updated'. */
+export type ProductSort = 'popular' | 'updated' | 'newest' | 'title' | 'price_asc' | 'price_desc';
 
 export interface ProductsStatus {
   pilot: boolean; // the account's pilot switch is on (Campaigns no longer shows website product cards)
@@ -53,6 +54,8 @@ export interface ProductSummary {
    *  frame, as campaign cards show an intro-video cover. null / absent (older web API) = main_image is the cover. */
   cover_video?: string | null;
   images_count: number;
+  /** Campaign page views + widget card views, all time (Chris 2 Jan 2027). Absent on an older web API. */
+  views?: number;
   category: string | null;
   categories: ProductCategoryRef[];
   sku: string | null;
