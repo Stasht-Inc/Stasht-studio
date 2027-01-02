@@ -4183,7 +4183,13 @@ function AllCommentsPanel({ posts, onClose }: { posts: any[]; onClose: () => voi
           </div>
         )}
         <div className="flex-1 overflow-y-auto px-5 py-4">
-          {items.length === 0 && <p className="py-10 text-center text-sm text-[#9CA3AF]">No comments yet</p>}
+          {items.length === 0 && (
+            <div className="flex flex-col items-center gap-2 py-10 text-[#9CA3AF]">
+              <MessageSquare className="h-8 w-8" aria-hidden="true" />
+              <span className="text-base font-semibold text-[#6B7280]">0</span>
+              <p className="text-sm">No comments yet</p>
+            </div>
+          )}
           <div className="space-y-5">
             {items.map(({ c, post }: any) => (
               <div key={c.id} className="flex gap-3">
