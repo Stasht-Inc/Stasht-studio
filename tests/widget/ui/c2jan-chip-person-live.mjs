@@ -37,6 +37,7 @@ const expect = (cond, label) => {
   if (!cond) failures += 1;
 };
 const JOINING = "I'm letting the team know now, someone will join you here.";
+const TOLD = 'The team has been told, someone will join you here.';
 const NOBODY_ANON = "No one from the team is available right now. Leave your name and number and they'll get back to you as soon as they can.";
 const CLOSED_ANON = "We're closed today for E2E Holiday. No one from the team is available right now. Leave your name and number and they'll get back to you when they're back tomorrow.";
 
@@ -144,14 +145,19 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
 
   // ---- 2. Studio open: the team is called in and Studio rings once ----
   let st = null;
+  let tab2 = null;
   if (ONLY.includes('2') || ONLY.includes('3')) {
     st = await studio(vp, '/');
+    // A second Studio tab in the same browser (shared localStorage): the alert must ring once in total.
+    tab2 = await st.context.newPage();
+    await tab2.goto(`${STUDIO}/leads`);
     expect(await waitFor(async () => teamOnline() > 0, 30000, 1000), `${tag} 2: Studio's heartbeat puts the owner online`);
     await wait(4000); // the first notifications poll seeds what is already there (silent)
   }
   if (ONLY.includes('2')) {
     const before = Number(sql('select coalesce(max(id),0) from leads'));
     const oscBefore = await st.page.evaluate(() => window.__osc.length);
+    const osc2Before = await tab2.evaluate(() => window.__osc.length);
     const w = await openWidget(vp, `2-${tag}`);
     await ask(w.frame, 'Can I speak with someone?');
     expect(await waitFor(() => hasBubble(w.frame, JOINING)), `${tag} 2: "${JOINING}"`);
@@ -163,21 +169,28 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     await shot(w.page, '2-joining');
 
     // Studio's next notifications poll (30 s while visible) rings once.
-    const rang = await waitFor(async () => (await st.page.evaluate(() => window.__osc.length)) > oscBefore, 75000, 1000);
-    const osc = await st.page.evaluate((n) => window.__osc.slice(n), oscBefore);
+    const rang = await waitFor(async () => (await st.page.evaluate(() => window.__osc.length)) > oscBefore
+      || (await tab2.evaluate(() => window.__osc.length)) > osc2Before, 75000, 1000);
+    await wait(35000); // both tabs have polled at least once since the alert
+    const osc = [...await st.page.evaluate((n) => window.__osc.slice(n), oscBefore), ...await tab2.evaluate((n) => window.__osc.slice(n), osc2Before)];
     expect(rang, `${tag} 2: Studio played a sound after the alert`);
-    expect(osc.length === 2 && osc.map((o) => o.hz[0]).sort().join(',') === '440,480', `${tag} 2: one ring of 440 + 480 Hz (${JSON.stringify(osc.map((o) => o.hz))})`);
+    expect(osc.length === 2 && osc.map((o) => o.hz[0]).sort().join(',') === '440,480', `${tag} 2: one ring of 440 + 480 Hz across both tabs (${JSON.stringify(osc.map((o) => o.hz))})`);
     expect(!osc.some((o) => o.hz.includes(880)), `${tag} 2: not the two-beep`);
     await wait(35000); // the poll after: no second ring for the same alert
-    expect((await st.page.evaluate(() => window.__osc.length)) === oscBefore + 2, `${tag} 2: rings once only`);
+    expect((await st.page.evaluate(() => window.__osc.length)) + (await tab2.evaluate(() => window.__osc.length)) === oscBefore + osc2Before + 2, `${tag} 2: rings once only`);
     await shot(st.page, '2-studio');
 
-    // The model's marker (words the pattern check doesn't know), in the same chat.
+    // Asked again in other words (the model's marker), before anyone replied: "already told", no second alert.
     const stubBefore = stubEntries().length;
     await ask(w.frame, "I'd rather sort this out with one of your folks");
-    expect(await waitFor(async () => (await w.frame.locator('.bubble').filter({ hasText: JOINING }).count()) >= 2), `${tag} 2b: the marker path calls the team in too`);
+    expect(await waitFor(() => hasBubble(w.frame, TOLD)), `${tag} 2b: asked again: "${TOLD}"`);
     const stub = stubEntries().slice(stubBefore);
     expect(stub.length === 1 && stub[0].content === 'WANTS_PERSON' && stub[0].person_rule, `${tag} 2b: the model was asked (with the person rule) and said WANTS_PERSON`);
+    await wait(1500);
+    expect(sql(`select count(*) from notifications where lead_id=${lead} and type='lead_person_request'`) === '1', `${tag} 2b: no second person alert`);
+    // An ordinary question about availability is answered, never taken for a person request.
+    await ask(w.frame, 'Is anyone available for a delivery in March?'); // ("install" would hit the anonymous needs-a-person rule, as before)
+    expect(await waitFor(() => hasBubble(w.frame, 'Stub answer')), `${tag} 2c: an ordinary question gets an answer`);
     await w.context.close();
   }
 
