@@ -224,12 +224,6 @@ export function newClosedDate(): ClosedDate {
   return { date: '', name: '', yearly: true };
 }
 
-/** "25 Dec" for a yearly row (no year); '' without a real date. */
-export function closedDayLabel(date: string): string {
-  if (!isClosedDateValue(date)) return '';
-  return `${+date.slice(8, 10)} ${MONTHS[+date.slice(5, 7) - 1]}`;
-}
-
 /** Today as YYYY-MM-DD in an IANA timezone (the browser's when it's blank or unknown). */
 export function todayIn(timeZone: string, now: Date = new Date()): string {
   const fmt = (tz?: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
@@ -255,6 +249,38 @@ export function nextOccurrence(date: string, today: string): string {
     const candidate = `${y}-${md}`;
     if (candidate >= today) return candidate;
   }
+}
+
+// --- Every year rows: a day + month picker, no year (Chris, 2 Jan 2027: the row must not show a year) ---
+// The row still stores YYYY-MM-DD (the API matches month and day). While only one of the two is picked, the missing part
+// is "00" ("2027-12-00"): not a real date, so closedDatesProblem() asks for a date before saving.
+
+export const MONTH_OPTIONS = MONTHS.map((label, i) => ({ value: String(i + 1).padStart(2, '0'), label }));
+
+/** Days in a month ("01".."12"); February has 29 (a yearly 29 Feb is closed in leap years). */
+export function daysInMonth(month: string): number {
+  return month === '02' ? 29 : [4, 6, 9, 11].includes(+month) ? 30 : 31;
+}
+
+/** The picked month and day of a row's date ("" for one not picked yet). */
+export function monthDayOf(date: string): { month: string; day: string } {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(date);
+  return { month: m && m[1] !== '00' ? m[1] : '', day: m && m[2] !== '00' ? m[2] : '' };
+}
+
+/**
+ * The row's date with its month or day changed: the stored year kept (this year in the widget's timezone for a new row),
+ * the day clamped to the month, and 29 Feb moved to a leap year so the date stays real.
+ */
+export function withMonthDay(date: string, part: 'month' | 'day', value: string, today: string): string {
+  const year = /^\d{4}-/.test(date) ? +date.slice(0, 4) : +today.slice(0, 4);
+  const cur = monthDayOf(date);
+  const month = part === 'month' ? value : cur.month;
+  let day = part === 'day' ? value : cur.day;
+  if (month && day && +day > daysInMonth(month)) day = String(daysInMonth(month)).padStart(2, '0');
+  let y = year;
+  if (month === '02' && day === '29') while (!isLeap(y)) y++;
+  return `${y}-${month || '00'}-${day || '00'}`;
 }
 
 /** One-off rows are one per date; yearly rows one per month and day (a one-off and a yearly on the same day are fine). */

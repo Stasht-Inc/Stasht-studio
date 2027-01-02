@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CLOSED_DATES_MAX, CLOSED_NAME_MAX, closedDatesFromApi, closedDatesProblem, closedDatesToApi, closedDayLabel, isClosedDateValue, newClosedDate, nextOccurrence, todayIn,
+  CLOSED_DATES_MAX, CLOSED_NAME_MAX, closedDatesFromApi, closedDatesProblem, closedDatesToApi, daysInMonth, isClosedDateValue, monthDayOf, newClosedDate, nextOccurrence, todayIn, withMonthDay,
 } from '../../components/widgets/widgetHelpers.ts';
 
 test('a closed date is a real YYYY-MM-DD date', () => {
@@ -68,12 +68,26 @@ test('problems: two yearlies on one month and day are a duplicate; a one-off and
   assert.equal(closedDatesProblem([{ date: '2026-12-25', name: '', yearly: false }, { date: '2030-12-25', name: '', yearly: false }]), null);
 });
 
-test('a yearly row is named by its day, without a year', () => {
-  assert.equal(closedDayLabel('2026-12-25'), '25 Dec');
-  assert.equal(closedDayLabel('2027-01-01'), '1 Jan');
-  assert.equal(closedDayLabel('2028-02-29'), '29 Feb');
-  assert.equal(closedDayLabel(''), '');
-  assert.equal(closedDayLabel('2027-02-30'), '');
+test('an Every year row picks a day and a month, no year', () => {
+  assert.deepEqual(monthDayOf('2026-12-25'), { month: '12', day: '25' });
+  assert.deepEqual(monthDayOf('2027-12-00'), { month: '12', day: '' });
+  assert.deepEqual(monthDayOf(''), { month: '', day: '' });
+  assert.equal(daysInMonth('02'), 29);
+  assert.equal(daysInMonth('04'), 30);
+  assert.equal(daysInMonth('12'), 31);
+  // A new row: this year; half-picked is "00" (not a real date, so saving asks for one).
+  assert.equal(withMonthDay('', 'month', '12', '2027-01-02'), '2027-12-00');
+  assert.equal(isClosedDateValue('2027-12-00'), false);
+  assert.match(closedDatesProblem([{ date: '2027-12-00', name: '', yearly: true }]), /Choose a date/);
+  assert.equal(withMonthDay('2027-12-00', 'day', '25', '2027-01-02'), '2027-12-25');
+  assert.equal(withMonthDay('', 'day', '25', '2027-01-02'), '2027-00-25');
+  // The stored year is kept.
+  assert.equal(withMonthDay('2026-12-25', 'month', '01', '2027-01-02'), '2026-01-25');
+  // The day is clamped to the month; 29 Feb moves to a leap year so the date stays real.
+  assert.equal(withMonthDay('2027-01-31', 'month', '04', '2027-01-02'), '2027-04-30');
+  assert.equal(withMonthDay('2027-01-31', 'month', '02', '2027-01-02'), '2028-02-29');
+  assert.equal(withMonthDay('2027-02-10', 'day', '29', '2027-01-02'), '2028-02-29');
+  assert.equal(isClosedDateValue(withMonthDay('2027-02-10', 'day', '29', '2027-01-02')), true);
 });
 
 test('unticking Every year on a past date moves it to its next month-day (today counts; 29 Feb to a leap year)', () => {

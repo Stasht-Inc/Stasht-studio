@@ -3,7 +3,7 @@
 // signed in as the owner and the OpenAI stub (c2jan-openai-stub.mjs on 8128). Every non-local request is aborted. At 1440
 // and 390:
 //   Y1. Closed dates in the builder: a new row is Every year; add a yearly and a one-off, save, reload (persisted, the
-//       yearly row shows "Every year · 25 Dec"), untick / tick, save again, remove both.
+//       Every year row is a day + month picker with no year), untick (full date, next upcoming) / tick, save, remove.
 //   Y2. A yearly date on today's month and day set in a past year (2026): Studio open, yet nobody is shown online and
 //       Chip gives the closed wording with its name.
 //   CY_E2E_DIR=<dir for seed.json, token.txt, openai-stub.log> CY_SHOTS=<dir> CY_API=<API worktree> node tests/widget/ui/c2jan-closed-yearly-live.mjs
@@ -119,28 +119,37 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     const section = page.locator('[data-section="closed-dates"]');
     const rows = section.locator('li');
     const yearlyBox = (i) => section.getByLabel(`Closed every year on date ${i}`);
+    const dayOf = (i) => section.getByLabel(`Day for closed date ${i}`);
+    const monthOf = (i) => section.getByLabel(`Month for closed date ${i}`);
+    const dateOf = (i) => section.getByLabel(`Closed date ${i}`, { exact: true });
+    // An Every year row: the day + month picker, no full date picker and no year anywhere in the row.
+    const showsNoYear = async (i) => (await rows.nth(i - 1).locator('input[type="date"]').count()) === 0
+      && (await dayOf(i).count()) === 1 && (await monthOf(i).count()) === 1
+      && !/20\d\d|·/.test(await rows.nth(i - 1).locator('label').innerText());
     expect(await waitFor(async () => (await section.count()) > 0, 20000), `${tag} Y1: Closed dates is in Business hours`);
     await section.scrollIntoViewIfNeeded();
 
     await section.getByRole('button', { name: 'Add date' }).click();
     expect(await yearlyBox(1).isChecked(), `${tag} Y1: a new row is Every year`);
-    await section.locator('input[type="date"]').nth(0).fill('2026-12-25'); // a past year: yearly is never pruned
+    expect(await showsNoYear(1), `${tag} Y1: a new Every year row has a day + month picker, no year`);
+    await monthOf(1).selectOption('12');
+    await dayOf(1).selectOption('25');
     await section.getByLabel('Name for closed date 1').fill('Christmas Day');
-    expect((await rows.nth(0).innerText()).includes('Every year') && (await rows.nth(0).innerText()).includes('25 Dec'), `${tag} Y1: the row reads "Every year · 25 Dec"`);
+    expect((await dayOf(1).inputValue()) === '25' && (await monthOf(1).inputValue()) === '12', `${tag} Y1: picked 25 Dec`);
 
     await section.getByRole('button', { name: 'Add date' }).click();
     expect(await yearlyBox(2).isChecked(), `${tag} Y1: the second new row is Every year too`);
-    await section.locator('input[type="date"]').nth(1).fill('2027-03-15');
-    await section.getByLabel('Name for closed date 2').fill('Staff day');
     await yearlyBox(2).uncheck();
-    expect(!(await yearlyBox(2).isChecked()) && !(await rows.nth(1).innerText()).includes('15 Mar'), `${tag} Y1: unticked: one-off, no day label`);
+    expect((await dateOf(2).count()) === 1 && (await dayOf(2).count()) === 0, `${tag} Y1: unticked: the full date picker is back`);
+    await dateOf(2).fill('2027-12-31');
+    await section.getByLabel('Name for closed date 2').fill("New Year's Eve");
     if (tag === '390') expect(await noSideScroll(page), `${tag} Y1: no horizontal scroll`);
     await rows.nth(1).scrollIntoViewIfNeeded();
     await shot(page, 'Y1-added');
 
     await page.getByRole('button', { name: /^Save/ }).first().click();
     const saved = await waitFor(() => JSON.stringify(storedDates()) === JSON.stringify([
-      { date: '2026-12-25', name: 'Christmas Day', yearly: true }, { date: '2027-03-15', name: 'Staff day', yearly: false },
+      { date: '2027-12-25', name: 'Christmas Day', yearly: true }, { date: '2027-12-31', name: "New Year's Eve", yearly: false },
     ]), 15000, 500);
     expect(saved, `${tag} Y1: saved (${JSON.stringify(storedDates())})`);
 
@@ -149,21 +158,21 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     await openBuilder().catch((e) => console.log('reopen:', String(e).slice(0, 200)));
     await section.waitFor({ timeout: 20000 });
     await section.scrollIntoViewIfNeeded();
-    const r0 = await rows.nth(0).innerText();
-    expect((await section.locator('input[type="date"]').nth(0).inputValue()) === '2026-12-25' && await yearlyBox(1).isChecked() && r0.includes('25 Dec'),
-      `${tag} Y1: after a reload the yearly row is ticked and reads "Every year · 25 Dec"`);
-    expect((await section.locator('input[type="date"]').nth(1).inputValue()) === '2027-03-15' && !(await yearlyBox(2).isChecked()),
-      `${tag} Y1: after a reload the one-off stays one-off`);
+    expect(await yearlyBox(1).isChecked() && await showsNoYear(1) && (await dayOf(1).inputValue()) === '25' && (await monthOf(1).inputValue()) === '12',
+      `${tag} Y1: after a reload the yearly row is ticked and shows 25 Dec with no year`);
+    expect((await dateOf(2).inputValue()) === '2027-12-31' && !(await yearlyBox(2).isChecked()), `${tag} Y1: after a reload the one-off keeps its full date`);
     if (tag === '390') expect(await noSideScroll(page), `${tag} Y1: no horizontal scroll after the reload`);
     await rows.nth(1).scrollIntoViewIfNeeded();
     await shot(page, 'Y1-reloaded');
 
-    // Untick / tick: the yearly row off and on again; the one-off on.
+    // Untick / tick: the yearly row off (full date, next upcoming 25 Dec) and on again (day + month); the one-off on.
     await yearlyBox(1).uncheck();
-    expect(!(await rows.nth(0).innerText()).includes('25 Dec'), `${tag} Y1: unticked: the day label goes`);
+    expect((await dateOf(1).inputValue()) === '2027-12-25', `${tag} Y1: unticked: the full date picker shows the next 25 Dec`);
     await yearlyBox(1).check();
+    expect(await showsNoYear(1) && (await dayOf(1).inputValue()) === '25' && (await monthOf(1).inputValue()) === '12', `${tag} Y1: ticked again: 25 Dec, no year`);
     await yearlyBox(2).check();
-    expect((await rows.nth(1).innerText()).includes('15 Mar'), `${tag} Y1: ticked: "Every year · 15 Mar"`);
+    expect(await showsNoYear(2) && (await dayOf(2).inputValue()) === '31' && (await monthOf(2).inputValue()) === '12', `${tag} Y1: ticking the one-off keeps its day: 31 Dec, no year`);
+    if (tag === '390') expect(await noSideScroll(page), `${tag} Y1: no horizontal scroll with two yearly rows`);
     await shot(page, 'Y1-ticked');
     await page.getByRole('button', { name: /^Save/ }).first().click();
     const both = await waitFor(() => storedDates().length === 2 && storedDates().every((d) => d.yearly === true), 15000, 500);
