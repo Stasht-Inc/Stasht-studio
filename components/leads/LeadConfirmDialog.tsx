@@ -4,21 +4,25 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '../ui/alert-dialog';
+import { bulkDeleteCopy } from './bulkDelete';
 
 // Confirmation before a lead is deleted (permanent) or closed (reversible) —
 // Deepak, 2026-09-24. The action runs inside the dialog so it stays open with a
 // spinner until the request finishes, and a failure leaves it open to retry.
+// 'bulk-delete' is the Closed tab's bar Delete (Chris 2 Jan 2027): `count` conversations, no single name.
 
-export type LeadConfirmKind = 'delete' | 'close';
+export type LeadConfirmKind = 'delete' | 'close' | 'bulk-delete';
 
 interface Props {
   kind: LeadConfirmKind | null;
   leadName: string;
+  /** bulk-delete only: how many conversations. */
+  count?: number;
   onCancel: () => void;
   onConfirm: () => Promise<boolean>;
 }
 
-const COPY: Record<LeadConfirmKind, { title: string; body: string; points: string[]; action: string; busy: string }> = {
+const COPY: Record<'delete' | 'close', { title: string; body: string; points: string[]; action: string; busy: string }> = {
   delete: {
     title: 'Delete this lead?',
     body: 'This permanently removes the lead and everything in its conversation.',
@@ -35,10 +39,13 @@ const COPY: Record<LeadConfirmKind, { title: string; body: string; points: strin
   },
 };
 
-export default function LeadConfirmDialog({ kind, leadName, onCancel, onConfirm }: Props) {
+export default function LeadConfirmDialog({ kind, leadName, count = 0, onCancel, onConfirm }: Props) {
   const [busy, setBusy] = useState(false);
-  const copy = kind ? COPY[kind] : null;
-  const isDelete = kind === 'delete';
+  const isBulk = kind === 'bulk-delete';
+  const copy = kind === 'bulk-delete'
+    ? { ...bulkDeleteCopy(count), points: [] as string[], action: 'Delete', busy: 'Deleting…' }
+    : kind ? COPY[kind] : null;
+  const isDelete = kind === 'delete' || isBulk;
 
   const confirm = async () => {
     setBusy(true);
@@ -61,17 +68,21 @@ export default function LeadConfirmDialog({ kind, leadName, onCancel, onConfirm 
               <AlertDialogTitle className="text-xl text-gray-900">{copy.title}</AlertDialogTitle>
               <AlertDialogDescription asChild>
                 <div className="space-y-3 text-left text-base text-gray-600">
-                  <p>
-                    <span className="font-semibold text-gray-900">{leadName}</span> — {copy.body}
-                  </p>
-                  <ul className="space-y-1.5 text-sm">
+                  {isBulk ? (
+                    <p data-testid="lead-confirm-body">{copy.body}</p>
+                  ) : (
+                    <p>
+                      <span className="font-semibold text-gray-900">{leadName}</span> — {copy.body}
+                    </p>
+                  )}
+                  {copy.points.length > 0 && <ul className="space-y-1.5 text-sm">
                     {copy.points.map((p) => (
                       <li key={p} className="flex items-start gap-2">
                         <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${isDelete ? 'bg-red-500' : 'bg-gray-400'}`} />
                         {p}
                       </li>
                     ))}
-                  </ul>
+                  </ul>}
                 </div>
               </AlertDialogDescription>
             </AlertDialogHeader>
