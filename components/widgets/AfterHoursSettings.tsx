@@ -9,7 +9,7 @@ import { Plus, X } from 'lucide-react';
 import { Switch } from '../ui/switch';
 import type { WeekdayKey } from '../../services/widgetsAPI';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
-import { AI_NOTES_MAX, CLOSED_DATES_MAX, CLOSED_NAME_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, browserTimeZone, timeLabel, timeZoneOptions } from './widgetHelpers';
+import { AI_NOTES_MAX, CLOSED_DATES_MAX, CLOSED_NAME_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, MONTH_OPTIONS, browserTimeZone, daysInMonth, isClosedDateValue, monthDayOf, newClosedDate, nextOccurrence, withMonthDay, timeLabel, todayIn, timeZoneOptions } from './widgetHelpers';
 import type { ClosedDate, DayHours, WeekHours } from './widgetHelpers';
 import { AiKnowledge } from './AiKnowledge';
 import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
@@ -50,11 +50,22 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
   const toggleHours = (on: boolean) =>
     onChange(on && !value.timezone ? { hoursOn: true, timezone: browserTimeZone() } : { hoursOn: on });
   const zones = timeZoneOptions(value.timezone);
-  // Closed dates: a new row (the owner's timezone when none is set yet), a change, a removal.
+  // Closed dates: a new row (Every year on; the owner's timezone when none is set yet), a change, a removal.
   const addClosedDate = () =>
-    onChange({ closedDates: [...value.closedDates, { date: '', name: '' }], ...(!value.timezone ? { timezone: browserTimeZone() } : {}) });
+    onChange({ closedDates: [...value.closedDates, newClosedDate()], ...(!value.timezone ? { timezone: browserTimeZone() } : {}) });
   const setClosedDate = (index: number, patch: Partial<ClosedDate>) =>
     onChange({ closedDates: value.closedDates.map((d, i) => (i === index ? { ...d, ...patch } : d)) });
+  const today = () => todayIn(value.timezone || browserTimeZone());
+  // Ticking keeps the month and day (the row shows them without a year). Unticking moves a past date to its next
+  // month-day in the widget's timezone, so it isn't dropped on save; a half-picked day + month becomes no date.
+  const setYearly = (index: number, yearly: boolean) => {
+    const d = value.closedDates[index];
+    if (yearly) return setClosedDate(index, { yearly });
+    setClosedDate(index, { yearly, date: isClosedDateValue(d.date) ? nextOccurrence(d.date, today()) : '' });
+  };
+  // An Every year row's day or month (its stored year kept; this year for a new row).
+  const setMonthDay = (index: number, part: 'month' | 'day', v: string) =>
+    setClosedDate(index, { date: withMonthDay(value.closedDates[index].date, part, v, today()) });
   const removeClosedDate = (index: number) => onChange({ closedDates: value.closedDates.filter((_, i) => i !== index) });
   const showTimezone = value.hoursOn || value.closedDates.length > 0;
   const hasSchedule = showTimezone; // hours or closed dates: something can close the business
@@ -136,14 +147,39 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
           {value.closedDates.length > 0 && (
             <ul aria-labelledby={id('closed-title')} className="mb-2 rounded-xl border border-gray-200 divide-y divide-gray-100">
               {value.closedDates.map((d, i) => (
-                <li key={i} className="grid grid-cols-[minmax(0,1fr)_2rem] sm:grid-cols-[11rem_minmax(0,1fr)_2rem] gap-2 items-center px-3 py-2">
-                  <input
-                    type="date"
-                    value={d.date}
-                    onChange={(e) => setClosedDate(i, { date: e.target.value })}
-                    aria-label={`Closed date ${i + 1}`}
-                    className={inputClass + ' !py-1.5 col-start-1 row-start-1'}
-                  />
+                <li key={i} data-yearly={d.yearly ? 'true' : 'false'} className="grid grid-cols-[minmax(0,1fr)_2rem] sm:grid-cols-[11rem_minmax(0,1fr)_7.5rem_2rem] gap-2 items-center px-3 py-2">
+                  {d.yearly ? (
+                    // Every year: day + month only, no year (same SelectField as the opening times).
+                    <div className="col-start-1 row-start-1 grid grid-cols-[minmax(0,4.5rem)_minmax(0,1fr)] gap-2 min-w-0" data-yearly-picker>
+                      <SelectField
+                        aria-label={`Day for closed date ${i + 1}`}
+                        value={monthDayOf(d.date).day}
+                        onChange={(e) => setMonthDay(i, 'day', e.target.value)}
+                        selectClassName="!py-1.5 !pl-3 !pr-8"
+                      >
+                        <option value="" disabled>Day</option>
+                        {Array.from({ length: monthDayOf(d.date).month ? daysInMonth(monthDayOf(d.date).month) : 31 }, (_, n) => String(n + 1).padStart(2, '0'))
+                          .map((v) => <option key={v} value={v}>{+v}</option>)}
+                      </SelectField>
+                      <SelectField
+                        aria-label={`Month for closed date ${i + 1}`}
+                        value={monthDayOf(d.date).month}
+                        onChange={(e) => setMonthDay(i, 'month', e.target.value)}
+                        selectClassName="!py-1.5 !pl-3 !pr-8"
+                      >
+                        <option value="" disabled>Month</option>
+                        {MONTH_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                      </SelectField>
+                    </div>
+                  ) : (
+                    <input
+                      type="date"
+                      value={d.date}
+                      onChange={(e) => setClosedDate(i, { date: e.target.value })}
+                      aria-label={`Closed date ${i + 1}`}
+                      className={inputClass + ' !py-1.5 col-start-1 row-start-1'}
+                    />
+                  )}
                   <input
                     type="text"
                     value={d.name}
@@ -153,12 +189,23 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
                     aria-label={`Name for closed date ${i + 1}`}
                     className={inputClass + ' !py-1.5 col-span-2 sm:col-span-1 sm:col-start-2 sm:row-start-1'}
                   />
+                  {/* Every year (Chris, 2 Jan 2027): same checkbox as the days' "Open". */}
+                  <label className="inline-flex items-center gap-1.5 text-sm text-gray-700 cursor-pointer col-span-2 sm:col-span-1 sm:col-start-3 sm:row-start-1 whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={d.yearly}
+                      onChange={(e) => setYearly(i, e.target.checked)}
+                      aria-label={`Closed every year on date ${i + 1}`}
+                      className="w-4 h-4 accent-[#6C60FF]"
+                    />
+                    Every year
+                  </label>
                   <button
                     type="button"
                     onClick={() => removeClosedDate(i)}
                     aria-label={`Remove closed date ${i + 1}`}
                     title="Remove"
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 col-start-2 row-start-1 sm:col-start-3"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 col-start-2 row-start-1 sm:col-start-4"
                   >
                     <X className="w-4 h-4" />
                   </button>
