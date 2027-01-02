@@ -288,9 +288,15 @@ function closedDateKey(r: { date: string; yearly?: boolean }): string {
   return r.yearly === true ? `y${r.date.slice(5)}` : `o${r.date}`;
 }
 
-const byDateThenYearly = (a: ClosedDate, b: ClosedDate) => a.date.localeCompare(b.date) || Number(a.yearly === true) - Number(b.yearly === true);
+// Row order: Every year rows first, by month and day (their stored year is hidden), then one-off rows by full date.
+const byDateThenYearly = (a: { date: string; yearly?: boolean }, b: { date: string; yearly?: boolean }) => {
+  const ay = a.yearly === true;
+  const by = b.yearly === true;
+  if (ay !== by) return ay ? -1 : 1;
+  return ay ? a.date.slice(5).localeCompare(b.date.slice(5)) || a.date.localeCompare(b.date) : a.date.localeCompare(b.date);
+};
 
-/** The API's closed_dates as builder rows, by date; anything unusable is left out (an older API: none). No yearly = one-off. */
+/** The API's closed_dates as builder rows (Every year rows by month-day first, then one-off by date); anything unusable is left out (an older API: none). No yearly = one-off. */
 export function closedDatesFromApi(raw: unknown): ClosedDate[] {
   if (!Array.isArray(raw)) return [];
   return raw

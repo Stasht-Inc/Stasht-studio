@@ -59,7 +59,7 @@ test('saving sends yearly; two yearlies on the same day collapse, a one-off besi
     { date: '2025-12-25', name: 'Again', yearly: true },
     { date: '2027-01-01', name: null, yearly: false },
     { date: '2027-12-25', name: 'Staff party', yearly: false },
-  ]);
+  ]); // (yearly first)
 });
 
 test('problems: two yearlies on one month and day are a duplicate; a one-off and a yearly are not', () => {
@@ -106,4 +106,16 @@ test('today in the widget timezone, else the browser', () => {
   assert.equal(todayIn('Asia/Kolkata', at), '2027-01-02');
   assert.match(todayIn('', at), /^\d{4}-\d{2}-\d{2}$/);
   assert.match(todayIn('Mars/Olympus', at), /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test('order: Every year rows first by month and day (not their hidden year), then one-off rows by date', () => {
+  const rows = closedDatesFromApi([
+    { date: '2027-02-15', name: 'one-off Feb', yearly: false },
+    { date: '2026-12-25', name: 'Christmas', yearly: true },
+    { date: '2027-01-01', name: "New Year's", yearly: true },
+    { date: '2025-07-01', name: 'Canada Day', yearly: true },
+    { date: '2027-01-20', name: 'one-off Jan', yearly: false },
+  ]);
+  assert.deepEqual(rows.map((r) => r.name), ["New Year's", 'Canada Day', 'Christmas', 'one-off Jan', 'one-off Feb']);
+  assert.deepEqual(closedDatesToApi(rows).map((r) => r.date), ['2027-01-01', '2025-07-01', '2026-12-25', '2027-01-20', '2027-02-15']);
 });
