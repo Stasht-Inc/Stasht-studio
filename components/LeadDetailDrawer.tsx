@@ -24,7 +24,8 @@ import LeadBusinessTag from './leads/LeadBusinessTag';
 import TextsOffTag from './leads/TextsOffTag';
 import AskIntentTag from './leads/AskIntentTag';
 import LeadDetailsSheet from './leads/LeadDetailsSheet';
-import FlowAnswersCard, { FlowTag } from './leads/FlowAnswersCard';
+import FlowAnswersItem, { FlowTag } from './leads/FlowAnswersCard';
+import { flowRunTimelineItems } from './leads/flowRunsTimeline';
 import { leadAvatarStyle } from '../utils/leadAvatar';
 import AskAlvinLink from './alvin/AskAlvinLink';
 import { flowStartedNote } from '../utils/flowStarted';
@@ -443,7 +444,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
       setChatNotice(null);
       setThreadEvents([]);
       setWidgetAiState(null);
-      setFlowRuns([]); // never the previous lead's "Flow answers" if this lead's fetch fails
+      setFlowRuns([]); // never the previous lead's "Answers" if this lead's fetch fails
       autoChatBlockedRef.current = false;
       if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
       fetchMessages(lead.id);
@@ -1562,12 +1563,13 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                 .filter((m) => !q || m.body?.toLowerCase().includes(q) || m.subject?.toLowerCase().includes(q))
                 .map((m) => ({ _type: 'message' as const, _date: new Date(m.sent_at).getTime(), data: m }));
               const eventItems = q ? [] : threadEvents.map((e) => ({ _type: 'event' as const, _date: new Date(e.at).getTime(), data: e }));
-              const topLevel = [...commentItems, ...topLevelMessageItems, ...eventItems].sort((a, b) => a._date - b._date);
+              // Each flow run's "Answers" sits where it ran (Chris 2 Jan 2027: no longer pinned above the thread). First in
+              // the list so a run started at the same moment as its first bubble reads before it (the sort is stable).
+              const flowRunItems = flowRunTimelineItems(flowRuns, q);
+              const topLevel = [...flowRunItems, ...commentItems, ...topLevelMessageItems, ...eventItems].sort((a, b) => a._date - b._date);
 
               return (
                 <div>
-                  <FlowAnswersCard runs={flowRuns} />
-
                   {/* Ask us… (Chris, 9 Dec 2026): the product card the visitor asked from. */}
                   {lead.ask_product?.title?.trim() && (
                     <div className="flex items-center gap-2 py-2.5" data-testid="lead-ask-product">
@@ -1619,6 +1621,10 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                   )}
 
                   {topLevel.map((item) => {
+                      if (item._type === 'flowRun') {
+                        const r = item.data;
+                        return <FlowAnswersItem key={`flow-run-${r.id}`} run={r} dateLabel={r.started_at ? formatShortDate(r.started_at) : undefined} />;
+                      }
                       if (item._type === 'event') {
                         const e = item.data;
                         return (
