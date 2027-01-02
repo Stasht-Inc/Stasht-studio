@@ -16,7 +16,7 @@ const NO_EXTRAS = { sku: null, spec: null, price: null };
 const TEXT = 'For your accent wall, you might consider our 1x8 Shiplap Wall Ceiling Paneling or 1x6 V-Groove Panelling. Tap a product below to see it on our website.';
 
 test('constants', () => {
-  assert.equal(PRODUCT_CARDS_MAX, 3, 'three cards at most (Chris\'s Front Desk design, 9 Dec 2026)');
+  assert.equal(PRODUCT_CARDS_MAX, 3, 'three cards at first (Chris\'s Front Desk design, 9 Dec 2026), then "Show more"');
   assert.equal(PRODUCT_CARD_TEXT, 'View product');
 });
 
@@ -28,7 +28,7 @@ test('safeWebUrl: http and https pages of a website only', () => {
   }
 });
 
-test('productsFrom: at most 3 cards with a title and an http(s) page; photos https only', () => {
+test('productsFrom: at most 9 cards with a title and an http(s) page; photos https only', () => {
   assert.deepEqual(productsFrom([
     { title: ' 1x8 Shiplap Wall Ceiling Paneling ', url: SHIPLAP, image: PHOTO },
     { title: '1x6 V-Groove Panelling', url: VGROOVE, image: 'http://insecure.example/p.jpg' },
@@ -44,7 +44,9 @@ test('productsFrom: at most 3 cards with a title and an http(s) page; photos htt
     { title: 'A', url: `${SHIPLAP}?a` }, { title: 'A again', url: `${SHIPLAP}?a` },
     { title: 'B', url: `${SHIPLAP}?b` }, { title: 'C', url: `${SHIPLAP}?c` }, { title: 'D', url: `${SHIPLAP}?d` }, { title: 'E', url: `${SHIPLAP}?e` },
   ]);
-  assert.deepEqual(many.map((p) => p.title), ['A', 'B', 'C'], 'bad entries and a repeated page dropped, at most 3');
+  assert.deepEqual(many.map((p) => p.title), ['A', 'B', 'C', 'D', 'E'], 'bad entries and a repeated page dropped');
+  const eleven = productsFrom(Array.from({ length: 11 }, (_, i) => ({ title: `P${i + 1}`, url: `${SHIPLAP}?p=${i + 1}` })));
+  assert.deepEqual(eleven.map((p) => p.title), ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'], 'at most 9 (2 Jan 2027; 3 before)');
 
   for (const raw of [undefined, null, {}, 'https://x.example', { title: 'A', url: SHIPLAP }]) {
     assert.deepEqual(productsFrom(raw), [], JSON.stringify(raw));
