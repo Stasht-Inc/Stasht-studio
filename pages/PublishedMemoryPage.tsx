@@ -3072,7 +3072,7 @@ export default function PublishedMemoryPage() {
                       style={{ background: 'linear-gradient(0deg, rgba(0, 0, 0, 0.80) 11.54%, rgba(0, 0, 0, 0.30) 55.77%, rgba(0, 0, 0, 0.00) 100%)' }}
                     />
                     {/* Logo - Top Right Corner */}
-                    <div className="fixed top-[33px] right-1/4 z-10 opacity-45">
+                    <div className="absolute top-5 right-5 z-10 opacity-45">
                       <svg width="91" height="23" viewBox="0 0 91 23" fill="none" xmlns="http://www.w3.org/2000/svg">
                         <mask id="mask0_11053_29716" style={{ maskType: 'luminance' }} maskUnits="userSpaceOnUse" x="0" y="0" width="91" height="23">
                           <path d="M91 0H0V23H91V0Z" fill="white"/>
