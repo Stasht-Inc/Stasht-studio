@@ -29,11 +29,10 @@ test('the confirmation text', () => {
   assert.match(bulkDeleteCopy(1).body, /can’t be undone/);
 });
 
-test('the toast after', () => {
+test('the toast after: neutral about skipped ones (no permission, or reopened by a reply)', () => {
   assert.deepEqual(bulkDeleteResult(2, 0), { ok: true, message: '2 deleted' });
-  assert.deepEqual(bulkDeleteResult(2, 3), { ok: true, message: '2 deleted · 3 skipped — you can’t delete these' });
-  assert.deepEqual(bulkDeleteResult(1, 1), { ok: true, message: '1 deleted · 1 skipped — you can’t delete that one' });
-  assert.deepEqual(bulkDeleteResult(0, 2), { ok: false, message: 'You can’t delete these' });
+  assert.deepEqual(bulkDeleteResult(2, 1), { ok: true, message: '2 deleted · 1 skipped' });
+  assert.deepEqual(bulkDeleteResult(0, 2), { ok: false, message: '0 deleted · 2 skipped' });
 });
 
 test('a page left empty loads again, or the last page left', () => {

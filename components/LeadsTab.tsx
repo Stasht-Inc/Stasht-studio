@@ -1066,7 +1066,8 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
         if (selectedLead && gone.has(selectedLead.id)) onLeadSelect(null);
         window.dispatchEvent(new CustomEvent('leads-unread-count-refresh'));
         window.dispatchEvent(new CustomEvent('notifications-count-refresh'));
-        const next = pageAfterDelete(page, leads.filter((l) => !gone.has(l.id)).length, total - n, perPage);
+        // The rows actually shown (a time filter hides some of `leads`).
+        const next = pageAfterDelete(page, displayLeads.filter((l) => !gone.has(l.id)).length, total - n, perPage);
         if (next !== null) {
           setPage(next);
           fetchLeads(searchQuery, statusFilter, sortField, sortDirection, next, undefined, undefined, { silent: true });

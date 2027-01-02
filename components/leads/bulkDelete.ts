@@ -25,13 +25,13 @@ export function bulkDeleteCopy(n: number): { title: string; body: string } {
   };
 }
 
-/** The toast after a bulk delete: "2 deleted", plus "· 1 skipped — you can't delete these" when some were skipped. */
+/**
+ * The toast after a bulk delete: "2 deleted", plus " · 1 skipped" when some were skipped. Neutral on purpose: a lead is
+ * skipped when this person may not delete it, or when a customer reply reopened it meanwhile.
+ */
 export function bulkDeleteResult(deleted: number, skipped: number): { ok: boolean; message: string } {
-  if (deleted === 0) {
-    return { ok: false, message: skipped === 1 ? 'You can’t delete that one' : 'You can’t delete these' };
-  }
-  const left = skipped > 0 ? ` · ${skipped} skipped — you can’t delete ${skipped === 1 ? 'that one' : 'these'}` : '';
-  return { ok: true, message: `${deleted} deleted${left}` };
+  const left = skipped > 0 ? ` · ${skipped} skipped` : '';
+  return { ok: deleted > 0, message: `${deleted} deleted${left}` };
 }
 
 /**
