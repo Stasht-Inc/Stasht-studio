@@ -203,7 +203,7 @@ function inputFromForm(f: FormState, domains: string[], shownPaths: string[], hi
       primary_color: f.primaryColor.trim() || null,
       logo_url: f.logoUrl.trim() || null,
       bubble_position: f.position,
-      hours_only: hoursOnlyToSave(f.hoursOn, f.hoursOnly),
+      hours_only: hoursOnlyToSave(f.hoursOn, f.hoursOnly, f.closedDates.length > 0),
       launcher_style: f.launcherStyle,
       launcher_icon: f.launcherIcon,
       greeting_pages: f.greetingPages,
