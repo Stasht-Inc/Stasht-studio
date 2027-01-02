@@ -1623,7 +1623,7 @@ export default function LeadDetailDrawer({ lead, open, onClose, onRefreshLead, i
                   {topLevel.map((item) => {
                       if (item._type === 'flowRun') {
                         const r = item.data;
-                        return <FlowAnswersItem key={`flow-run-${r.id}`} run={r} dateLabel={r.started_at ? formatShortDate(r.started_at) : undefined} />;
+                        return <FlowAnswersItem key={`flow-run-${r.id}`} run={r} searching={!!q} dateLabel={r.started_at && !Number.isNaN(Date.parse(r.started_at)) ? formatShortDate(r.started_at) : undefined} />;
                       }
                       if (item._type === 'event') {
                         const e = item.data;

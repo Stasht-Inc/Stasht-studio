@@ -27,8 +27,11 @@ export function FlowTag() {
  * a "Flow answers" box pinned above the thread). Collapsed by default; open, it lists each question and its answer.
  * The caller leaves out runs with no answers (flowRunTimelineItems).
  */
-export default function FlowAnswersItem({ run, dateLabel }: { run: FlowRun; dateLabel?: string }) {
-  const [open, setOpen] = useState(false);
+export default function FlowAnswersItem({ run, dateLabel, searching = false }: { run: FlowRun; dateLabel?: string; searching?: boolean }) {
+  // null = follow the default: collapsed, but open while the thread is searched (the match may be inside).
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? searching;
+  const setOpen = (next: boolean | ((v: boolean) => boolean)) => setChosen(typeof next === 'function' ? next(open) : next);
   const answers = run.answers ?? [];
   const title = flowRunTitle(run);
   return (
