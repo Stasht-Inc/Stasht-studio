@@ -8,9 +8,12 @@
 //   B1 live chat: form card, required error blocks Send, Send (jpg + pdf) → "Label: value" bubble + attachments, contact fill,
 //      the AI step gets the answers; B2 Leads → Answers row with fields and files; B3 typing while the form waits exits;
 //   B4 start-page walk (pre-lead) with the form, files after the lead via /flow-files (first try answered 503, then the retry);
+//   B7 Chris's Paneless Glass set-up: /paneless.html, 'after', Contact details right after the form (jpg + pdf), the flow
+//      goes on to a message and a handoff, files via /flow-files, Leads shows fields, files and the details' contact;
+//   B8 a /flow-files 500: "Your files couldn't be sent. Please attach them here." and the files back in the composer;
 //   B6 the builder's Test panel and Preview show the form.  (B5, layout at 390, is checked inside each scenario.)
 //   QF_E2E_DIR=<dir: seed.json, token.txt, openai-stub.log, s3-stub.log> QF_SHOTS=<dir> QF_API=<API worktree> \
-//   node tests/widget/ui/c2jan-quote-form-live.mjs        (QF_ONLY=0123 46, QF_WIDTHS=1440,390 narrow a re-run)
+//   node tests/widget/ui/c2jan-quote-form-live.mjs        (QF_ONLY=01234678, QF_WIDTHS=1440,390 narrow a re-run)
 import { readFileSync, mkdirSync, existsSync, writeFileSync } from 'fs';
 import { execSync } from 'child_process';
 
@@ -34,7 +37,7 @@ const stubEntries = () => lines(`${E}/openai-stub.log`);
 const s3Entries = () => lines(`${E}/s3-stub.log`);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const local = (u) => ['localhost', '127.0.0.1'].includes(new URL(u).hostname);
-const ONLY = process.env.QF_ONLY || '012346';
+const ONLY = process.env.QF_ONLY || '01234678';
 const WIDTHS = (process.env.QF_WIDTHS || '1440,390').split(',');
 const FORM_HINT = 'The visitor fills in these fields in one form. Their answers become conversation context.';
 const PRESET = ['Project type', 'Measurements', 'Quantity', 'Needed by', 'Photos or drawings', 'Notes'];
@@ -138,17 +141,32 @@ async function contactForm(frame, phone, message = 'I need a quote') {
 }
 const bubbleWith = (frame, text) => frame.locator('.bubble').filter({ hasText: text });
 const frameActiveId = (frame) => frame.locator('body').evaluate(() => document.activeElement?.id || '');
-// Fills the seeded form (prefix t1 = flow A, p1 = flow B) inside `scope`.
-async function fillForm(scope, pre, { email, phone, files }) {
+// Fills the seeded form (prefix t1 = flow A, p1 = flow B, g1 = flow C) inside `scope`. Project details only (no email or
+// phone field types since 2 Jan 2027: contact details come from the Contact details step).
+async function fillForm(scope, pre, { files }) {
   await scope.locator(`#ff-${pre}-${pre}-type`).selectOption(`${pre}-type-b`);
   await scope.locator(`#ff-${pre}-${pre}-size`).fill('3m x 2m');
   await scope.locator(`#ff-${pre}-${pre}-qty`).fill('4');
   await scope.locator(`#ff-${pre}-${pre}-date`).fill('2027-02-15');
-  if (email) await scope.locator(`#ff-${pre}-${pre}-mail`).fill(email);
-  if (phone && await scope.locator(`#ff-${pre}-${pre}-tel`).count()) await scope.locator(`#ff-${pre}-${pre}-tel`).fill(phone);
   if (files?.length) await scope.locator(`#ff-${pre}-${pre}-pics-file`).setInputFiles(files);
   await wait(300);
 }
+
+// A page flow's walk: the pop-up (or the panel) shows its first step, the quote form.
+async function walkForm(w) {
+  await wait(1500);
+  let form = w.frame.locator('form.fform');
+  if (await form.count() === 0) {
+    const hit = w.frame.locator('.callout-hit, .callout').first();
+    if (await hit.count()) await hit.click().catch(() => {});
+    await wait(800);
+    if (await form.count() === 0) await openPanel(w);
+  }
+  form = w.frame.locator('form.fform');
+  const shown = await form.waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+  return { form, shown };
+}
+const shownImages = (frame) => frame.locator('img').evaluateAll((els) => els.filter((e) => /8164/.test(e.src) && e.complete && e.naturalWidth > 0).length);
 
 for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, height: 844 }, '390']].filter(([, t]) => WIDTHS.includes(t))) {
   console.log(`\n==== ${tag} ====`);
@@ -263,7 +281,7 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     leadB1 = Number(sql('select lead_id from widget_flow_runs order by id desc limit 1'));
     expect(await bubbleWith(w.frame, 'Tell us about your project.').count() >= 1, `${tag} B1: the intro bubble`);
     const labelTexts = await form.locator('.flabel').allInnerTexts();
-    expect(labelTexts.length === 8 && /Project type\s*\*/.test(labelTexts[0]) && !labelTexts.slice(1).some((t) => t.includes('*')), `${tag} B1: labelled inputs, * only on Project type (${labelTexts.join(' | ')})`);
+    expect(labelTexts.length === 6 && /Project type\s*\*/.test(labelTexts[0]) && !labelTexts.slice(1).some((t) => t.includes('*')), `${tag} B1: labelled inputs, * only on Project type (${labelTexts.join(' | ')})`);
     const send = form.locator('button.send');
     expect((await send.innerText()).trim() === 'Send', `${tag} B1: the Send button`);
     expect(await waitFor(async () => (await frameActiveId(w.frame)) === 'ff-t1-t1-type', 5000), `${tag} B1: focus on the first field (${await frameActiveId(w.frame)})`);
@@ -292,11 +310,9 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     expect(w.calls.slice(before).filter((c) => /flow-answer$/.test(c.p)).length === 0, `${tag} B1: no POST /flow-answer for the empty Send`);
     await shot(w.page, 'B1-required');
 
-    const leadPhoneBefore = sql(`select coalesce(viewer_phone,'NULL') from leads where id = ${leadB1}`);
-    const leadEmailBefore = sql(`select coalesce(viewer_email,'NULL') from leads where id = ${leadB1}`);
     const s3Before = s3Entries().length;
     const stubBefore = stubEntries().length;
-    await fillForm(form, 't1', { email: 'Pat.Quote@Example.com', phone: '(647) 555-0199', files: [JPG, PDF] });
+    await fillForm(form, 't1', { files: [JPG, PDF] });
     expect((await form.locator('.queue .chip .cname').allInnerTexts()).join(',') === 'kitchen.jpg,plan.pdf', `${tag} B1: both files listed in the form`);
     const answered = w.page.waitForResponse((r) => r.url().endsWith('/flow-answer') && r.request().method() === 'POST');
     const sentAt = w.calls.length;
@@ -308,7 +324,7 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     const mine = bubbleWith(w.frame, 'Project type: Supply and install');
     expect(await waitFor(async () => (await mine.count()) === 1), `${tag} B1: the visitor's bubble with "Project type: Supply and install"`);
     const btext = await mine.first().innerText().catch(() => '');
-    expect(['Measurements: 3m x 2m', 'Quantity: 4', 'Needed by: 2027-02-15', 'Email: Pat.Quote@Example.com', 'Photos or drawings: 2 files'].every((l) => btext.includes(l)), `${tag} B1: "Label: value" lines (${btext.replace(/\n/g, ' / ')})`);
+    expect(['Measurements: 3m x 2m', 'Quantity: 4', 'Needed by: 2027-02-15', 'Photos or drawings: 2 files'].every((l) => btext.includes(l)) && !/Email:|Phone:/.test(btext), `${tag} B1: "Label: value" lines (${btext.replace(/\n/g, ' / ')})`);
     expect(await w.frame.locator('form.fform').count() === 0, `${tag} B1: the form card is gone`);
     const imgs = await w.frame.locator('img').evaluateAll((els) => els.filter((e) => /lead-attachments/.test(e.src)).map((e) => ({ src: e.src, ok: e.complete && e.naturalWidth > 0 })));
     expect(await waitFor(async () => (await w.frame.locator('img').evaluateAll((els) => els.filter((e) => /8164/.test(e.src) && e.complete && e.naturalWidth > 0).length)) >= 1, 8000), `${tag} B1: the image attachment shows (${JSON.stringify(imgs).slice(0, 200)})`);
@@ -332,9 +348,6 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     expect(msgId > 0 && atts === '2', `${tag} B1: 2 lead_message_attachments rows on the answer message (${atts})`);
     const puts = s3Entries().slice(s3Before).filter((x) => x.method === 'PUT' && !x.acl && x.path.includes(`lead-attachments/${leadB1}/`));
     expect(puts.length === 2, `${tag} B1: the S3 stub stored 2 objects under lead-attachments/${leadB1}/ (${puts.length})`);
-    const lead = sql(`select coalesce(viewer_email,'NULL'), coalesce(viewer_phone,'NULL') from leads where id = ${leadB1}`).split('\t');
-    expect(leadEmailBefore === 'NULL' && lead[0] === 'pat.quote@example.com', `${tag} B1: the empty lead email filled, lower-case (${leadEmailBefore} → ${lead[0]})`);
-    expect(lead[1] === leadPhoneBefore && leadPhoneBefore !== 'NULL', `${tag} B1: the lead phone unchanged (${leadPhoneBefore} → ${lead[1]})`);
     await w.context.close();
   }
 
@@ -415,7 +428,7 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     await wait(500);
     expect(await form.locator('.err').filter({ hasText: 'This field is required.' }).count() === 1, `${tag} B4: the required error`);
     expect(w.calls.length === before || w.calls.slice(before).every((c) => !/submit|flow/.test(c.p)), `${tag} B4: no request for the empty Send`);
-    await fillForm(form, 'p1', { email: 'walk.visitor@example.com', files: [JPG] });
+    await fillForm(form, 'p1', { files: [JPG] });
     await form.locator('button.send').click();
     const local = w.frame.locator('.bubble').filter({ hasText: 'Project type: Supply and install' });
     expect(await waitFor(async () => (await local.count()) >= 1, 5000), `${tag} B4: the local bubble shows the readable lines`);
@@ -461,8 +474,6 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     console.log(`     walk run upload value: ${upv}`);
     expect(/kitchen.*\.jpg/.test(upv), `${tag} B4: the run's upload value is the stored name (${upv})`);
     expect(s3Entries().slice(s3Before).filter((x) => x.method === 'PUT' && !x.acl && x.path.includes(`lead-attachments/${lead}/`)).length === 1, `${tag} B4: the S3 stub logged the PUT`);
-    const em = sql(`select coalesce(viewer_email,'NULL') from leads where id = ${lead}`);
-    expect(em === 'walk.visitor@example.com', `${tag} B4: the walk form's email filled the empty lead email (${em})`);
     await shot(w.page, 'B4-after-lead');
     await w.context.close();
 
@@ -480,6 +491,102 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     await formRow.scrollIntoViewIfNeeded().catch(() => {});
     await shot(s.page, 'B4-leads');
     await s.context.close();
+  }
+
+  // ---- B7. Chris's Paneless Glass set-up (flow C): 'after', the Contact details node right after the quote form ----
+  clearThrottle();
+  if (ONLY.includes('7')) {
+    const leadsBefore = maxId('leads');
+    const w = await openWidget(vp, '/paneless.html', `B7-${tag}`);
+    const { form, shown } = await walkForm(w);
+    expect(shown, `${tag} B7: the quote form shows first, before any lead`);
+    expect(await form.locator('input[type="email"], input[type="tel"]').count() === 0, `${tag} B7: no email or phone field in the form`);
+    await fillForm(form, 'g1', { files: [JPG, PDF] });
+    expect((await form.locator('.queue .chip .cname').allInnerTexts()).join(',') === 'kitchen.jpg,plan.pdf', `${tag} B7: both files listed`);
+    await form.locator('button.send').click();
+    const local = w.frame.locator('.bubble').filter({ hasText: 'Project type: Supply and install' });
+    expect(await waitFor(async () => (await local.count()) >= 1, 5000), `${tag} B7: the local bubble with the answers`);
+    expect((await local.first().innerText().catch(() => '')).includes('Photos or drawings: 2 files'), `${tag} B7: "Photos or drawings: 2 files"`);
+    expect(await waitFor(async () => (await w.frame.locator('#f-name').count()) === 1, 8000), `${tag} B7: the contact details form comes right after the quote form`);
+    expect(flowCalls(w.calls, /\/(submit|flow-answer|flow-files|flow\/start)$/).length === 0 && maxId('leads') === leadsBefore, `${tag} B7: nothing sent, no lead before the details`);
+    if (tag === '390') expect(await noSideScroll(w.page), `${tag} B7: no horizontal scroll`);
+    await shot(w.page, 'B7-details');
+    const ff = [];
+    w.page.on('response', (r) => { if (r.url().endsWith('/flow-files')) ff.push(r.status()); });
+    const submitted = w.page.waitForRequest((r) => r.url().endsWith('/submit') && r.method() === 'POST');
+    const phone = phoneFor(7);
+    await contactForm(w.frame, phone, null);
+    const sub = await submitted;
+    const fa = JSON.parse(sub.postData() || '{}').flow_answers?.[0];
+    console.log(`     /submit flow_answers[0]: ${JSON.stringify(fa)}`);
+    expect(fa?.step_id === 'g1' && JSON.stringify(fa?.fields?.['g1-pics']) === '["kitchen.jpg","plan.pdf"]', `${tag} B7: /submit carries the form with both file names`);
+    expect(await waitFor(() => ff.includes(201), 20000), `${tag} B7: /flow-files 201 after the lead exists (${ff.join(',')})`);
+    expect(await waitFor(async () => (await bubbleWith(w.frame, 'Thanks! We will look at your project.').count()) >= 1, 15000), `${tag} B7: the flow continues after the details (message step)`);
+    expect(await waitFor(async () => (await bubbleWith(w.frame, 'Passing you to the team.').count()) >= 1, 15000), `${tag} B7: … to the Team handoff`);
+    expect(await waitFor(async () => (await shownImages(w.frame)) >= 1, 10000), `${tag} B7: the answer shows the image`);
+    expect(await w.frame.locator('a, .file, .chip').filter({ hasText: 'plan.pdf' }).count() >= 1, `${tag} B7: … and the PDF`);
+    await shot(w.page, 'B7-after-lead');
+    const lead = maxId('leads');
+    expect(lead > leadsBefore, `${tag} B7: the lead was created`);
+    const run = sql(`select status, answers from widget_flow_runs where lead_id = ${lead} order by id desc limit 1`).split('\t');
+    const entry = JSON.parse(run[1] || '[]').find((a) => a.kind === 'form');
+    const upv = entry?.fields?.find((f) => f.type === 'upload')?.value || '';
+    console.log(`     paneless run ${run[0]}; upload value ${upv}`);
+    expect(run[0] === 'handed_off', `${tag} B7: the run reached the handoff (${run[0]})`);
+    expect(/kitchen.*\.jpg/.test(upv) && /plan.*\.pdf/.test(upv), `${tag} B7: the run's upload value is the stored names`);
+    const msgId = Number(sql(`select id from lead_messages where lead_id = ${lead} and body like 'Project type:%' order by id desc limit 1`) || 0);
+    expect(msgId > 0 && sql(`select count(*) from lead_message_attachments where lead_message_id = ${msgId}`) === '2', `${tag} B7: 2 attachments on the answer message`);
+    const contact = sql(`select coalesce(viewer_name,'NULL'), coalesce(viewer_phone,'NULL'), coalesce(viewer_email,'NULL') from leads where id = ${lead}`).split('\t');
+    const digits = phone.replace(/\D/g, '');
+    expect(contact[0] === 'Pat Quote' && contact[1].replace(/\D/g, '').endsWith(digits), `${tag} B7: the lead has the details form's name and mobile (${contact.join(', ')})`);
+    await w.context.close();
+
+    const s = await studio(vp, `/leads?lead=${lead}`);
+    const section = s.page.locator('[data-flow-run]').filter({ visible: true }).first();
+    if (!(await section.waitFor({ timeout: 60000 }).then(() => true).catch(() => false))) {
+      await s.page.locator(`[data-lead-row="${lead}"]`).filter({ visible: true }).first().click().catch(() => {});
+      await section.waitFor({ timeout: 30000 }).catch(() => {});
+    }
+    await section.locator('button[aria-expanded]').first().click().catch(() => {});
+    const formRow = section.locator('[data-flow-form]');
+    await formRow.waitFor({ timeout: 10000 }).catch(() => {});
+    const text = await formRow.innerText().catch(() => '');
+    expect(text.includes('Supply and install') && text.includes('3m x 2m') && text.includes('Needed by'), `${tag} B7: Leads Answers row shows the fields`);
+    const img = formRow.locator('[data-flow-form-files] img');
+    expect(await waitFor(async () => (await img.count()) === 1 && await img.first().evaluate((e) => e.complete && e.naturalWidth > 0), 10000), `${tag} B7: Leads shows the thumbnail`);
+    expect(await formRow.locator('[data-flow-form-files] a').filter({ hasText: 'plan' }).count() === 1, `${tag} B7: Leads shows the PDF`);
+    const page = await s.page.locator('body').innerText();
+    // At phone width the Contact Details panel is not on the thread screen: the name (header) only; the mobile at 1440.
+    expect(page.includes('Pat Quote') && (tag === '390' || page.replace(/\D/g, '').includes(digits)), `${tag} B7: Leads shows the contact from the details form`);
+    if (tag === '390') expect(await noSideScroll(s.page), `${tag} B7: Leads no horizontal scroll`);
+    await formRow.scrollIntoViewIfNeeded().catch(() => {});
+    await shot(s.page, 'B7-leads');
+    await s.context.close();
+  }
+
+  // ---- B8. A /flow-files that fails (500): the chat's error and the files back in the typing box ----
+  clearThrottle();
+  if (ONLY.includes('8')) {
+    const leadsBefore = maxId('leads');
+    const w = await openWidget(vp, '/quote.html', `B8-${tag}`);
+    let hits = 0;
+    await w.context.route('**/flow-files', (route) => { hits += 1; return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ success: false, message: 'Something went wrong.' }) }); });
+    const { form, shown } = await walkForm(w);
+    expect(shown, `${tag} B8: the walk form`);
+    await fillForm(form, 'p1', { files: [JPG] });
+    await form.locator('button.send').click();
+    await w.frame.locator('#f-name').waitFor({ timeout: 8000 });
+    await contactForm(w.frame, phoneFor(8), null);
+    const err = w.frame.locator('.composer .err');
+    expect(await waitFor(async () => (await err.count()) === 1, 15000), `${tag} B8: an error under the typing box`);
+    expect((await err.innerText().catch(() => '')).trim() === "Your files couldn't be sent. Please attach them here.", `${tag} B8: worded "Your files couldn't be sent. Please attach them here."`);
+    expect((await w.frame.locator('.composer .queue .chip .cname').allInnerTexts()).join(',') === 'kitchen.jpg', `${tag} B8: kitchen.jpg back in the composer`);
+    expect(hits === 1, `${tag} B8: a 500 is not retried (${hits} request)`);
+    const lead = maxId('leads');
+    expect(lead > leadsBefore && sql(`select count(*) from lead_message_attachments a join lead_messages m on m.id = a.lead_message_id where m.lead_id = ${lead}`) === '0', `${tag} B8: the lead exists, nothing attached`);
+    if (tag === '390') expect(await insideViewport(w.frame.locator('.composer .queue').first(), 390), `${tag} B8: the queued file inside the viewport`);
+    await shot(w.page, 'B8-files-failed');
+    await w.context.close();
   }
 
   // ---- B6. The builder's Test panel and Preview show the form (flow B) ----
@@ -502,7 +609,7 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     const tform = tp.locator('[data-test-form]');
     expect(await tform.waitFor({ timeout: 10000 }).then(() => true).catch(() => false), `${tag} B6: the Test panel shows the form`);
     const tlabels = await tform.locator('label').allInnerTexts();
-    expect(tlabels.length === 7 && tlabels[0].includes('Project type') && tlabels[1] === 'Measurements', `${tag} B6: Test panel labels (${tlabels.join(' | ')})`);
+    expect(tlabels.length === 6 && tlabels[0].includes('Project type') && tlabels[1] === 'Measurements', `${tag} B6: Test panel labels (${tlabels.join(' | ')})`);
     await tform.getByRole('button', { name: /^Send/ }).click();
     expect(await tform.getByText('This field is required.').count() === 1, `${tag} B6: Test panel required error`);
     await tform.locator('#cfb-test-field-p1-type').selectOption('p1-type-a');
@@ -525,7 +632,7 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
       expect(shown, `${tag} B6: Preview shows the form`);
       if (shown) {
         const plabels = await pform.first().locator('.flabel').allInnerTexts();
-        expect(plabels.length === 7 && /Project type\s*\*/.test(plabels[0]) && plabels[1] === 'Measurements', `${tag} B6: Preview labels (${plabels.join(' | ')})`);
+        expect(plabels.length === 6 && /Project type\s*\*/.test(plabels[0]) && plabels[1] === 'Measurements', `${tag} B6: Preview labels (${plabels.join(' | ')})`);
         await pform.first().locator('button.send').click();
         expect(await pform.first().locator('.err').filter({ hasText: 'This field is required.' }).count() === 1, `${tag} B6: Preview required error`);
         const pbg = await pform.first().locator('button.send').evaluate((el) => getComputedStyle(el).backgroundColor);
