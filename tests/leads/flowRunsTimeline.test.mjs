@@ -52,3 +52,10 @@ test('no runs → nothing', () => {
   assert.deepEqual(flowRunTimelineItems([], ''), []);
   assert.deepEqual(flowRunTimelineItems(undefined, ''), []);
 });
+
+test('search finds a form field label or value', () => {
+  const run = { id: 1, flow_name: 'Quote', status: 'completed', started_at: null, answers: [{ title: 'Quote', prompt: 'Tell us', answer: 'Project type: Supply only', kind: 'form', fields: [{ id: 'f-size', label: 'Measurements', type: 'short_text', value: '3m x 2m' }] }] };
+  assert.equal(flowRunTimelineItems([run], '3m x 2m').length, 1);
+  assert.equal(flowRunTimelineItems([run], 'measurements').length, 1);
+  assert.equal(flowRunTimelineItems([run], 'nothing like it').length, 0);
+});

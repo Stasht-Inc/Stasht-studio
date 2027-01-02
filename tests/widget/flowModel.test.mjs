@@ -23,7 +23,7 @@ test('newFlow is a radio then an AI step with the default options', () => {
 });
 
 test('newStep gives every type its catalogue title and prompt; only choice types get options', () => {
-  assert.deepEqual(STEP_TYPES.map((s) => s.label), ['Message', 'Radio buttons', 'Checkboxes', 'Buttons', 'Text input', 'AI response', 'Visitor question', 'Team handoff']);
+  assert.deepEqual(STEP_TYPES.map((s) => s.label), ['Message', 'Product card', 'Radio buttons', 'Checkboxes', 'Buttons', 'Text input', 'AI response', 'Visitor question', 'Team handoff']);
   for (const { type, label } of STEP_TYPES) {
     const s = newStep(type);
     assert.equal(s.title, label);
@@ -172,15 +172,15 @@ test('normalizeFlow keeps a handoff property_id (as a number) and strips it from
   assert.equal(n.steps[3].property_id, null);
 });
 
-test('firstPropertyErrorIndex: required when the owner has properties; skipped with none or when the list failed', () => {
+test('firstPropertyErrorIndex: a property no longer in the list; none = the widget\'s team (default) saves', () => {
   const f = newFlow();
   f.steps.push(newStep('handoff'));
-  assert.equal(firstPropertyErrorIndex(f, TEAMS), 2, 'missing');
+  assert.equal(firstPropertyErrorIndex(f, TEAMS), -1, 'none chosen: the widget\'s own team (2 Jan 2027)');
   f.steps[2].property_id = 3;
   assert.equal(firstPropertyErrorIndex(f, TEAMS), 2, 'not in the list');
   f.steps[2].property_id = 9;
   assert.equal(firstPropertyErrorIndex(f, TEAMS), -1);
-  f.steps[2].property_id = null;
+  f.steps[2].property_id = 3;
   assert.equal(firstPropertyErrorIndex(f, []), -1, 'no properties: saving is allowed');
   assert.equal(firstPropertyErrorIndex(f, null), -1, 'list failed: only the server checks');
   assert.equal(firstPropertyErrorIndex(newFlow(), TEAMS), -1, 'no handoff step');

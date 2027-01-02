@@ -15,7 +15,7 @@ import AllMemoriesEmptyState from '../components/AllMemoriesEmptyState';
 import { toast } from 'sonner';
 import { useProperty } from '../contexts/PropertyContext';
 import { announceProductsChanged, PRODUCTS_CHANGED_EVENT, useProductsStatus } from '../hooks/useProductsStatus';
-import { categoryChooserChoices, DEFAULT_CURRENCY, filterStatusesFor, pageToClampTo, productsGate, sourceOptionsFor, UPGRADE_LINE } from '../utils/products';
+import { categoryChooserChoices, DEFAULT_CURRENCY, DEFAULT_PRODUCT_SORT, PRODUCT_SORTS, filterStatusesFor, pageToClampTo, productsGate, sourceOptionsFor, UPGRADE_LINE } from '../utils/products';
 import { requestUpgrade } from '../utils/planEvents';
 import { BUTTON_PRIMARY, BUTTON_SECONDARY } from '../components/newsletters/lib/ui';
 import AskAlvinLink from '../components/alvin/AskAlvinLink';
@@ -80,12 +80,13 @@ const FIELD = 'h-10 rounded-lg border border-gray-200 bg-gray-50 text-sm text-gr
 // one primary action.
 const IMPORT_BUTTON = BUTTON_SECONDARY;
 
-const DEFAULT_FILTERS: Filters = { status: [], sort: 'updated', page: 1 };
+// Most popular first by default (Chris 2 Jan 2027: "we have the views on each product, it should show from most popular").
+const DEFAULT_FILTERS: Filters = { status: [], sort: DEFAULT_PRODUCT_SORT, page: 1 };
 
 /** Add a product opens the editor here; a saved product then opens on its product page (onOpenProduct). */
 type Layer = { kind: 'edit'; id: number | null };
 
-const SORTS: Array<[ProductSort, string]> = [['updated', 'Recently updated'], ['newest', 'Newest'], ['title', 'Title A–Z'], ['price_asc', 'Price: low to high'], ['price_desc', 'Price: high to low']];
+const SORTS = PRODUCT_SORTS;
 
 function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseDetail }: ProductsPageProps) {
   const { status } = useProductsStatus();
@@ -298,7 +299,7 @@ function ProductsReady({ onNavigate, onOpenProduct, detailOpen = false, onCloseD
           <button type="button" className={`${BUTTON_SECONDARY} flex-1 sm:flex-none md:hidden`} onClick={() => setCategorySheet(true)}><Folder className="h-4 w-4" aria-hidden="true" />Categories</button>
           <div className="flex-1 sm:flex-none [&>button]:w-full"><ProductFilters value={filters} statuses={filterStatusesFor(canCreate)} sources={sourceOptions} onChange={(patch) => setFilters((f) => ({ ...f, ...patch }))} /></div>
           {/* Campaigns' filter dropdown (MemoriesPage "All Categories" / authors / labels). */}
-          <div className="w-full sm:w-48"><ProductSelect label="Sort" value={filters.sort || 'updated'} className={`h-10 w-full text-sm ${FILTER_TRIGGER}`}
+          <div className="w-full sm:w-48"><ProductSelect label="Sort" value={filters.sort || DEFAULT_PRODUCT_SORT} className={`h-10 w-full text-sm ${FILTER_TRIGGER}`}
             options={SORTS.map(([value, label]) => ({ value, label }))} onChange={(v) => setFilters((f) => ({ ...f, sort: v as ProductSort, page: 1 }))} /></div>
         </div>
         {selectedItems.length > 0 && (

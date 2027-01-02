@@ -3,15 +3,19 @@
 // jumps, an unknown or backward one ends. A Visitor question (Chris, 31 Dec 2026) is the one live part: each typed
 // question gets a real AI answer from test-chat/reply (nothing saved, no lead, no alert).
 import { useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronRight, RotateCcw } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, RotateCcw, ShoppingBag, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Textarea } from '../../ui/textarea';
 import {
   answerRoute, CONTACT_TITLE, contactBefore, contactSummary, continueLabelOf, handedToNote, handoffPropertyName, isChoiceType, isLastOnPath,
-  QUESTION_CANT_ANSWER, QUESTION_TEST_OFFLINE, QUESTION_TYPE, questionsText, questionTestTranscript, routeTarget, startsFromOf,
+  QUESTION_CANT_ANSWER, QUESTION_TEST_OFFLINE, QUESTION_TYPE, questionsText, questionTestTranscript, routeTarget, startsFromOf, leadTagNote, sampleProductCard, productChipText,
   type ContextFlow, type FlowTeam, type Route,
 } from './flowModel';
-import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
+import { DarkGhostButton, DarkSelect, DARK_FIELD, ICON } from './builderUi';
+import { Input } from '../../ui/input';
+import {
+  FIELD_VALUE_MAX, FORM_FILE_TYPES, fieldTypeOf, formAnswerText, formFilesAccept, formValueErrors, isFormStep, removeFormFile, type FlowField,
+} from './flowFields';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import type { Product } from '../preview/previewChat';
 import {
@@ -21,7 +25,7 @@ import {
 // products: an AI answer's product cards (the live widget's, 3 at a time with "Show more", Chris 2 Jan 2027).
 type Turn = { from: 'visitor' | 'agent' | 'system'; body: string; products?: Product[] };
 // thread: a Visitor question's questions and answers, shown under its prompt; its `answer` is then "{n} questions asked".
-interface Exchange { prompt: string; answer: string; note?: string | null; thread?: Turn[] }
+interface Exchange { prompt: string; answer: string; note?: string | null; thread?: Turn[]; product?: boolean }
 
 const NOTE = 'text-xs text-slate-300'; // gray 12px, like "Flow started"
 
@@ -56,7 +60,9 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
   const restart = () => { gen.current += 1; setIndex(0); setHistory([]); setPicked([]); setTyped(''); setContactDone(false); setThread([]); setAsking(false); };
 
   const answer = (text: string, route: Route = step.next) => {
-    setHistory((h) => [...h, { prompt: step.prompt, answer: text, note: noteFor(step) }]);
+    // A tagged step (2 Jan 2027) says so under its bubble, after any "Handed to …".
+    const note = [noteFor(step), leadTagNote(step)].filter(Boolean).join(' · ') || null;
+    setHistory((h) => [...h, { prompt: step.prompt, answer: text, note, ...(step.type === 'product' ? { product: true } : {}) }]);
     // Like the server's FlowRunner::target(): an unknown or backward step id ends the flow.
     setIndex(routeTarget(flow.steps, index, route) ?? flow.steps.length);
     setPicked([]);
@@ -161,7 +167,8 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
         </div>
         {history.map((h, i) => (
           <div key={i} className="space-y-3">
-            <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{h.prompt}</p>
+            {h.prompt.trim() && <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{productChipText(h.prompt)}</p>}
+            {h.product && <TestProductCard />}
             {h.note && <p data-handed-to className={NOTE}>{h.note}</p>}
             {/* A Visitor question: its questions and answers, then "{n} questions asked" as a gray line (not something said). */}
             {h.thread ? (
@@ -200,7 +207,8 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
           </>
         ) : (
           <>
-            <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-4 text-sm leading-6 text-white">{step.prompt}</p>
+            {(step.type !== 'product' || step.prompt.trim()) && <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-4 text-sm leading-6 text-white">{productChipText(step.prompt)}</p>}
+            {step.type === 'product' && <TestProductCard />}
             {noteFor(step) && <p data-handed-to className={NOTE}>{noteFor(step)}</p>}
             {choice && (
               <div className="space-y-2">
@@ -226,7 +234,11 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
                 )))}
               </div>
             )}
-            {step.type === 'text' && (
+            {/* A quote form (2 Jan 2027): its fields and Send, checked as live; files by name only (nothing uploaded). */}
+            {isFormStep(step) && (
+              <TestForm key={`${index}-${step.id}`} fields={step.fields ?? []} onSend={(text) => answer(text)} />
+            )}
+            {step.type === 'text' && !isFormStep(step) && (
               <Textarea aria-label="Test response" className={`${DARK_FIELD} min-h-24`} placeholder="Type your response…" value={typed} onChange={(e) => setTyped(e.target.value)} />
             )}
             {step.type === 'ai' && (
@@ -249,7 +261,7 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
                 )}
               </div>
             )}
-            {step.type !== 'buttons' && !isQuestion && (
+            {step.type !== 'buttons' && !isQuestion && !isFormStep(step) && (
               <Button className="min-h-11 w-full bg-[#6C60FF] text-white hover:bg-[#5A4FE5]" disabled={!canContinue} onClick={continueStep}>
                 Continue<ArrowRight className={ICON} />
               </Button>
@@ -257,6 +269,99 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// The Test tab's quote form: each field in the dark-panel style, its error under it, Send in place of Continue.
+// A Product card step's stand-in (2 Jan 2027): the live widget shows the product the visitor tapped and its variants.
+function TestProductCard() {
+  const card = sampleProductCard();
+  return (
+    <div data-test-product className="flex min-h-11 items-center gap-3 rounded-lg border border-[#3C3C48] p-3 text-sm text-white">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#2D2B40] text-[#B9B2FF]"><ShoppingBag className={ICON} /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block break-words">{card.title}</span>
+        <span className="block text-xs text-slate-300">{card.spec}</span>
+      </span>
+      <span className="shrink-0 font-semibold">{card.price}</span>
+    </div>
+  );
+}
+
+function TestForm({ fields, onSend }: { fields: FlowField[]; onSend(text: string): void }) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [fileNames, setFileNames] = useState<Record<string, string[]>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const idOf = (f: FlowField) => `cfb-test-field-${f.id}`;
+  const send = () => {
+    const found = formValueErrors(fields, values, fileNames);
+    setErrors(found);
+    const bad = fields.find((f) => found[f.id]) ?? (found[''] ? fields[0] : undefined);
+    if (bad) { document.getElementById(idOf(bad))?.focus(); return; }
+    onSend(formAnswerText(fields, values, fileNames));
+  };
+  return (
+    <div data-test-form className="space-y-3">
+      {fields.map((f) => {
+        const type = fieldTypeOf(f.type); // an early email / phone field: short text
+        const id = idOf(f);
+        const error = errors[f.id];
+        const common = {
+          id, 'aria-invalid': error ? true : undefined, 'aria-describedby': error ? `${id}-err` : undefined,
+          className: `${DARK_FIELD} ${error ? 'border-rose-400 focus-visible:ring-rose-400' : ''}`,
+        };
+        const set = (v: string) => setValues((x) => ({ ...x, [f.id]: v }));
+        return (
+          <div key={f.id} className="space-y-1.5">
+            <label htmlFor={id} className="block text-sm font-medium text-white">{f.label}{f.required && <span className="text-rose-300" aria-hidden="true"> *</span>}</label>
+            {type === 'long_text' ? (
+              <Textarea {...common} className={`${common.className} min-h-20`} maxLength={FIELD_VALUE_MAX.long_text} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)} />
+            ) : type === 'dropdown' ? (
+              <DarkSelect {...common} className={error ? 'border-rose-400' : ''} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)}>
+                <option value="">Choose…</option>
+                {(f.options ?? []).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </DarkSelect>
+            ) : type === 'upload' ? (
+              <>
+                <input
+                  {...common} type="file" multiple accept={FORM_FILE_TYPES.join(',')}
+                  className="block w-full min-w-0 text-sm text-slate-300 file:mr-3 file:min-h-11 file:rounded-lg file:border-0 file:bg-[#30303A] file:px-3 file:text-white"
+                  onChange={(e) => {
+                    const r = formFilesAccept(fileNames, f.id, Array.from(e.target.files ?? []).map((x) => ({ name: x.name, type: x.type, size: x.size })));
+                    setFileNames(r.fileNames);
+                    setErrors((x) => ({ ...x, [f.id]: r.error ?? '' }));
+                    e.target.value = '';
+                  }}
+                />
+                {(fileNames[f.id] ?? []).map((n, i) => (
+                  <div key={`${n}-${i}`} data-test-file className="flex min-w-0 items-center gap-1">
+                    <p className={`${NOTE} min-w-0 flex-1 break-words`}>{n}</p>
+                    <DarkGhostButton aria-label={`Remove ${n}`} className="w-11 shrink-0 p-0" onClick={() => setFileNames((x) => removeFormFile(x, f.id, i))}>
+                      <X className={ICON} />
+                    </DarkGhostButton>
+                  </div>
+                ))}
+              </>
+            ) : (
+              <Input
+                {...common}
+                className={`${common.className} ${type === 'date' ? '[color-scheme:dark]' : ''}`}
+                type={type === 'date' ? 'date' : 'text'}
+                inputMode={type === 'number' ? 'decimal' : undefined}
+                maxLength={type === 'date' ? undefined : FIELD_VALUE_MAX[type as keyof typeof FIELD_VALUE_MAX]}
+                value={values[f.id] ?? ''}
+                onChange={(e) => set(e.target.value)}
+              />
+            )}
+            {error && <p id={`${id}-err`} className="text-xs leading-5 text-rose-300">{error}</p>}
+          </div>
+        );
+      })}
+      {errors[''] && <p role="alert" className="text-xs leading-5 text-rose-300">{errors['']}</p>}
+      <Button className="min-h-11 w-full bg-[#6C60FF] text-white hover:bg-[#5A4FE5]" onClick={send}>
+        Send<ArrowRight className={ICON} />
+      </Button>
     </div>
   );
 }

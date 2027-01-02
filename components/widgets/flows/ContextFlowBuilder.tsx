@@ -11,7 +11,7 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '../../ui/alert-dialog';
 import {
-  BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, STEP_TYPES, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
+  BUILDER_TOAST_WIDE, FLOW_LIMITS, FLOW_NAME_REQUIRED_MESSAGE, PROPERTY_SAVE_MESSAGE, builderToastPosition, stepTypesFor, firstInvalidStepIndex, firstPropertyErrorIndex, forceHandoffEnd, handoffPropertyName,
   ADD_CONTACT_DETAIL, ADD_CONTACT_LABEL, CONTACT_ID, addBranch, addContact, addStepTo, canAddContact, removeContact, arrangeMain, deleteStepById, mainSteps, moveInSegment, moveMainItem, normalizeBranches, normalizeFlow, removeOption, renameOption,
   flowStart, linkHandlesTakenBy, pagesTakenBy, startsFromOf, triggerPagesProblem, validateFlow, validateSegment, withPageFields, type ContextFlow, type FlowStep, type FlowTeam, type StartsFrom, type StepType,
 } from './flowModel';
@@ -306,7 +306,7 @@ export default function ContextFlowBuilder({ flow: initial, publicId = null, dom
           <h3 className="text-sm font-semibold text-white">Add a step</h3>
           <p className="mt-1 text-sm leading-5 text-slate-300">Build your conversation, one step at a time.</p>
           <div data-palette className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-1">
-            {STEP_TYPES.map(({ type, label, detail }) => {
+            {stepTypesFor(flow).map(({ type, label, detail }) => {
               const Icon = STEP_ICONS[type];
               return (
                 <DarkGhostButton

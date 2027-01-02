@@ -248,6 +248,7 @@ export default function FrontDeskPreviewChat({ look, publicId, path, pageFlow = 
 
   // A card tapped: that product from now on. In the test chat it became: its opener goes in with that product.
   const askPickCard = (card: AskCard) => {
+    if (card.id <= 0) return; // a flow's Product card stand-in (the sample product): nothing to choose
     if (phase === 'chat') {
       const opener = askOpenerText(card.title);
       if (opener && chat && !chat.details) setChat((c) => (c ? answer(c, { text: opener, productId: card.id }) : c));

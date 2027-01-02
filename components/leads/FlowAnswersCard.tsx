@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ListChecks } from 'lucide-react';
+import { ChevronDown, FileText, ListChecks } from 'lucide-react';
 import type { FlowRun, FlowRunStatus } from '../../services/leadsAPI';
 import { flowAnswerLabel, handedToValue } from '../widgets/flows/flowModel';
 import { flowRunTitle, FLOW_ANSWERS_LABEL } from './flowRunsTimeline';
@@ -63,6 +63,38 @@ export default function FlowAnswersItem({ run, dateLabel, searching = false }: {
               // A Team handoff's entry: "Handed to" → the property (the API records "Handed to {name}"); a Visitor
               // question's: its title → "{n} questions asked".
               const handoff = a.kind === 'handoff';
+              // A quote form (2 Jan 2027): its prompt, then each field label → value, then its files (as the thread's).
+              if (a.kind === 'form' && a.fields?.length) {
+                return (
+                  <div key={i} data-flow-answer data-flow-form>
+                    <dt className="text-sm text-gray-600 [overflow-wrap:anywhere]">{flowAnswerLabel(a)}</dt>
+                    <dd className="mt-1 space-y-1.5">
+                      {a.fields.map((f, j) => (
+                        <div key={f.id ?? j} data-flow-form-field>
+                          <span className="block text-sm text-gray-600 [overflow-wrap:anywhere]">{f.label}</span>
+                          <span className="block text-base text-gray-900 [overflow-wrap:anywhere] whitespace-pre-line">{f.value}</span>
+                        </div>
+                      ))}
+                      {(a.files ?? []).length > 0 && (
+                        <div data-flow-form-files className="flex flex-wrap gap-2 pt-1">
+                          {(a.files ?? []).map((file, j) => (file.content_type?.startsWith('image/') ? (
+                            <a key={file.id ?? j} href={file.url} target="_blank" rel="noopener noreferrer" title={file.filename}
+                              className="block h-24 w-24 rounded-lg overflow-hidden border border-gray-200 hover:opacity-90 transition-opacity">
+                              <img src={file.url} alt={file.filename} className="h-full w-full object-cover" />
+                            </a>
+                          ) : (
+                            <a key={file.id ?? j} href={file.url} target="_blank" rel="noopener noreferrer" title={file.filename}
+                              className="flex items-center gap-2 max-w-[220px] min-w-0 rounded-lg border border-gray-200 bg-white px-2.5 py-2 hover:bg-gray-50 transition-colors">
+                              <span className="h-8 w-8 rounded-md bg-red-50 flex items-center justify-center shrink-0"><FileText className="w-4 h-4 text-red-500" /></span>
+                              <span className="min-w-0 block text-xs font-medium text-gray-700 truncate">{file.filename}</span>
+                            </a>
+                          )))}
+                        </div>
+                      )}
+                    </dd>
+                  </div>
+                );
+              }
               return (
                 <div key={i} data-flow-answer>
                   <dt className="text-sm text-gray-600 [overflow-wrap:anywhere]">{flowAnswerLabel(a)}</dt>

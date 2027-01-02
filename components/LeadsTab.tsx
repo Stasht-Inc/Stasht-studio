@@ -19,6 +19,7 @@ import { switchAccount, switchIntoAccountForLead } from './AccountChoiceModal';
 import LeadsInboxTable, { choosableLeadIds } from './leads/LeadsInboxTable';
 import CampaignDeletedTag from './leads/CampaignDeletedTag';
 import LeadConfirmDialog, { type LeadConfirmKind } from './leads/LeadConfirmDialog';
+import { bulkDeleteResult, deletableChosen, pageAfterDelete, showBulkDelete } from './leads/bulkDelete';
 import LeadsFilterSheet from './leads/LeadsFilterSheet';
 import LeadsStaffSwitch from './leads/LeadsStaffSwitch';
 import type { StaffAccount } from '../services/leadsAPI';
@@ -317,6 +318,8 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
   const [bulkReading, setBulkReading] = useState(false);
   // Bulk Close / Reopen (Chris 16 Dec 2026: "there is no way to move leads to closed").
   const [bulkClosing, setBulkClosing] = useState(false);
+  // Closed tab bar Delete (Chris 2 Jan 2027): asks first (LeadConfirmDialog, bulk-delete), holds the count it asked about.
+  const [bulkDeleteCount, setBulkDeleteCount] = useState<number | null>(null);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   // Summary-card data for the Leads sub-tab (Task M4) — backend-computed
@@ -1040,6 +1043,46 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
     }
   };
 
+  // Delete the chosen leads for good (Closed tab only, Chris 2 Jan 2027). The server skips any lead reopened meanwhile
+  // or no longer deletable and the toast says how many. A page left empty loads again (or the last page left).
+  // Returns whether it worked, so the confirmation stays open on failure.
+  const handleBulkDelete = async (): Promise<boolean> => {
+    // Only the chosen leads this person may delete (what the dialog counted); the server still checks each one.
+    const ids = deletableChosen(displayLeads, chosen);
+    if (!ids.length) return false;
+    try {
+      const res = await leadsAPI.deleteBulk(ids);
+      if (!res.success) {
+        toast.error(res.message || res.error || "Couldn't delete them");
+        return false;
+      }
+      const gone = new Set(res.data?.lead_ids ?? []);
+      const n = gone.size;
+      const skipped = res.data?.skipped ?? ids.length - n;
+      if (n > 0) {
+        setLeads((prev) => prev.filter((l) => !gone.has(l.id)));
+        setTotal((t) => Math.max(0, t - n));
+        setTabCounts((c) => ({ ...c, closed: Math.max(0, c.closed - n) }));
+        if (selectedLead && gone.has(selectedLead.id)) onLeadSelect(null);
+        window.dispatchEvent(new CustomEvent('leads-unread-count-refresh'));
+        window.dispatchEvent(new CustomEvent('notifications-count-refresh'));
+        // The rows actually shown (a time filter hides some of `leads`).
+        const next = pageAfterDelete(page, displayLeads.filter((l) => !gone.has(l.id)).length, total - n, perPage);
+        if (next !== null) {
+          setPage(next);
+          fetchLeads(searchQuery, statusFilter, sortField, sortDirection, next, undefined, undefined, { silent: true });
+        }
+      }
+      setChosen(new Set());
+      const result = bulkDeleteResult(n, skipped);
+      if (result.ok) toast.success(result.message); else toast.error(result.message);
+      return true;
+    } catch {
+      toast.error("Couldn't delete them");
+      return false;
+    }
+  };
+
   // Open a specific lead (new "+ Send Message" thread or a lead notification).
   // If it's already listed, open it now; otherwise the parent bumps
   // refreshTrigger and fetchLeads resolves it once the fresh list arrives — so
@@ -1152,6 +1195,11 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
   // Delete and Close ask first (LeadConfirmDialog); Reopen is harmless and runs straight away.
   const [confirming, setConfirming] = useState<{ kind: LeadConfirmKind; lead: Lead } | null>(null);
   const runConfirmed = async (): Promise<boolean> => {
+    if (bulkDeleteCount !== null) {
+      const done = await handleBulkDelete();
+      if (done) setBulkDeleteCount(null);
+      return done;
+    }
     if (!confirming) return false;
     const ok = confirming.kind === 'delete'
       ? await handleDeleteLead(confirming.lead.id)
@@ -1879,9 +1927,10 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
       />
 
       <LeadConfirmDialog
-        kind={confirming?.kind ?? null}
+        kind={bulkDeleteCount !== null ? 'bulk-delete' : confirming?.kind ?? null}
+        count={bulkDeleteCount ?? 0}
         leadName={confirming ? (confirming.lead.user?.name?.trim() || confirming.lead.user?.phone_number || confirming.lead.user?.email || WEBSITE_VISITOR) : ''}
-        onCancel={() => setConfirming(null)}
+        onCancel={() => { setConfirming(null); setBulkDeleteCount(null); }}
         onConfirm={runConfirmed}
       />
 
@@ -1889,14 +1938,14 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
       <div className="md:bg-white md:rounded-lg md:shadow-sm md:border md:border-gray-200">
         {chosen.size > 0 && (
           // As on a List's page: the count, the action, and a clear button.
-          <div className="flex items-center gap-2 rounded-lg md:rounded-none md:rounded-t-lg border md:border-0 md:border-b border-gray-100 bg-[#6C60FF]/5 px-3 py-2 mb-2 md:mb-0 md:px-4" data-testid="leads-bulk-bar">
-            <span className="mr-auto text-sm font-medium text-gray-900" aria-live="polite">{chosen.size} chosen</span>
+          <div className="flex flex-wrap md:flex-nowrap items-center gap-x-2 gap-y-1 md:gap-2 rounded-lg md:rounded-none md:rounded-t-lg border md:border-0 md:border-b border-gray-100 bg-[#6C60FF]/5 px-3 py-2 mb-2 md:mb-0 md:px-4" data-testid="leads-bulk-bar">
+            <span className="order-1 md:order-none mr-auto text-sm font-medium text-gray-900" aria-live="polite">{chosen.size} chosen</span>
             <button
               type="button"
               onClick={handleBulkMarkRead}
               disabled={bulkReading}
               data-testid="leads-bulk-mark-read"
-              className="inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
+              className="order-3 md:order-none flex-1 md:flex-none whitespace-nowrap inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
             >
               {bulkReading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCheck className="h-4 w-4" aria-hidden="true" />}
               Mark read
@@ -1907,19 +1956,33 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
               onClick={handleBulkClose}
               disabled={bulkClosing}
               data-testid="leads-bulk-close"
-              className="inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
+              className="order-3 md:order-none flex-1 md:flex-none whitespace-nowrap inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
             >
               {bulkClosing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : showClosed ? <ArchiveRestore className="h-4 w-4" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
               {showClosed ? 'Reopen' : 'Close'}
             </button>
+            {/* Delete on the Closed tab only (Chris 2 Jan 2027), when a chosen lead may be deleted; asks first. */}
+            {showBulkDelete(showClosed, displayLeads, chosen) && (
+              <button
+                type="button"
+                onClick={() => setBulkDeleteCount(deletableChosen(displayLeads, chosen).length)}
+                data-testid="leads-bulk-delete"
+                className="order-3 md:order-none flex-1 md:flex-none whitespace-nowrap inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-3 text-sm font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Delete
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setChosen(new Set())}
               aria-label="Clear the choice"
-              className="inline-flex h-10 w-10 md:h-8 md:w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
+              className="order-2 md:order-none inline-flex h-10 w-10 md:h-8 md:w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
+            {/* Phones: the count and the clear button on the first row, the actions on their own row (2 Jan 2027). */}
+            <div className="order-2 basis-full h-0 md:hidden" aria-hidden="true" />
           </div>
         )}
         <LeadsInboxTable

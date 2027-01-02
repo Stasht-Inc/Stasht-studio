@@ -107,7 +107,10 @@ export interface LeadMessage {
 export type FlowRunStatus = 'running' | 'completed' | 'handed_off' | 'exited' | 'stopped';
 // kind 'handoff' = where a Team handoff sent the conversation (answer "Handed to {name}"); kind 'questions' = a Visitor
 // question's count (answer "{n} questions asked" / "No questions", shown under the step's title).
-export interface FlowRunAnswer { title: string; prompt: string; answer: string; kind?: string }
+// kind 'form' = a quote form (2 Jan 2027): its fields and the answer message's files.
+export interface FlowRunAnswerField { id?: string; label: string; type: string; value: string }
+export interface FlowRunAnswerFile { id?: number; filename: string; content_type: string; url: string; size?: number }
+export interface FlowRunAnswer { title: string; prompt: string; answer: string; kind?: string; fields?: FlowRunAnswerField[]; files?: FlowRunAnswerFile[] }
 export interface FlowRun {
   id: number;
   flow_name: string;
@@ -798,6 +801,14 @@ export const leadsAPI = {
     return apiRequest<{ lead_ids: number[]; count: number; skipped: number; closed: boolean }>(`/leads/bulk/close`, {
       method: 'POST',
       body: JSON.stringify({ lead_ids: leadIds, closed, ...partialAdminBody() }),
+    });
+  },
+
+  // Delete the chosen Closed leads for good (Chris 2 Jan 2027). Open leads and ones this person may not delete are skipped.
+  deleteBulk: async (leadIds: number[]) => {
+    return apiRequest<{ lead_ids: number[]; deleted: number; skipped: number }>(`/leads/bulk/delete`, {
+      method: 'POST',
+      body: JSON.stringify({ lead_ids: leadIds, ...partialAdminBody() }),
     });
   },
 
