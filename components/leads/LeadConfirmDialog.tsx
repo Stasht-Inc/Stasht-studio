@@ -94,7 +94,7 @@ export default function LeadConfirmDialog({ kind, leadName, count = 0, onCancel,
                 type="button"
                 onClick={confirm}
                 disabled={busy}
-                className={`inline-flex h-11 flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold text-white disabled:opacity-70 ${isDelete ? 'bg-red-600 hover:bg-red-700' : 'bg-[#6C60FF] hover:bg-[#5A4FE5]'}`}
+                className={`inline-flex h-11 w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold text-white disabled:opacity-70 ${isDelete ? 'bg-red-600 hover:bg-red-700' : 'bg-[#6C60FF] hover:bg-[#5A4FE5]'}`}
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                 {busy ? copy.busy : copy.action}

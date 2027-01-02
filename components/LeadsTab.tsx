@@ -1931,14 +1931,14 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
       <div className="md:bg-white md:rounded-lg md:shadow-sm md:border md:border-gray-200">
         {chosen.size > 0 && (
           // As on a List's page: the count, the action, and a clear button.
-          <div className="flex items-center gap-2 rounded-lg md:rounded-none md:rounded-t-lg border md:border-0 md:border-b border-gray-100 bg-[#6C60FF]/5 px-3 py-2 mb-2 md:mb-0 md:px-4" data-testid="leads-bulk-bar">
-            <span className="mr-auto text-sm font-medium text-gray-900" aria-live="polite">{chosen.size} chosen</span>
+          <div className="flex flex-wrap md:flex-nowrap items-center gap-x-2 gap-y-1 md:gap-2 rounded-lg md:rounded-none md:rounded-t-lg border md:border-0 md:border-b border-gray-100 bg-[#6C60FF]/5 px-3 py-2 mb-2 md:mb-0 md:px-4" data-testid="leads-bulk-bar">
+            <span className="order-1 md:order-none mr-auto text-sm font-medium text-gray-900" aria-live="polite">{chosen.size} chosen</span>
             <button
               type="button"
               onClick={handleBulkMarkRead}
               disabled={bulkReading}
               data-testid="leads-bulk-mark-read"
-              className="inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
+              className="order-3 md:order-none flex-1 md:flex-none whitespace-nowrap inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
             >
               {bulkReading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CheckCheck className="h-4 w-4" aria-hidden="true" />}
               Mark read
@@ -1949,7 +1949,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
               onClick={handleBulkClose}
               disabled={bulkClosing}
               data-testid="leads-bulk-close"
-              className="inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
+              className="order-3 md:order-none flex-1 md:flex-none whitespace-nowrap inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
             >
               {bulkClosing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : showClosed ? <ArchiveRestore className="h-4 w-4" aria-hidden="true" /> : <Check className="h-4 w-4" aria-hidden="true" />}
               {showClosed ? 'Reopen' : 'Close'}
@@ -1960,7 +1960,7 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
                 type="button"
                 onClick={() => setBulkDeleteCount(deletableChosen(displayLeads, chosen).length)}
                 data-testid="leads-bulk-delete"
-                className="inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-3 text-sm font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
+                className="order-3 md:order-none flex-1 md:flex-none whitespace-nowrap inline-flex h-10 md:h-8 items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-3 text-sm font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                 Delete
@@ -1970,10 +1970,12 @@ export default function LeadsTab({ selectedLead, onLeadSelect, refreshTrigger, o
               type="button"
               onClick={() => setChosen(new Set())}
               aria-label="Clear the choice"
-              className="inline-flex h-10 w-10 md:h-8 md:w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
+              className="order-2 md:order-none inline-flex h-10 w-10 md:h-8 md:w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6C60FF]/40"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
+            {/* Phones: the count and the clear button on the first row, the actions on their own row (2 Jan 2027). */}
+            <div className="order-2 basis-full h-0 md:hidden" aria-hidden="true" />
           </div>
         )}
         <LeadsInboxTable
