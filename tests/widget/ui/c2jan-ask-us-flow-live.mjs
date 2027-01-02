@@ -148,11 +148,17 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     const row = section.locator('[data-flow-row]', { hasText: 'Ask us' });
     expect(await row.first().waitFor({ timeout: 30000 }).then(() => true).catch(() => false), `${tag} S1: the flows list shows the "Ask us" flow`);
     const rows = sql(`select id, name, starts_from, ask_details, is_enabled, trigger_pages from widget_context_flows where widget_id = ${seed.widget_db_id}`).split('\n').filter(Boolean);
-    expect(rows.length === 1 && /\tAsk us\task\tnever\t1\t\["\/\*"\]$/.test(rows[0]), `${tag} S1: one flow row, Ask us / ask / never / on / all pages (${rows[0]})`);
+    expect(rows.length === 1 && /\tAsk us\task\tnever\t0\t\["\/\*"\]$/.test(rows[0]), `${tag} S1: one flow row, Ask us / ask / never / OFF / all pages (${rows[0]})`);
     flowId = Number(rows[0]?.split('\t')[0]);
     expect(/"ask_flow_seeded": true/.test(sql(`select theme from widgets where id = ${seed.widget_db_id}`)), `${tag} S1: the widget is marked as seeded`);
     await row.first().scrollIntoViewIfNeeded().catch(() => {});
+    expect((await row.first().innerText()).includes('Hidden'), `${tag} S1: the list says it is hidden (switched off)`);
     await shot(page, 'S1-flows-list');
+    // Still off: a tap on the website runs the built-in conversation (checked in F0); switched on here, as at release.
+    const shown = page.waitForResponse((r) => /\/flows\/\d+$/.test(new URL(r.url()).pathname) && r.request().method() === 'PATCH', { timeout: 20000 });
+    await row.first().getByRole('button', { name: 'Show Ask us' }).click();
+    const sres = await shown.catch(() => null);
+    expect(!!sres && sres.status() === 200 && sql(`select is_enabled from widget_context_flows where id = ${flowId}`) === '1', `${tag} S1: Show switches it on`);
 
     await row.first().getByRole('button').first().click();
     const root = page.locator('[data-cfb-root]');
@@ -196,74 +202,106 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     }
     await root.getByRole('button', { name: /Test flow/ }).first().click();
     const tp = root.getByRole('tabpanel');
-    expect(await tp.locator('[data-test-product]').first().waitFor({ timeout: 8000 }).then(() => true).catch(() => false), `${tag} S1: Test flow shows the sample product card`);
+    expect(await tp.getByText(EDITED).first().waitFor({ timeout: 8000 }).then(() => true).catch(() => false), `${tag} S1: Test flow asks the edited question first`);
+    await tp.getByRole('button', { name: /General question/ }).click();
+    expect(await tp.locator('[data-test-product]').first().waitFor({ timeout: 8000 }).then(() => true).catch(() => false), `${tag} S1: General question → the sample product card`);
     await tp.getByRole('button', { name: /^Continue/ }).first().click();
-    expect(await tp.getByText(EDITED).first().waitFor({ timeout: 5000 }).then(() => true).catch(() => false), `${tag} S1: Test flow then asks the edited question`);
+    expect(await tp.getByText('What would you like to know about the ‹product›?').first().waitFor({ timeout: 5000 }).then(() => true).catch(() => false), `${tag} S1: then the question, {product} shown as ‹product›`);
+    await shot(page, 'S1-test-flow');
+    await root.getByRole('button', { name: /Restart/ }).first().click().catch(() => {});
     await tp.getByRole('button', { name: /Quotation/ }).click();
     expect(await tp.getByText('I can get a quote over to you.', { exact: false }).first().waitFor({ timeout: 5000 }).then(() => true).catch(() => false), `${tag} S1: Quotation → the quote form`);
-    await shot(page, 'S1-test-flow');
 
     // The builder's Preview: the homepage preview runs the flow (a tap with no product: the sample card).
     if (tag === '1440') {
       await root.getByRole('button', { name: /^Preview$/ }).click();
       const chat = page.locator('section[aria-label="Front Desk test chat"]');
-      const previewed = await chat.locator('.pc-name', { hasText: 'Sample product' }).first().waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
-      expect(previewed, `${tag} S1: the Preview shows the Product card (sample product)`);
-      expect(await chat.locator('.bubble', { hasText: EDITED }).first().waitFor({ timeout: 8000 }).then(() => true).catch(() => false), `${tag} S1: the Preview asks the edited question`);
+      expect(await chat.locator('.bubble', { hasText: EDITED }).first().waitFor({ timeout: 20000 }).then(() => true).catch(() => false), `${tag} S1: the Preview asks the edited question`);
+      await chat.getByText('General question').first().click();
+      expect(await chat.locator('.pc-name', { hasText: 'Sample product' }).first().waitFor({ timeout: 8000 }).then(() => true).catch(() => false), `${tag} S1: the Preview shows the Product card (sample product)`);
       await shot(page, 'S1-preview');
     }
     await s.context.close();
   }
 
-  // ---- W1. The website: General question → an AI answer about the product → Send to a rep → details → Rep ----
+  // ---- W1. General question → product card → a question answered with NO lead → a hand-over → the rep form → Rep ----
   if (ONLY.includes('W')) {
     clearThrottle();
     const w = await openHost(vp, 'general');
     const leadBefore = maxId('leads');
+    const notesBefore = maxId('notifications');
     const stubBefore = stubEntries().length;
     await tapAsk(w, '4x8 White Oak');
     expect(await waitFor(async () => (await bubble(w.frame, OPENER).count()) === 1), `${tag} W1: the visitor's opener`);
+    expect(await waitFor(async () => (await bubble(w.frame, EDITED).count()) === 1), `${tag} W1: the question first, in Studio's wording`);
+    expect(await w.frame.locator('.pc.pick').count() === 0, `${tag} W1: no product card before General question (today's order)`);
+    await w.frame.locator('.fchip', { hasText: 'General question' }).click();
     const productCards = w.frame.locator('.pc.pick .pc-name');
-    expect(await waitFor(async () => (await productCards.count()) === 2), `${tag} W1: the Product card shows the product and its variant`);
+    expect(await waitFor(async () => (await productCards.count()) === 2), `${tag} W1: General question → the Product card with its variant`);
     const names = await productCards.allInnerTexts();
     expect(names[0] === '4x8 White Oak' && names[1] === '4x8 Walnut', `${tag} W1: the tapped product first (${names.join(', ')})`);
-    expect(await waitFor(async () => (await bubble(w.frame, EDITED).count()) === 1), `${tag} W1: the edited question (Studio's wording)`);
-    expect(await bubble(w.frame, 'Happy to help. What are you inquiring about?').count() === 0, `${tag} W1: not the built-in one`);
+    expect(await waitFor(async () => (await bubble(w.frame, 'What would you like to know about the 4x8 White Oak?').count()) === 1), `${tag} W1: the Visitor question with {product} filled`);
+    expect(await w.frame.locator('.send.fcontinue', { hasText: 'Send to a rep' }).count() === 1, `${tag} W1: with Send to a rep`);
     if (tag === '390') expect(await noSideScroll(w.page), `${tag} W1: no horizontal scroll on the host page`);
     await shot(w.page, 'W1-product-card');
-    await w.frame.locator('.fchip', { hasText: 'General question' }).click();
-    expect(await waitFor(async () => (await bubble(w.frame, 'What would you like to know about it').count()) === 1), `${tag} W1: the Visitor question`);
-    expect(await w.frame.locator('.send.fcontinue', { hasText: 'Send to a rep' }).count() === 1, `${tag} W1: with Send to a rep`);
-    expect(w.calls.filter((c) => /\/(submit|flow\/start|flow\/reply|ask\/reply)$/.test(c.p)).length === 0, `${tag} W1: nothing sent yet (no lead)`);
     await w.frame.locator('#c-input').fill('Is it in stock?');
     await w.frame.locator('#c-send').click();
     expect(await waitFor(async () => (await bubble(w.frame, /Stub answer \d+ about the 4x8 White Oak/).count()) === 1, 20000), `${tag} W1: the AI answers about the tapped product`);
-    const start = w.calls.find((c) => /\/flow\/start$/.test(c.p));
-    expect(!!start && JSON.parse(start.body).product_id === seed.oak && JSON.parse(start.body).ask_surface === 'site', `${tag} W1: /flow/start carried the product`);
-    const lead = maxId('leads');
-    expect(lead > leadBefore, `${tag} W1: a new (anonymous) lead`);
-    expect(Number(sql(`select ask_catalog_item_id from leads where id = ${lead}`)) === seed.oak, `${tag} W1: the lead has the tapped product`);
+    const reply = w.calls.find((c) => /\/flow\/reply$/.test(c.p));
+    expect(!!reply && JSON.parse(reply.body).product_id === seed.oak, `${tag} W1: …/flow/reply carried the product`);
+    expect(w.calls.filter((c) => /\/(submit|flow\/start)$/.test(c.p)).length === 0, `${tag} W1: no /flow/start, no /submit`);
+    expect(maxId('leads') === leadBefore && maxId('notifications') === notesBefore, `${tag} W1: browsing questions create no lead and no alert`);
     const e = stubEntries().slice(stubBefore).at(-1);
     expect(!!e && e.product === '4x8 White Oak' && e.marker, `${tag} W1: the AI prompt named the product (stub log)`);
     await shot(w.page, 'W1-ai-answer');
-    await w.frame.locator('.send.fcontinue', { hasText: 'Send to a rep' }).click();
-    expect(await waitFor(async () => (await bubble(w.frame, 'A representative has your question').count()) === 1), `${tag} W1: the Rep handoff's words`);
-    expect(await waitFor(async () => (await w.frame.locator('#f-name').count()) === 1), `${tag} W1: the details form`);
+    await w.frame.locator('#c-input').fill('Can I get a discount on 40 sheets?');
+    await w.frame.locator('#c-send').click();
+    expect(await waitFor(async () => (await bubble(w.frame, 'That one is better answered by someone on our team').count()) === 1), `${tag} W1: a person needed: today's hand-over words`);
+    expect(await waitFor(async () => (await w.frame.locator('#f-name').count()) === 1), `${tag} W1: the rep form`);
+    expect(maxId('leads') === leadBefore, `${tag} W1: still no lead before the form`);
     await shot(w.page, 'W1-handover');
+    const submitted = w.page.waitForResponse((r) => /\/submit$/.test(new URL(r.url()).pathname), { timeout: 20000 });
     await detailsForm(w.frame, phoneFor(1));
-    expect(await waitFor(async () => sql(`select coalesce(viewer_phone, '') from leads where id = ${lead}`) !== ''), `${tag} W1: the details went on the lead`);
-    const [status, at, answers] = runOf(lead);
+    await submitted.catch(() => null);
+    const sub = w.calls.find((c) => /\/submit$/.test(c.p));
+    const sb = sub ? JSON.parse(sub.body) : {};
+    expect(sb.ask_intent === 'handover' && sb.product_id === seed.oak && sb.ask_turns?.some((t) => t.body === 'Is it in stock?'), `${tag} W1: /submit carried the intent, the product and the turns`);
+    const lead = maxId('leads');
+    expect(lead > leadBefore, `${tag} W1: the lead comes with the form`);
     const row = sql(`select ask_intent, ask_catalog_item_id, ask_surface from leads where id = ${lead}`);
-    expect(row === `handover\t${seed.oak}\tsite`, `${tag} W1: the lead is tagged Rep with the product (${row})`);
-    expect(status === 'handed_off' && at === 'ask-rep' && /"kind": "product"/.test(answers) && answers.includes('1 question asked'), `${tag} W1: run handed off at the Rep step, product + question recorded`);
+    expect(row === `handover\t${seed.oak}\tsite`, `${tag} W1: the lead is Rep with the product (${row})`);
+    expect(Number(sql(`select count(*) from lead_messages where lead_id = ${lead} and body = 'Is it in stock?'`)) === 1, `${tag} W1: the question turns are on the lead`);
+    expect(Number(sql(`select count(*) from notifications where lead_id = ${lead}`)) >= 1, `${tag} W1: the team was alerted with the form`);
+    expect(await waitFor(async () => (await bubble(w.frame, 'A representative has your question').count()) >= 1), `${tag} W1: the confirmation after the form`);
     await shot(w.page, 'W1-done');
     await w.context.close();
 
-    // ---- W2. Quotation: the other product → the quote form → contact details → Quote ----
+    // ---- W1b. Send to a rep after a question: the contact form, then the handoff's confirmation; turns attached ----
+    clearThrottle();
+    const r = await openHost(vp, 'send-to-rep');
+    await tapAsk(r, '4x8 White Oak');
+    await r.frame.locator('.fchip', { hasText: 'General question' }).click();
+    await r.frame.locator('#c-input').waitFor({ timeout: 10000 });
+    await r.frame.locator('#c-input').fill('What thickness is it?');
+    await r.frame.locator('#c-send').click();
+    await waitFor(async () => (await bubble(r.frame, /Stub answer/).count()) === 1, 20000);
+    const before1b = maxId('leads');
+    await r.frame.locator('.send.fcontinue', { hasText: 'Send to a rep' }).click();
+    expect(await waitFor(async () => (await r.frame.locator('#f-name').count()) === 1), `${tag} W1b: Send to a rep → the contact form`);
+    expect(await bubble(r.frame, 'A representative has your question').count() === 0, `${tag} W1b: no confirmation before the form`);
+    expect(await bubble(r.frame, 'What thickness is it?').count() === 1, `${tag} W1b: the question stays in the thread`);
+    await detailsForm(r.frame, phoneFor(3));
+    expect(await waitFor(async () => (await bubble(r.frame, 'A representative has your question about the 4x8 White Oak').count()) === 1), `${tag} W1b: the confirmation after the form, {product} filled`);
+    const l1b = maxId('leads');
+    expect(l1b > before1b && sql(`select ask_intent from leads where id = ${l1b}`) === 'handover', `${tag} W1b: the lead is Rep`);
+    expect(Number(sql(`select count(*) from lead_messages where lead_id = ${l1b} and body = 'What thickness is it?'`)) === 1, `${tag} W1b: the question turn is on the lead`);
+    await shot(r.page, 'W1b-send-to-rep');
+    await r.context.close();
+
+    // ---- W2. Quotation: the quote form → contact details → Quote ----
     clearThrottle();
     const q = await openHost(vp, 'quote');
     await tapAsk(q, '4x8 Walnut');
-    expect(await waitFor(async () => (await q.frame.locator('.pc.pick .pc-name').first().innerText()) === '4x8 Walnut'), `${tag} W2: the Walnut's card first`);
     await q.frame.locator('.fchip', { hasText: 'Quotation' }).click();
     const form = q.frame.locator('form.fform');
     expect(await form.waitFor({ timeout: 10000 }).then(() => true).catch(() => false), `${tag} W2: the quote form`);
@@ -280,21 +318,20 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     expect(await waitFor(async () => (await q.frame.locator('#f-name').count()) === 1), `${tag} W2: the contact details form comes next`);
     expect(q.calls.filter((c) => /\/(submit|flow\/start|flow-answer)$/.test(c.p)).length === 0, `${tag} W2: nothing sent yet`);
     const before = maxId('leads');
-    const submitted = q.page.waitForResponse((r) => /\/submit$/.test(new URL(r.url()).pathname), { timeout: 20000 });
+    const qsub = q.page.waitForResponse((r2) => /\/submit$/.test(new URL(r2.url()).pathname), { timeout: 20000 });
     await detailsForm(q.frame, phoneFor(2));
-    const sres = await submitted.catch(() => null);
+    const sres = await qsub.catch(() => null);
     expect(!!sres && sres.status() === 200, `${tag} W2: /submit ${sres?.status()}`);
-    const sub = q.calls.find((c) => /\/submit$/.test(c.p));
-    const sb = sub ? JSON.parse(sub.body) : {};
-    expect(sb.product_id === seed.walnut && sb.flow_answers?.some((a) => a.step_id === 'ask-quote' && a.fields?.['ask-quote-qty'] === '40'), `${tag} W2: /submit carried the product and the quote`);
-    expect(await waitFor(async () => (await bubble(q.frame, 'The team has your request').count()) === 1), `${tag} W2: the quote handoff's words`);
+    const qs0 = q.calls.find((c) => /\/submit$/.test(c.p));
+    const qb = qs0 ? JSON.parse(qs0.body) : {};
+    expect(qb.product_id === seed.walnut && qb.flow_answers?.some((a) => a.step_id === 'ask-quote' && a.fields?.['ask-quote-qty'] === '40'), `${tag} W2: /submit carried the product and the quote`);
+    expect(await waitFor(async () => (await bubble(q.frame, 'The team has your request for the 4x8 Walnut').count()) === 1), `${tag} W2: the confirmation after the form, {product} filled`);
     const qlead = maxId('leads');
     expect(qlead > before, `${tag} W2: the lead`);
     const qrow = sql(`select ask_intent, ask_catalog_item_id from leads where id = ${qlead}`);
     expect(qrow === `quote\t${seed.walnut}`, `${tag} W2: the lead is tagged Quote with the Walnut (${qrow})`);
-    const [qs, qat, qans] = runOf(qlead);
-    expect(qs === 'handed_off' && qat === 'ask-quote-sent' && qans.includes('Quantity: 40') && qans.includes('Notes: Prefinished'), `${tag} W2: run handed off with the quote's answers`);
-    expect(await waitFor(async () => (await q.frame.locator('.pc-name', { hasText: '4x8 Walnut' }).count()) >= 1), `${tag} W2: the chat keeps the product card`);
+    const [qst, qat, qans] = runOf(qlead);
+    expect(qst === 'handed_off' && qat === 'ask-quote-sent' && qans.includes('Quantity: 40') && qans.includes('Notes: Prefinished'), `${tag} W2: run handed off with the quote's answers`);
     await shot(q.page, 'W2-done');
     await q.context.close();
 
