@@ -3,15 +3,13 @@
 // name only: the preview uploads nothing.
 import { useEffect, useRef, useState } from 'react';
 import {
-  FIELD_VALUE_MAX, FORM_FILE_TYPES, formFilesAccept, formValueErrors, removeFormFile, type FlowField,
+  FIELD_VALUE_MAX, FORM_FILE_TYPES, fieldTypeOf, formFilesAccept, formValueErrors, removeFormFile, type FlowField,
 } from '../flows/flowFields';
 import type { PreviewForm } from './previewChat';
 
-const INPUTS: Partial<Record<FlowField['type'], { type: string; inputMode?: 'decimal'; autoComplete?: string }>> = {
+const INPUTS: Partial<Record<FlowField['type'], { type: string; inputMode?: 'decimal' }>> = {
   short_text: { type: 'text' },
   number: { type: 'text', inputMode: 'decimal' },
-  email: { type: 'email', autoComplete: 'email' },
-  phone: { type: 'tel', autoComplete: 'tel' },
   date: { type: 'date' },
 };
 
@@ -47,6 +45,7 @@ export default function PreviewFormCard({ stepId, fields, onSend }: { stepId: st
   return (
     <form ref={box} className="flow fform" noValidate data-flow-step={stepId} onSubmit={(e) => e.preventDefault()}>
       {fields.map((f) => {
+        const type = fieldTypeOf(f.type); // an early email / phone field: short text
         const id = idOf(f);
         const error = errors[f.id];
         const common = {
@@ -55,16 +54,16 @@ export default function PreviewFormCard({ stepId, fields, onSend }: { stepId: st
         };
         const set = (v: string) => setValues((x) => ({ ...x, [f.id]: v }));
         let control;
-        if (f.type === 'long_text') {
+        if (type === 'long_text') {
           control = <textarea {...common} rows={3} maxLength={FIELD_VALUE_MAX.long_text} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)} />;
-        } else if (f.type === 'dropdown') {
+        } else if (type === 'dropdown') {
           control = (
             <select {...common} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)}>
               <option value="">Choose…</option>
               {(f.options ?? []).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           );
-        } else if (f.type === 'upload') {
+        } else if (type === 'upload') {
           const names = fileNames[f.id] ?? [];
           control = (
             <>
@@ -91,9 +90,9 @@ export default function PreviewFormCard({ stepId, fields, onSend }: { stepId: st
             </>
           );
         } else {
-          const attrs = INPUTS[f.type] ?? { type: 'text' };
-          const max = FIELD_VALUE_MAX[f.type as keyof typeof FIELD_VALUE_MAX];
-          control = <input {...common} {...attrs} maxLength={f.type === 'date' ? undefined : max} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)} />;
+          const attrs = INPUTS[type] ?? { type: 'text' };
+          const max = FIELD_VALUE_MAX[type as keyof typeof FIELD_VALUE_MAX];
+          control = <input {...common} {...attrs} maxLength={type === 'date' ? undefined : max} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)} />;
         }
         return (
           <div key={f.id} className="frow">

@@ -3,21 +3,25 @@
 // three together. Free of React/browser imports so `npx tsx --test` loads it.
 import { newId } from './ids';
 
-export type FieldType = 'short_text' | 'long_text' | 'number' | 'email' | 'phone' | 'date' | 'dropdown' | 'upload';
+// Project details only (Chris, 2 Jan 2027): the visitor's email and phone come from the Contact details step after the form.
+export type FieldType = 'short_text' | 'long_text' | 'number' | 'date' | 'dropdown' | 'upload';
 export interface FieldOption { id: string; label: string }
 export interface FlowField { id: string; label: string; type: FieldType; required: boolean; options?: FieldOption[] }
 
 export const FIELD_LIMITS = { fields: 12, label: 60, dropdownOptions: 20, files: 3 } as const;
 export const FIELD_TYPES: { type: FieldType; label: string }[] = [
   { type: 'short_text', label: 'Short text' }, { type: 'long_text', label: 'Long text' }, { type: 'number', label: 'Number' },
-  { type: 'email', label: 'Email' }, { type: 'phone', label: 'Phone' }, { type: 'date', label: 'Date' },
+  { type: 'date', label: 'Date' },
   { type: 'dropdown', label: 'Dropdown' }, { type: 'upload', label: 'Upload' },
 ];
-export const FIELD_VALUE_MAX = { short_text: 200, long_text: 1000, number: 20, email: 200, phone: 40, date: 10, dropdown: 36 } as const;
+export const FIELD_VALUE_MAX = { short_text: 200, long_text: 1000, number: 20, date: 10, dropdown: 36 } as const;
+
+/** A field's type as Studio draws and checks it: one it doesn't know (an early email / phone field) is short text. */
+export function fieldTypeOf(type: string): FieldType {
+  return (FIELD_TYPES.some((t) => t.type === type) ? type : 'short_text') as FieldType;
+}
 export const FORM_MESSAGES = {
   required: 'This field is required.',
-  email: 'That email address doesn’t look right',
-  phone: 'Enter a valid mobile number',
   number: 'Enter a number.',
   date: 'Enter a date.',
   choice: 'Choose an option.',
@@ -41,7 +45,7 @@ export const QUOTE_FIELDS: Omit<FlowField, 'id'>[] = [
 ];
 
 const DEFAULT_LABELS: Record<FieldType, string> = {
-  short_text: 'Short text', long_text: 'Long text', number: 'Number', email: 'Email', phone: 'Phone', date: 'Date', dropdown: 'Dropdown', upload: 'Upload',
+  short_text: 'Short text', long_text: 'Long text', number: 'Number', date: 'Date', dropdown: 'Dropdown', upload: 'Upload',
 };
 
 export function newField(type: FieldType = 'short_text', label: string = DEFAULT_LABELS[type]): FlowField {
@@ -81,7 +85,7 @@ export function fieldsShape<T extends { type: string; fields?: FlowField[] }>(st
   return {
     ...rest,
     fields: fields.map(({ options, ...f }) => ({
-      ...f, label: f.label.trim(), required: f.required === true,
+      ...f, type: fieldTypeOf(f.type), label: f.label.trim(), required: f.required === true,
       ...(f.type === 'dropdown' ? { options: (options ?? []).map((o) => ({ id: o.id, label: o.label.trim() })) } : {}),
     })),
   } as T;
@@ -120,29 +124,6 @@ export function filesText(n: number): string {
   return n === 1 ? '1 file' : `${n} files`;
 }
 
-/** widget-core flowFormEmailOk: the server's FILTER_VALIDATE_EMAIL for the common cases (see there). */
-export function formEmailOk(raw: string): boolean {
-  const v = String(raw ?? '').trim();
-  const at = v.lastIndexOf('@');
-  if (at < 1 || v.length > 254) return false;
-  const local = v.slice(0, at);
-  const labels = v.slice(at + 1).split('.');
-  if (local.length > 64 || !/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/.test(local)) return false;
-  if (labels.length < 2 || labels.some((l) => !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(l))) return false;
-  return !/^\d+$/.test(labels[labels.length - 1]);
-}
-
-/** widget-core flowFormPhoneE164 = the server's PhoneCanonicalizer::toE164: the E.164 form, or null. */
-export function formPhoneE164(raw: string): string | null {
-  const v = String(raw ?? '').trim();
-  if (v === '') return null;
-  const digits = v.replace(/\D+/g, '');
-  if (digits.length === 10) return `+1${digits}`;
-  if (digits.length === 11 && digits[0] === '1') return `+${digits}`;
-  if (v.startsWith('+')) return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
-  return null;
-}
-
 /** widget-core flowFormFileName: at most 255 characters (the server's cap), the extension kept. */
 export function formFileName(name: string): string {
   const n = String(name ?? '').trim();
@@ -154,13 +135,14 @@ export function formFileName(name: string): string {
 
 const validDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
 
-/** The visitor's values checked as the server's FlowForm::resolve (email / phone: formEmailOk / formPhoneE164). '' key = nothing filled in. */
+/** The visitor's values checked as the server's FlowForm::resolve. '' key = nothing filled in. */
 export function formValueErrors(fields: FlowField[], values: Record<string, string>, fileNames: Record<string, string[]>): Record<string, string> {
   const errors: Record<string, string> = {};
   let files = 0;
   let answered = 0;
   for (const f of fields) {
-    if (f.type === 'upload') {
+    const type = fieldTypeOf(f.type); // an early email / phone field: short text
+    if (type === 'upload') {
       const n = (fileNames[f.id] ?? []).length;
       files += n;
       if (n) answered += 1; else if (f.required) errors[f.id] = FORM_MESSAGES.required;
@@ -169,12 +151,10 @@ export function formValueErrors(fields: FlowField[], values: Record<string, stri
     const v = (values[f.id] ?? '').trim();
     if (!v) { if (f.required) errors[f.id] = FORM_MESSAGES.required; continue; }
     answered += 1;
-    if (v.length > FIELD_VALUE_MAX[f.type]) errors[f.id] = FORM_MESSAGES.tooLong;
-    else if (f.type === 'number' && !/^-?\d+(?:[.,]\d+)?$/.test(v)) errors[f.id] = FORM_MESSAGES.number;
-    else if (f.type === 'email' && !formEmailOk(v)) errors[f.id] = FORM_MESSAGES.email;
-    else if (f.type === 'phone' && !formPhoneE164(v)) errors[f.id] = FORM_MESSAGES.phone;
-    else if (f.type === 'date' && !validDate(v)) errors[f.id] = FORM_MESSAGES.date;
-    else if (f.type === 'dropdown' && !(f.options ?? []).some((o) => o.id === v)) errors[f.id] = FORM_MESSAGES.choice;
+    if (v.length > FIELD_VALUE_MAX[type]) errors[f.id] = FORM_MESSAGES.tooLong;
+    else if (type === 'number' && !/^-?\d+(?:[.,]\d+)?$/.test(v)) errors[f.id] = FORM_MESSAGES.number;
+    else if (type === 'date' && !validDate(v)) errors[f.id] = FORM_MESSAGES.date;
+    else if (type === 'dropdown' && !(f.options ?? []).some((o) => o.id === v)) errors[f.id] = FORM_MESSAGES.choice;
   }
   if (files > FIELD_LIMITS.files) { const uploads = fields.filter((f) => f.type === 'upload'); errors[uploads[uploads.length - 1]?.id ?? ''] = FORM_MESSAGES.files; }
   if (!answered && !Object.keys(errors).length) errors[''] = FORM_MESSAGES.empty;
@@ -185,10 +165,11 @@ export function formValueErrors(fields: FlowField[], values: Record<string, stri
 export function formAnswerText(fields: FlowField[], values: Record<string, string>, fileNames: Record<string, string[]>): string {
   const lines: string[] = [];
   for (const f of fields) {
-    if (f.type === 'upload') { const n = (fileNames[f.id] ?? []).length; if (n) lines.push(`${f.label}: ${filesText(n)}`); continue; }
+    const type = fieldTypeOf(f.type); // an early email / phone field: short text
+    if (type === 'upload') { const n = (fileNames[f.id] ?? []).length; if (n) lines.push(`${f.label}: ${filesText(n)}`); continue; }
     const v = (values[f.id] ?? '').trim();
     if (!v) continue;
-    lines.push(`${f.label}: ${f.type === 'dropdown' ? (f.options ?? []).find((o) => o.id === v)?.label ?? v : v}`);
+    lines.push(`${f.label}: ${type === 'dropdown' ? (f.options ?? []).find((o) => o.id === v)?.label ?? v : v}`);
   }
   return lines.join('\n').slice(0, TEXT_MAX);
 }
@@ -197,9 +178,10 @@ export function formAnswerText(fields: FlowField[], values: Record<string, strin
 export function formAnswerPayload(stepId: string, fields: FlowField[], values: Record<string, string>, fileNames: Record<string, string[]>): { step_id: string; fields: Record<string, string | string[]> } {
   const out: Record<string, string | string[]> = {};
   for (const f of fields) {
-    if (f.type === 'upload') { const names = fileNames[f.id] ?? []; if (names.length) out[f.id] = names.slice(0, FIELD_LIMITS.files).map(formFileName); continue; }
+    const type = fieldTypeOf(f.type); // an early email / phone field: short text
+    if (type === 'upload') { const names = fileNames[f.id] ?? []; if (names.length) out[f.id] = names.slice(0, FIELD_LIMITS.files).map(formFileName); continue; }
     const v = (values[f.id] ?? '').trim();
-    if (v) out[f.id] = v.slice(0, FIELD_VALUE_MAX[f.type]);
+    if (v) out[f.id] = v.slice(0, FIELD_VALUE_MAX[type]);
   }
   return { step_id: stepId, fields: out };
 }

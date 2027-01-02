@@ -5,7 +5,7 @@ import { Input } from '../../ui/input';
 import { Switch } from '../../ui/switch';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON } from './builderUi';
 import { newId } from './flowModel';
-import { FIELD_LIMITS, FIELD_TYPES, moveField, newField, withQuoteFields, type FieldErrors, type FieldType, type FlowField } from './flowFields';
+import { FIELD_LIMITS, FIELD_TYPES, fieldTypeOf, moveField, newField, withQuoteFields, type FieldErrors, type FieldType, type FlowField } from './flowFields';
 
 const INVALID = 'border-rose-400 focus-visible:ring-rose-400';
 
@@ -39,7 +39,7 @@ export default function FormFieldsEditor({ fields, errors, onChange }: { fields:
           </div>
           {err(`cfb-field-error-${f.id}`, errors?.field[f.id])}
           <div className="flex flex-wrap items-center gap-3">
-            <DarkSelect aria-label={`Field ${i + 1} type`} className="min-w-0 flex-1" value={f.type} onChange={(e) => setType(f, e.target.value as FieldType)}>
+            <DarkSelect aria-label={`Field ${i + 1} type`} className="min-w-0 flex-1" value={fieldTypeOf(f.type)} onChange={(e) => setType(f, e.target.value as FieldType)}>
               {FIELD_TYPES.map((t) => <option key={t.type} value={t.type}>{t.label}</option>)}
             </DarkSelect>
             <label className="flex min-h-11 items-center gap-2 text-sm text-slate-200">

@@ -14,7 +14,7 @@ import {
 import { DarkGhostButton, DarkSelect, DARK_FIELD, ICON } from './builderUi';
 import { Input } from '../../ui/input';
 import {
-  FIELD_VALUE_MAX, FORM_FILE_TYPES, formAnswerText, formFilesAccept, formValueErrors, isFormStep, removeFormFile, type FlowField,
+  FIELD_VALUE_MAX, FORM_FILE_TYPES, fieldTypeOf, formAnswerText, formFilesAccept, formValueErrors, isFormStep, removeFormFile, type FlowField,
 } from './flowFields';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import type { Product } from '../preview/previewChat';
@@ -285,6 +285,7 @@ function TestForm({ fields, onSend }: { fields: FlowField[]; onSend(text: string
   return (
     <div data-test-form className="space-y-3">
       {fields.map((f) => {
+        const type = fieldTypeOf(f.type); // an early email / phone field: short text
         const id = idOf(f);
         const error = errors[f.id];
         const common = {
@@ -295,14 +296,14 @@ function TestForm({ fields, onSend }: { fields: FlowField[]; onSend(text: string
         return (
           <div key={f.id} className="space-y-1.5">
             <label htmlFor={id} className="block text-sm font-medium text-white">{f.label}{f.required && <span className="text-rose-300" aria-hidden="true"> *</span>}</label>
-            {f.type === 'long_text' ? (
+            {type === 'long_text' ? (
               <Textarea {...common} className={`${common.className} min-h-20`} maxLength={FIELD_VALUE_MAX.long_text} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)} />
-            ) : f.type === 'dropdown' ? (
+            ) : type === 'dropdown' ? (
               <DarkSelect {...common} className={error ? 'border-rose-400' : ''} value={values[f.id] ?? ''} onChange={(e) => set(e.target.value)}>
                 <option value="">Choose…</option>
                 {(f.options ?? []).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
               </DarkSelect>
-            ) : f.type === 'upload' ? (
+            ) : type === 'upload' ? (
               <>
                 <input
                   {...common} type="file" multiple accept={FORM_FILE_TYPES.join(',')}
@@ -326,10 +327,10 @@ function TestForm({ fields, onSend }: { fields: FlowField[]; onSend(text: string
             ) : (
               <Input
                 {...common}
-                className={`${common.className} ${f.type === 'date' ? '[color-scheme:dark]' : ''}`}
-                type={f.type === 'email' ? 'email' : f.type === 'phone' ? 'tel' : f.type === 'date' ? 'date' : 'text'}
-                inputMode={f.type === 'number' ? 'decimal' : undefined}
-                maxLength={f.type === 'date' ? undefined : FIELD_VALUE_MAX[f.type as keyof typeof FIELD_VALUE_MAX]}
+                className={`${common.className} ${type === 'date' ? '[color-scheme:dark]' : ''}`}
+                type={type === 'date' ? 'date' : 'text'}
+                inputMode={type === 'number' ? 'decimal' : undefined}
+                maxLength={type === 'date' ? undefined : FIELD_VALUE_MAX[type as keyof typeof FIELD_VALUE_MAX]}
                 value={values[f.id] ?? ''}
                 onChange={(e) => set(e.target.value)}
               />

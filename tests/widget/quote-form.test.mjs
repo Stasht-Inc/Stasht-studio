@@ -19,14 +19,14 @@ const find = (el, pred, out = []) => { if (el && typeof el === 'object') { if (p
 const FIELDS = [
   { id: 'f-type', label: 'Project type', type: 'dropdown', required: true, options: [{ id: 'o-a', label: 'Supply only' }] },
   { id: 'f-size', label: 'Measurements', type: 'short_text', required: false },
-  { id: 'f-mail', label: 'Email', type: 'email', required: false },
+  { id: 'f-date', label: 'Needed by', type: 'date', required: false },
   { id: 'f-pics', label: 'Photos', type: 'upload', required: false },
 ];
 const raw = (extra = {}) => ({ run_id: 9, step_id: 't1', type: 'text', options: [], answered: false, fields: FIELDS, ...extra });
 const file = (name, type = 'image/png', size = 10) => ({ name, type, size });
 
 test('flowStepFrom keeps a form; an older API or junk keeps a text question', () => {
-  assert.deepEqual(core.flowStepFrom(raw()).fields.map((f) => f.id), ['f-type', 'f-size', 'f-mail', 'f-pics']);
+  assert.deepEqual(core.flowStepFrom(raw()).fields.map((f) => f.id), ['f-type', 'f-size', 'f-date', 'f-pics']);
   assert.equal(core.flowStepFrom(raw({ fields: undefined })).fields, undefined);
   assert.equal(core.flowStepFrom(raw({ fields: [{ id: '', label: 'x', type: 'short_text' }, { id: 'a', label: 'A', type: 'nope' }] })).fields, undefined);
   assert.deepEqual(core.pageFlowsFrom({ page_flows: [{ id: 1, pages: ['/q'], steps: [{ id: 't1', type: 'text', prompt: 'Hi', fields: FIELDS }] }] })[0].steps[0].fields.length, 4);
@@ -35,7 +35,7 @@ test('flowStepFrom keeps a form; an older API or junk keeps a text question', ()
 test('the checks and the text match Studio and the server', () => {
   const cases = [
     [{}, {}],
-    [{ 'f-type': 'o-a', 'f-mail': 'x@' }, {}],
+    [{ 'f-type': 'o-a', 'f-date': '2027-02-30' }, {}],
     [{ 'f-type': 'o-a', 'f-size': 'a'.repeat(201) }, {}],
     [{ 'f-type': 'o-a' }, { 'f-pics': ['a', 'b', 'c', 'd'] }],
   ];
@@ -63,7 +63,7 @@ test('flowFormView: labels with *, inputs by type, errors under fields, Send', (
   const labels = find(view, (e) => e.tag === 'label').map((e) => JSON.stringify(e.children));
   assert.ok(labels.some((l) => l.includes('Project type') && l.includes('*')));
   assert.equal(find(view, (e) => e.tag === 'select').length, 1);
-  assert.equal(find(view, (e) => e.tag === 'input' && e.attrs.type === 'email').length, 1);
+  assert.equal(find(view, (e) => e.tag === 'input' && e.attrs.type === 'date').length, 1);
   assert.equal(find(view, (e) => e.tag === 'input' && e.attrs.type === 'file').length, 1);
   assert.equal(find(view, (e) => e.attrs.class === 'err' && JSON.stringify(e.children).includes('required')).length, 1);
   const send = find(view, (e) => e.tag === 'button' && JSON.stringify(e.children).includes('Send'))[0];
@@ -133,4 +133,18 @@ test('a required upload field says so to screen readers', () => {
   const m = core.chatMessageFrom({ id: 7, from: 'team', body: 'x', is_ai: true, flow_step: raw({ fields }) });
   const btn = find(core.flowFormView(h, m, {}), (e) => e.tag === 'button' && e.attrs.id === 'ff-t1-up')[0];
   assert.equal(btn.attrs['aria-required'], 'true');
+});
+
+test('project details only: an early email / phone field draws as short text; the contact form checks are unchanged', () => {
+  assert.deepEqual(core.FLOW_FORM_TYPES, ['short_text', 'long_text', 'number', 'date', 'dropdown', 'upload']);
+  assert.equal(core.flowFormEmailOk, undefined);
+  assert.equal(core.flowFormPhoneE164, undefined);
+  const old = [{ id: 'm', label: 'Email', type: 'email', required: true }, { id: 'p', label: 'Phone', type: 'phone', required: false }];
+  const step = core.flowStepFrom(raw({ fields: old }));
+  assert.deepEqual(step.fields.map((f) => f.type), ['short_text', 'short_text']);
+  const view = core.flowFormView(h, core.chatMessageFrom({ id: 8, from: 'team', body: 'x', is_ai: true, flow_step: raw({ fields: old }) }), {});
+  assert.deepEqual(find(view, (e) => e.tag === 'input').map((e) => e.attrs.type), ['text', 'text']);
+  assert.deepEqual(core.flowFormErrors(step.fields, { m: 'anything' }, {}), {});
+  assert.equal(core.isPlausibleEmail('jo@x.com'), true);
+  assert.equal(core.isPlausiblePhone('4168181235'), true);
 });

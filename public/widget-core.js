@@ -2064,44 +2064,19 @@ export function flowStepView(h, message, {
 // The web API's FlowForm and Studio's flowFields.ts have the same limits and messages. The embed reaches these through
 // `core.` with typeof guards: an older widget-core.js shows a form step as a text question.
 
-export const FLOW_FORM_TYPES = ['short_text', 'long_text', 'number', 'email', 'phone', 'date', 'dropdown', 'upload'];
-export const FLOW_FORM_VALUE_MAX = { short_text: 200, long_text: 1000, number: 20, email: 200, phone: 40, date: 10, dropdown: 36 };
+// Project details only (Chris, 2 Jan 2027): the visitor's email and phone come from the Contact details step after the form.
+export const FLOW_FORM_TYPES = ['short_text', 'long_text', 'number', 'date', 'dropdown', 'upload'];
+// Types an early quote form could save before that decision: drawn and checked as short text.
+const FLOW_FORM_LEGACY_TYPES = ['email', 'phone'];
+export const FLOW_FORM_VALUE_MAX = { short_text: 200, long_text: 1000, number: 20, date: 10, dropdown: 36 };
 export const FLOW_FORM_MAX_FIELDS = 12;
 export const FLOW_FORM_TEXT_MAX = 4000;
 export const FLOW_FORM_SEND = 'Send';
 export const FLOW_FORM_MESSAGES = {
-  required: 'This field is required.', email: BAD_EMAIL, phone: BAD_MOBILE, number: 'Enter a number.', date: 'Enter a date.',
+  required: 'This field is required.', number: 'Enter a number.', date: 'Enter a date.',
   choice: 'Choose an option.', tooLong: 'This is too long.', empty: 'Fill in at least one field.', files: 'You can attach up to 3 files per message.',
 };
 const FORM_ID = /^[A-Za-z0-9-]{1,36}$/;
-
-/**
- * A quote form's email, checked as the server's FILTER_VALIDATE_EMAIL decides the common cases: an ASCII local part
- * (no leading, trailing or doubled dot, at most 64), a domain of labels (letters, digits, inner hyphens, at most 63
- * each) ending in a TLD that isn't all digits. Stricter than the server only for quoted local parts and [IP] domains.
- * The contact form keeps isPlausibleEmail. Studio's flowFields.ts formEmailOk is the same rule.
- */
-export function flowFormEmailOk(raw) {
-  const v = String(raw ?? '').trim();
-  const at = v.lastIndexOf('@');
-  if (at < 1 || v.length > 254) return false;
-  const local = v.slice(0, at);
-  const labels = v.slice(at + 1).split('.');
-  if (local.length > 64 || !/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/.test(local)) return false;
-  if (labels.length < 2 || labels.some((l) => !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(l))) return false;
-  return !/^\d+$/.test(labels[labels.length - 1]);
-}
-
-/** A quote form's phone as the server's PhoneCanonicalizer::toE164: its E.164 form, or null when it isn't usable. */
-export function flowFormPhoneE164(raw) {
-  const v = String(raw ?? '').trim();
-  if (v === '') return null;
-  const digits = v.replace(/\D+/g, '');
-  if (digits.length === 10) return `+1${digits}`;
-  if (digits.length === 11 && digits[0] === '1') return `+${digits}`;
-  if (v.startsWith('+')) return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
-  return null;
-}
 
 /** A picked file's name as the walk records it: at most 255 characters (the server's cap), its extension kept. */
 export function flowFormFileName(name) {
@@ -2117,8 +2092,9 @@ export function flowFormFieldsFrom(raw) {
   if (!Array.isArray(raw)) return null;
   const out = [];
   for (const f of raw.slice(0, FLOW_FORM_MAX_FIELDS)) {
-    if (!f || typeof f.id !== 'string' || !FORM_ID.test(f.id) || typeof f.label !== 'string' || !f.label.trim() || !FLOW_FORM_TYPES.includes(f.type)) continue;
-    const field = { id: f.id, label: f.label.trim(), type: f.type, required: f.required === true };
+    const type = FLOW_FORM_LEGACY_TYPES.includes(f?.type) ? 'short_text' : f?.type;
+    if (!f || typeof f.id !== 'string' || !FORM_ID.test(f.id) || typeof f.label !== 'string' || !f.label.trim() || !FLOW_FORM_TYPES.includes(type)) continue;
+    const field = { id: f.id, label: f.label.trim(), type, required: f.required === true };
     if (f.type === 'dropdown') {
       field.options = (Array.isArray(f.options) ? f.options : []).filter((o) => o && typeof o.id === 'string' && typeof o.label === 'string' && o.label.trim()).map((o) => ({ id: o.id, label: o.label.trim() }));
       if (!field.options.length) continue;
@@ -2153,8 +2129,6 @@ export function flowFormErrors(fields, values = {}, files = {}) {
     answered += 1;
     if (v.length > FLOW_FORM_VALUE_MAX[f.type]) errors[f.id] = FLOW_FORM_MESSAGES.tooLong;
     else if (f.type === 'number' && !/^-?\d+(?:[.,]\d+)?$/.test(v)) errors[f.id] = FLOW_FORM_MESSAGES.number;
-    else if (f.type === 'email' && !flowFormEmailOk(v)) errors[f.id] = FLOW_FORM_MESSAGES.email;
-    else if (f.type === 'phone' && !flowFormPhoneE164(v)) errors[f.id] = FLOW_FORM_MESSAGES.phone;
     else if (f.type === 'date' && !formDate(v)) errors[f.id] = FLOW_FORM_MESSAGES.date;
     else if (f.type === 'dropdown' && !(f.options || []).some((o) => o.id === v)) errors[f.id] = FLOW_FORM_MESSAGES.choice;
   }
@@ -2244,8 +2218,6 @@ export function flowFormView(h, message, {
       const attrs = {
         short_text: { type: 'text', maxlength: FLOW_FORM_VALUE_MAX.short_text },
         number: { type: 'text', inputmode: 'decimal', maxlength: FLOW_FORM_VALUE_MAX.number },
-        email: { type: 'email', autocomplete: 'email', maxlength: FLOW_FORM_VALUE_MAX.email },
-        phone: { type: 'tel', autocomplete: 'tel', maxlength: FLOW_FORM_VALUE_MAX.phone },
         date: { type: 'date' },
       }[f.type] || { type: 'text' };
       control = h('input', { ...common, ...attrs, value });
