@@ -25,7 +25,8 @@ function runTime(run: FlowRun): number {
 }
 
 function matches(run: FlowRun, q: string): boolean {
-  const hay = [run.flow_name, ...run.answers.flatMap((a) => [a.title, a.prompt, a.answer])];
+  // A quote form's field labels and values too (2 Jan 2027).
+  const hay = [run.flow_name, ...run.answers.flatMap((a) => [a.title, a.prompt, a.answer, ...(a.fields ?? []).flatMap((f) => [f.label, f.value])])];
   return hay.some((s) => typeof s === 'string' && s.toLowerCase().includes(q));
 }
 
