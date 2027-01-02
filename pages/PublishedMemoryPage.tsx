@@ -3071,21 +3071,6 @@ export default function PublishedMemoryPage() {
                       className="absolute inset-0 pointer-events-none"
                       style={{ background: 'linear-gradient(0deg, rgba(0, 0, 0, 0.80) 11.54%, rgba(0, 0, 0, 0.30) 55.77%, rgba(0, 0, 0, 0.00) 100%)' }}
                     />
-                    {/* Back Button - Top Left Corner */}
-                    {(isAuthenticated || memoryHistory.length > 0 || cameFromAuthorPage) && (
-                      <div className="absolute top-4 left-4 z-10">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="bg-white/90 backdrop-blur-sm shadow-md border-0 text-gray-700 hover:bg-white"
-                          onClick={handleBackToCampaigns}
-                        >
-                          <ArrowLeft className="w-4 h-4 mr-2" />
-                          <span className="hidden md:inline">Back to Campaigns</span>
-                          <span className="md:hidden">Back</span>
-                        </Button>
-                      </div>
-                    )}
                     {/* Logo - Top Right Corner */}
                     <div className="fixed top-[33px] right-1/4 z-10 opacity-45">
                       <svg width="91" height="23" viewBox="0 0 91 23" fill="none" xmlns="http://www.w3.org/2000/svg">
