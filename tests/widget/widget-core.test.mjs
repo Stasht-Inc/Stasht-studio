@@ -204,9 +204,14 @@ test('placeholderFor puts the label in the input, marking required and optional 
   assert.equal(placeholderFor({ key: 'message', label: 'Your question', required: true }), 'Your question *');
 });
 
-test('autoReplyText greets by first name', () => {
-  assert.equal(autoReplyText('christian beckermann'), "Hi christian! Thanks for reaching out. We've got your message and will reply shortly.");
-  assert.equal(autoReplyText(''), "Hi! Thanks for reaching out. We've got your message and will reply shortly.");
+test('autoReplyText greets by first name; "shortly" only with the team online', () => {
+  const team = [{ name: 'Linda' }];
+  assert.equal(autoReplyText('christian beckermann', team), "Hi christian! Thanks for reaching out. We've got your message and will reply shortly.");
+  assert.equal(autoReplyText('', team), "Hi! Thanks for reaching out. We've got your message and will reply shortly.");
+  assert.equal(autoReplyText('Sam', []), "Hi Sam! Thanks for reaching out. We've got your message and will reply as soon as we can.");
+  assert.equal(autoReplyText('Sam'), "Hi Sam! Thanks for reaching out. We've got your message and will reply as soon as we can.", 'unknown: never shortly');
+  assert.equal(autoReplyText('Sam', [], '9:00 AM EST tomorrow'), "Hi Sam! Thanks for reaching out. We've got your message and will reply when we're back at 9:00 AM EST tomorrow.");
+  assert.equal(autoReplyText('Sam', [], '   '), "Hi Sam! Thanks for reaching out. We've got your message and will reply as soon as we can.");
 });
 
 test('initialsFrom makes two-letter initials', () => {

@@ -1221,7 +1221,7 @@ function logRows() {
       continue;
     }
     rows.push(messageRow(m));
-    if (m.id === anchor) rows.push(botRow(autoReplyText(state.visitorName), m.sentAt ? clock(m.sentAt) : null));
+    if (m.id === anchor) rows.push(botRow(autoReplyText(state.visitorName, state.config && state.config.team_online, state.config && state.config.team_back_at), m.sentAt ? clock(m.sentAt) : null));
   }
   if (state.pending) rows.push(pendingRow(state.pending));
   if (state.typing) rows.push(typingRow());
