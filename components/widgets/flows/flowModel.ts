@@ -2,6 +2,7 @@
 // Mirrors Chris's prototype (ky = catalogue, g9 = newStep, gq = newFlow, E = moveStep,
 // C = validation). Free of browser/React imports so `npx tsx --test` can import it directly.
 import { hidePathFromInput } from '../widgetHelpers';
+import { fieldDefinitionErrors, fieldsInvalid, fieldsShape, type FlowField } from './flowFields';
 
 export type StepType = 'message' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'visitor_question' | 'handoff';
 export type Route = 'next' | 'end' | string;
@@ -24,6 +25,8 @@ export interface FlowStep {
   // The Contact details node sits right after this main-path step (page flows asking 'after'; Chris, 11 Dec 2026). At
   // most one step carries it; contactSlot() / withContactSlot() read and write it.
   details_after?: boolean;
+  // Text input only: a quote form (Chris, 2 Jan 2027). Other types never carry it (normalizeFlow strips it).
+  fields?: FlowField[];
 }
 // GET /widgets/{publicId}/flow-targets: the widget owner's properties a handoff can go to.
 export interface FlowTeam { property_id: number; name: string }
@@ -75,6 +78,10 @@ export const FLOW_LIMITS = {
   option: 60,
   trigger: 500,
   continueLabel: 30, // a Visitor question's Continue button
+  // A Text input step's quote form (2 Jan 2027): must match the web API's FlowForm.
+  fields: 12,
+  fieldLabel: 60,
+  dropdownOptions: 20,
 } as const;
 
 export const MAX_FLOWS_PER_WIDGET = FLOW_LIMITS.flowsPerWidget;
@@ -669,7 +676,7 @@ export function normalizeFlow(flow: ContextFlow, domains: string[] = []): Contex
     // A website button flow's short name (the server checks it again); any other flow sends none.
     ...(link ? { link_handle: linkHandleOf(flow).trim().toLowerCase() } : {}),
     steps: orderSteps(placed.steps).map((s) => ({
-      ...withQuestionShape(withPropertyShape(s)),
+      ...fieldsShape(withQuestionShape(withPropertyShape(s))),
       options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
     })),
   };
@@ -727,6 +734,7 @@ function isStepInvalid(s: FlowStep): boolean {
   if (s.type === QUESTION_TYPE && ((s.ai_instructions ?? '').trim().length > FLOW_LIMITS.aiInstructions
     || (s.continue_label ?? '').trim().length > FLOW_LIMITS.continueLabel)) return true;
   if (s.options.length > FLOW_LIMITS.options) return true;
+  if (s.type === 'text' && s.fields?.length && fieldsInvalid(s.fields)) return true;
   if (isChoiceType(s.type)) {
     return !s.options.length || s.options.some((o) => !o.label.trim() || o.label.trim().length > FLOW_LIMITS.option);
   }
@@ -739,7 +747,11 @@ export const STEP_PROMPT_REQUIRED_MESSAGE = 'Add a message.';
 export const AI_PROMPT_REQUIRED_MESSAGE = 'Add instructions for the AI.';
 export const OPTION_REQUIRED_MESSAGE = 'Add a name for this option, or remove it.';
 export const OPTIONS_REQUIRED_MESSAGE = 'Add at least one option.';
-export interface StepFieldErrors { title?: string; prompt?: string; options?: string; option: Record<string, string> }
+export interface StepFieldErrors {
+  title?: string; prompt?: string; options?: string; option: Record<string, string>;
+  // A quote form's fields (2 Jan 2027): the list, each field by id, each dropdown option by id.
+  fields?: string; field?: Record<string, string>; fieldOption?: Record<string, string>;
+}
 
 export function stepFieldErrors(s: FlowStep): StepFieldErrors {
   const errors: StepFieldErrors = { option: {} };
@@ -749,6 +761,7 @@ export function stepFieldErrors(s: FlowStep): StepFieldErrors {
     if (!s.options.length) errors.options = OPTIONS_REQUIRED_MESSAGE;
     for (const o of s.options) if (!o.label.trim()) errors.option[o.id] = OPTION_REQUIRED_MESSAGE;
   }
+  if (s.type === 'text' && s.fields?.length) Object.assign(errors, fieldDefinitionErrors(s.fields));
   return errors;
 }
 
@@ -1034,6 +1047,8 @@ function inheritAfter(flow: ContextFlow, stepId: string): ContextFlow {
       id: ids.get(s.id) as string,
       next: reroute(s.next),
       options: s.options.map((o) => ({ ...o, id: newId(), next: reroute(o.next) })),
+      // A quote form's field and dropdown option ids are unique within the flow (the server checks), so a copy re-mints them.
+      ...(s.fields ? { fields: s.fields.map((f) => ({ ...f, id: newId(), ...(f.options ? { options: f.options.map((o) => ({ ...o, id: newId() })) } : {}) })) } : {}),
       segment_id: b.segment_id,
       segment_label: b.segment_label,
       branch_parent_id: b.branch_parent_id,
