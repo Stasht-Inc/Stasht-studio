@@ -319,6 +319,7 @@ function TestForm({ fields, onSend }: { fields: FlowField[]; onSend(text: string
             ) : (
               <Input
                 {...common}
+                className={`${common.className} ${f.type === 'date' ? '[color-scheme:dark]' : ''}`}
                 type={f.type === 'email' ? 'email' : f.type === 'phone' ? 'tel' : f.type === 'date' ? 'date' : 'text'}
                 inputMode={f.type === 'number' ? 'decimal' : undefined}
                 maxLength={f.type === 'date' ? undefined : FIELD_VALUE_MAX[f.type as keyof typeof FIELD_VALUE_MAX]}
