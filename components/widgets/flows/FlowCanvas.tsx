@@ -6,9 +6,9 @@
 // not deleted, and main-path cards (and that card) drag up / down by their grip (mouse and touch: pointer events; arrow
 // keys on the focused grip).
 import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { ArrowDown, Building2, Check, GitBranch, GripVertical, IdCard, MessageCircle, MessageCircleQuestion, Plus, Sparkles } from 'lucide-react';
+import { ArrowDown, Building2, Check, GitBranch, GripVertical, IdCard, MessageCircle, MessageCircleQuestion, Plus, ShoppingBag, Sparkles, Tag } from 'lucide-react';
 import {
-  CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, arrangeMain, contactSummary, handoffPropertyName, isChoiceType, isPinnedStep, mainEndsInBranches,
+  CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LEAD_TAG_CHOICES, SAMPLE_PRODUCT, arrangeMain, leadTagOf, stepTypesFor, contactSummary, handoffPropertyName, isChoiceType, isPinnedStep, mainEndsInBranches,
   mainOrder, segmentsUnder, triggerPageLabel, triggerSummary,
   type ContextFlow, type FlowStep, type FlowTeam, type StepType,
 } from './flowModel';
@@ -145,6 +145,17 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
         </span>
         <span className="block px-5 py-4">
           <span className="block whitespace-pre-wrap break-words text-sm leading-6 text-slate-300">{step.prompt}</span>
+          {step.type === 'product' && (
+            // The Product card (2 Jan 2027): a stand-in for the product the visitor taps Ask us on.
+            <span data-product-card className={`${step.prompt.trim() ? 'mt-3 ' : ''}flex items-center gap-3 rounded-lg border border-[#42424E] bg-[#26262F] px-3 py-2`}>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#2D2B40] text-[#B9B2FF]"><ShoppingBag className={ICON} /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm text-white">{SAMPLE_PRODUCT.title}</span>
+                <span className="block truncate text-xs text-slate-300">{SAMPLE_PRODUCT.spec}</span>
+              </span>
+              <span className="text-xs text-[#C4BEFF]">+ variants</span>
+            </span>
+          )}
           {isChoiceType(step.type) && (
             <span className="mt-4 flex flex-wrap gap-2">
               {step.options.map((o) => (
@@ -173,6 +184,11 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
           {step.type === 'visitor_question' && (
             <span data-question-mark className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
               <MessageCircleQuestion className="h-3 w-3 shrink-0" />Visitor question
+            </span>
+          )}
+          {leadTagOf(step) && (step.type === 'handoff' || step.type === 'text') && (
+            <span data-lead-tag className="mt-3 mr-3 inline-flex items-center gap-1.5 text-xs text-[#C4BEFF]">
+              <Tag className="h-3 w-3 shrink-0" />Tag: {LEAD_TAG_CHOICES.find((c) => c.value === leadTagOf(step))?.label}
             </span>
           )}
           {/* Hidden with no properties (the select says "No properties") and, for a chosen one, until the list loads. */}
@@ -215,7 +231,7 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
               </div>
               <div className="mx-auto h-5 w-px bg-[#494953]" aria-hidden="true" />
               <div className="relative flex justify-center">
-                <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, g[0])} className="bg-[#25242C] px-4"><Plus className={ICON} />Add step</StepTypeMenu>
+                <StepTypeMenu types={stepTypesFor(flow)} disabled={full} onPick={(type) => onAdd(type, g[0])} className="bg-[#25242C] px-4"><Plus className={ICON} />Add step</StepTypeMenu>
               </div>
               <div className="mx-auto h-5 w-px bg-[#494953]" aria-hidden="true" />
               <span className="mx-auto flex w-fit items-center gap-2 rounded-full border border-[#3C3C48] bg-[#1C1C22] px-3 py-2 text-xs text-slate-300">
@@ -316,7 +332,7 @@ export default function FlowCanvas({ flow, teams = null, selectedId, onSelect, o
         {!mainEndsInBranches(flow) && (
           <>
             <div className="h-9 w-px bg-[#494953]" aria-hidden="true" />
-            <StepTypeMenu disabled={full} onPick={(type) => onAdd(type, null)} onAddContact={onAddContact}><Plus className={ICON} />Add step</StepTypeMenu>
+            <StepTypeMenu types={stepTypesFor(flow)} disabled={full} onPick={(type) => onAdd(type, null)} onAddContact={onAddContact}><Plus className={ICON} />Add step</StepTypeMenu>
             <div className="h-9 w-px bg-[#494953]" aria-hidden="true" />
             <span className="flex items-center gap-2 rounded-full border border-[#3C3C48] bg-[#1C1C22] px-4 py-2 text-xs text-slate-300">
               <Check className="h-3 w-3 shrink-0" />End of flow

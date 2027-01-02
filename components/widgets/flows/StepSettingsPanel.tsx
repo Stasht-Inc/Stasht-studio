@@ -6,10 +6,10 @@ import { toast } from 'sonner';
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  AI_INSTRUCTIONS_LABEL, ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, CONTINUE_LABEL_LABEL, DEFAULT_CONTINUE_LABEL, QUESTION_TYPE, isLastOnPath, BUILDER_TOAST_WIDE, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LINK_ATTRIBUTE_LABEL, LINK_HANDLE_HELP, LINK_HANDLE_LABEL, LINK_HANDLE_MAX, LINK_HOOK_HELP, LINK_HOOK_LABEL,
+  AI_INSTRUCTIONS_LABEL, LEAD_TAG_CHOICES, LEAD_TAG_HELP, LEAD_TAG_LABEL, PRODUCT_HINT, PRODUCT_MESSAGE_LABEL, canTagLead, leadTagOf, ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, CONTINUE_LABEL_LABEL, DEFAULT_CONTINUE_LABEL, QUESTION_TYPE, isLastOnPath, BUILDER_TOAST_WIDE, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LINK_ATTRIBUTE_LABEL, LINK_HANDLE_HELP, LINK_HANDLE_LABEL, LINK_HANDLE_MAX, LINK_HOOK_HELP, LINK_HOOK_LABEL,
   PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, REMOVE_CONTACT_LABEL, STEP_TYPES, FROM_LABEL, askDetailsOf, branchFor, builderToastPosition,
   canMoveMainItem, contactSummary, fromChoicesFor, hasContactNode, isChoiceType, laterInSegment, linkHandleInput, linkHandleOf, linkHandleValue, linkSnippets, newId, startsFromOf, stepFieldErrors, triggerPagesProblem, withAskDetails, withStartsFrom,
-  type AskDetails, type StartsFrom, type ContextFlow, type FlowStep, type FlowTeam, type Route,
+  type AskDetails, type LeadTag, type StartsFrom, type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
 import { copyText } from '../widgetHelpers';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
@@ -23,6 +23,7 @@ const HINTS: Record<FlowStep['type'], string> = {
   ai: 'The AI receives your instructions and all answers collected in this flow.',
   visitor_question: 'The AI answers each question with your instructions. Your team is alerted and can join.',
   handoff: 'Your team is notified and AI replies pause at this step.',
+  product: PRODUCT_HINT,
   text: CONTEXT_HINT,
   message: CONTEXT_HINT,
   radio: CONTEXT_HINT,
@@ -164,12 +165,13 @@ export default function StepSettingsPanel({
         {errorText('cfb-step-title-error', fieldErrors.title)}
       </label>
       <label className="block">
-        <FieldLabel>{step.type === 'ai' ? 'AI instructions' : 'Message / question'}</FieldLabel>
+        <FieldLabel>{step.type === 'ai' ? 'AI instructions' : step.type === 'product' ? PRODUCT_MESSAGE_LABEL : 'Message / question'}</FieldLabel>
         <Textarea
           className={`${DARK_FIELD} min-h-32 ${fieldErrors.prompt ? invalidRing : ''}`}
           aria-invalid={fieldErrors.prompt ? true : undefined}
           aria-describedby={fieldErrors.prompt ? 'cfb-step-prompt-error' : undefined}
           value={step.prompt}
+          placeholder={step.type === 'product' ? 'Optional' : undefined}
           maxLength={step.type === 'ai' ? FLOW_LIMITS.aiInstructions : FLOW_LIMITS.message}
           onChange={(e) => onPatchStep({ prompt: e.target.value })}
         />
@@ -280,6 +282,21 @@ export default function StepSettingsPanel({
           errors={checkFields ? { field: fieldErrors.field ?? {}, fieldOption: fieldErrors.fieldOption ?? {}, fields: fieldErrors.fields } : null}
           onChange={(fields) => onPatchStep({ fields })}
         />
+      )}
+      {/* Ask us as an editable flow (2 Jan 2027): a Team handoff or Text input can tag the lead, as Ask us's Quote / Rep. */}
+      {canTagLead(step) && (
+        <label className="block">
+          <FieldLabel>{LEAD_TAG_LABEL}</FieldLabel>
+          <DarkSelect
+            aria-label={LEAD_TAG_LABEL}
+            data-lead-tag-select
+            value={leadTagOf(step)}
+            onChange={(e) => onPatchStep({ lead_tag: (e.target.value as LeadTag) || null })}
+          >
+            {LEAD_TAG_CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </DarkSelect>
+          <span className="mt-2 block text-xs leading-5 text-slate-300">{LEAD_TAG_HELP}</span>
+        </label>
       )}
       <label className="block">
         <FieldLabel>After this step</FieldLabel>

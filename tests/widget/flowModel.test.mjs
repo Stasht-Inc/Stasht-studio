@@ -23,7 +23,7 @@ test('newFlow is a radio then an AI step with the default options', () => {
 });
 
 test('newStep gives every type its catalogue title and prompt; only choice types get options', () => {
-  assert.deepEqual(STEP_TYPES.map((s) => s.label), ['Message', 'Radio buttons', 'Checkboxes', 'Buttons', 'Text input', 'AI response', 'Visitor question', 'Team handoff']);
+  assert.deepEqual(STEP_TYPES.map((s) => s.label), ['Message', 'Product card', 'Radio buttons', 'Checkboxes', 'Buttons', 'Text input', 'AI response', 'Visitor question', 'Team handoff']);
   for (const { type, label } of STEP_TYPES) {
     const s = newStep(type);
     assert.equal(s.title, label);
