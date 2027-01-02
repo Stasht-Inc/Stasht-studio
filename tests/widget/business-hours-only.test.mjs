@@ -21,6 +21,12 @@ test('hours_only is saved only while the widget has business hours', () => {
   assert.equal(hoursOnlyToSave(false, false), false);
 });
 
+test('closed dates alone keep the switch (they show everyone offline that day)', () => {
+  assert.equal(hoursOnlyToSave(false, true, true), true);
+  assert.equal(hoursOnlyToSave(false, false, true), false);
+  assert.equal(hoursOnlyToSave(false, true, false), false);
+});
+
 test('heartbeat reply: off hours with back_at, raw or wrapped by apiRequest', () => {
   const body = { success: true, online_for_seconds: 90, off_hours: true, back_at: '7:00 AM EST today' };
   const want = { offHours: true, backAt: '7:00 AM EST today' };

@@ -57,6 +57,7 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
     onChange({ closedDates: value.closedDates.map((d, i) => (i === index ? { ...d, ...patch } : d)) });
   const removeClosedDate = (index: number) => onChange({ closedDates: value.closedDates.filter((_, i) => i !== index) });
   const showTimezone = value.hoursOn || value.closedDates.length > 0;
+  const hasSchedule = showTimezone; // hours or closed dates: something can close the business
 
   return (
     <section data-section="after-hours" aria-labelledby={id('title')} className="space-y-5 border-t border-gray-100 pt-5">
@@ -198,18 +199,20 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
 
       <div>
         <div className="flex items-center justify-between gap-4">
-          <label htmlFor={id('hours-only')} className={`text-sm font-medium ${value.hoursOn ? 'text-gray-800' : 'text-gray-400'}`}>Business hours only</label>
+          <label htmlFor={id('hours-only')} className={`text-sm font-medium ${hasSchedule ? 'text-gray-800' : 'text-gray-400'}`}>Business hours only</label>
           <Switch
             id={id('hours-only')}
-            checked={value.hoursOn && value.hoursOnly}
+            checked={hasSchedule && value.hoursOnly}
             onCheckedChange={(on) => onChange({ hoursOnly: on })}
-            disabled={!value.hoursOn}
+            disabled={!hasSchedule}
             aria-describedby={id('hours-only-help')}
             className="h-6 w-11 [&>span]:size-5"
           />
         </div>
         <p id={id('hours-only-help')} className="text-xs text-gray-400 mt-1">
-          {value.hoursOn ? 'Outside these hours, everyone signed in shows as offline. Studio stays signed in.' : 'Set business hours first'}
+          {value.hoursOn
+            ? 'Outside these hours and on closed dates, everyone signed in shows as offline. Studio stays signed in.'
+            : hasSchedule ? 'On closed dates, everyone signed in shows as offline. Studio stays signed in.' : 'Set business hours or a closed date first'}
         </p>
         <FieldError id={id('hours-only-err')} message={errors['theme.hours_only']} />
       </div>

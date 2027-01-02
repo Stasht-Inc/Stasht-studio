@@ -185,9 +185,12 @@ export function hoursOnlyFromTheme(theme: unknown): boolean {
   return !!theme && typeof theme === 'object' && (theme as { hours_only?: unknown }).hours_only === true;
 }
 
-/** What to save: the switch only counts while the widget has business hours. */
-export function hoursOnlyToSave(hoursOn: boolean, hoursOnly: boolean): boolean {
-  return hoursOn && hoursOnly;
+/**
+ * What to save: the switch only counts while the widget has business hours or closed dates (review, 2 Jan 2027: a closed
+ * date shows everyone offline that day even with the weekly hours off).
+ */
+export function hoursOnlyToSave(hoursOn: boolean, hoursOnly: boolean, hasClosedDates = false): boolean {
+  return (hoursOn || hasClosedDates) && hoursOnly;
 }
 
 // --- Closed dates (Chris, 2 Jan 2027; top-level closed_dates, kept in the theme JSON by the API) ---
