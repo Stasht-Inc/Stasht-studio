@@ -93,3 +93,19 @@ test('the walk: payload, text and the local bubble', () => {
   assert.equal(core.pageFlowAnswerMessage(step, [], '', -3, form).body, 'Project type: Supply only\nPhotos: 1 file');
   assert.deepEqual(core.pageFlowAnswer({ id: 't2', type: 'text' }, [], ' hi '), { step_id: 't2', text: 'hi' }); // unchanged
 });
+
+import { readFileSync } from 'node:fs';
+const embed = readFileSync(new URL('../../public/widget-embed.js', import.meta.url), 'utf8');
+
+test('the embed reaches the form helpers through core with guards, never named imports', () => {
+  for (const name of ['flowFormView', 'flowFormErrors', 'flowFormRequest', 'flowFormFilesAccept', 'flowFilesRequest', 'flowFormServerErrors']) {
+    assert.match(embed, new RegExp(`typeof core\\.${name} === 'function'`), name);
+    assert.doesNotMatch(embed, new RegExp(`import \\{[^}]*\\b${name}\\b`), name);
+  }
+  assert.match(embed, /sendFlowFormFiles\(/);
+});
+
+test('walk files: retried on 503 or no network (2 s, 5 s, 10 s), never on 409', () => {
+  assert.match(embed, /FLOW_FILES_RETRY_MS = \[2000, 5000, 10000\]/);
+  assert.match(embed, /retry = res\.status === 503/);
+});
