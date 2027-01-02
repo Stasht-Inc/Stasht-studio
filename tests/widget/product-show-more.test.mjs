@@ -124,3 +124,29 @@ test('the preview thread and the Test panel show 3 cards, Show more, and catch a
   assert.match(panel, /PRODUCT_SHOW_MORE/);
   assert.match(panel, /isShowMoreReply\(/);
 });
+
+// Review 2 Jan 2027: a "yes" shows more only right after the exact "Want me to show more?" the web API appends; after
+// any other question ("…check the 5/8 size?") it goes to the AI.
+test('showMoreTarget: only after the exact show-more question', () => {
+  const urls = seven.map((p) => p.url).join(' ');
+  const reply = (body) => chatMessageFrom({ id: 9, from: 'team', is_ai: true, body: `${body} ${urls}`, products: seven });
+  assert.equal(core.SHOW_MORE_QUESTION, 'Want me to show more?');
+  assert.ok(showMoreTarget([reply('We have casings. Want me to show more?')], () => undefined));
+  assert.ok(showMoreTarget([reply('Want me to show more?')], () => undefined));
+  for (const body of ['We have casings. Would you like a team member to check the 5/8 size?', 'We have casings.',
+    'Want me to show more? Or shall a team member call?', 'Casings galore!Want me to show more?']) {
+    assert.equal(showMoreTarget([reply(body)], () => undefined), null, body);
+  }
+  for (const t of ['Want me to show more?', 'A. Want me to show more?', 'A? Want me to show more?', 'A.Want me to show more?', 'Check the 5/8 size?', '', null]) {
+    assert.equal(look.endsWithShowMoreQuestion(t), core.endsWithShowMoreQuestion(t), String(t));
+  }
+  assert.equal(look.SHOW_MORE_QUESTION, core.SHOW_MORE_QUESTION);
+});
+
+test('the preview and Test panel take a "yes" only after the exact question; preview counts are per reply, not per id', () => {
+  const thread = src('components/widgets/preview/PreviewChatThread.tsx');
+  assert.match(thread, /endsWithShowMoreQuestion\(bodyWithoutProducts\(/);
+  assert.match(thread, /shown\?\.get\(it\)/, 'counts keyed by the reply item');
+  assert.doesNotMatch(thread, /setShown\(\{\}\)/, 'no reset by item count');
+  assert.match(src('components/widgets/flows/FlowTestPanel.tsx'), /endsWithShowMoreQuestion\(bodyWithoutProducts\(/);
+});

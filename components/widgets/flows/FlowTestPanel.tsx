@@ -15,7 +15,7 @@ import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
 import { widgetsAPI } from '../../../services/widgetsAPI';
 import type { Product } from '../preview/previewChat';
 import {
-  bodyWithoutProducts, isShowMoreReply, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_LIMIT, PRODUCT_SHOW_MORE, productCardsMore, productCardsShown,
+  bodyWithoutProducts, endsWithShowMoreQuestion, isShowMoreReply, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_LIMIT, PRODUCT_SHOW_MORE, productCardsMore, productCardsShown,
 } from '../preview/frontDeskLook';
 
 // products: an AI answer's product cards (the live widget's, 3 at a time with "Show more", Chris 2 Jan 2027).
@@ -80,7 +80,7 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
     if (!q || asking || !step) return;
     // A short "yes" to "Want me to show more?": the next cards, as on the live widget; nothing sent to the AI.
     const last = thread[thread.length - 1];
-    if (last?.from === 'agent' && isShowMoreReply(q) && hiddenCards(last)) {
+    if (last?.from === 'agent' && isShowMoreReply(q) && hiddenCards(last) && endsWithShowMoreQuestion(bodyWithoutProducts(last.body, last.products))) {
       showMore(last);
       setTyped('');
       return;
