@@ -6,13 +6,15 @@ import { toast } from 'sonner';
 import { Input } from '../../ui/input';
 import { Textarea } from '../../ui/textarea';
 import {
-  AI_INSTRUCTIONS_LABEL, ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, CONTINUE_LABEL_LABEL, DEFAULT_CONTINUE_LABEL, QUESTION_TYPE, isLastOnPath, BUILDER_TOAST_WIDE, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LINK_ATTRIBUTE_LABEL, LINK_HANDLE_HELP, LINK_HANDLE_LABEL, LINK_HANDLE_MAX, LINK_HOOK_HELP, LINK_HOOK_LABEL,
+  AI_INSTRUCTIONS_LABEL, DEFAULT_TEAM_LABEL, PRODUCT_PLACEHOLDER_HELP, LEAD_TAG_CHOICES, LEAD_TAG_HELP, LEAD_TAG_LABEL, PRODUCT_HINT, PRODUCT_MESSAGE_LABEL, canTagLead, leadTagOf, ASK_DETAILS_CHOICES, ASK_PAGE_URL_HELP, CONTINUE_LABEL_LABEL, DEFAULT_CONTINUE_LABEL, QUESTION_TYPE, isLastOnPath, BUILDER_TOAST_WIDE, CONTACT_HELP, CONTACT_ID, CONTACT_TITLE, FLOW_LIMITS, LINK_ATTRIBUTE_LABEL, LINK_HANDLE_HELP, LINK_HANDLE_LABEL, LINK_HANDLE_MAX, LINK_HOOK_HELP, LINK_HOOK_LABEL,
   PAGE_URL_HELP, PROPERTY_REQUIRED_MESSAGE, REMOVE_CONTACT_LABEL, STEP_TYPES, FROM_LABEL, askDetailsOf, branchFor, builderToastPosition,
   canMoveMainItem, contactSummary, fromChoicesFor, hasContactNode, isChoiceType, laterInSegment, linkHandleInput, linkHandleOf, linkHandleValue, linkSnippets, newId, startsFromOf, stepFieldErrors, triggerPagesProblem, withAskDetails, withStartsFrom,
-  type AskDetails, type StartsFrom, type ContextFlow, type FlowStep, type FlowTeam, type Route,
+  type AskDetails, type LeadTag, type StartsFrom, type ContextFlow, type FlowStep, type FlowTeam, type Route,
 } from './flowModel';
 import { copyText } from '../widgetHelpers';
 import { DarkGhostButton, DarkSelect, DARK_FIELD, FieldLabel, ICON, RouteSelect } from './builderUi';
+import FormFieldsEditor from './FormFieldsEditor';
+import { FORM_HINT, isFormStep } from './flowFields';
 
 export const TRIGGER_ID = 'trigger';
 
@@ -21,6 +23,7 @@ const HINTS: Record<FlowStep['type'], string> = {
   ai: 'The AI receives your instructions and all answers collected in this flow.',
   visitor_question: 'The AI answers each question with your instructions. Your team is alerted and can join.',
   handoff: 'Your team is notified and AI replies pause at this step.',
+  product: PRODUCT_HINT,
   text: CONTEXT_HINT,
   message: CONTEXT_HINT,
   radio: CONTEXT_HINT,
@@ -130,7 +133,7 @@ export default function StepSettingsPanel({
   const choice = isChoiceType(step.type);
   const isHandoff = step.type === 'handoff';
   const isQuestion = step.type === QUESTION_TYPE;
-  const hint = HINTS[step.type];
+  const hint = step.type === 'text' && isFormStep(step) ? FORM_HINT : (HINTS[step.type] ?? '');
   const fieldErrors = checkFields ? stepFieldErrors(step) : { option: {} as Record<string, string> };
   const errorText = (fieldId: string, message?: string) =>
     message ? <span id={fieldId} role="alert" className="mt-2 block text-xs leading-5 text-rose-300">{message}</span> : null;
@@ -141,7 +144,8 @@ export default function StepSettingsPanel({
   return (
     <>
       <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wider text-[#C4BEFF]">{STEP_TYPES.find((t) => t.type === step.type)?.label}</span>
+        {/* A step type this Studio doesn't know yet (a newer API): its raw name, never a crash. */}
+        <span className="text-xs font-semibold uppercase tracking-wider text-[#C4BEFF]">{STEP_TYPES.find((t) => t.type === step.type)?.label ?? step.type}</span>
         <div className="flex">
           <DarkGhostButton aria-label="Move step up" disabled={!canUp} onClick={() => onMove(-1)} className="w-11 p-0"><ArrowUp className={ICON} /></DarkGhostButton>
           <DarkGhostButton aria-label="Move step down" disabled={!canDown} onClick={() => onMove(1)} className="w-11 p-0"><ArrowDown className={ICON} /></DarkGhostButton>
@@ -162,16 +166,18 @@ export default function StepSettingsPanel({
         {errorText('cfb-step-title-error', fieldErrors.title)}
       </label>
       <label className="block">
-        <FieldLabel>{step.type === 'ai' ? 'AI instructions' : 'Message / question'}</FieldLabel>
+        <FieldLabel>{step.type === 'ai' ? 'AI instructions' : step.type === 'product' ? PRODUCT_MESSAGE_LABEL : 'Message / question'}</FieldLabel>
         <Textarea
           className={`${DARK_FIELD} min-h-32 ${fieldErrors.prompt ? invalidRing : ''}`}
           aria-invalid={fieldErrors.prompt ? true : undefined}
           aria-describedby={fieldErrors.prompt ? 'cfb-step-prompt-error' : undefined}
           value={step.prompt}
+          placeholder={step.type === 'product' ? 'Optional' : undefined}
           maxLength={step.type === 'ai' ? FLOW_LIMITS.aiInstructions : FLOW_LIMITS.message}
           onChange={(e) => onPatchStep({ prompt: e.target.value })}
         />
         {errorText('cfb-step-prompt-error', fieldErrors.prompt)}
+        {startsFromOf(flow) === 'ask' && step.type !== 'ai' && <span className="mt-2 block text-xs leading-5 text-slate-300">{PRODUCT_PLACEHOLDER_HELP}</span>}
       </label>
       {isQuestion && (
         <label className="block">
@@ -215,7 +221,7 @@ export default function StepSettingsPanel({
               value={step.property_id != null && teams?.some((t) => t.property_id === Number(step.property_id)) ? String(step.property_id) : ''}
               onChange={(e) => onPatchStep({ property_id: e.target.value ? Number(e.target.value) : null })}
             >
-              <option value="" disabled>Select a property</option>
+              <option value="">{DEFAULT_TEAM_LABEL}</option>
               {(teams ?? []).map((t) => <option key={t.property_id} value={String(t.property_id)}>{t.name}</option>)}
             </DarkSelect>
           )}
@@ -271,6 +277,28 @@ export default function StepSettingsPanel({
             <Plus className={ICON} />Add option
           </DarkGhostButton>
         </div>
+      )}
+      {step.type === 'text' && (
+        <FormFieldsEditor
+          fields={step.fields ?? []}
+          errors={checkFields ? { field: fieldErrors.field ?? {}, fieldOption: fieldErrors.fieldOption ?? {}, fields: fieldErrors.fields } : null}
+          onChange={(fields) => onPatchStep({ fields })}
+        />
+      )}
+      {/* Ask us as an editable flow (2 Jan 2027): a Team handoff or Text input can tag the lead, as Ask us's Quote / Rep. */}
+      {canTagLead(step) && (
+        <label className="block">
+          <FieldLabel>{LEAD_TAG_LABEL}</FieldLabel>
+          <DarkSelect
+            aria-label={LEAD_TAG_LABEL}
+            data-lead-tag-select
+            value={leadTagOf(step)}
+            onChange={(e) => onPatchStep({ lead_tag: (e.target.value as LeadTag) || null })}
+          >
+            {LEAD_TAG_CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </DarkSelect>
+          <span className="mt-2 block text-xs leading-5 text-slate-300">{LEAD_TAG_HELP}</span>
+        </label>
       )}
       <label className="block">
         <FieldLabel>After this step</FieldLabel>

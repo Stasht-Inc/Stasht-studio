@@ -2,8 +2,12 @@
 // Mirrors Chris's prototype (ky = catalogue, g9 = newStep, gq = newFlow, E = moveStep,
 // C = validation). Free of browser/React imports so `npx tsx --test` can import it directly.
 import { hidePathFromInput } from '../widgetHelpers';
+import { newId } from './ids';
+import { FIELD_LIMITS, fieldDefinitionErrors, fieldsInvalid, fieldsShape, type FlowField } from './flowFields';
 
-export type StepType = 'message' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'visitor_question' | 'handoff';
+export type StepType = 'message' | 'product' | 'radio' | 'checkbox' | 'buttons' | 'text' | 'ai' | 'visitor_question' | 'handoff';
+/** "Tag the lead" (2 Jan 2027): '' = none. */
+export type LeadTag = '' | 'quote' | 'rep';
 export type Route = 'next' | 'end' | string;
 export interface FlowOption { id: string; label: string; next: Route }
 export interface FlowStep {
@@ -24,6 +28,11 @@ export interface FlowStep {
   // The Contact details node sits right after this main-path step (page flows asking 'after'; Chris, 11 Dec 2026). At
   // most one step carries it; contactSlot() / withContactSlot() read and write it.
   details_after?: boolean;
+  // Text input only: a quote form (Chris, 2 Jan 2027). Other types never carry it (normalizeFlow strips it).
+  fields?: FlowField[];
+  // Team handoff and Text input only (Ask us as an editable flow, 2 Jan 2027): reaching the handoff, or answering the text
+  // step, tags the lead Quote or Rep in Leads. Absent / '' = none (normalizeFlow sends none).
+  lead_tag?: LeadTag | null;
 }
 // GET /widgets/{publicId}/flow-targets: the widget owner's properties a handoff can go to.
 export interface FlowTeam { property_id: number; name: string }
@@ -75,6 +84,10 @@ export const FLOW_LIMITS = {
   option: 60,
   trigger: 500,
   continueLabel: 30, // a Visitor question's Continue button
+  // A Text input step's quote form (2 Jan 2027): flowFields.ts FIELD_LIMITS is the one source (= the web API's FlowForm).
+  fields: FIELD_LIMITS.fields,
+  fieldLabel: FIELD_LIMITS.label,
+  dropdownOptions: FIELD_LIMITS.dropdownOptions,
 } as const;
 
 export const MAX_FLOWS_PER_WIDGET = FLOW_LIMITS.flowsPerWidget;
@@ -392,6 +405,7 @@ export function triggerPageLabel(flow: ContextFlow): string {
 
 export const STEP_TYPES: { type: StepType; label: string; detail: string }[] = [
   { type: 'message', label: 'Message', detail: 'Say something' },
+  { type: 'product', label: 'Product card', detail: 'Show the tapped product' },
   { type: 'radio', label: 'Radio buttons', detail: 'Choose one answer' },
   { type: 'checkbox', label: 'Checkboxes', detail: 'Choose multiple' },
   { type: 'buttons', label: 'Buttons', detail: 'Offer quick replies' },
@@ -405,6 +419,7 @@ export const CHOICE_TYPES: StepType[] = ['radio', 'checkbox', 'buttons'];
 
 const DEFAULT_PROMPTS: Record<StepType, string> = {
   message: "Hi there! Let's find the right fit for you.",
+  product: '', // an optional message above the card
   radio: 'What can we help you with today?',
   checkbox: 'Which services are you interested in?',
   buttons: 'What would you like to do next?',
@@ -425,12 +440,85 @@ export const PROPERTY_REQUIRED_MESSAGE = 'Choose a property.'; // the field erro
 // The save toast (Chris's prototype, verbatim).
 export const PROPERTY_SAVE_MESSAGE = 'Choose a property for every Team handoff step.';
 
-// Step and option ids are client UUIDs (server accepts ^[A-Za-z0-9-]{1,36}$).
-export function newId(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
-  const hex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-  return `${hex(8)}-${hex(4)}-4${hex(3)}-${(8 + Math.floor(Math.random() * 4)).toString(16)}${hex(3)}-${hex(12)}`;
+// Step and option ids are client UUIDs (ids.ts; re-exported so nothing that imports it from here changes).
+export { newId } from './ids';
+
+// ---- Ask us as an editable flow (Deepak, 2 Jan 2027) ----------------------------------------------------------------
+/** The Product card step (= FlowDefinition::PRODUCT): the product the visitor tapped Ask us on, with its family variants. */
+export const PRODUCT_TYPE = 'product' as const;
+/** = FlowDefinition::PRODUCT_ONLY_ASK. */
+export const PRODUCT_ONLY_ASK_MESSAGE = 'Product cards only work in Ask us flows.';
+export const PRODUCT_MESSAGE_LABEL = 'Message above the card';
+export const PRODUCT_HINT = 'Shows the product the visitor tapped Ask us on, with its other sizes or finishes. The flow then moves on.';
+/** The Preview and the Test panel's stand-in for the tapped product. */
+export const SAMPLE_PRODUCT = { title: 'Sample product', spec: 'The product the visitor tapped', price: '$148' } as const;
+
+/**
+ * The Preview's and the Test panel's card for a Product card step: the tapped product's name when the preview knows it,
+ * else the sample product (the live widget shows the real product and its variants).
+ */
+export function sampleProductCard(name?: string | null): { id: number; title: string; url: null; image: null; sku: null; spec: string | null; price: string | null } {
+  const title = (name ?? '').trim();
+  return title
+    ? { id: 0, title, url: null, image: null, sku: null, spec: null, price: null }
+    : { id: 0, title: SAMPLE_PRODUCT.title, url: null, image: null, sku: null, spec: SAMPLE_PRODUCT.spec, price: SAMPLE_PRODUCT.price };
+}
+
+/** "{product}" in step text (= widget-core FLOW_PRODUCT_PLACEHOLDER / FlowDefinition::PRODUCT_PLACEHOLDER). */
+export const PRODUCT_PLACEHOLDER = '{product}';
+/** How the builder, its canvas and the Test panel show the placeholder. */
+export const PRODUCT_CHIP = '‹product›';
+export const PRODUCT_PLACEHOLDER_HELP = 'Type {product} for the product the visitor tapped.';
+
+/** The builder's view of step text: {product} shown as ‹product›. */
+export function productChipText(text: string): string {
+  return text.split(PRODUCT_PLACEHOLDER).join(PRODUCT_CHIP);
+}
+
+/**
+ * {product} at run time (the Preview): the tapped product's name, else "this product" (a leading "the " goes with it) —
+ * widget-core fillProduct()'s rule.
+ */
+export function fillProductText(text: string, name?: string | null): string {
+  if (!text.includes(PRODUCT_PLACEHOLDER)) return text;
+  const clean = (name ?? '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  if (clean) return text.split(PRODUCT_PLACEHOLDER).join(clean);
+  return text.replace(/\b[Tt]he \{product\}/g, 'this product').split(PRODUCT_PLACEHOLDER).join('this product');
+}
+
+/** The Test panel's gray line after a tagged step: "Tagged Quote" / "Tagged Rep", or null. */
+export function leadTagNote(step: FlowStep): string | null {
+  const tag = canTagLead(step) ? leadTagOf(step) : '';
+  return tag ? `Tagged ${LEAD_TAG_CHOICES.find((c) => c.value === tag)?.label}` : null;
+}
+
+/** The step library for this flow: the Product card only on an Ask us flow (the server refuses it elsewhere). */
+export function stepTypesFor(flow: ContextFlow): typeof STEP_TYPES {
+  return startsFromOf(flow) === 'ask' ? STEP_TYPES : STEP_TYPES.filter((t) => t.type !== PRODUCT_TYPE);
+}
+
+export const LEAD_TAG_LABEL = 'Tag the lead';
+export const LEAD_TAG_CHOICES: ReadonlyArray<{ value: LeadTag; label: string }> = [
+  { value: '', label: 'None' },
+  { value: 'quote', label: 'Quote' },
+  { value: 'rep', label: 'Rep' },
+];
+export const LEAD_TAG_HELP = 'Leads shows this tag once the visitor gets here.';
+
+/** Team handoff and Text input steps can tag the lead (= FlowDefinition::LEAD_TAG_TYPES). */
+export function canTagLead(step: FlowStep): boolean {
+  return step.type === 'handoff' || step.type === 'text';
+}
+
+export function leadTagOf(step: FlowStep): LeadTag {
+  return step.lead_tag === 'quote' || step.lead_tag === 'rep' ? step.lead_tag : '';
+}
+
+// lead_tag as the server wants it: 'quote' / 'rep' on a handoff or text step; none anywhere else (or for None).
+function withTagShape(step: FlowStep): FlowStep {
+  const { lead_tag: _tag, ...rest } = step;
+  const tag = leadTagOf(step);
+  return canTagLead(step) && tag ? { ...rest, lead_tag: tag } : rest;
 }
 
 export function isChoiceType(type: StepType): boolean {
@@ -669,7 +757,7 @@ export function normalizeFlow(flow: ContextFlow, domains: string[] = []): Contex
     // A website button flow's short name (the server checks it again); any other flow sends none.
     ...(link ? { link_handle: linkHandleOf(flow).trim().toLowerCase() } : {}),
     steps: orderSteps(placed.steps).map((s) => ({
-      ...withQuestionShape(withPropertyShape(s)),
+      ...withTagShape(fieldsShape(withQuestionShape(withPropertyShape(s)))),
       options: s.options.map((o) => ({ ...o, label: o.label.trim() })),
     })),
   };
@@ -682,12 +770,18 @@ export function handoffPropertyName(step: FlowStep, teams: FlowTeam[] | null): s
 }
 
 /**
- * Index of the first Team handoff whose property is missing or not in the owner's list, or -1. With no properties
- * ([]) the property can't be chosen, so saving is allowed; when the list failed to load (null) only the server checks.
+ * "Widget's team (default)" (2 Jan 2027, the Ask us flow template): a handoff with no property keeps the widget's own lead
+ * routing (the server's null), so it can be saved as it is. Studio shows it as the Property select's first choice.
+ */
+export const DEFAULT_TEAM_LABEL = "Widget's team (default)";
+
+/**
+ * Index of the first Team handoff whose property is no longer in the owner's list, or -1. None chosen is the widget's own
+ * team (DEFAULT_TEAM_LABEL) and saves. With no properties ([]), or when the list failed to load (null), only the server checks.
  */
 export function firstPropertyErrorIndex(flow: ContextFlow, teams: FlowTeam[] | null): number {
   if (!teams || !teams.length) return -1;
-  return flow.steps.findIndex((s) => s.type === 'handoff' && handoffPropertyName(s, teams) === null);
+  return flow.steps.findIndex((s) => s.type === 'handoff' && s.property_id != null && handoffPropertyName(s, teams) === null);
 }
 
 /**
@@ -723,10 +817,11 @@ function promptLimit(type: StepType): number {
 function isStepInvalid(s: FlowStep): boolean {
   const title = s.title.trim();
   const prompt = s.prompt.trim();
-  if (!title || !prompt || title.length > FLOW_LIMITS.stepTitle || prompt.length > promptLimit(s.type)) return true;
+  if (!title || (!prompt && s.type !== PRODUCT_TYPE) || title.length > FLOW_LIMITS.stepTitle || prompt.length > promptLimit(s.type)) return true;
   if (s.type === QUESTION_TYPE && ((s.ai_instructions ?? '').trim().length > FLOW_LIMITS.aiInstructions
     || (s.continue_label ?? '').trim().length > FLOW_LIMITS.continueLabel)) return true;
   if (s.options.length > FLOW_LIMITS.options) return true;
+  if (s.type === 'text' && s.fields?.length && fieldsInvalid(s.fields)) return true;
   if (isChoiceType(s.type)) {
     return !s.options.length || s.options.some((o) => !o.label.trim() || o.label.trim().length > FLOW_LIMITS.option);
   }
@@ -739,16 +834,21 @@ export const STEP_PROMPT_REQUIRED_MESSAGE = 'Add a message.';
 export const AI_PROMPT_REQUIRED_MESSAGE = 'Add instructions for the AI.';
 export const OPTION_REQUIRED_MESSAGE = 'Add a name for this option, or remove it.';
 export const OPTIONS_REQUIRED_MESSAGE = 'Add at least one option.';
-export interface StepFieldErrors { title?: string; prompt?: string; options?: string; option: Record<string, string> }
+export interface StepFieldErrors {
+  title?: string; prompt?: string; options?: string; option: Record<string, string>;
+  // A quote form's fields (2 Jan 2027): the list, each field by id, each dropdown option by id.
+  fields?: string; field?: Record<string, string>; fieldOption?: Record<string, string>;
+}
 
 export function stepFieldErrors(s: FlowStep): StepFieldErrors {
   const errors: StepFieldErrors = { option: {} };
   if (!s.title.trim()) errors.title = STEP_TITLE_REQUIRED_MESSAGE;
-  if (!s.prompt.trim()) errors.prompt = s.type === 'ai' ? AI_PROMPT_REQUIRED_MESSAGE : STEP_PROMPT_REQUIRED_MESSAGE;
+  if (!s.prompt.trim() && s.type !== PRODUCT_TYPE) errors.prompt = s.type === 'ai' ? AI_PROMPT_REQUIRED_MESSAGE : STEP_PROMPT_REQUIRED_MESSAGE;
   if (isChoiceType(s.type)) {
     if (!s.options.length) errors.options = OPTIONS_REQUIRED_MESSAGE;
     for (const o of s.options) if (!o.label.trim()) errors.option[o.id] = OPTION_REQUIRED_MESSAGE;
   }
+  if (s.type === 'text' && s.fields?.length) Object.assign(errors, fieldDefinitionErrors(s.fields));
   return errors;
 }
 
@@ -777,7 +877,8 @@ export function validateFlow(flow: ContextFlow, ctx: PageContext = {}): string |
   }
   const pages = triggerPagesProblem(flow, ctx);
   if (pages) return pages;
-  return flow.steps.some(isStepInvalid) ? VALIDATION_STEP_MESSAGE : null;
+  if (flow.steps.some(isStepInvalid)) return VALIDATION_STEP_MESSAGE;
+  return startsFromOf(flow) !== 'ask' && flow.steps.some((s) => s.type === PRODUCT_TYPE) ? PRODUCT_ONLY_ASK_MESSAGE : null;
 }
 
 // Runtime routing, the same as the server's FlowRunner (resolveAnswer + target). Used by the builder's Test tab
@@ -827,6 +928,7 @@ export function questionsText(count: number): string {
 /** The Flow answers card's label column: "Handed to" for a handoff, the step title for a Visitor question, else the prompt. */
 export function flowAnswerLabel(a: { kind?: string; title?: string | null; prompt?: string | null }): string {
   if (a.kind === 'handoff') return 'Handed to';
+  if (a.kind === 'product') return 'Product';
   if (a.kind === 'questions') return a.title ?? '';
   return a.prompt ?? '';
 }
@@ -1034,6 +1136,8 @@ function inheritAfter(flow: ContextFlow, stepId: string): ContextFlow {
       id: ids.get(s.id) as string,
       next: reroute(s.next),
       options: s.options.map((o) => ({ ...o, id: newId(), next: reroute(o.next) })),
+      // A quote form's field and dropdown option ids are unique within the flow (the server checks), so a copy re-mints them.
+      ...(s.fields ? { fields: s.fields.map((f) => ({ ...f, id: newId(), ...(f.options ? { options: f.options.map((o) => ({ ...o, id: newId() })) } : {}) })) } : {}),
       segment_id: b.segment_id,
       segment_label: b.segment_label,
       branch_parent_id: b.branch_parent_id,
@@ -1111,6 +1215,6 @@ export function orderSteps(steps: FlowStep[]): FlowStep[] {
 export function validateSegment(flow: ContextFlow, segmentId: string, teams: FlowTeam[] | null): string | null {
   const steps = flow.steps.filter((s) => s.segment_id === segmentId);
   if (steps.some(isStepInvalid)) return SEGMENT_STEP_MESSAGE;
-  if (teams && teams.length && steps.some((s) => s.type === 'handoff' && handoffPropertyName(s, teams) === null)) return SEGMENT_PROPERTY_MESSAGE;
+  if (teams && teams.length && steps.some((s) => s.type === 'handoff' && s.property_id != null && handoffPropertyName(s, teams) === null)) return SEGMENT_PROPERTY_MESSAGE;
   return null;
 }

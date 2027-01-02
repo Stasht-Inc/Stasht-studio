@@ -107,7 +107,10 @@ export interface LeadMessage {
 export type FlowRunStatus = 'running' | 'completed' | 'handed_off' | 'exited' | 'stopped';
 // kind 'handoff' = where a Team handoff sent the conversation (answer "Handed to {name}"); kind 'questions' = a Visitor
 // question's count (answer "{n} questions asked" / "No questions", shown under the step's title).
-export interface FlowRunAnswer { title: string; prompt: string; answer: string; kind?: string }
+// kind 'form' = a quote form (2 Jan 2027): its fields and the answer message's files.
+export interface FlowRunAnswerField { id?: string; label: string; type: string; value: string }
+export interface FlowRunAnswerFile { id?: number; filename: string; content_type: string; url: string; size?: number }
+export interface FlowRunAnswer { title: string; prompt: string; answer: string; kind?: string; fields?: FlowRunAnswerField[]; files?: FlowRunAnswerFile[] }
 export interface FlowRun {
   id: number;
   flow_name: string;

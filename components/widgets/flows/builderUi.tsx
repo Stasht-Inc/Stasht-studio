@@ -1,6 +1,6 @@
 // Shared look of the dark Context flow builder (Chris's prototype classes, verbatim).
 import { forwardRef, type ComponentProps, type ReactNode } from 'react';
-import { ChevronDown, CircleDot, IdCard, MessageCircle, MessageCircleQuestion, MousePointer2, Sparkles, SquareCheckBig, Type, Users, type LucideIcon } from 'lucide-react';
+import { ChevronDown, CircleDot, IdCard, MessageCircle, MessageCircleQuestion, MousePointer2, ShoppingBag, Sparkles, SquareCheckBig, Type, Users, type LucideIcon } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../../ui/dropdown-menu';
 import { ADD_CONTACT_DETAIL, ADD_CONTACT_LABEL, STEP_TYPES, type Route, type StepType } from './flowModel';
@@ -10,6 +10,7 @@ export const ICON = 'h-4 w-4 shrink-0';
 
 export const STEP_ICONS: Record<StepType, LucideIcon> = {
   message: MessageCircle,
+  product: ShoppingBag,
   radio: CircleDot,
   checkbox: SquareCheckBig,
   buttons: MousePointer2,
@@ -18,6 +19,11 @@ export const STEP_ICONS: Record<StepType, LucideIcon> = {
   visitor_question: MessageCircleQuestion,
   handoff: Users,
 };
+
+/** A step's icon; a type this Studio doesn't know yet (a newer API) gets the Message icon instead of crashing. */
+export function stepIcon(type: string): LucideIcon {
+  return (STEP_ICONS as Record<string, LucideIcon>)[type] ?? MessageCircle;
+}
 
 export const DarkGhostButton = forwardRef<HTMLButtonElement, ComponentProps<typeof Button>>(({ className = '', ...props }, ref) => {
   return (
@@ -70,8 +76,10 @@ export function RouteSelect({ value, onChange, label, later, disabled = false }:
  * The step-type menu behind every "+ Add step" / "+ Branch" button. onAddContact (the main path of a page flow whose
  * Contact details card was removed): a last "Contact form" choice that brings it back.
  */
-export function StepTypeMenu({ disabled, onPick, onAddContact, children, className = '' }: {
+export function StepTypeMenu({ disabled, onPick, onAddContact, children, className = '', types = STEP_TYPES }: {
   disabled?: boolean; onPick(type: StepType): void; onAddContact?(): void; children: ReactNode; className?: string;
+  /** The flow's step library (flowModel stepTypesFor: the Product card only on an Ask us flow). */
+  types?: typeof STEP_TYPES;
 }) {
   return (
     <DropdownMenu modal={false}>
@@ -81,7 +89,7 @@ export function StepTypeMenu({ disabled, onPick, onAddContact, children, classNa
         </DarkGhostButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="center" className="w-60 border border-[#3C3C48] bg-[#1C1C22] p-1 text-white">
-        {STEP_TYPES.map(({ type, label, detail }) => {
+        {types.map(({ type, label, detail }) => {
           const Icon = STEP_ICONS[type];
           return (
             <DropdownMenuItem

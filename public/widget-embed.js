@@ -160,6 +160,7 @@ const state = {
   // Front Desk context flows (Dec 2026)
   flowSending: null, // { key, optionIds }: a tapped answer on its way to /flow-answer (key: core.flowStepKey)
   flowTicks: {}, // flowStepKey → the option ids ticked on an open checklist, kept across redraws
+  flowForms: {}, // flowStepKey → a quote form's { values, files, errors } (2 Jan 2027), kept across redraws
   flowDone: new Set(), // flowStepKeys a 409 said are no longer the current question
   // Page-triggered flows (Chris, 7 Dec 2026)
   hostPath: params.get('path') || '', // the host page's path (location.pathname), updated on SPA navigation
@@ -489,6 +490,7 @@ function render() {
   const caret = active && active.id === 'c-input' ? [active.selectionStart, active.selectionEnd] : null;
   // An Ask us… intent pill keeps the keyboard focus across a redraw (a team refresh, a reply) while it is still open.
   const keepFocus = active && /^ask-intent-/.test(active.id || '') ? active.id : null;
+  const formFocus = keepFormFocus(active); // a quote form's field keeps the focus and caret (2 Jan 2027)
   const oldLog = document.getElementById('c-log');
   const oldTop = oldLog ? oldLog.scrollTop : 0;
   const formTop = root.querySelector('.panel .scroll')?.scrollTop || 0; // a redraw of the form keeps its place
@@ -514,7 +516,22 @@ function render() {
     }
   }
   if (keepFocus) document.getElementById(keepFocus)?.focus({ preventScroll: true });
+  formFocus();
   reportSize();
+}
+
+// A quote form's control (#ff-…) focused before a redraw: focused again after it, with its caret where the field has one.
+function keepFormFocus(active) {
+  const id = active && /^ff-/.test(active.id || '') ? active.id : null;
+  if (!id) return () => {};
+  let caret = null;
+  try { caret = typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null; } catch { caret = null; }
+  return () => {
+    const el = document.getElementById(id);
+    if (!el || document.activeElement === el) return;
+    el.focus({ preventScroll: true });
+    if (caret) try { el.setSelectionRange(caret[0], caret[1]); } catch { /* email/date boxes have no caret */ }
+  };
 }
 
 // New messages while the chat is open: redraw only the log, so a half-typed message (and the
@@ -525,7 +542,9 @@ function refreshChat() {
     render();
     return;
   }
+  const formFocus = keepFormFocus(document.activeElement);
   log.replaceChildren(...logRows());
+  formFocus();
   log.classList.toggle('tall', threadTall()); // grows (300 ms) the first time a reply brings product cards
   if (stick) log.scrollTop = log.scrollHeight;
   // Who is in front can change with the new messages (a rep took over, or handed back).
@@ -665,7 +684,7 @@ function forgetChat() {
     token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false, detailsForm: null,
     unread: false, pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, lastActivity: 0, ended: false,
     sending: false, errors: {}, visitorName: '', values: { name: '', mobile: '', email: '', company: '', message: '' },
-    flowSending: null, flowTicks: {}, flowDone: new Set(), intakeFiles: [], intakeError: '', ask: null, askOpener: '',
+    flowSending: null, flowTicks: {}, flowDone: new Set(), flowForms: {}, intakeFiles: [], intakeError: '', ask: null, askOpener: '',
     askConvo: null, chatAiOffline: false,
   });
   // A pricing flow's anonymous chat ends with it ("End chat", a kiosk reset), as an Ask us… conversation does: the next
@@ -1300,6 +1319,29 @@ function flowChoices(m) {
   const step = m.flowStep;
   const answered = core.flowStepAnswered(state.messages, index, state.flowDone);
   const key = core.flowStepKey(step);
+  // A quote form (2 Jan 2027): its card until the visitor's answer arrives (an older core: a text question, as before).
+  if (step.type === 'text' && step.fields?.length) {
+    if (typeof core.flowFormView !== 'function') return null;
+    const form = state.flowForms[key] || (state.flowForms[key] = { values: {}, files: {}, errors: {} });
+    return core.flowFormView(h, m, {
+      ...form, answered: answered || state.ended, sending: state.flowSending?.key === key, icons: FORM_ICONS,
+      onInput: (id, value) => { form.values[id] = value; },
+      onPickFiles: (id, list) => {
+        if (!formHelpersReady()) return;
+        const r = core.flowFormFilesAccept(form.files, id, list);
+        form.files = r.files;
+        form.errors = { ...form.errors, [id]: r.error || '' };
+        refreshChat();
+        focusId(`ff-${step.stepId}-${id}`);
+      },
+      onRemoveFile: (id, i) => {
+        form.files = { ...form.files, [id]: (form.files[id] || []).filter((_, j) => j !== i) };
+        refreshChat();
+        focusId(`ff-${step.stepId}-${id}`);
+      },
+      onSend: () => sendFlowForm(step),
+    });
+  }
   const ticks = state.flowTicks[key] || [];
   return core.flowStepView(h, m, {
     // After "This chat has ended." the token is gone and a tap would be dropped: open chips render disabled too.
@@ -1313,6 +1355,16 @@ function flowChoices(m) {
     },
   });
 }
+
+// A quote form's helpers (2 Jan 2027), through `core` only: a cached older widget-core.js has none of them, and then a
+// form step reads as a text question and nothing here runs.
+function formHelpersReady() {
+  return typeof core.flowFormView === 'function' && typeof core.flowFormErrors === 'function' && typeof core.flowFormRequest === 'function'
+    && typeof core.flowFormFilesAccept === 'function' && typeof core.flowFilesRequest === 'function' && typeof core.flowFilesUrl === 'function';
+}
+
+// The quote form's file chips draw the chat's own icons (core has none).
+const FORM_ICONS = { file: fileIcon, close: closeIcon };
 
 // The AI disclosure before each run of AI replies (spec part 2 §3), as Chris's brand-tint bar. Drawn here, never stored.
 function aiNoticeRow() {
@@ -1682,7 +1734,20 @@ function chipAnswer(flow, optionId) {
 function advanceSession(stepId, walked = null) {
   const s = state.flowSession;
   const walk = walked || core.pageFlowWalk(s.flow.steps, stepId, walkOptions(s.flow));
-  for (const step of walk.shown) s.messages.push(core.pageFlowStepMessage(step, s.nextId--, s.flow.id));
+  for (const step of walk.shown) {
+    const m = core.pageFlowStepMessage(step, s.nextId--, s.flow.id, s.ask?.name || null);
+    // A Product card (Ask us flows, 2 Jan 2027): the tapped product and its variants, chosen by a tap (askPickCard). No
+    // cards (an unknown product, an older core): its message alone, or nothing at all.
+    if (m.flowProduct) {
+      const cards = Array.isArray(s.ask?.cards) ? s.ask.cards : [];
+      if (!cards.length && !m.body.trim()) continue;
+      if (cards.length) {
+        m.askTurn = { cards, surface: s.ask.surface, flowProduct: true, chosenId: s.ask.productId };
+        state.tall = true;
+      }
+    }
+    s.messages.push(m);
+  }
   s.waitingId = walk.waiting ? walk.waiting.id : null;
   s.details = walk.details;
   s.ticks = [];
@@ -1716,12 +1781,13 @@ function walkOptions(flow) {
 
 // The visitor answers the waiting question here (tap, checklist Continue, or typed for a text step). Routing as the
 // server will replay it (flowRouteFor + flowNextStepId mirror FlowRunner).
-function answerSession(step, optionIds = [], text = '') {
+function answerSession(step, optionIds = [], text = '', form = null) {
   const s = state.flowSession;
   if (!s || s.waitingId !== step.id) return;
   engaged('chat');
-  s.answers.push(core.pageFlowAnswer(step, optionIds, text));
-  s.messages.push(core.pageFlowAnswerMessage(step, optionIds, text, s.nextId--));
+  // form: a quote form's { values, fileNames } (2 Jan 2027; an older core ignores the extra argument).
+  s.answers.push(core.pageFlowAnswer(step, optionIds, text, form));
+  s.messages.push(core.pageFlowAnswerMessage(step, optionIds, text, s.nextId--, form));
   // The Contact details node right after this step (details_after): the form now (an older core: the plain walk).
   if (typeof core.pageFlowAfterAnswer === 'function') advanceSession(null, core.pageFlowAfterAnswer(s.flow.steps, step, optionIds, walkOptions(s.flow)));
   else advanceSession(core.flowNextStepId(s.flow.steps, step.id, core.flowRouteFor(step, optionIds)));
@@ -1735,6 +1801,11 @@ function continueSession(stepId) {
   if (!s || !step || s.chat?.question?.id !== stepId || s.chat.replying) return;
   engaged('chat');
   s.answers.push(core.pageFlowAnswer(step));
+  // An Ask us flow's questions (asked with no lead): they stay in the thread and go with the handoff's form as ask_turns.
+  if (s.ask && s.chat?.turns?.length) {
+    s.askTurns = [...(s.askTurns || []), ...s.chat.turns];
+    for (const t of s.chat.turns) s.messages.push({ ...askMessage(t), id: s.nextId-- });
+  }
   s.chat = null;
   advanceSession(null, core.pageFlowAfterAnswer(s.flow.steps, step, [], walkOptions(s.flow)));
   afterLocalAnswer();
@@ -1756,6 +1827,10 @@ function afterLocalAnswer() {
     return;
   }
   const waiting = s.flow.steps.find((x) => x.id === s.waitingId);
+  if (waiting?.type === 'text' && isLocalForm(waiting)) {
+    focusId(`ff-${waiting.id}-${waiting.fields[0].id}`); // a quote form: its first field
+    return;
+  }
   if (waiting?.type === 'text') {
     focusId('p-input');
     return;
@@ -1783,6 +1858,8 @@ function localChoices(m) {
     const open = s.chat?.question?.id === stepId;
     return core.flowStepView(h, m, { answered: !open, sending: open && s.chat.replying ? [] : null, onPick: () => continueSession(stepId) });
   }
+  // A quote form (2 Jan 2027): filled in here; Send keeps it as the step's flow answer (its files wait for the lead).
+  if (m.flowStep.type === 'text' && m.flowStep.fields?.length && typeof core.flowFormView === 'function') return localForm(s, m);
   const open = s.waitingId === stepId && !s.details;
   const given = s.answers.find((a) => a.step_id === stepId);
   return core.flowStepView(h, m, {
@@ -1801,12 +1878,58 @@ function localChoices(m) {
   });
 }
 
-// Ask after answers, before the form: the conversation so far and, for a text question, a typing box to answer it.
+// A page flow's step is a quote form this widget-core can draw (an older core: a text question with the typing box).
+function isLocalForm(step) {
+  return step?.type === 'text' && Array.isArray(step.fields) && step.fields.length > 0 && typeof core.flowFormView === 'function';
+}
+
+// The walk's quote form (pre-lead): checked here; Send records it as the step's answer with its picked file names, and
+// keeps the files in s.formFiles until /submit or …/flow/start has made the conversation (sendFlowFormFiles).
+function localForm(s, m) {
+  const stepId = m.flowStep.stepId;
+  const open = s.waitingId === stepId && !s.details;
+  const form = s.form && s.form.stepId === stepId ? s.form : (s.form = { stepId, values: {}, files: {}, errors: {} });
+  const redraw = (id) => { render(); focusId(`ff-${stepId}-${id}`); };
+  return core.flowFormView(h, m, {
+    ...form, answered: !open, icons: FORM_ICONS,
+    onInput: (id, value) => { form.values[id] = value; },
+    onPickFiles: (id, list) => {
+      if (!formHelpersReady()) return;
+      const r = core.flowFormFilesAccept(form.files, id, list);
+      form.files = r.files;
+      form.errors = { ...form.errors, [id]: r.error || '' };
+      redraw(id);
+    },
+    onRemoveFile: (id, i) => {
+      form.files = { ...form.files, [id]: (form.files[id] || []).filter((_, j) => j !== i) };
+      redraw(id);
+    },
+    onSend: () => {
+      const step = s.flow.steps.find((x) => x.id === stepId);
+      if (!step || s.waitingId !== stepId || !formHelpersReady()) return;
+      form.errors = core.flowFormErrors(step.fields, form.values, form.files);
+      if (Object.values(form.errors).some(Boolean)) {
+        render();
+        focusFirstFormError(stepId, step.fields, form.errors);
+        return;
+      }
+      const fileNames = Object.fromEntries(Object.entries(form.files).map(([k, list]) => [k, (list || []).map((f) => f.name)]));
+      const items = Object.entries(form.files).flatMap(([fieldId, list]) => (list || []).map((file) => ({ fieldId, file })));
+      if (items.length) (s.formFiles || (s.formFiles = [])).push({ stepId, items });
+      s.form = null;
+      answerSession(step, [], '', { values: { ...form.values }, fileNames });
+      afterLocalAnswer();
+    },
+  });
+}
+
+// Ask after answers, before the form: the conversation so far and, for a text question, a typing box to answer it (a
+// quote form is answered in its own card).
 function pageFlowBody(s) {
   const waiting = s.flow.steps.find((x) => x.id === s.waitingId);
   return [
     h('div', { class: state.tall ? 'thread tall' : 'thread', 'aria-live': 'polite' }, s.messages.map(localRow)),
-    waiting?.type === 'text' && pageFlowTextBar(s, waiting),
+    waiting?.type === 'text' && !isLocalForm(waiting) && pageFlowTextBar(s, waiting),
   ];
 }
 
@@ -1892,7 +2015,9 @@ async function flowChatSend() {
   engaged('chat');
   // A flow without a contact form (Chris, 30 Dec 2026): the visitor's first typed message starts the conversation.
   // Until it has started: a failed …/flow/start (c.startPending) leaves the conversation to the next typed message.
-  const starts = typeof core.flowStartsConversation === 'function' && typeof core.flowStartUrl === 'function'
+  // An Ask us flow never starts one on a question (Deepak, 2 Jan 2027): …/flow/reply answers with no lead, as Ask us…'s
+  // own; the lead comes with the rep or quote form.
+  const starts = !s.ask && typeof core.flowStartsConversation === 'function' && typeof core.flowStartUrl === 'function'
     && (c.startPending === true || core.flowStartsConversation(s.flow, c));
   state.draft = '';
   const turn = askPush(c, 'visitor', text);
@@ -1926,7 +2051,7 @@ async function flowStartConversation(s, c, { turn, text }) {
   let json = null;
   try {
     // c.turns only, never the seed: the server replays the flow's last answer from flow_answers already (as /submit).
-    const body = core.flowStartBody({ flowId: s.flow.id, answers: s.answers, turns: c.turns, path: state.hostPath, hostOrigin: HOST_PAGE });
+    const body = core.flowStartBody({ flowId: s.flow.id, answers: s.answers, turns: c.turns, path: state.hostPath, hostOrigin: HOST_PAGE, ask: s.ask || null });
     if (body) {
       const res = await fetch(core.flowStartUrl(API, widgetId), {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
@@ -1965,12 +2090,14 @@ async function flowStartConversation(s, c, { turn, text }) {
   // An older API without `earlier`: what is on screen stays on top (ids below the server's; a reload shows its copies).
   const shown = Array.isArray(data.earlier) && data.earlier.length ? []
     : [...s.messages.map((m, i) => ({ ...m, id: FLOW_SHOWN_ID_BASE + i })), ...c.turns.filter((t) => t !== turn).map(askMessage)];
+  const formFiles = s.formFiles || [];
   state.flowSession = null; // the server's conversation carries on in the chat
   state.pageCalloutId = null;
   startChat(data, text);
   if (shown.length) state.messages = mergeMessages(shown, state.messages);
   render();
   if (usingKeyboard) focusId('c-input');
+  sendFlowFormFiles(formFiles); // a walk's quote form files, now the conversation exists (2 Jan 2027)
 }
 
 // …/flow/reply for the chat's turns (the seed first when there is one) and what its answer means. `turn` = the visitor's
@@ -2023,7 +2150,10 @@ async function flowChatReply(s, c, { turn, text }) {
 function pageFlowFields() {
   const s = activeSession();
   if (!s || typeof core.pageFlowSubmitFields !== 'function') return {};
-  return core.pageFlowSubmitFields({ flowId: s.flow.id, answers: s.answers, path: state.hostPath, ask: s.ask || null });
+  const fields = core.pageFlowSubmitFields({ flowId: s.flow.id, answers: s.answers, path: state.hostPath, ask: s.ask || null });
+  // An Ask us flow's questions asked before "Send to a rep" (2 Jan 2027): on the lead with the handoff's form.
+  return s.ask && s.askTurns?.length && typeof core.askTurnsFrom === 'function'
+    ? { ...fields, ask_turns: core.askTurnsFrom(s.askTurns, core.ASK_TURNS_MAX) } : fields;
 }
 
 // The pop-up for the page's flow, PAGE_FLOW_POPUP_DELAY_MS (5 s) after the page (or an SPA navigation to it). Leaving
@@ -2136,7 +2266,7 @@ function conversationGone() {
   if (outcome === 'ended') {
     Object.assign(state, {
       token: null, ended: true, chatSending: false, chatError: '', pending: null, confirmEnd: false, unread: false,
-      flowSending: null, flowTicks: {}, flowDone: new Set(),
+      flowSending: null, flowTicks: {}, flowDone: new Set(), flowForms: {},
     });
     render();
     focusId('c-new');
@@ -2147,7 +2277,7 @@ function conversationGone() {
   Object.assign(state, {
     token: null, messages: [], submittedId: null, phase: 'form', draft: '', files: [], chatError: '', chatSending: false, detailsForm: null, unread: false,
     pending: null, provisional: false, autoReplyOff: false, confirmEnd: false, ended: false,
-    flowSending: null, flowTicks: {}, flowDone: new Set(), chatAiOffline: false,
+    flowSending: null, flowTicks: {}, flowDone: new Set(), flowForms: {}, chatAiOffline: false,
   });
   render();
 }
@@ -2293,11 +2423,99 @@ async function sendFlowAnswer(step, optionIds) {
   }
 }
 
+// Send on a quote form in the live chat (2 Jan 2027): checked here first (errors under the fields, no request), then one
+// /flow-answer, JSON or multipart with its files. 422: the server's errors under the fields; the rest as sendFlowAnswer.
+async function sendFlowForm(step) {
+  if (typeof core.flowAnswerUrl !== 'function' || !formHelpersReady()) return;
+  if (state.flowSending || state.chatSending || state.provisional || state.phase !== 'chat' || !state.token) return;
+  const key = core.flowStepKey(step);
+  const form = state.flowForms[key];
+  if (!form) return;
+  form.errors = core.flowFormErrors(step.fields, form.values, form.files);
+  if (Object.values(form.errors).some(Boolean)) {
+    refreshChat();
+    focusFirstFormError(step.stepId, step.fields, form.errors);
+    return;
+  }
+  engaged('chat');
+  state.flowSending = { key, optionIds: [] };
+  state.chatError = '';
+  stick = true;
+  refreshChat();
+  startTyping();
+  let incoming = [];
+  let conflict = false;
+  let invalid = false;
+  try {
+    const sentToken = state.token;
+    const res = await fetch(core.flowAnswerUrl(API, widgetId),
+      core.flowFormRequest(chatHeaders(true), { runId: step.runId, stepId: step.stepId, fields: step.fields, values: form.values, files: form.files }));
+    if (state.token !== sentToken) return; // the visitor ended the chat meanwhile
+    if (res.status === 404) {
+      state.flowSending = null;
+      conversationGone();
+      return;
+    }
+    const json = await res.json().catch(() => null);
+    if (res.status === 409) {
+      state.flowDone.add(key);
+      conflict = true;
+    } else if (res.status === 422) {
+      form.errors = typeof core.flowFormServerErrors === 'function' ? core.flowFormServerErrors(json, step.fields) : {};
+      if (!Object.values(form.errors).some(Boolean)) form.errors = { '': firstServerError(json, 'Something went wrong. Please try again.') };
+      invalid = true;
+    } else if (res.status === 429) {
+      state.chatError = "You're sending messages quickly. Please wait a moment and try again.";
+    } else if (!res.ok || !json?.data?.message) {
+      state.chatError = 'Something went wrong. Please try again.';
+    } else {
+      applyChatPresence(json.data);
+      applyDetailsNeeded(json.data);
+      incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])].filter(Boolean);
+      state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
+      delete state.flowForms[key];
+      state.lastActivity = Date.now();
+      stick = true;
+      markSeen();
+    }
+  } catch {
+    state.chatError = 'Could not reach the server. Check your connection and try again.';
+  } finally {
+    stopTyping();
+    state.flowSending = null;
+    if (state.phase === 'chat') {
+      render();
+      if (invalid) focusFirstFormError(step.stepId, step.fields, form.errors);
+      else if (!focusNewFlowStep(incoming) && usingKeyboard) focusId('c-input');
+      schedulePoll(conflict);
+    }
+  }
+}
+
+// The first quote form control with an error takes the focus ('' = the whole form: its first field).
+function focusFirstFormError(stepId, fields, errors) {
+  const bad = (fields || []).find((f) => errors?.[f.id]) || (errors?.[''] ? (fields || [])[0] : null);
+  if (!bad) return;
+  const el = document.getElementById(`ff-${stepId}-${bad.id}`);
+  el?.focus({ preventScroll: true });
+  el?.scrollIntoView?.({ block: 'nearest' });
+}
+
 // A new question arrived in answer to the visitor (their form, a send, a tap): its first chip takes the focus.
 // Only for messages in that response, never for history or a background check, and never away from a
 // half-typed message. True when it moved the focus.
 function focusNewFlowStep(incoming) {
   if (typeof core.activeFlowStep !== 'function' || !state.open || state.phase !== 'chat') return false;
+  // A quote form (2 Jan 2027): the focus moves to its first field.
+  const newest = [...state.messages].reverse().find((x) => x.flowStep);
+  if (newest?.flowStep.type === 'text' && newest.flowStep.fields?.length && typeof core.flowFormView === 'function'
+    && incoming.some((raw) => raw && raw.id === newest.id)) {
+    if (document.activeElement?.id === 'c-input' && state.draft.trim() !== '') return false;
+    const el = document.getElementById(`ff-${newest.flowStep.stepId}-${newest.flowStep.fields[0].id}`);
+    if (!el) return false;
+    el.focus({ preventScroll: true });
+    return true;
+  }
   const m = core.activeFlowStep(state.messages, state.flowDone);
   if (!m || !incoming.some((raw) => raw && raw.id === m.id)) return false;
   if (document.activeElement?.id === 'c-input' && state.draft.trim() !== '') return false;
@@ -2493,6 +2711,8 @@ async function submit(ev) {
   // normal form must never show as sent. A page flow sent without a message shows what the server writes for it.
   const flowSession = activeSession();
   const flowPath = flowSession ? state.hostPath : null;
+  // A walk's quote form files (2 Jan 2027): sent on the replayed answer once /submit has made the conversation.
+  const formFiles = flowSession?.formFiles || [];
   // The Ask us… form inside the thread (Chris, 12 Dec 2026): /submit carries the product, the intent and the turns.
   const askConvo = askNow();
   const askForm = askConvo?.form || null;
@@ -2594,6 +2814,7 @@ async function submit(ev) {
     if (focusTarget === 'chat') {
       sendIntakeFiles();
       sendHeldOpener();
+      sendFlowFormFiles(formFiles);
     }
   }
 }
@@ -2772,7 +2993,8 @@ async function performAsk({ product, surface }) {
     state.ask = null;
     state.askOpener = '';
     state.askConvo = null;
-    startAskSession(askFlow, { productId: product.id, name, surface, opener });
+    // cards: the product and its family variants, for the flow's Product card step (2 Jan 2027).
+    startAskSession(askFlow, { productId: product.id, name, surface, opener, cards });
     return;
   }
   // No conversation running (Chris, 12 Dec 2026): the conversation opens, not the form; the form comes only for a quote
@@ -3172,7 +3394,11 @@ function askCard(p, turn) {
   const spec = core.productSpecLine(p);
   const how = p.url ? linkTarget(p.url, HOST_PAGE) : null;
   return h('div', { class: 'pc pick' },
-    h('button', { class: 'pc-choose', type: 'button', disabled: state.ended, onclick: () => askPickCard(p, turn) },
+    h('button', {
+      class: 'pc-choose', type: 'button', disabled: state.ended, onclick: () => askPickCard(p, turn),
+      // A flow's Product card: which card is the product now.
+      ...(turn?.flowProduct ? { 'aria-pressed': String(String(turn.chosenId) === String(p.id)) } : {}),
+    },
       productThumb(p.image),
       h('span', { class: 'pc-main' }, h('span', { class: 'pc-name' }, p.title), spec && h('span', { class: 'pc-spec' }, spec)),
       p.price && h('span', { class: 'pc-price' }, p.price)),
@@ -3186,6 +3412,15 @@ function askCard(p, turn) {
 // Ask us… tap with a chat running, the opener goes into the chat with that product.
 function askPickCard(p, turn) {
   engaged('chat');
+  // An Ask us flow's Product card (2 Jan 2027), before the conversation exists: the tapped card is the product now (its
+  // AI answers and /submit are about it).
+  const fs = state.flowSession;
+  if (turn?.flowProduct && fs?.ask && state.phase === 'form' && !state.token) {
+    fs.ask = { ...fs.ask, productId: p.id, name: p.title };
+    turn.chosenId = p.id;
+    render();
+    return;
+  }
   const c = askNow();
   if (c) {
     askChooseCard(c, p);
@@ -3206,6 +3441,45 @@ function sendAskEvent(event, surface, ids) {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
   }).catch(() => { /* offline: not counted */ });
+}
+
+// A quote form answered before the lead existed kept its files here (2 Jan 2027); now the conversation exists they go on
+// the replayed answer (…/flow-files). Busy (503) or offline: tried again after 2 s, 5 s and 10 s; 409 = already sent.
+// Anything else (or the tries used up): the files go into the typing box with the chat's error, to send as a message.
+async function sendFlowFormFiles(queued) {
+  if (!queued?.length || !formHelpersReady() || typeof core.flowFilesOutcome !== 'function' || !state.token) return;
+  const token = state.token;
+  for (const { stepId, items } of queued) {
+    for (let attempt = 0; ; attempt += 1) {
+      let status = 0;
+      let json = null;
+      try {
+        const res = await fetch(core.flowFilesUrl(API, widgetId), core.flowFilesRequest(chatHeaders(true), { stepId, items }));
+        status = res.status;
+        json = await res.json().catch(() => null);
+      } catch { status = 0; /* offline */ }
+      if (state.token !== token) return; // the chat ended meanwhile
+      const outcome = core.flowFilesOutcome(status, attempt);
+      if (outcome === 'done') {
+        const message = json?.data?.message ? chatMessageFrom(json.data.message) : null;
+        if (message) {
+          state.messages = mergeMessages(state.messages, [message]);
+          refreshChat();
+        }
+        break;
+      }
+      if (outcome === 'failed') {
+        const back = core.flowFilesBack(items, state.files.length);
+        state.files = state.files.concat(back.map((file) => ({
+          file, previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+        })));
+        state.chatError = core.FLOW_FILES_FAILED;
+        render();
+        break;
+      }
+      await new Promise((done) => setTimeout(done, core.FLOW_FILES_RETRY_MS[attempt]));
+    }
+  }
 }
 
 // Files attached on the intake form (plan decision 6) go out as the visitor's first chat message, through the chat's
