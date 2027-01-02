@@ -2276,7 +2276,7 @@ export default function PublishedMemoryPage() {
               </>
             )}
             momentCount={totalMomentsCount}
-            commentCount={memoryData.comments_count || 0}
+            commentCount={campaignCommentTotal(memoryData)}
             shareCount={memoryData.shares_count || 0}
             onComments={memoryData.published === 1 ? () => setShowAllComments(true) : undefined}
             onShare={() => setShowMobileShareMenu(!showMobileShareMenu)}
@@ -2623,7 +2623,7 @@ export default function PublishedMemoryPage() {
                       className="flex items-center gap-1 hover:text-[#6C60FF] transition-colors disabled:hover:text-gray-500"
                     >
                       <MessageSquare className="w-5 h-5" />
-                      <span>{memoryData.comments_count || 0}</span>
+                      <span>{campaignCommentTotal(memoryData)}</span>
                     </button>
                   </div>
                 </div>
@@ -4134,6 +4134,15 @@ export default function PublishedMemoryPage() {
 
 
 /** Every comment in the campaign, newest first, styled like the Flutter comments sheet. View only: no input. */
+/// The campaign's comment total. The campaign's own count can be 0 while its moments have comments,
+/// so it is the larger of that count and the sum of the moments' counts.
+function campaignCommentTotal(memory: any): number {
+  const fromMoments = (memory?.posts || [])
+    .filter((p: any) => p.admin_approval !== 0)
+    .reduce((n: number, p: any) => n + (p.comments_count || 0), 0);
+  return Math.max(memory?.comments_count || 0, fromMoments);
+}
+
 function AllCommentsPanel({ posts, onClose }: { posts: any[]; onClose: () => void }) {
   // The whole campaign's comments. Each moment with comments has a circle; tapping one shows only its comments.
   // No circle selected means every comment.
