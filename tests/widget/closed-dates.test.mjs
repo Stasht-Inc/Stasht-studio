@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CLOSED_DATES_MAX, CLOSED_NAME_MAX, closedDatesFromApi, closedDatesProblem, closedDatesToApi, isClosedDateValue,
+  CLOSED_DATES_MAX, CLOSED_NAME_MAX, closedDatesFromApi, closedDatesProblem, closedDatesToApi, closedDayLabel, isClosedDateValue, newClosedDate,
 } from '../../components/widgets/widgetHelpers.ts';
 
 test('a closed date is a real YYYY-MM-DD date', () => {
@@ -14,7 +14,7 @@ test('a closed date is a real YYYY-MM-DD date', () => {
 test('the API list becomes rows by date; unusable entries and older APIs give none', () => {
   assert.deepEqual(closedDatesFromApi([
     { date: '2027-01-01', name: "New Year's Day" }, { date: '2026-12-25', name: null }, { date: 'nope' }, null, 'x',
-  ]), [{ date: '2026-12-25', name: '' }, { date: '2027-01-01', name: "New Year's Day" }]);
+  ]), [{ date: '2026-12-25', name: '', yearly: false }, { date: '2027-01-01', name: "New Year's Day", yearly: false }]);
   for (const raw of [undefined, null, {}, 'x']) assert.deepEqual(closedDatesFromApi(raw), []);
 });
 
@@ -22,7 +22,7 @@ test('saving keeps rows with a date, trims names and sends one per date', () => 
   assert.deepEqual(closedDatesToApi([
     { date: '2027-01-01', name: "  New Year's   Day " }, { date: '', name: 'half-filled' }, { date: '2026-12-25', name: '  ' },
     { date: '2027-01-01', name: 'again' },
-  ]), [{ date: '2026-12-25', name: null }, { date: '2027-01-01', name: "New Year's Day" }]);
+  ]), [{ date: '2026-12-25', name: null, yearly: false }, { date: '2027-01-01', name: "New Year's Day", yearly: false }]);
   assert.deepEqual(closedDatesToApi([]), []);
 });
 
@@ -34,4 +34,44 @@ test('problems: a missing date, a date twice, a long name, too many', () => {
   assert.match(closedDatesProblem([{ date: '2027-01-01', name: 'x'.repeat(CLOSED_NAME_MAX + 1) }]), /up to 60 characters/);
   const many = Array.from({ length: CLOSED_DATES_MAX + 1 }, (_, i) => ({ date: `2027-01-${String((i % 28) + 1).padStart(2, '0')}`, name: '' }));
   assert.match(closedDatesProblem(many), /up to 60 closed dates/);
+});
+
+// ---- Every year (Chris, 2 Jan 2027) ----
+
+test('a new row is Every year; saved rows keep what they had (absent = one-off)', () => {
+  assert.deepEqual(newClosedDate(), { date: '', name: '', yearly: true });
+  assert.deepEqual(closedDatesFromApi([
+    { date: '2026-12-25', name: 'Christmas Day', yearly: true }, { date: '2027-03-01', name: null }, { date: '2027-04-01', name: null, yearly: false },
+    { date: '2027-05-01', name: null, yearly: 'yes' },
+  ]), [
+    { date: '2026-12-25', name: 'Christmas Day', yearly: true }, { date: '2027-03-01', name: '', yearly: false },
+    { date: '2027-04-01', name: '', yearly: false }, { date: '2027-05-01', name: '', yearly: false },
+  ]);
+});
+
+test('saving sends yearly; two yearlies on the same day collapse, a one-off beside a yearly stays', () => {
+  assert.deepEqual(closedDatesToApi([
+    { date: '2027-12-25', name: 'Staff party', yearly: false },
+    { date: '2026-12-25', name: 'Christmas', yearly: true },
+    { date: '2025-12-25', name: 'Again', yearly: true },
+    { date: '2027-01-01', name: '' }, // an older row without yearly: one-off
+  ]), [
+    { date: '2025-12-25', name: 'Again', yearly: true },
+    { date: '2027-01-01', name: null, yearly: false },
+    { date: '2027-12-25', name: 'Staff party', yearly: false },
+  ]);
+});
+
+test('problems: two yearlies on one month and day are a duplicate; a one-off and a yearly are not', () => {
+  assert.equal(closedDatesProblem([{ date: '2026-12-25', name: '', yearly: true }, { date: '2026-12-25', name: '', yearly: false }]), null);
+  assert.match(closedDatesProblem([{ date: '2026-12-25', name: '', yearly: true }, { date: '2030-12-25', name: '', yearly: true }]), /only be listed once/);
+  assert.equal(closedDatesProblem([{ date: '2026-12-25', name: '', yearly: false }, { date: '2030-12-25', name: '', yearly: false }]), null);
+});
+
+test('a yearly row is named by its day, without a year', () => {
+  assert.equal(closedDayLabel('2026-12-25'), '25 Dec');
+  assert.equal(closedDayLabel('2027-01-01'), '1 Jan');
+  assert.equal(closedDayLabel('2028-02-29'), '29 Feb');
+  assert.equal(closedDayLabel(''), '');
+  assert.equal(closedDayLabel('2027-02-30'), '');
 });

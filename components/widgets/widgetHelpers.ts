@@ -200,12 +200,16 @@ export function hoursOnlyToSave(hoursOn: boolean, hoursOnly: boolean, hasClosedD
 export interface ClosedDate {
   date: string; // YYYY-MM-DD ('' while a new row is being filled in)
   name: string; // optional, e.g. "New Year's Day"
+  // "Every year" (Chris, 2 Jan 2027): closed on this month and day every year; the year is only where it was set.
+  // A yearly 29 Feb is closed only in leap years (WidgetBusinessHours). Absent on older saves = one-off.
+  yearly: boolean;
 }
 
 export const CLOSED_DATES_MAX = 60;
 export const CLOSED_NAME_MAX = 60;
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** A real calendar date as YYYY-MM-DD. */
 export function isClosedDateValue(value: string): boolean {
@@ -215,24 +219,42 @@ export function isClosedDateValue(value: string): boolean {
   return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
 }
 
-/** The API's closed_dates as builder rows, by date; anything unusable is left out (an older API: none). */
+/** A new row: Every year on (most closed dates are holidays that come back). */
+export function newClosedDate(): ClosedDate {
+  return { date: '', name: '', yearly: true };
+}
+
+/** "25 Dec" for a yearly row (no year); '' without a real date. */
+export function closedDayLabel(date: string): string {
+  if (!isClosedDateValue(date)) return '';
+  return `${+date.slice(8, 10)} ${MONTHS[+date.slice(5, 7) - 1]}`;
+}
+
+/** One-off rows are one per date; yearly rows one per month and day (a one-off and a yearly on the same day are fine). */
+function closedDateKey(r: { date: string; yearly?: boolean }): string {
+  return r.yearly === true ? `y${r.date.slice(5)}` : `o${r.date}`;
+}
+
+const byDateThenYearly = (a: ClosedDate, b: ClosedDate) => a.date.localeCompare(b.date) || Number(a.yearly === true) - Number(b.yearly === true);
+
+/** The API's closed_dates as builder rows, by date; anything unusable is left out (an older API: none). No yearly = one-off. */
 export function closedDatesFromApi(raw: unknown): ClosedDate[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .filter((e): e is { date: string; name?: unknown } => !!e && typeof e === 'object' && typeof (e as { date?: unknown }).date === 'string' && isClosedDateValue((e as { date: string }).date))
-    .map((e) => ({ date: e.date, name: typeof e.name === 'string' ? e.name : '' }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .filter((e): e is { date: string; name?: unknown; yearly?: unknown } => !!e && typeof e === 'object' && typeof (e as { date?: unknown }).date === 'string' && isClosedDateValue((e as { date: string }).date))
+    .map((e) => ({ date: e.date, name: typeof e.name === 'string' ? e.name : '', yearly: e.yearly === true }))
+    .sort(byDateThenYearly);
 }
 
-/** What to save: rows with a date, names trimmed (blank → null), sorted, one per date. */
-export function closedDatesToApi(rows: ClosedDate[]): { date: string; name: string | null }[] {
+/** What to save: rows with a date, names trimmed (blank → null), sorted, one per date (yearly: one per month and day). */
+export function closedDatesToApi(rows: ClosedDate[]): { date: string; name: string | null; yearly: boolean }[] {
   const seen = new Set<string>();
-  const out: { date: string; name: string | null }[] = [];
-  for (const r of [...rows].sort((a, b) => a.date.localeCompare(b.date))) {
-    if (!r.date || seen.has(r.date)) continue;
-    seen.add(r.date);
+  const out: { date: string; name: string | null; yearly: boolean }[] = [];
+  for (const r of [...rows].sort(byDateThenYearly)) {
+    if (!r.date || seen.has(closedDateKey(r))) continue;
+    seen.add(closedDateKey(r));
     const name = r.name.replace(/\s+/g, ' ').trim();
-    out.push({ date: r.date, name: name || null });
+    out.push({ date: r.date, name: name || null, yearly: r.yearly === true });
   }
   return out;
 }
@@ -243,8 +265,8 @@ export function closedDatesProblem(rows: ClosedDate[]): string | null {
   const seen = new Set<string>();
   for (const r of rows) {
     if (!isClosedDateValue(r.date)) return 'Choose a date for each closed day, or remove it.';
-    if (seen.has(r.date)) return 'Each date can only be listed once.';
-    seen.add(r.date);
+    if (seen.has(closedDateKey(r))) return 'Each date can only be listed once.';
+    seen.add(closedDateKey(r));
     if (r.name.trim().length > CLOSED_NAME_MAX) return `Names can be up to ${CLOSED_NAME_MAX} characters.`;
   }
   return null;

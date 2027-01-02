@@ -95,7 +95,7 @@ export interface ContactWidget {
   business_hours?: BusinessHours | null; // null = no hours set: always open (the AI answers at any hour either way)
   timezone?: string | null; // IANA name
   // Closed dates (Chris, 2 Jan 2027): closed all day in the widget's timezone; absent from older API builds.
-  closed_dates?: { date: string; name: string | null }[];
+  closed_dates?: { date: string; name: string | null; yearly?: boolean }[]; // yearly absent = one-off
   faq_notes?: string | null; // "Notes for the AI"
   ai_enabled?: boolean;
   // Minutes with no message either way before the chat ends (Chris 11 Nov 2026); absent from older API builds (= 30).
@@ -182,7 +182,7 @@ export interface ContactWidgetInput {
   property_id?: number | null;
   business_hours?: BusinessHours | null;
   timezone?: string | null;
-  closed_dates?: { date: string; name: string | null }[];
+  closed_dates?: { date: string; name: string | null; yearly?: boolean }[]; // yearly absent = one-off
   faq_notes?: string | null;
   ai_enabled?: boolean;
   chat_timeout_minutes?: number;
