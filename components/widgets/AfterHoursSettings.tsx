@@ -9,7 +9,7 @@ import { Plus, X } from 'lucide-react';
 import { Switch } from '../ui/switch';
 import type { WeekdayKey } from '../../services/widgetsAPI';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
-import { AI_NOTES_MAX, CLOSED_DATES_MAX, CLOSED_NAME_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, browserTimeZone, timeLabel, timeZoneOptions } from './widgetHelpers';
+import { AI_NOTES_MAX, CLOSED_DATES_MAX, CLOSED_NAME_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, browserTimeZone, closedDayLabel, newClosedDate, timeLabel, timeZoneOptions } from './widgetHelpers';
 import type { ClosedDate, DayHours, WeekHours } from './widgetHelpers';
 import { AiKnowledge } from './AiKnowledge';
 import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
@@ -50,9 +50,9 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
   const toggleHours = (on: boolean) =>
     onChange(on && !value.timezone ? { hoursOn: true, timezone: browserTimeZone() } : { hoursOn: on });
   const zones = timeZoneOptions(value.timezone);
-  // Closed dates: a new row (the owner's timezone when none is set yet), a change, a removal.
+  // Closed dates: a new row (Every year on; the owner's timezone when none is set yet), a change, a removal.
   const addClosedDate = () =>
-    onChange({ closedDates: [...value.closedDates, { date: '', name: '' }], ...(!value.timezone ? { timezone: browserTimeZone() } : {}) });
+    onChange({ closedDates: [...value.closedDates, newClosedDate()], ...(!value.timezone ? { timezone: browserTimeZone() } : {}) });
   const setClosedDate = (index: number, patch: Partial<ClosedDate>) =>
     onChange({ closedDates: value.closedDates.map((d, i) => (i === index ? { ...d, ...patch } : d)) });
   const removeClosedDate = (index: number) => onChange({ closedDates: value.closedDates.filter((_, i) => i !== index) });
@@ -136,7 +136,7 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
           {value.closedDates.length > 0 && (
             <ul aria-labelledby={id('closed-title')} className="mb-2 rounded-xl border border-gray-200 divide-y divide-gray-100">
               {value.closedDates.map((d, i) => (
-                <li key={i} className="grid grid-cols-[minmax(0,1fr)_2rem] sm:grid-cols-[11rem_minmax(0,1fr)_2rem] gap-2 items-center px-3 py-2">
+                <li key={i} data-yearly={d.yearly ? 'true' : 'false'} className="grid grid-cols-[minmax(0,1fr)_2rem] sm:grid-cols-[11rem_minmax(0,1fr)_auto_2rem] gap-2 items-center px-3 py-2">
                   <input
                     type="date"
                     value={d.date}
@@ -153,12 +153,24 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
                     aria-label={`Name for closed date ${i + 1}`}
                     className={inputClass + ' !py-1.5 col-span-2 sm:col-span-1 sm:col-start-2 sm:row-start-1'}
                   />
+                  {/* Every year (Chris, 2 Jan 2027): same checkbox as the days' "Open"; a yearly row names its day without a year. */}
+                  <label className="inline-flex items-center gap-1.5 text-sm text-gray-700 cursor-pointer col-span-2 sm:col-span-1 sm:col-start-3 sm:row-start-1 whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={d.yearly}
+                      onChange={(e) => setClosedDate(i, { yearly: e.target.checked })}
+                      aria-label={`Closed every year on date ${i + 1}`}
+                      className="w-4 h-4 accent-[#6C60FF]"
+                    />
+                    Every year
+                    {d.yearly && closedDayLabel(d.date) && <span className="text-gray-400" data-yearly-day>· {closedDayLabel(d.date)}</span>}
+                  </label>
                   <button
                     type="button"
                     onClick={() => removeClosedDate(i)}
                     aria-label={`Remove closed date ${i + 1}`}
                     title="Remove"
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 col-start-2 row-start-1 sm:col-start-3"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-100 col-start-2 row-start-1 sm:col-start-4"
                   >
                     <X className="w-4 h-4" />
                   </button>
