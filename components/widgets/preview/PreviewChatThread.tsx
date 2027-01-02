@@ -3,7 +3,10 @@ import type { KeyboardEvent } from 'react';
 import type { ChatItem, ChatState, Product } from './previewChat';
 import { TEXT_MAX } from './previewChat';
 import { flowStartedNote } from '../../../utils/flowStarted';
-import { AI_NOTICE, COMPOSER_PLACEHOLDER, FLOW_CONTINUE, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_MAX, productSpecLine } from './frontDeskLook';
+import {
+  AI_NOTICE, bodyWithoutProducts, COMPOSER_PLACEHOLDER, FLOW_CONTINUE, isShowMoreReply, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_LIMIT, PRODUCT_SHOW_MORE, productCardsMore,
+  productCardsShown, productSpecLine,
+} from './frontDeskLook';
 import { BagIcon, ClipIcon, SendIcon } from './FrontDeskParts';
 import { ASK_CARD_VIEW, ASK_INTENT_LEGEND, ASK_INTENTS, type AskCard, type AskIntentId } from './askConversation';
 
@@ -13,6 +16,9 @@ import { ASK_CARD_VIEW, ASK_INTENT_LEGEND, ASK_INTENTS, type AskCard, type AskIn
 // product rows under "From the stock list", the thread growing once a reply carries cards.
 
 type AgentItem = Extract<ChatItem, { kind: 'agent' }>;
+
+/** An AI reply's product cards: every one with an http(s) page (up to 9 since 2 Jan 2027; 3 show at first). */
+const cardsOf = (it: AgentItem): Product[] => (it.products ?? []).filter((p) => /^https?:\/\//i.test(p.url));
 
 const clock = (date: Date) => date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -34,8 +40,11 @@ function useItemTimes(items: ChatItem[]): (id: number) => string {
  * The thread's rows. `assistantSpeaks` false while an "Ask after answers" flow runs before its form: those questions
  * are the widget's own, not yet the assistant's (live: no AI tag, no disclosure). `locked` disables every answer.
  */
-export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {}, onTick, onAnswer, timeOf, avatarUrl = null, onChoose, onPickCard }: {
+export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {}, onTick, onAnswer, timeOf, avatarUrl = null, onChoose, onPickCard, shown = {}, onShowMore }: {
   items: ChatItem[];
+  /** "Show more" (Chris, 2 Jan 2027): how many cards show, by item id (3 when absent), and the link's action. None: 3, no link. */
+  shown?: Record<number, number>;
+  onShowMore?: (itemId: number, total: number) => void;
   /** Ask us… (Chris, 12 Dec 2026): a pill chosen inside the AI's question; a product card tapped. None: shown, inert. */
   onChoose?: (itemId: number, intent: AskIntentId) => void;
   onPickCard?: (card: AskCard) => void;
@@ -65,13 +74,16 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
             </div>
           );
         }
-        const products = (it.products ?? []).filter((p) => /^https?:\/\//i.test(p.url)).slice(0, PRODUCT_CARDS_MAX);
+        const products = cardsOf(it);
+        const visible = products.slice(0, productCardsShown(products.length, shown[it.id]));
+        // The live widget's bodyWithoutProducts: the reply's text without the pages its cards carry.
+        const body = products.length > 0 ? bodyWithoutProducts(it.body, products) : it.body;
         const askCards = it.askCards ?? [];
         return [
           it.id === firstAgent && <p key={`n${it.id}`} className="sys" role="note">{AI_NOTICE}</p>,
           <div key={it.id} className={`${products.length > 0 || askCards.length > 0 ? 'msg bot wide' : 'msg bot'}${assistantSpeaks && avatar ? ' has-av' : ''}`}>
             {assistantSpeaks && avatar && <span className="mav" aria-hidden="true"><img src={avatar} alt="" /></span>}
-            {it.body.trim() !== '' && <div className="bubble">{it.body}</div>}
+            {body.trim() !== '' && <div className="bubble">{body}</div>}
             {it.step && (
               <Choices item={it} locked={locked} ticks={ticks[it.step.stepId] ?? []}
                 onTick={(ids) => onTick?.(it.step!.stepId, ids)} onPick={(ids) => onAnswer?.(it.step!.type === 'visitor_question' ? { continue: true } : { optionIds: ids })} />
@@ -80,7 +92,10 @@ export function ThreadRows({ items, assistantSpeaks, locked = false, ticks = {},
             {products.length > 0 && (
               <div className="cards">
                 <span className="cards-label">{PRODUCT_CARDS_LABEL}</span>
-                {products.map((p, i) => <ProductCard key={`${p.url}-${i}`} product={p} />)}
+                {visible.map((p, i) => <ProductCard key={`${p.url}-${i}`} product={p} />)}
+                {onShowMore && visible.length < products.length && (
+                  <button className="cards-more" type="button" onClick={() => onShowMore(it.id, products.length)}>{PRODUCT_SHOW_MORE}</button>
+                )}
               </div>
             )}
             {askCards.length > 0 && (
@@ -125,6 +140,8 @@ export default function PreviewChatThread({
 }) {
   const [draft, setDraft] = useState('');
   const [ticks, setTicks] = useState<Record<string, string[]>>({}); // an open checklist's ticks, by step id
+  const [shown, setShown] = useState<Record<number, number>>({}); // "Show more": cards showing, by item id
+  const [revealed, setRevealed] = useState(0); // a "yes" showed more: the thread scrolls to them
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const tallRef = useRef(false);
@@ -135,11 +152,29 @@ export default function PreviewChatThread({
   // The thread grows once a reply carries product cards, and stays tall for the session (live threadTall()).
   if (!tallRef.current && items.some((it) => it.kind === 'agent' && ((it.products ?? []).length > 0 || (it.askCards ?? []).length > 0))) tallRef.current = true;
   const assistantSpeaks = !(chat?.askAfter || chat?.details);
+  // A restarted chat numbers its items again: the counts start over.
+  const count = useRef(0);
+  useEffect(() => {
+    if (items.length < count.current) setShown({});
+    count.current = items.length;
+  }, [items.length]);
+  const showMore = (itemId: number, total: number) => setShown((s) => ({ ...s, [itemId]: productCardsMore(total, s[itemId]) }));
+  // The live widget's showMoreOnYes: a short "yes" while the last message is a reply with hidden cards shows the next 3
+  // here; nothing goes to the AI (no test reply used).
+  const yesShowsMore = (text: string) => {
+    const last = items[items.length - 1];
+    if (!last || last.kind !== 'agent' || !isShowMoreReply(text)) return false;
+    const total = cardsOf(last).length;
+    if (productCardsShown(total, shown[last.id]) >= productCardsShown(total, PRODUCT_CARDS_LIMIT)) return false;
+    showMore(last.id, total);
+    setRevealed((n) => n + 1);
+    return true;
+  };
 
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [items.length, typing, withForm]);
+  }, [items.length, typing, withForm, revealed]);
 
   useEffect(() => {
     if (focusComposer) inputRef.current?.focus();
@@ -154,7 +189,7 @@ export default function PreviewChatThread({
   const submit = () => {
     const text = draft.trim();
     if (!text || busy) return;
-    onAnswer({ text });
+    if (!yesShowsMore(text)) onAnswer({ text });
     setDraft('');
     requestAnimationFrame(grow);
   };
@@ -167,7 +202,8 @@ export default function PreviewChatThread({
       <div ref={listRef} className={withForm ? 'thread log withform' : tallRef.current ? 'thread log tall' : 'thread log'} aria-live="polite">
         {/* An Ask after flow's own questions carry no time (live: they aren't sent yet); the server's thread does. */}
         <ThreadRows items={items} assistantSpeaks={assistantSpeaks} avatarUrl={avatarUrl} locked={busy} ticks={ticks} timeOf={assistantSpeaks ? timeOf : () => ''}
-          onTick={(stepId, ids) => setTicks((t) => ({ ...t, [stepId]: ids }))} onAnswer={onAnswer} onChoose={onChoose} onPickCard={onPickCard} />
+          onTick={(stepId, ids) => setTicks((t) => ({ ...t, [stepId]: ids }))} onAnswer={onAnswer} onChoose={onChoose} onPickCard={onPickCard}
+          shown={shown} onShowMore={showMore} />
         {typing && (
           <div className="msg bot">
             <div className="bubble typing" role="status" aria-label={`${agentName.trim() || 'The team'} is typing`}>
