@@ -105,7 +105,8 @@ export interface LeadMessage {
 
 // One conversation flow a visitor went through, with the answers collected (newest run first in the thread).
 export type FlowRunStatus = 'running' | 'completed' | 'handed_off' | 'exited' | 'stopped';
-// kind 'handoff' = where a Team handoff sent the conversation (answer "Handed to {name}").
+// kind 'handoff' = where a Team handoff sent the conversation (answer "Handed to {name}"); kind 'questions' = a Visitor
+// question's count (answer "{n} questions asked" / "No questions", shown under the step's title).
 export interface FlowRunAnswer { title: string; prompt: string; answer: string; kind?: string }
 export interface FlowRun {
   id: number;

@@ -2,7 +2,7 @@
 // flow's steps the way the server's FlowRunner does (shared routing from flowModel: answerRoute / routeTarget) and
 // says what to send to POST /widgets/{id}/test-chat/reply next. Nothing here talks to the network or persists.
 import {
-  answerRoute, askDetailsOf, handoffPropertyName, isChoiceType, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
+  answerRoute, askDetailsOf, continueLabelOf, handoffPropertyName, isChoiceType, QUESTION_CANT_ANSWER, routeTarget, type ContextFlow, type FlowOption, type FlowTeam, type StepType,
 } from '../flows/flowModel.ts';
 import {
   askHandoverText, askSplitAtRepeatedQuestion, askTurnsFrom, ASK_REPLY_TURNS_MAX, FLOW_OPENER_GENERAL, FLOW_OPENER_PRODUCTS, FLOW_PRICING_LEAD, flowPricingFormFor,
@@ -18,7 +18,8 @@ export type ChatItem =
   | {
     id: number; kind: 'agent'; body: string; products?: Product[];
     // A scripted choice question: its chips. `answered` disables them; `chosen` shows the picked ones pressed.
-    step?: { stepId: string; type: StepType; options: FlowOption[]; answered: boolean; chosen: string[] };
+    // continueLabel: a Visitor question's button; null = none (the last step on its path).
+    step?: { stepId: string; type: StepType; options: FlowOption[]; answered: boolean; chosen: string[]; continueLabel?: string | null };
     // Ask us… (Chris, 12 Dec 2026): the intent pills inside this message, and the chosen product's card(s) as a picker.
     choice?: { chosen: AskIntentId | null; locked: boolean };
     askCards?: AskCard[];
@@ -27,7 +28,9 @@ export type ChatItem =
 
 // What test-chat/reply needs next: null = nothing; flowPayload null = no flow context.
 // productId: an Ask us… opener's turn (Products page): test-chat/reply answers about that catalogue item, its card first.
-interface PendingAi { fromStep: number | null; flowPayload: { instructions?: string; answers?: FlowAnswer[] } | null; productId?: number }
+// stay: a Visitor question's answer (the flow stays on the step). flowPayload.questions_answered: an AI step reached by a
+// Visitor question's Continue after questions (the live rule, 1 Jan 2027: it doesn't answer the last question again).
+interface PendingAi { fromStep: number | null; flowPayload: { instructions?: string; answers?: FlowAnswer[]; questions_answered?: boolean } | null; productId?: number; stay?: boolean }
 
 export interface ChatState {
   items: ChatItem[];
@@ -139,6 +142,14 @@ function advance(state: ChatState, index: number | null): ChatState {
         return { ...push(s, { kind: 'agent', body: opener }), askAfter: false, running: false, stepIndex: i, pricingChat: { from: at, waiting: false, form: null, teamClosed: false, seed } };
       }
       return { ...s, askAfter: false, running: false, stepIndex: i, pricingChat: { from: s.items.length, waiting: !!seed, form: null, teamClosed: false, seed } };
+    }
+    // A Visitor question (Chris, 31 Dec 2026): Ask after answers asks for the details first (widget-core pageFlowWalk);
+    // otherwise its message with Continue (none when it's the last step on its path) and the typing box.
+    if (step.type === 'visitor_question') {
+      if (s.askAfter && !s.pricing) return askForDetails(s, i);
+      const last = routeTarget(steps, i, step.next) === null;
+      s = push(s, { kind: 'agent', body: step.prompt, step: { stepId: step.id, type: step.type, options: [], answered: false, chosen: [], continueLabel: last ? null : continueLabelOf(step) } });
+      return { ...s, running: true, stepIndex: i };
     }
     // Ask after answers: an AI step or a team handoff needs the visitor's details first (widget-core pageFlowWalk).
     if (s.askAfter && (step.type === 'ai' || step.type === 'handoff')) return askForDetails(s, i);
@@ -364,7 +375,7 @@ export function startFromAsk(turns: Parameters<typeof askChatItems>[0], message:
 }
 
 /** The visitor tapped chips (optionIds) or typed (text). Ignored while an AI reply is pending. */
-export function answer(state: ChatState, input: { optionIds?: string[]; text?: string; productId?: number }): ChatState {
+export function answer(state: ChatState, input: { optionIds?: string[]; text?: string; productId?: number; continue?: boolean }): ChatState {
   if (state.pending || state.details) return state;
   const step = state.running && state.stepIndex !== null ? state.flow?.steps[state.stepIndex] : undefined;
   const text = clip((input.text ?? '').trim());
@@ -374,6 +385,14 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
     if (!text || state.pricingChat.waiting || state.pricingChat.form) return state;
     const s = push(state, { kind: 'visitor', body: text });
     return { ...s, pricingChat: { ...state.pricingChat, waiting: true } };
+  }
+
+  // A Visitor question: a typed question goes to test-chat/reply with the step's instructions; Continue moves on.
+  if (step && step.type === 'visitor_question') {
+    if (input.continue) return continueQuestion(state);
+    if (!text) return state;
+    const s = push(state, { kind: 'visitor', body: text });
+    return { ...s, pending: { fromStep: state.stepIndex, stay: true, flowPayload: { instructions: clip(step.ai_instructions ?? ''), answers: answersPayload(s.answers) } } };
   }
 
   if (step && isChoiceType(step.type) && input.optionIds?.length) {
@@ -399,6 +418,26 @@ export function answer(state: ChatState, input: { optionIds?: string[]; text?: s
   let s = step && isChoiceType(step.type) ? closeChips(state, step.id, []) : state;
   s = push({ ...s, running: false, stepIndex: null }, { kind: 'visitor', body: text });
   return { ...s, pending: { fromStep: null, flowPayload: afterFlowPayload(s), ...(input.productId ? { productId: input.productId } : {}) } };
+}
+
+/**
+ * Continue on the Visitor question the preview waits on: its button goes, and the flow carries on at its `next`. After a
+ * question the chat is a lead chat, as live (…/flow/start): the steps after it run as the server runs them, and an AI
+ * step reached here follows its own instructions without answering the last question again (questions_answered).
+ */
+export function continueQuestion(state: ChatState): ChatState {
+  const i = state.stepIndex;
+  const step = state.running && i !== null ? state.flow?.steps[i] : undefined;
+  if (!step || step.type !== 'visitor_question' || state.pending) return state;
+  const at = state.items.findIndex((it) => it.kind === 'agent' && it.step?.stepId === step.id);
+  const asked = state.items.slice(at + 1).filter((it) => it.kind === 'visitor').length;
+  let s = closeChips(state, step.id, []);
+  s = { ...s, ...withFlowAnswer(s, { step_id: step.id, option_ids: [] }), ...(asked > 0 ? { askAfter: false, pricing: false, noForm: false } : {}) };
+  const next = advance(s, routeTarget(s.flow!.steps, i!, step.next));
+  if (asked > 0 && next.pending?.flowPayload && next.pending.fromStep !== null && next.flow?.steps[next.pending.fromStep]?.type === 'ai') {
+    return { ...next, pending: { ...next.pending, flowPayload: { ...next.pending.flowPayload, questions_answered: true } } };
+  }
+  return next;
 }
 
 // Only for pricing keeps the answers as /flow/reply takes them (max 25, as /submit).
@@ -493,6 +532,13 @@ export function withAiReply(state: ChatState, reply: { reply: string; products: 
   if (!state.pending) return state;
   const { fromStep } = state.pending;
   const cleared = { ...state, pending: null };
+  if (state.pending.stay) {
+    if (reply.ai !== false) return push(cleared, { kind: 'agent', body: reply.reply, products: reply.products ?? [] });
+    // As live: the can't-answer line once per step.
+    const from = cleared.items.findIndex((it) => it.kind === 'agent' && it.step?.stepId === cleared.flow?.steps[fromStep ?? -1]?.id);
+    return cleared.items.slice(from + 1).some((it) => it.kind === 'agent' && it.body === QUESTION_CANT_ANSWER)
+      ? cleared : push(cleared, { kind: 'agent', body: QUESTION_CANT_ANSWER });
+  }
   if (fromStep !== null && reply.ai === false) return afterAi(cleared, fromStep);
   return afterAi(push(cleared, { kind: 'agent', body: reply.reply, products: reply.products ?? [] }), fromStep);
 }
@@ -501,6 +547,7 @@ export function withAiReply(state: ChatState, reply: { reply: string; products: 
 export function withAiError(state: ChatState, message: string): ChatState {
   if (!state.pending) return state;
   const { fromStep } = state.pending;
+  if (state.pending.stay) return push({ ...state, pending: null }, { kind: 'system', body: message });
   return afterAi(push({ ...state, pending: null }, { kind: 'system', body: message }), fromStep);
 }
 

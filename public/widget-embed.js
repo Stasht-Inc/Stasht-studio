@@ -1644,6 +1644,12 @@ function advanceSession(stepId, walked = null) {
     stick = true;
     flowChatStart(s);
   }
+  if (walk.question && !s.chat) {
+    // A Visitor question (Chris, 31 Dec 2026): its message is above (shown, with Continue); the typing box asks. The first
+    // typed question starts the conversation (…/flow/start), no AI call before it.
+    s.chat = { turns: [], nextId: -100000, form: null, replying: false, typing: false, error: '', gen: 0, seed: null, startPending: false, question: walk.question };
+    stick = true;
+  }
 }
 
 // The flow's questions are asked here first (Ask after answers, Only for pricing, 'never'); a cached older core: as before.
@@ -1653,7 +1659,7 @@ function asksLater(flow) {
 }
 
 // pageFlowWalk's options for this flow: Only for pricing and 'never' (no contact form, Chris 29 Dec 2026) chat at their
-// AI step (needs the pricing helpers: a cached older widget-core.js never says 'pricing' or 'never', so this is never
+// AI step and ask at a Visitor question (31 Dec 2026) (needs the pricing helpers: a cached older widget-core.js never says 'pricing' or 'never', so this is never
 // asked of it); 'never' also shows no form at the end.
 function walkOptions(flow) {
   const chats = (flow.askDetails === 'pricing' || flow.askDetails === 'never') && typeof core.flowReplyUrl === 'function';
@@ -1671,6 +1677,19 @@ function answerSession(step, optionIds = [], text = '') {
   // The Contact details node right after this step (details_after): the form now (an older core: the plain walk).
   if (typeof core.pageFlowAfterAnswer === 'function') advanceSession(null, core.pageFlowAfterAnswer(s.flow.steps, step, optionIds, walkOptions(s.flow)));
   else advanceSession(core.flowNextStepId(s.flow.steps, step.id, core.flowRouteFor(step, optionIds)));
+}
+
+// Continue on a Visitor question before any question was asked (no conversation yet): the walk goes on here, the Continue
+// kept as the step's flow answer, so /submit, …/flow/reply and …/flow/start replay past it.
+function continueSession(stepId) {
+  const s = state.flowSession;
+  const step = s?.flow.steps.find((x) => x.id === stepId);
+  if (!s || !step || s.chat?.question?.id !== stepId || s.chat.replying) return;
+  engaged('chat');
+  s.answers.push(core.pageFlowAnswer(step));
+  s.chat = null;
+  advanceSession(null, core.pageFlowAfterAnswer(s.flow.steps, step, [], walkOptions(s.flow)));
+  afterLocalAnswer();
 }
 
 // After a local answer: redraw, keep the newest row in view, and move the focus to what comes next.
@@ -1711,6 +1730,11 @@ function localChoices(m) {
   const s = state.flowSession;
   if (!s || typeof core.flowStepView !== 'function') return null;
   const stepId = m.flowStep.stepId;
+  // A Visitor question before any lead: Continue walks on here (continueSession); it locks while a question is out.
+  if (m.flowStep.type === 'visitor_question') {
+    const open = s.chat?.question?.id === stepId;
+    return core.flowStepView(h, m, { answered: !open, sending: open && s.chat.replying ? [] : null, onPick: () => continueSession(stepId) });
+  }
   const open = s.waitingId === stepId && !s.details;
   const given = s.answers.find((a) => a.step_id === stepId);
   return core.flowStepView(h, m, {
@@ -1865,6 +1889,16 @@ async function flowStartConversation(s, c, { turn, text }) {
   if (state.flowSession !== s || s.chat !== c) return; // dropped meanwhile (another page, kiosk reset, end)
   const outcome = core.flowStartOutcome(status, json);
   if (outcome.kind === 'failed') {
+    if (c.question) {
+      // No …/flow/reply for a Visitor question: the question goes back into the typing box to try again.
+      c.replying = false;
+      c.typing = false;
+      c.turns = c.turns.filter((t) => t !== turn);
+      state.draft = [text, state.draft.trim()].filter(Boolean).join('\n');
+      c.error = 'Something went wrong. Please try again.';
+      render();
+      return;
+    }
     // Still answered (…/flow/reply), nothing lost; the conversation isn't started yet, so the visitor's next typed
     // message tries …/flow/start again with all the turns so far.
     c.startPending = true;
@@ -2148,7 +2182,8 @@ async function sendChat(options) {
 // A chip tapped (or a checklist's Continue): POST /flow-answer with the chat token, like a send. The answer and
 // the scripted (or AI) replies after it come back together; a poll may bring the same ids, and mergeMessages
 // keeps one copy of each. 409: it's no longer the current question (answered in another tab, or the flow
-// moved on), so it locks here and a check fetches whatever came after.
+// moved on), so it locks here and a check fetches whatever came after. A Visitor question's Continue posts no option
+// ids; its answer has no message.
 async function sendFlowAnswer(step, optionIds) {
   if (typeof core.flowAnswerUrl !== 'function') return;
   if (state.flowSending || state.chatSending || state.provisional || state.phase !== 'chat' || !state.token) return;
@@ -2179,14 +2214,16 @@ async function sendFlowAnswer(step, optionIds) {
       state.chatError = firstServerError(json, 'Something went wrong. Please try again.');
     } else if (res.status === 429) {
       state.chatError = "You're sending messages quickly. Please wait a moment and try again.";
-    } else if (!res.ok || !json?.data?.message) {
+    } else if (!res.ok || (!json?.data?.message && step.type !== 'visitor_question')) {
       state.chatError = 'Something went wrong. Please try again.';
     } else {
       applyChatPresence(json.data);
       applyDetailsNeeded(json.data);
-      incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])];
+      // A Visitor question's Continue has no message of the visitor's (null): only the flow's next bubbles.
+      incoming = [json.data.message, ...(Array.isArray(json.data.replies) ? json.data.replies : [])].filter(Boolean);
       state.messages = mergeMessages(state.messages, incoming.map(chatMessageFrom).filter(Boolean));
       delete state.flowTicks[key];
+      if (step.type === 'visitor_question') state.flowDone.add(key); // its button goes at once
       state.lastActivity = Date.now();
       stick = true;
       markSeen();
