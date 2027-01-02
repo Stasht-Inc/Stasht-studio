@@ -160,17 +160,18 @@ for (const [vp, tag] of [[{ width: 1440, height: 900 }, '1440'], [{ width: 390, 
     expect(await waitFor(async () => (await w.frame.locator('#f-name').count()) === 1), `${tag} A5: the in-chat details form replaces the typing box`);
     await shot(w.page, 'A2');
 
-    // Studio as the owner: the lead's Flow answers and the thread.
+    // Studio as the owner: the run's Answers (inline in the thread, collapsed; 2 Jan 2027) and the thread.
     const s = await studio(vp);
     await s.page.goto(`http://localhost:5173/leads?lead=${lead}`);
-    const section = s.page.locator('section[aria-label="Flow answers"]').filter({ visible: true }).first();
+    const section = s.page.locator('[data-flow-run]').filter({ visible: true }).first();
     const found = await section.waitFor({ timeout: 60000 }).then(() => true).catch(() => false);
     if (!found) {
       await s.page.locator(`[data-lead-row="${lead}"]`).filter({ visible: true }).first().click().catch(() => {});
       await section.waitFor({ timeout: 30000 }).catch(() => {});
     }
+    await section.locator('button[aria-expanded]').first().click().catch(() => {});
     const text = await section.innerText().catch(() => '');
-    expect(text.includes('Questions') && text.includes('2 questions asked'), `${tag} A6: Flow answers row "Questions" / "2 questions asked"`);
+    expect(text.includes('Questions') && text.includes('2 questions asked'), `${tag} A6: Answers row "Questions" / "2 questions asked"`);
     const page = await s.page.content();
     expect(page.includes('Do you have oak?') && page.includes('Do you deliver?') && (page.match(/Stub answer \d+/g) || []).length >= 2, `${tag} A6: the thread shows both questions and both answers`);
     await shot(s.page, 'A3');
