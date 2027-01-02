@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CLOSED_DATES_MAX, CLOSED_NAME_MAX, closedDatesFromApi, closedDatesProblem, closedDatesToApi, closedDayLabel, isClosedDateValue, newClosedDate,
+  CLOSED_DATES_MAX, CLOSED_NAME_MAX, closedDatesFromApi, closedDatesProblem, closedDatesToApi, closedDayLabel, isClosedDateValue, newClosedDate, nextOccurrence, todayIn,
 } from '../../components/widgets/widgetHelpers.ts';
 
 test('a closed date is a real YYYY-MM-DD date', () => {
@@ -74,4 +74,22 @@ test('a yearly row is named by its day, without a year', () => {
   assert.equal(closedDayLabel('2028-02-29'), '29 Feb');
   assert.equal(closedDayLabel(''), '');
   assert.equal(closedDayLabel('2027-02-30'), '');
+});
+
+test('unticking Every year on a past date moves it to its next month-day (today counts; 29 Feb to a leap year)', () => {
+  assert.equal(nextOccurrence('2026-12-25', '2027-01-02'), '2027-12-25');
+  assert.equal(nextOccurrence('2026-01-02', '2027-01-02'), '2027-01-02', 'today is upcoming');
+  assert.equal(nextOccurrence('2026-03-15', '2027-01-02'), '2027-03-15');
+  assert.equal(nextOccurrence('2024-02-29', '2027-01-02'), '2028-02-29');
+  assert.equal(nextOccurrence('2024-02-29', '2028-03-01'), '2032-02-29');
+  assert.equal(nextOccurrence('2027-06-01', '2027-01-02'), '2027-06-01', 'already upcoming: unchanged');
+  assert.equal(nextOccurrence('', '2027-01-02'), '');
+});
+
+test('today in the widget timezone, else the browser', () => {
+  const at = new Date('2027-01-02T03:30:00Z'); // 1 Jan 22:30 in Toronto, 2 Jan 09:00 in Kolkata
+  assert.equal(todayIn('America/Toronto', at), '2027-01-01');
+  assert.equal(todayIn('Asia/Kolkata', at), '2027-01-02');
+  assert.match(todayIn('', at), /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(todayIn('Mars/Olympus', at), /^\d{4}-\d{2}-\d{2}$/);
 });

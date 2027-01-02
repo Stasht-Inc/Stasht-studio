@@ -230,6 +230,33 @@ export function closedDayLabel(date: string): string {
   return `${+date.slice(8, 10)} ${MONTHS[+date.slice(5, 7) - 1]}`;
 }
 
+/** Today as YYYY-MM-DD in an IANA timezone (the browser's when it's blank or unknown). */
+export function todayIn(timeZone: string, now: Date = new Date()): string {
+  const fmt = (tz?: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  try {
+    return fmt(timeZone || undefined);
+  } catch {
+    return fmt(undefined);
+  }
+}
+
+const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+
+/**
+ * The date's month and day on or after today (YYYY-MM-DD): a past date unticked from Every year would otherwise be a
+ * past one-off, dropped on the next save. 29 Feb goes to the next leap year's. A date already upcoming, or not a real
+ * date, is returned as it is.
+ */
+export function nextOccurrence(date: string, today: string): string {
+  if (!isClosedDateValue(date) || date >= today) return date;
+  const md = date.slice(5);
+  for (let y = +today.slice(0, 4); ; y++) {
+    if (md === '02-29' && !isLeap(y)) continue;
+    const candidate = `${y}-${md}`;
+    if (candidate >= today) return candidate;
+  }
+}
+
 /** One-off rows are one per date; yearly rows one per month and day (a one-off and a yearly on the same day are fine). */
 function closedDateKey(r: { date: string; yearly?: boolean }): string {
   return r.yearly === true ? `y${r.date.slice(5)}` : `o${r.date}`;

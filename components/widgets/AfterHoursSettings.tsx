@@ -9,7 +9,7 @@ import { Plus, X } from 'lucide-react';
 import { Switch } from '../ui/switch';
 import type { WeekdayKey } from '../../services/widgetsAPI';
 import { FieldError, SelectField, errorInputClass, inputClass } from './builderFields';
-import { AI_NOTES_MAX, CLOSED_DATES_MAX, CLOSED_NAME_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, browserTimeZone, closedDayLabel, newClosedDate, timeLabel, timeZoneOptions } from './widgetHelpers';
+import { AI_NOTES_MAX, CLOSED_DATES_MAX, CLOSED_NAME_MAX, DAY_KEYS, DAY_NAMES, TIME_OPTIONS, browserTimeZone, closedDayLabel, newClosedDate, nextOccurrence, timeLabel, todayIn, timeZoneOptions } from './widgetHelpers';
 import type { ClosedDate, DayHours, WeekHours } from './widgetHelpers';
 import { AiKnowledge } from './AiKnowledge';
 import type { AiKnowledgeHandle, WebsiteImportState } from './AiKnowledge';
@@ -55,6 +55,11 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
     onChange({ closedDates: [...value.closedDates, newClosedDate()], ...(!value.timezone ? { timezone: browserTimeZone() } : {}) });
   const setClosedDate = (index: number, patch: Partial<ClosedDate>) =>
     onChange({ closedDates: value.closedDates.map((d, i) => (i === index ? { ...d, ...patch } : d)) });
+  // Unticking Every year on a past date moves it to its next month-day (widget timezone), so it isn't dropped on save.
+  const setYearly = (index: number, yearly: boolean) => {
+    const d = value.closedDates[index];
+    setClosedDate(index, yearly ? { yearly } : { yearly, date: nextOccurrence(d.date, todayIn(value.timezone || browserTimeZone())) });
+  };
   const removeClosedDate = (index: number) => onChange({ closedDates: value.closedDates.filter((_, i) => i !== index) });
   const showTimezone = value.hoursOn || value.closedDates.length > 0;
   const hasSchedule = showTimezone; // hours or closed dates: something can close the business
@@ -158,7 +163,7 @@ export function AfterHoursSettings({ value, onChange, errors, idPrefix, publicId
                     <input
                       type="checkbox"
                       checked={d.yearly}
-                      onChange={(e) => setClosedDate(i, { yearly: e.target.checked })}
+                      onChange={(e) => setYearly(i, e.target.checked)}
                       aria-label={`Closed every year on date ${i + 1}`}
                       className="w-4 h-4 accent-[#6C60FF]"
                     />
