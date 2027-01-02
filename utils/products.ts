@@ -1,7 +1,7 @@
 // utils/products.ts — pure helpers for the Products page and editor (plan 2026-11-09-products-m1-m2, Tasks 11–15).
 // No React and no requests: tests/products/products.test.mjs runs this file directly.
 import { CATEGORY_COLOR_PALETTE, WEBSITE_CATALOG_COLOR } from './categoryColorManager.ts';
-import type { ProductBadge, ProductCategory, ProductDetail, ProductFilters, ProductStatus, ProductsStatus, ProductSummary, StockStatus } from '../services/productsAPI.ts';
+import type { ProductBadge, ProductCategory, ProductDetail, ProductFilters, ProductSort, ProductStatus, ProductsStatus, ProductSummary, StockStatus } from '../services/productsAPI.ts';
 
 export const PAGE_SIZE = 48;
 export const UPGRADE_LINE = 'Products are available on the Teams and Business plans.';
@@ -9,6 +9,27 @@ export const WEBSITE_READ_ONLY_NOTE = 'This product comes from your website. You
 export const SHOPIFY_READ_ONLY_NOTE = 'This product comes from your Shopify store. You can change its status, categories, tags and notes here; everything else updates from Shopify.';
 /** Shopify's darker green: white text stays readable on it (the lighter #95BF47 doesn't). */
 export const SHOPIFY_PRODUCT_COLOR = '#5E8E3E';
+
+/** The Products page's sorts, in the menu's order; Most popular (views, then last changed) is the default (Chris 2 Jan 2027). */
+export const PRODUCT_SORTS: ReadonlyArray<readonly [ProductSort, string]> = [
+  ['popular', 'Most popular'], ['updated', 'Recently updated'], ['newest', 'Newest'], ['title', 'Title A–Z'],
+  ['price_asc', 'Price: low to high'], ['price_desc', 'Price: high to low'],
+];
+export const DEFAULT_PRODUCT_SORT: ProductSort = 'popular';
+
+/** A card's views figure ("1 view", "1.2k views"); null when there are none (or an older web API sent none), so no badge. */
+export function viewsLabel(views: number | undefined | null): { short: string; long: string } | null {
+  const n = Math.max(0, Math.floor(Number(views) || 0));
+  if (n === 0) return null;
+  const short = n < 1000 ? String(n) : n < 1_000_000 ? `${compact(n, 1000)}k` : `${compact(n, 1_000_000)}M`;
+  return { short, long: `${short} ${n === 1 ? 'view' : 'views'}` };
+}
+/** n in units, one decimal under 100 units, rounded down (integers only: 2,300 is 2.3k, never 2.2k). */
+function compact(n: number, unit: number): string {
+  const tenths = Math.floor(n / (unit / 10));
+  if (tenths >= 1000) return String(Math.floor(tenths / 10));
+  return tenths % 10 === 0 ? String(tenths / 10) : (tenths / 10).toFixed(1);
+}
 
 export const BADGE_LABEL: Record<ProductBadge, string> = { active: 'Active', draft: 'Draft', out_of_stock: 'Out of stock', archived: 'Archived' };
 export const BADGE_CLASS: Record<ProductBadge, string> = {

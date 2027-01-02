@@ -1,11 +1,11 @@
 // components/products/ProductCard.tsx — one Products grid card (spec: main photo, title, price + sale price, status and
 // source badges). Card look follows MemoryCard / WebsiteCatalogNav (rounded-xl, gray-200 border, #6C60FF accents).
-import { Camera } from 'lucide-react';
+import { Camera, Eye } from 'lucide-react';
 import ProductCoverImage from './ProductCoverImage';
 import { UserFallbackAvatar } from '../MemoryCard';
 import { useAuth } from '../../contexts/AuthContext';
 import type { ProductSummary } from '../../services/productsAPI';
-import { BADGE_CLASS, BADGE_LABEL, cardCategories, priceLine, productCategoryColor } from '../../utils/products';
+import { BADGE_CLASS, BADGE_LABEL, cardCategories, priceLine, productCategoryColor, viewsLabel } from '../../utils/products';
 import AskUsButton from '../AskUsButton';
 import type { AskVariant } from '../widgets/askUs';
 
@@ -25,6 +25,7 @@ export default function ProductCard({ product, selectable, selected, onToggle, o
   const cats = cardCategories(product);
   const photos = Math.max(0, Number(product.images_count) || 0);
   const photosLabel = `${photos} ${photos === 1 ? 'photo' : 'photos'}`;
+  const views = viewsLabel(product.views); // Chris 2 Jan 2027: campaign page + widget card views; no badge at 0
   // Chris 20 Nov 2026 (point 17): a product with no photo shows the account's brand — the same default cover a campaign
   // with no cover shows (MemoryCard's UserFallbackAvatar: the avatar / logo on the profile colour, initials without
   // one). A shared product (a salesperson's External view) shows its owner's brand.
@@ -46,7 +47,7 @@ export default function ProductCard({ product, selectable, selected, onToggle, o
               semibold text, 8px corners, shadow); the first category plus "+N" for the rest. */}
           {/* Chris, 18 Nov 2026: "where is image counter?" — the photo count as campaign cards show their count
               (MemoryCard's white badge: "N photos" from md up, an icon + number on phones), ahead of the category pill. */}
-          {(photos > 0 || cats.first) && (
+          {(photos > 0 || views || cats.first) && (
             // Wraps instead of squeezing: on a narrow card the category pill moves under the count rather than shrinking to "Ch…".
             <span className="absolute bottom-2 left-2 right-2 flex min-w-0 flex-wrap items-center gap-1">
               {photos > 0 && (
@@ -54,6 +55,14 @@ export default function ProductCard({ product, selectable, selected, onToggle, o
                   <Camera className="h-3.5 w-3.5 md:hidden" aria-hidden="true" />
                   <span className="md:hidden">{photos}</span>
                   <span className="hidden md:inline">{photosLabel}</span>
+                </span>
+              )}
+              {/* Views, in the photo count's badge (Chris 2 Jan 2027: "it should show from most popular"). */}
+              {views && (
+                <span data-testid="product-card-views" title={views.long} aria-label={views.long} className="flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold leading-4 text-black shadow-md">
+                  <Eye className="h-3.5 w-3.5 md:hidden" aria-hidden="true" />
+                  <span className="md:hidden">{views.short}</span>
+                  <span className="hidden md:inline">{views.long}</span>
                 </span>
               )}
               {cats.first && (
