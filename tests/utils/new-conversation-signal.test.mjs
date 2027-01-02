@@ -2,10 +2,21 @@
 // title. newLeadAlertIds picks only unread, lead-type alerts not seen before; titleWithCount adds/replaces/clears "(n) ".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newLeadAlertIds, titleWithCount, LEAD_ALERT_TYPES, isUnreadLeadAlert } from '../../utils/newConversationSignal.js';
+import { newLeadAlertIds, titleWithCount, LEAD_ALERT_TYPES, isUnreadLeadAlert, alertSoundFor, PERSON_REQUEST_TYPE } from '../../utils/newConversationSignal.js';
 
-test('lead alert types are exactly the four lead types', () => {
-  assert.deepEqual([...LEAD_ALERT_TYPES].sort(), ['lead_assigned', 'lead_message', 'lead_reply', 'lead_unassigned']);
+test('lead alert types are exactly the five lead types', () => {
+  assert.deepEqual([...LEAD_ALERT_TYPES].sort(), ['lead_assigned', 'lead_message', 'lead_person_request', 'lead_reply', 'lead_unassigned']);
+  assert.equal(PERSON_REQUEST_TYPE, 'lead_person_request');
+});
+
+test('a new person request rings; any other new lead alert chimes; nothing new is silent', () => {
+  const seen = new Set(['1']);
+  assert.equal(alertSoundFor(seen, [{ id: 1, type: 'lead_reply', is_read: false }]), null);
+  assert.equal(alertSoundFor(seen, [{ id: 2, type: 'lead_reply', is_read: false }]), 'chime');
+  assert.equal(alertSoundFor(seen, [{ id: 2, type: 'lead_reply', is_read: false }, { id: 3, type: 'lead_person_request', is_read: 0 }]), 'ring', 'rings once, not both');
+  assert.equal(alertSoundFor(new Set(['3']), [{ id: 3, type: 'lead_person_request', is_read: false }]), null, 'an old person request never rings again');
+  assert.equal(alertSoundFor(seen, [{ id: 4, type: 'lead_person_request', is_read: true }]), null, 'read: silent');
+  assert.equal(alertSoundFor(seen, 'nope'), null);
 });
 
 test('returns only ids not already seen', () => {
