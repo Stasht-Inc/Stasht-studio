@@ -2305,7 +2305,9 @@ export const PAGE_FLOWS_MAX = 10;
 export const PAGE_FLOW_CHIPS_MAX = 4;
 export const PAGE_FLOW_ANSWERS_MAX = 25;
 export const PAGE_FLOW_DETAILS_PROMPT = 'Almost done. How can we reach you?';
-const PAGE_FLOW_STEP_TYPES = ['message', 'radio', 'checkbox', 'buttons', 'text', 'ai', 'visitor_question', 'handoff'];
+// 'product' (Ask us as an editable flow, 2 Jan 2027): the tapped product's card, shown like a message step (Ask us flows only).
+const PAGE_FLOW_STEP_TYPES = ['message', 'product', 'radio', 'checkbox', 'buttons', 'text', 'ai', 'visitor_question', 'handoff'];
+export const FLOW_PRODUCT_TYPE = 'product';
 const PAGE_FLOW_SERVER_TYPES = ['ai', 'handoff'];
 // Steps the visitor's details must come before on Ask after answers (a Visitor question needs a conversation to answer in).
 const PAGE_FLOW_DETAILS_TYPES = ['ai', 'handoff', 'visitor_question'];
@@ -2643,6 +2645,8 @@ export function pageFlowStepMessage(step, id, flowId) {
       ...(step.type === 'text' && step.fields?.length ? { fields: step.fields } : {}),
     };
   }
+  // A Product card (2 Jan 2027): the embed gives it the tapped product's cards (its message, if any, above them).
+  if (step.type === FLOW_PRODUCT_TYPE) message.flowProduct = true;
   if (step.type === FLOW_QUESTION_TYPE) {
     message.flowStep = {
       runId: `page-${flowId}`, stepId: step.id, type: FLOW_QUESTION_TYPE, options: [],
@@ -3086,11 +3090,14 @@ export function flowReplyBody({ flowId, answers = [], turns, path = '', hostOrig
   if (!list.length || list[list.length - 1].from !== 'visitor') return null;
   const { flow_answers: flowAnswers, page_path: pagePath } = pageFlowSubmitFields({ flowId, answers, path });
   const productId = ask ? askProductId(ask.productId) : null;
+  const surface = productId !== null ? askSurfaceFrom(ask.surface) : null;
   return {
     flow_id: flowId, flow_answers: flowAnswers, turns: list,
     ...(pagePath ? { page_path: pagePath } : {}),
     ...(typeof hostOrigin === 'string' && hostOrigin ? { host_origin: hostOrigin } : {}),
     ...(productId !== null ? { product_id: productId } : {}),
+    // Where the Ask us tap came from (…/flow/start records it on the lead with the product, 2 Jan 2027).
+    ...(surface ? { ask_surface: surface } : {}),
   };
 }
 

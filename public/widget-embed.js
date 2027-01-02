@@ -1734,7 +1734,20 @@ function chipAnswer(flow, optionId) {
 function advanceSession(stepId, walked = null) {
   const s = state.flowSession;
   const walk = walked || core.pageFlowWalk(s.flow.steps, stepId, walkOptions(s.flow));
-  for (const step of walk.shown) s.messages.push(core.pageFlowStepMessage(step, s.nextId--, s.flow.id));
+  for (const step of walk.shown) {
+    const m = core.pageFlowStepMessage(step, s.nextId--, s.flow.id);
+    // A Product card (Ask us flows, 2 Jan 2027): the tapped product and its variants, chosen by a tap (askPickCard). No
+    // cards (an unknown product, an older core): its message alone, or nothing at all.
+    if (m.flowProduct) {
+      const cards = Array.isArray(s.ask?.cards) ? s.ask.cards : [];
+      if (!cards.length && !m.body.trim()) continue;
+      if (cards.length) {
+        m.askTurn = { cards, surface: s.ask.surface, flowProduct: true, chosenId: s.ask.productId };
+        state.tall = true;
+      }
+    }
+    s.messages.push(m);
+  }
   s.waitingId = walk.waiting ? walk.waiting.id : null;
   s.details = walk.details;
   s.ticks = [];
@@ -2031,7 +2044,7 @@ async function flowStartConversation(s, c, { turn, text }) {
   let json = null;
   try {
     // c.turns only, never the seed: the server replays the flow's last answer from flow_answers already (as /submit).
-    const body = core.flowStartBody({ flowId: s.flow.id, answers: s.answers, turns: c.turns, path: state.hostPath, hostOrigin: HOST_PAGE });
+    const body = core.flowStartBody({ flowId: s.flow.id, answers: s.answers, turns: c.turns, path: state.hostPath, hostOrigin: HOST_PAGE, ask: s.ask || null });
     if (body) {
       const res = await fetch(core.flowStartUrl(API, widgetId), {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
@@ -2970,7 +2983,8 @@ async function performAsk({ product, surface }) {
     state.ask = null;
     state.askOpener = '';
     state.askConvo = null;
-    startAskSession(askFlow, { productId: product.id, name, surface, opener });
+    // cards: the product and its family variants, for the flow's Product card step (2 Jan 2027).
+    startAskSession(askFlow, { productId: product.id, name, surface, opener, cards });
     return;
   }
   // No conversation running (Chris, 12 Dec 2026): the conversation opens, not the form; the form comes only for a quote
@@ -3370,7 +3384,11 @@ function askCard(p, turn) {
   const spec = core.productSpecLine(p);
   const how = p.url ? linkTarget(p.url, HOST_PAGE) : null;
   return h('div', { class: 'pc pick' },
-    h('button', { class: 'pc-choose', type: 'button', disabled: state.ended, onclick: () => askPickCard(p, turn) },
+    h('button', {
+      class: 'pc-choose', type: 'button', disabled: state.ended, onclick: () => askPickCard(p, turn),
+      // A flow's Product card: which card is the product now.
+      ...(turn?.flowProduct ? { 'aria-pressed': String(String(turn.chosenId) === String(p.id)) } : {}),
+    },
       productThumb(p.image),
       h('span', { class: 'pc-main' }, h('span', { class: 'pc-name' }, p.title), spec && h('span', { class: 'pc-spec' }, spec)),
       p.price && h('span', { class: 'pc-price' }, p.price)),
@@ -3384,6 +3402,15 @@ function askCard(p, turn) {
 // Ask us… tap with a chat running, the opener goes into the chat with that product.
 function askPickCard(p, turn) {
   engaged('chat');
+  // An Ask us flow's Product card (2 Jan 2027), before the conversation exists: the tapped card is the product now (its
+  // AI answers and /submit are about it).
+  const fs = state.flowSession;
+  if (turn?.flowProduct && fs?.ask && state.phase === 'form' && !state.token) {
+    fs.ask = { ...fs.ask, productId: p.id, name: p.title };
+    turn.chosenId = p.id;
+    render();
+    return;
+  }
   const c = askNow();
   if (c) {
     askChooseCard(c, p);
