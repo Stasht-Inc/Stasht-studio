@@ -62,7 +62,7 @@ import { Toaster, toast } from 'sonner';
 import { maybeAskForDesktopAlerts } from './components/leads/desktopAlertsPrompt';
 import { playNewChatSound } from './components/leads/newChatSound';
 import { playPersonRequestRing } from './components/leads/personRequestRing';
-import { alertSoundFor, titleWithCount, isUnreadLeadAlert } from './utils/newConversationSignal.js';
+import { alertSoundFor, claimRing, newPersonAlertIds, titleWithCount, isUnreadLeadAlert } from './utils/newConversationSignal.js';
 import { UploadProgressProvider } from './contexts/UploadProgressContext';
 import { SyncProgressProvider } from './contexts/SyncProgressContext';
 import { GoogleOAuthProvider } from '@react-oauth/google';
@@ -1869,9 +1869,13 @@ function MainApp() {
                 seenLeadAlertIdsRef.current = new Set(leadIds);
               } else {
                 // A visitor asking for a person rings once (Chris, 2 Jan 2027); any other new lead alert, the two-beep.
+                // One ring per alert across every open Studio tab (the first tab to see it claims it).
                 const sound = alertSoundFor(seen, notificationsData);
-                if (sound === 'ring') playPersonRequestRing();
-                else if (sound === 'chime') playNewChatSound();
+                if (sound === 'ring') {
+                  let storage: Storage | null = null;
+                  try { storage = window.localStorage; } catch { storage = null; }
+                  if (claimRing(storage, newPersonAlertIds(seen, notificationsData))) playPersonRequestRing();
+                } else if (sound === 'chime') playNewChatSound();
                 leadIds.forEach(id => seen.add(id));
               }
               leadAlertCountRef.current = leadIds.length;
