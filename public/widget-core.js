@@ -1059,9 +1059,16 @@ export function bodyWithoutLink(body, linkText) {
 // widget-embed.js cache separately for 5 minutes, and a named import missing from an older cached core
 // would stop the whole embed from loading. With an older core, messages simply have no `products`.
 
-// At most three cards under a reply (Chris's Front Desk design, 9 Dec 2026; four before), each a row with the
-// product's SKU · spec and price when the API sends them, under "From the stock list".
+// Three cards under a reply at first (Chris's Front Desk design, 9 Dec 2026; four before), each a row with the
+// product's SKU · spec and price when the API sends them, under "From the stock list". Since 2 Jan 2027 a reply carries
+// up to PRODUCT_CARDS_LIMIT (9): "Show more" under the cards shows the next PRODUCT_CARDS_MAX, and goes once all show.
+// An older cached core keeps 3 (the embed then hides the rest of the reply's trailing pages itself).
 export const PRODUCT_CARDS_MAX = 3;
+export const PRODUCT_CARDS_LIMIT = 9;
+export const PRODUCT_SHOW_MORE = 'Show more';
+// The question the web API ends such a reply with (WidgetAiReplyWriter::SHOW_MORE_QUESTION); only after it is a "yes"
+// taken as "show more" (review 2 Jan 2027: after any other question the "yes" is for the AI).
+export const SHOW_MORE_QUESTION = 'Want me to show more?';
 export const PRODUCT_CARD_TEXT = 'View product';
 export const PRODUCT_CARDS_LABEL = 'From the stock list';
 const PRODUCT_SKU_MAX = 40;
@@ -1100,7 +1107,7 @@ export function safeWebUrl(value) {
 }
 
 /**
- * The AI's product cards, or []: at most 3 { title, url, linkText, image, sku, spec, price }, one per page. url is
+ * The AI's product cards, or []: at most 9 { title, url, linkText, image, sku, spec, price }, one per page. url is
  * an http(s) link (safeWebUrl), title a trimmed non-empty string, image an https photo or null (the bag icon then);
  * linkText is the page exactly as the reply's text spells it, for bodyWithoutProducts(). sku, spec and price (a
  * display string such as "$148") are optional, newer keys: short one-line text, or null when the API sends none.
@@ -1109,7 +1116,7 @@ export function productsFrom(raw) {
   if (!Array.isArray(raw)) return [];
   const cards = [];
   for (const p of raw) {
-    if (cards.length === PRODUCT_CARDS_MAX) break;
+    if (cards.length === PRODUCT_CARDS_LIMIT) break;
     if (!p || typeof p !== 'object') continue;
     const url = safeWebUrl(p.url);
     const title = typeof p.title === 'string' ? p.title.trim() : '';
@@ -1136,6 +1143,59 @@ export function bodyWithoutProducts(body, products) {
     if (links.has(words[i])) words[i] = '';
   }
   return words.join('').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
+}
+
+// --- "Show more" (Chris, 2 Jan 2027) ---------------------------------------------------------------------------------
+// A reply with more than 3 products shows 3 cards and "Show more" under them (the next 3, up to 9); the server ends its
+// text with "Want me to show more?". A short "yes" typed while the thread's last message is that reply shows the next
+// cards in the widget: nothing is sent, no AI call, no credit, and the "yes" is not drawn (it would be a bubble the
+// team never sees, gone on the next reload). Any other message goes to the chat as always.
+
+/** How many of a reply's `total` cards show: `shown` (what "Show more" reached), else 3; never more than there are. */
+export function productCardsShown(total, shown) {
+  const n = Number.isInteger(total) && total > 0 ? Math.min(total, PRODUCT_CARDS_LIMIT) : 0;
+  const s = Number.isInteger(shown) && shown > PRODUCT_CARDS_MAX ? shown : PRODUCT_CARDS_MAX;
+  return Math.min(n, s);
+}
+
+/** What "Show more" (or a "yes") takes `shown` to: 3 more, up to `total` (at most 9). */
+export function productCardsMore(total, shown) {
+  return Math.min(productCardsShown(total, PRODUCT_CARDS_LIMIT), productCardsShown(total, shown) + PRODUCT_CARDS_MAX);
+}
+
+// The words of a short "yes" / "show more": the message is only these (and punctuation), at most 6 words.
+const SHOW_MORE_WORDS = new Set([
+  'yes', 'yeah', 'yea', 'yep', 'yup', 'ya', 'y', 'sure', 'ok', 'okay', 'k', 'please', 'pls', 'plz', 'absolutely', 'definitely',
+  'more', 'show', 'me', 'them', 'some', 'the', 'rest', 'see', 'go', 'ahead', 'on', 'do', 'it', 'thanks', 'thank', 'you', 'of', 'course',
+]);
+// …and at least one of these, so "ok thanks" or "the rest" alone never counts (it goes to the chat).
+const SHOW_MORE_KEY = new Set(['yes', 'yeah', 'yea', 'yep', 'yup', 'ya', 'y', 'sure', 'please', 'pls', 'plz', 'absolutely', 'definitely', 'more', 'ahead', 'course']);
+
+/** The visitor's message is a short yes to "Want me to show more?": "yes", "Yes please!", "show more", "sure", "more". */
+export function isShowMoreReply(text) {
+  const clean = String(text ?? '').toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
+  if (!clean || clean.length > 40) return false;
+  const words = clean.split(/\s+/);
+  return words.length <= 6 && words.every((w) => SHOW_MORE_WORDS.has(w)) && words.some((w) => SHOW_MORE_KEY.has(w));
+}
+
+/** The reply's text (without its card pages) ends with exactly SHOW_MORE_QUESTION, as its own last sentence. */
+export function endsWithShowMoreQuestion(text) {
+  const t = String(text ?? '').trim();
+  return t === SHOW_MORE_QUESTION || (t.endsWith(SHOW_MORE_QUESTION) && /[.!?]\s$/.test(t.slice(0, -SHOW_MORE_QUESTION.length).slice(-2)));
+}
+
+/**
+ * The reply a short "yes" shows more of: the thread's last message, when it is a team reply whose cards are not all
+ * showing (`shownOf(message)` = productCardsShown's `shown` for it) and whose text ends with SHOW_MORE_QUESTION; else
+ * null. Only that one: after any later message, or another question, the "yes" is for the chat.
+ */
+export function showMoreTarget(messages, shownOf) {
+  const last = Array.isArray(messages) && messages.length ? messages[messages.length - 1] : null;
+  if (!last || last.from === 'visitor' || last.event || !Array.isArray(last.products)) return null;
+  if (!endsWithShowMoreQuestion(bodyWithoutProducts(last.body, last.products))) return null;
+  const shown = productCardsShown(last.products.length, typeof shownOf === 'function' ? shownOf(last) : undefined);
+  return shown < productCardsShown(last.products.length, PRODUCT_CARDS_LIMIT) ? last : null;
 }
 
 // --- A rep's products and vehicles (FD-44) ----------------------------------------------------------

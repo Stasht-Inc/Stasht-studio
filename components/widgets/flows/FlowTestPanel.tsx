@@ -13,12 +13,22 @@ import {
 } from './flowModel';
 import { DarkGhostButton, DARK_FIELD, ICON } from './builderUi';
 import { widgetsAPI } from '../../../services/widgetsAPI';
+import type { Product } from '../preview/previewChat';
+import {
+  bodyWithoutProducts, endsWithShowMoreQuestion, isShowMoreReply, PRODUCT_CARDS_LABEL, PRODUCT_CARDS_LIMIT, PRODUCT_SHOW_MORE, productCardsMore, productCardsShown,
+} from '../preview/frontDeskLook';
 
-type Turn = { from: 'visitor' | 'agent' | 'system'; body: string };
+// products: an AI answer's product cards (the live widget's, 3 at a time with "Show more", Chris 2 Jan 2027).
+type Turn = { from: 'visitor' | 'agent' | 'system'; body: string; products?: Product[] };
 // thread: a Visitor question's questions and answers, shown under its prompt; its `answer` is then "{n} questions asked".
 interface Exchange { prompt: string; answer: string; note?: string | null; thread?: Turn[] }
 
 const NOTE = 'text-xs text-slate-300'; // gray 12px, like "Flow started"
+
+/** An answer's product cards from test-chat/reply: those with an http(s) page, at most 9. */
+const cardsOf = (raw: unknown): Product[] => (Array.isArray(raw) ? raw : [])
+  .filter((p): p is Product => !!p && typeof p.title === 'string' && typeof p.url === 'string' && /^https?:\/\//i.test(p.url))
+  .slice(0, PRODUCT_CARDS_LIMIT);
 
 export default function FlowTestPanel({ flow, teams = null, publicId = null }: { flow: ContextFlow; teams?: FlowTeam[] | null; publicId?: string | null }) {
   const [index, setIndex] = useState(0);
@@ -28,6 +38,7 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
   const [contactDone, setContactDone] = useState(false);
   const [thread, setThread] = useState<Turn[]>([]);
   const [asking, setAsking] = useState(false);
+  const [shown, setShown] = useState<Map<Turn, number>>(new Map()); // "Show more": cards showing, by answer
   const gen = useRef(0); // a reply that arrives after Restart is dropped
   const step = flow.steps[index];
   // The Contact details node (Chris 11 Dec 2026) is asked here where the website asks it (staging test FD-17).
@@ -67,6 +78,13 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
   const ask = async () => {
     const q = typed.trim();
     if (!q || asking || !step) return;
+    // A short "yes" to "Want me to show more?": the next cards, as on the live widget; nothing sent to the AI.
+    const last = thread[thread.length - 1];
+    if (last?.from === 'agent' && isShowMoreReply(q) && hiddenCards(last) && endsWithShowMoreQuestion(bodyWithoutProducts(last.body, last.products))) {
+      showMore(last);
+      setTyped('');
+      return;
+    }
     const next: Turn[] = [...thread, { from: 'visitor', body: q }];
     setThread(next);
     setTyped('');
@@ -80,7 +98,7 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
       });
       if (mine !== gen.current) return;
       setThread((cur) => [...cur, res.ok && res.data
-        ? { from: 'agent' as const, body: res.data.ai === false ? QUESTION_CANT_ANSWER : res.data.reply }
+        ? (res.data.ai === false ? { from: 'agent' as const, body: QUESTION_CANT_ANSWER } : { from: 'agent' as const, body: res.data.reply, products: cardsOf(res.data.products) })
         : { from: 'system' as const, body: res.error || 'Could not reach the AI. Try again.' }]);
     } catch {
       // A request that threw: a gray line, and Send works again (finally).
@@ -96,10 +114,33 @@ export default function FlowTestPanel({ flow, teams = null, publicId = null }: {
     setThread([]);
     setTyped('');
   };
+  const cardsShown = (t: Turn) => productCardsShown((t.products ?? []).length, shown.get(t));
+  const hiddenCards = (t: Turn) => cardsShown(t) < productCardsShown((t.products ?? []).length, PRODUCT_CARDS_LIMIT);
+  const showMore = (t: Turn) => setShown((m) => new Map(m).set(t, productCardsMore((t.products ?? []).length, m.get(t))));
   const turnRow = (t: Turn, i: number) => (t.from === 'visitor'
     ? <p key={i} data-question-turn className="ml-8 whitespace-pre-wrap break-words rounded-xl rounded-tr-sm border border-[#6C60FF]/40 bg-[#6C60FF]/20 p-3 text-sm leading-6 text-white">{t.body}</p>
     : t.from === 'agent'
-      ? <p key={i} data-question-turn className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{t.body}</p>
+      ? (
+        <div key={i} data-question-turn className="space-y-2">
+          {/* The text without the pages its cards carry (the live widget's bodyWithoutProducts). */}
+          <p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-[#2A2A35] p-3 text-sm leading-6 text-white">{bodyWithoutProducts(t.body, t.products)}</p>
+          {(t.products ?? []).length > 0 && (
+            <div data-test-cards className="space-y-2">
+              <p className={`${NOTE} font-semibold uppercase tracking-wider`}>{PRODUCT_CARDS_LABEL}</p>
+              {(t.products ?? []).slice(0, cardsShown(t)).map((p, j) => (
+                <a key={`${p.url}-${j}`} href={p.url} target="_blank" rel="noopener noreferrer"
+                  className="flex min-h-11 items-center gap-3 rounded-lg border border-[#3C3C48] p-3 text-sm text-white hover:border-[#6C60FF]">
+                  <span className="min-w-0 flex-1 break-words">{p.title}</span>
+                  {p.price && <span className="shrink-0 font-semibold">{p.price}</span>}
+                </a>
+              ))}
+              {hiddenCards(t) && (
+                <button type="button" className="min-h-9 px-0.5 text-sm font-semibold text-[#A59DFF] hover:underline" onClick={() => showMore(t)}>{PRODUCT_SHOW_MORE}</button>
+              )}
+            </div>
+          )}
+        </div>
+      )
       : <p key={i} data-question-turn className={NOTE}>{t.body}</p>);
 
   const choice = step ? isChoiceType(step.type) : false;

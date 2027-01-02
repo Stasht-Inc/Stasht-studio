@@ -132,7 +132,10 @@ export function launcherIconFrom(value: unknown): LauncherIcon {
 export const CALLOUT_SUBTEXT = 'Chat with us here.';
 export const AI_NOTICE = "You're chatting with our AI assistant. A team member can join at any time.";
 export const PRODUCT_CARDS_LABEL = 'From the stock list';
-export const PRODUCT_CARDS_MAX = 3;
+export const PRODUCT_CARDS_MAX = 3; // cards shown at first, and how many more each "Show more" shows (2 Jan 2027)
+export const PRODUCT_CARDS_LIMIT = 9;
+export const PRODUCT_SHOW_MORE = 'Show more';
+export const SHOW_MORE_QUESTION = 'Want me to show more?';
 export const CONTACT_CHOICE_LEGEND = 'How should we contact you?';
 export const ONLINE_NOW = 'Online now';
 export const REPLY_SOON = "We'll reply soon";
@@ -180,6 +183,50 @@ export function calloutCountText(people: number, assistant: boolean): string {
 /** A product card's second line: "SKU · spec", either alone, or '' (productSpecLine). */
 export function productSpecLine(product: { sku?: string | null; spec?: string | null } | null | undefined): string {
   return [product?.sku, product?.spec].filter((v): v is string => typeof v === 'string' && v.trim() !== '').join(' · ');
+}
+
+/** How many of a reply's `total` cards show: `shown` (what "Show more" reached), else 3, at most 9 (productCardsShown). */
+export function productCardsShown(total: unknown, shown?: unknown): number {
+  const n = Number.isInteger(total) && (total as number) > 0 ? Math.min(total as number, PRODUCT_CARDS_LIMIT) : 0;
+  const s = Number.isInteger(shown) && (shown as number) > PRODUCT_CARDS_MAX ? (shown as number) : PRODUCT_CARDS_MAX;
+  return Math.min(n, s);
+}
+
+/** What "Show more" (or a "yes") takes `shown` to (productCardsMore). */
+export function productCardsMore(total: unknown, shown?: unknown): number {
+  return Math.min(productCardsShown(total, PRODUCT_CARDS_LIMIT), productCardsShown(total, shown) + PRODUCT_CARDS_MAX);
+}
+
+const SHOW_MORE_WORDS = new Set([
+  'yes', 'yeah', 'yea', 'yep', 'yup', 'ya', 'y', 'sure', 'ok', 'okay', 'k', 'please', 'pls', 'plz', 'absolutely', 'definitely',
+  'more', 'show', 'me', 'them', 'some', 'the', 'rest', 'see', 'go', 'ahead', 'on', 'do', 'it', 'thanks', 'thank', 'you', 'of', 'course',
+]);
+const SHOW_MORE_KEY = new Set(['yes', 'yeah', 'yea', 'yep', 'yup', 'ya', 'y', 'sure', 'please', 'pls', 'plz', 'absolutely', 'definitely', 'more', 'ahead', 'course']);
+
+/** A short yes to "Want me to show more?" (isShowMoreReply): shown here, never sent to the AI. */
+export function isShowMoreReply(text: unknown): boolean {
+  const clean = String(text ?? '').toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
+  if (!clean || clean.length > 40) return false;
+  const words = clean.split(/\s+/);
+  return words.length <= 6 && words.every((w) => SHOW_MORE_WORDS.has(w)) && words.some((w) => SHOW_MORE_KEY.has(w));
+}
+
+/** The text ends with exactly SHOW_MORE_QUESTION as its own sentence (endsWithShowMoreQuestion): only then is a "yes" "show more". */
+export function endsWithShowMoreQuestion(text: unknown): boolean {
+  const t = String(text ?? '').trim();
+  return t === SHOW_MORE_QUESTION || (t.endsWith(SHOW_MORE_QUESTION) && /[.!?]\s$/.test(t.slice(0, -SHOW_MORE_QUESTION.length).slice(-2)));
+}
+
+/** The reply's text without the pages its cards carry, at its very end (bodyWithoutProducts). */
+export function bodyWithoutProducts(body: string, products: { url: string }[] | null | undefined): string {
+  const text = String(body || '');
+  const links = new Set((Array.isArray(products) ? products : []).map((p) => (p && typeof p.url === 'string' ? p.url.trim() : '')).filter(Boolean));
+  if (!links.size) return text;
+  const words = text.trimEnd().split(/(\s+)/);
+  for (let i = words.length - 1; i >= 0 && /^https?:\/\/\S+$/i.test(words[i]); i -= 2) {
+    if (links.has(words[i])) words[i] = '';
+  }
+  return words.join('').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
 }
 
 /** White initials on avatar colours; dark only on very pale ones (initialsInk). */
