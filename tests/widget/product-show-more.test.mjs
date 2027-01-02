@@ -1,7 +1,7 @@
 // tests/widget/product-show-more.test.mjs — "Show more" under the AI's product cards (Chris, 2 Jan 2027): up to 9
 // products a reply, 3 cards at a time, "Show more" for the next 3; a short "yes" shows them too, with no message sent.
-// The live widget (widget-core + widget-embed), the Studio preview (frontDeskLook, PreviewChatThread) and the flow
-// builder's Test panel.
+// The live widget (widget-core + widget-embed) and the Studio preview (frontDeskLook, PreviewChatThread). On production
+// the flow builder's Test panel has no AI answers (they came with the Visitor question step), so it has no cards.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -113,16 +113,12 @@ test('the preview mirrors core: constants, counts, the yes and the text without 
   assert.equal(look.bodyWithoutProducts('No cards.', []), 'No cards.');
 });
 
-test('the preview thread and the Test panel show 3 cards, Show more, and catch a "yes"', () => {
+test('the preview thread shows 3 cards, Show more, and catches a "yes"', () => {
   const thread = src('components/widgets/preview/PreviewChatThread.tsx');
   assert.match(thread, /bodyWithoutProducts\(/);
   assert.match(thread, /className="cards-more"/);
   assert.match(thread, /isShowMoreReply\(/);
   assert.doesNotMatch(thread, /\.slice\(0, PRODUCT_CARDS_MAX\)/, 'no longer cut to 3 for good');
-  const panel = src('components/widgets/flows/FlowTestPanel.tsx');
-  assert.match(panel, /bodyWithoutProducts\(/);
-  assert.match(panel, /PRODUCT_SHOW_MORE/);
-  assert.match(panel, /isShowMoreReply\(/);
 });
 
 // Review 2 Jan 2027: a "yes" shows more only right after the exact "Want me to show more?" the web API appends; after
@@ -143,10 +139,9 @@ test('showMoreTarget: only after the exact show-more question', () => {
   assert.equal(look.SHOW_MORE_QUESTION, core.SHOW_MORE_QUESTION);
 });
 
-test('the preview and Test panel take a "yes" only after the exact question; preview counts are per reply, not per id', () => {
+test('the preview takes a "yes" only after the exact question; preview counts are per reply, not per id', () => {
   const thread = src('components/widgets/preview/PreviewChatThread.tsx');
   assert.match(thread, /endsWithShowMoreQuestion\(bodyWithoutProducts\(/);
   assert.match(thread, /shown\?\.get\(it\)/, 'counts keyed by the reply item');
   assert.doesNotMatch(thread, /setShown\(\{\}\)/, 'no reset by item count');
-  assert.match(src('components/widgets/flows/FlowTestPanel.tsx'), /endsWithShowMoreQuestion\(bodyWithoutProducts\(/);
 });
